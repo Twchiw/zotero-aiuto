@@ -46,16 +46,16 @@ Verify both Zotero UI locales. Do not use plugin-level language switching; the p
 | zh-CN  | Chinese            | Chinese UI text          |
 | en-US  | English            | English UI text          |
 
-For every path below, record evidence as either a screenshot, short screen recording, or copied visible text. Evidence should show there are no raw Fluent keys such as `task-queue-title`, no `aiButler-*` raw ids, and no unexpected Chinese text in the English run.
+For every path below, record evidence as either a screenshot, short screen recording, or copied visible text. Evidence should show there are no raw Fluent keys such as `task-queue-title`, no `zoteroAiuto-*` raw ids, and no unexpected Chinese text in the English run.
 
 ## Main entry points
 
 Check in both zh-CN and en-US:
 
-- [ ] Library toolbar AI Butler button is visible and localized.
+- [ ] Library toolbar zotero-aiuto button is visible and localized.
 - [ ] Reader toolbar AI chat button is visible and localized.
 - [ ] Item context menu entries are localized.
-- [ ] Optional collapsed "AI Butler" submenu is localized when enabled.
+- [ ] Optional collapsed "zotero-aiuto" submenu is localized when enabled.
 - [ ] Disabled/hidden context-menu entries do not leave stale untranslated separators or labels.
 
 Evidence notes:
@@ -65,7 +65,7 @@ Evidence notes:
 
 ## Main window tabs
 
-Open the AI Butler main window and check in both zh-CN and en-US:
+Open the zotero-aiuto main window and check in both zh-CN and en-US:
 
 - [ ] Window title is localized.
 - [ ] Top navigation labels are localized: dashboard, summary, task queue, literature review, settings.
@@ -105,7 +105,7 @@ Evidence notes:
 
 Select a regular paper item with a PDF and check in both zh-CN and en-US:
 
-- [ ] AI Butler item-pane section header and sidenav label are localized.
+- [ ] zotero-aiuto item-pane section header and sidenav label are localized.
 - [ ] Full Chat and Quick Chat buttons/tooltips are localized.
 - [ ] Quick Chat placeholder, send/stop buttons, loading state, answer actions, copy/save status, and error state are localized.
 - [ ] Table Summary, One-image Summary, and Mind Map sections are localized, including empty states and regenerate/generate buttons.
@@ -145,7 +145,7 @@ Generate or inspect representative artifacts in both zh-CN and en-US:
 - [ ] Follow-up chat note title and speaker labels are localized.
 - [ ] One-image summary note title, alt text, and description labels are localized.
 - [ ] Auto-export DOCX/Markdown headings and warnings are localized.
-- [ ] Brand names, provider names, model names, API names, and tags remain unchanged, e.g. `AI Butler`, `OpenAI`, `Gemini`, `AI-Generated`.
+- [ ] Brand names, provider names, model names, API names, and tags remain unchanged, e.g. `zotero-aiuto`, `OpenAI`, `Gemini`, `AI-Generated`.
 
 Evidence notes:
 
@@ -171,7 +171,7 @@ Evidence notes:
 Treat the QA run as failed if any of these appear:
 
 - Raw Fluent key, e.g. `settings-about-title`.
-- Raw scaffold-prefixed id, e.g. `aiButler-settings-about-title`.
+- Raw scaffold-prefixed id, e.g. `zoteroAiuto-settings-about-title`.
 - Unexpected Chinese text in the en-US run, excluding user content, paper titles, prompts, tags, provider/model/API names, and imported note contents.
 - Mojibake or replacement characters, e.g. `\uFFFD`, `\u9983`, `\u9241`, `\u00C3`, `\u00E2\u20AC\u00A6`.
 - Empty button/tooltip/placeholder where a localized label is expected.

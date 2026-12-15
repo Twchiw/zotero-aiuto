@@ -1,6 +1,6 @@
 # 故障排除
 
-本指南帮助您诊断和解决使用 AI 管家时遇到的问题。
+本指南帮助您诊断和解决使用 zotero-aiuto 时遇到的问题。
 
 ## 错误代码速查表
 
@@ -70,7 +70,7 @@
 ### 必要信息
 
 1. **Zotero 版本**：例如 `7.0.30`
-2. **AI 管家版本**：例如 `1.3.0`
+2. **zotero-aiuto 版本**：例如 `1.3.0`
 3. **操作系统**：Windows / macOS / Linux
 4. **使用的 AI 平台和模型**：例如 `Gemini gemini-3.8-flash`
 
@@ -88,7 +88,7 @@
 
 ### 提交入口
 
-[👉 提交 Issue](https://github.com/steven-jianhao-li/zotero-AI-Butler/issues/new/choose)
+[👉 提交 Issue](https://github.com/Twchiw/zotero-aiuto/issues/new/choose)
 
 ---
 
@@ -105,7 +105,7 @@
 ### 如何卸载插件
 
 1. 打开 Zotero → **"工具"** → **"插件"**
-2. 找到 **AI 管家**，点击右侧三个点
+2. 找到 **zotero-aiuto**，点击右侧三个点
 3. 选择 **"移除"**
 4. 重启 Zotero
 

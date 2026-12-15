@@ -1478,8 +1478,8 @@ export class ImageClient {
       isImagesEndpoint ? "images" : isResponsesEndpoint ? "responses" : "chat",
     );
 
-    ztoolkit.log(`[AI-Butler] 调用 OpenAI 兼容生图 API: ${endpoint}`);
-    ztoolkit.log(`[AI-Butler] 生图提示词长度: ${prompt.length} 字符`);
+    ztoolkit.log(`[zotero-aiuto] 调用 OpenAI 兼容生图 API: ${endpoint}`);
+    ztoolkit.log(`[zotero-aiuto] 生图提示词长度: ${prompt.length} 字符`);
 
     throwIfAborted(config.abortSignal);
 
@@ -1512,7 +1512,7 @@ export class ImageClient {
         error?.xmlhttp?.response || error?.xmlhttp?.responseText || "";
 
       ztoolkit.log(
-        `[AI-Butler] OpenAI 生图请求失败 — ` +
+        `[zotero-aiuto] OpenAI 生图请求失败 — ` +
           `status=${statusCode}, ` +
           `name=${error?.name}, ` +
           `message=${error?.message}, ` +
@@ -1577,7 +1577,7 @@ export class ImageClient {
     }
 
     ztoolkit.log(
-      `[AI-Butler] OpenAI 生图请求完成 — ` +
+      `[zotero-aiuto] OpenAI 生图请求完成 — ` +
         `status=${response.status}, ` +
         `responseSize=${response.response?.length ?? 0}`,
     );
@@ -1598,7 +1598,7 @@ export class ImageClient {
       const extracted = this.extractImageFromOpenAIResponseJson(json);
       if (extracted) {
         ztoolkit.log(
-          `[AI-Butler] 成功生成图片，MIME: ${extracted.mimeType}, 大小: ${Math.round(extracted.imageBase64.length / 1024)} KB`,
+          `[zotero-aiuto] 成功生成图片，MIME: ${extracted.mimeType}, 大小: ${Math.round(extracted.imageBase64.length / 1024)} KB`,
         );
         return extracted;
       }
@@ -1611,7 +1611,7 @@ export class ImageClient {
           config.requestTimeoutMs,
         );
         ztoolkit.log(
-          `[AI-Butler] 成功下载图片，MIME: ${downloaded.mimeType}, 大小: ${Math.round(downloaded.imageBase64.length / 1024)} KB`,
+          `[zotero-aiuto] 成功下载图片，MIME: ${downloaded.mimeType}, 大小: ${Math.round(downloaded.imageBase64.length / 1024)} KB`,
         );
         return downloaded;
       }
@@ -1770,7 +1770,7 @@ export class ImageClient {
     );
 
     ztoolkit.log(
-      `[AI-Butler] 调用 Gemini 生图 API: ${endpoint}, 提示词: ${prompt.length} 字符`,
+      `[zotero-aiuto] 调用 Gemini 生图 API: ${endpoint}, 提示词: ${prompt.length} 字符`,
     );
     const requestStartTime = Date.now();
 
@@ -1905,7 +1905,7 @@ export class ImageClient {
     }
 
     ztoolkit.log(
-      `[AI-Butler] 生图响应完成, 耗时 ${elapsedSec}s, 大小: ${Math.round((response.response?.length || 0) / 1024)} KB`,
+      `[zotero-aiuto] 生图响应完成, 耗时 ${elapsedSec}s, 大小: ${Math.round((response.response?.length || 0) / 1024)} KB`,
     );
 
     // 解析响应
@@ -1978,7 +1978,7 @@ export class ImageClient {
         "image/png";
 
       ztoolkit.log(
-        `[AI-Butler] 成功生成图片，MIME: ${mimeType}, 大小: ${Math.round(imageBase64.length / 1024)} KB`,
+        `[zotero-aiuto] 成功生成图片，MIME: ${mimeType}, 大小: ${Math.round(imageBase64.length / 1024)} KB`,
       );
 
       return {

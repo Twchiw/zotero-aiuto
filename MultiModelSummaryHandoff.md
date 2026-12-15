@@ -43,19 +43,19 @@ type LLMEndpoint = {
 元数据模块是 `src/modules/llmNoteMetadata.ts`。每段 LLM 输出用 HTML comment 包裹：
 
 ```html
-<!-- AI_BUTLER_LLM_BLOCK_BEGIN::v1::<blockId>::<nonce> -->
-<!-- AI_BUTLER_LLM_META_B64URL::v1::<base64url-json> -->
-<h2>AI 管家 - paper title</h2>
-<div data-ai-butler-llm-source="v1">AI 来源：供应商、模型、生成时间</div>
+<!-- ZOTERO_AIUTO_LLM_BLOCK_BEGIN::v1::<blockId>::<nonce> -->
+<!-- ZOTERO_AIUTO_LLM_META_B64URL::v1::<base64url-json> -->
+<h2>zotero-aiuto - paper title</h2>
+<div data-zotero-aiuto-llm-source="v1">AI 来源：供应商、模型、生成时间</div>
 ...visible generated content...
-<!-- AI_BUTLER_LLM_BLOCK_END::v1::<blockId>::<checksum> -->
+<!-- ZOTERO_AIUTO_LLM_BLOCK_END::v1::<blockId>::<checksum> -->
 ```
 
 JSON 至少包含：
 
 ```ts
 {
-  schema: "AI_BUTLER_LLM_NOTE_BLOCK",
+  schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK",
   version: 1,
   blockId: string,
   task: "summary" | "mindmap" | "table" | "literature-review" | "chat" | "image-summary" | "custom",
@@ -76,7 +76,7 @@ JSON 至少包含：
 - 思维导图笔记：`src/modules/mindmapService.ts`
 - 保存的追问笔记：`src/modules/views/SummaryView.ts`、`src/modules/ItemPaneSection.ts`
 
-侧边栏摘要渲染在 `src/modules/ItemPaneSection.ts` 中调用 `stripSidebarMetadata()`，隐藏机器用 HTML comment 和正文内可见的 `data-ai-butler-llm-source="v1"` 来源栏。侧边栏标题旁的供应商选择框读取 `parseAll()`，可按 block/endpoint 切换展示内容，选项 tooltip 展示 provider/model/generatedAt。
+侧边栏摘要渲染在 `src/modules/ItemPaneSection.ts` 中调用 `stripSidebarMetadata()`，隐藏机器用 HTML comment 和正文内可见的 `data-zotero-aiuto-llm-source="v1"` 来源栏。侧边栏标题旁的供应商选择框读取 `parseAll()`，可按 block/endpoint 切换展示内容，选项 tooltip 展示 provider/model/generatedAt。
 
 ## Multi-Model Summary
 
@@ -91,13 +91,13 @@ JSON 至少包含：
 
 ```html
 <!-- endpoint A metadata block -->
-<h2>AI 管家 - paper title</h2>
-<p data-ai-butler-llm-source="v1">AI 来源：供应商 A、模型、生成时间</p>
+<h2>zotero-aiuto - paper title</h2>
+<p data-zotero-aiuto-llm-source="v1">AI 来源：供应商 A、模型、生成时间</p>
 ...
 <hr />
 <!-- endpoint B metadata block -->
-<h2>AI 管家 - paper title</h2>
-<p data-ai-butler-llm-source="v1">AI 来源：供应商 B、模型、生成时间</p>
+<h2>zotero-aiuto - paper title</h2>
+<p data-zotero-aiuto-llm-source="v1">AI 来源：供应商 B、模型、生成时间</p>
 ...
 ```
 

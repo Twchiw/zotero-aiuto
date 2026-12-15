@@ -1100,6 +1100,6 @@ export class AgentView extends BaseView {
   private showError(error: unknown): void {
     const message = error instanceof Error ? error.message : String(error);
     this.errorHost.textContent = message;
-    ztoolkit.log("[AI-Butler Agent] UI operation failed:", message);
+    ztoolkit.log("[zotero-aiuto Agent] UI operation failed:", message);
   }
 }

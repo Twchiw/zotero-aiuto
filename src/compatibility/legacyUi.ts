@@ -44,7 +44,7 @@ export function unregisterLegacyWindow(win: Window): void {
   columnViews.get(view)?.();
   columnViews.delete(view);
   for (const node of win.document.querySelectorAll(
-    "[data-ai-butler-context-menu], #ai-butler-library-toolbar-btn",
+    "[data-zotero-aiuto-context-menu], #zotero-aiuto-library-toolbar-btn",
   ))
     node.remove();
 }
@@ -63,15 +63,15 @@ function insertSidebar(win: Window, disposers: Disposer[]): void {
   const tabs = doc.getElementById("zotero-editpane-tabs");
   const panels = doc.getElementById("zotero-view-item");
   const view = (win as any).ZoteroPane.itemsView;
-  if (!tabs || !panels || doc.getElementById("ai-butler-legacy-tab")) return;
+  if (!tabs || !panels || doc.getElementById("zotero-aiuto-legacy-tab")) return;
   const tab = doc.createXULElement("tab");
-  tab.id = "ai-butler-legacy-tab";
-  tab.setAttribute("label", getString("aibutler-itempane-ai-section-header"));
+  tab.id = "zotero-aiuto-legacy-tab";
+  tab.setAttribute("label", getString("aiuto-itempane-header"));
   const panel = doc.createXULElement("tabpanel");
-  panel.id = "ai-butler-legacy-panel";
+  panel.id = "zotero-aiuto-legacy-panel";
   panel.setAttribute("flex", "1");
   const frame = doc.createXULElement("iframe") as any;
-  frame.id = "ai-butler-legacy-frame";
+  frame.id = "zotero-aiuto-legacy-frame";
   frame.setAttribute("flex", "1");
   frame.setAttribute("src", "about:blank");
   panel.appendChild(frame);
@@ -133,7 +133,7 @@ function insertReaderButtons(): void {
   for (const reader of (Zotero.Reader as any)._readers || []) {
     const doc = reader._iframeWindow?.document;
     const toolbar = doc?.querySelector("#toolbarViewerRight, .toolbar");
-    if (!toolbar || toolbar.querySelector(".ai-butler-toolbar-container"))
+    if (!toolbar || toolbar.querySelector(".zotero-aiuto-toolbar-container"))
       continue;
     const button = toolbarFactory(doc, reader);
     toolbar.appendChild(button);

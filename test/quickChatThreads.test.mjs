@@ -203,7 +203,7 @@ test("saved tables remain readable when generation and image summaries are disab
   ui.renderSidebarTabPanel("quickRead", panel, doc, { id: 7 });
   await new Promise(setImmediate);
   const section = panel.children[0];
-  assert.equal(section.className, "ai-butler-table-section");
+  assert.equal(section.className, "zotero-aiuto-table-section");
   const button = section.children[0].children[1].children[0];
   assert.equal(button.disabled, true);
   assert.equal(button.title, "itempane-table-generation-disabled");
@@ -214,7 +214,7 @@ test("saved tables remain readable when generation and image summaries are disab
   );
   const tableContent = section.children
     .flatMap((child) => child.children)
-    .find((child) => child.id === "ai-butler-table-content");
+    .find((child) => child.id === "zotero-aiuto-table-content");
   assert.match(tableContent.html, /<td>Preserved<\/td>/);
 });
 
@@ -231,7 +231,7 @@ test("a paper without a table still shows the disabled-generation explanation (#
   );
   const tableContent = section.children
     .flatMap((child) => child.children)
-    .find((child) => child.id === "ai-butler-table-content");
+    .find((child) => child.id === "zotero-aiuto-table-content");
   assert.match(tableContent.html, /itempane-table-empty/);
 });
 
@@ -270,7 +270,7 @@ test("refilling a table updates its own pane even with duplicate content IDs (#4
   const sharedDoc = { ...doc, getElementById: () => other };
   ui.renderSidebarTabPanel("quickRead", panel, sharedDoc, item);
   await new Promise(setImmediate);
-  const content = panel.querySelector("#ai-butler-table-content");
+  const content = panel.querySelector("#zotero-aiuto-table-content");
   content.innerHTML = "Old table";
   await panel.find((node) => node.tag === "button").click();
   assert.equal(other.html, "Other table");
@@ -293,7 +293,7 @@ test("table controls update in every open pane without replacing saved tables (#
       body,
       section,
       button: section.children[0].children[1].children[0],
-      content: body.querySelector("#ai-butler-table-content"),
+      content: body.querySelector("#zotero-aiuto-table-content"),
     };
   });
   await new Promise(setImmediate);
@@ -318,7 +318,7 @@ test("table controls update in every open pane without replacing saved tables (#
         ),
         !enabled,
       );
-      assert.equal(body.querySelector("#ai-butler-table-content"), content);
+      assert.equal(body.querySelector("#zotero-aiuto-table-content"), content);
       assert.match(content.html, /<td>Preserved<\/td>/);
     }
   }
@@ -448,7 +448,7 @@ test("restored replies copy and save the original question, answer, and metadata
   assert.ok(pair.children[0].html.includes("Question?"));
   assert.ok(!pair.children[0].html.includes("Internal context"));
   const actions = pair.children.find(
-    (element) => element.className === "ai-butler-quick-chat-actions",
+    (element) => element.className === "zotero-aiuto-quick-chat-actions",
   );
   assert.ok(actions);
   const [copy, save] = actions.children;
@@ -546,7 +546,7 @@ function moduleSource(name) {
 }
 
 async function chatProfile(t) {
-  const dir = await mkdtemp(path.join(tmpdir(), "butler-quick-chat-"));
+  const dir = await mkdtemp(path.join(tmpdir(), "zotero-aiuto-quick-chat-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const { ChatPersist, ...persist } = load(persistSource, {
     "../utils/locale": locale,
@@ -616,7 +616,7 @@ async function chatProfile(t) {
       const stop = panel.find(
         (element) => element.title === "itempane-stop-current",
       );
-      const messages = panel.querySelector(".ai-butler-quick-chat-messages");
+      const messages = panel.querySelector(".zotero-aiuto-quick-chat-messages");
       return {
         state,
         input,

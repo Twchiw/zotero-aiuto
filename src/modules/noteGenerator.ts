@@ -303,7 +303,7 @@ export class NoteGenerator {
           } else {
             // Provider 不支持多文件，回退到默认模式
             try {
-              new ztoolkit.ProgressWindow("AI Butler", {
+              new ztoolkit.ProgressWindow("zotero-aiuto", {
                 closeOnClick: true,
                 closeTime: 3000,
               })
@@ -388,7 +388,7 @@ export class NoteGenerator {
           try {
             streamCallback?.(chunk);
           } catch (e) {
-            ztoolkit.log("[AI Butler] streamCallback error:", e);
+            ztoolkit.log("[zotero-aiuto] streamCallback error:", e);
           }
           if (outputWindow) {
             if (fullContent === chunk) {
@@ -556,13 +556,13 @@ export class NoteGenerator {
                     break; // 只用第一个 PDF
                   }
                 } catch (e) {
-                  ztoolkit.log("[AI-Butler] 额外填表失败:", e);
+                  ztoolkit.log("[zotero-aiuto] 额外填表失败:", e);
                 }
               }
             })();
           })
           .catch((e) => {
-            ztoolkit.log("[AI-Butler] 加载填表服务失败:", e);
+            ztoolkit.log("[zotero-aiuto] 加载填表服务失败:", e);
           });
       }
 
@@ -574,13 +574,13 @@ export class NoteGenerator {
           await this.saveIncompleteDraft(item, itemTitle, error);
         } catch (saveError) {
           ztoolkit.log(
-            "[AI-Butler] Failed to preserve incomplete draft:",
+            "[zotero-aiuto] Failed to preserve incomplete draft:",
             saveError,
           );
         }
       }
       // 记录错误日志
-      ztoolkit.log(`[AI Butler] 为文献"${itemTitle}"生成笔记时出错:`, error);
+      ztoolkit.log(`[zotero-aiuto] 为文献"${itemTitle}"生成笔记时出错:`, error);
 
       // 如果有输出窗口,显示错误信息
       if (outputWindow) {
@@ -725,7 +725,7 @@ export class NoteGenerator {
         const normalized =
           error instanceof Error ? error : new Error(String(error));
         ztoolkit.log(
-          `[AI Butler] 多模型总结失败: ${endpoint.name}`,
+          `[zotero-aiuto] 多模型总结失败: ${endpoint.name}`,
           normalized,
         );
         progressCallback?.(
@@ -848,7 +848,7 @@ export class NoteGenerator {
     try {
       streamCallback?.(displayContent);
     } catch (error) {
-      ztoolkit.log("[AI Butler] streamCallback error:", error);
+      ztoolkit.log("[zotero-aiuto] streamCallback error:", error);
     }
 
     progressCallback?.(
@@ -1252,7 +1252,7 @@ export class NoteGenerator {
         session.allowFallback = true;
       } catch (error) {
         ztoolkit.log(
-          "[AI-Butler] Failed to acquire deep-read cache session endpoint; falling back to per-call routing:",
+          "[zotero-aiuto] Failed to acquire deep-read cache session endpoint; falling back to per-call routing:",
           error,
         );
       }
@@ -1340,7 +1340,7 @@ export class NoteGenerator {
 
     const planned = planDeepReadSlots(template, chapters);
     ztoolkit.log(
-      `[AI-Butler] Deep read planned slots: template=${template.id}, chapters=${chapters.length}, sequential=${planned.sequentialSlots.length}, independent=${planned.independentSlots.length}`,
+      `[zotero-aiuto] Deep read planned slots: template=${template.id}, chapters=${chapters.length}, sequential=${planned.sequentialSlots.length}, independent=${planned.independentSlots.length}`,
     );
 
     if (params.outputWindow) {
@@ -1452,7 +1452,7 @@ export class NoteGenerator {
       }
       if (shouldMigrateLegacyResume && hasExistingDeepReadHtml) {
         ztoolkit.log(
-          `[AI-Butler] Deep read legacy note migrated for resume: item=${params.item.id}`,
+          `[zotero-aiuto] Deep read legacy note migrated for resume: item=${params.item.id}`,
         );
       }
     }
@@ -1839,7 +1839,7 @@ export class NoteGenerator {
         .createLine({ text, type })
         .show();
     } catch {
-      ztoolkit.log(`[AI-Butler] ${text}`);
+      ztoolkit.log(`[zotero-aiuto] ${text}`);
     }
   }
 
@@ -1916,7 +1916,7 @@ export class NoteGenerator {
       if (response.endpointId) {
         session.endpointId = response.endpointId;
         ztoolkit.log(
-          `[AI-Butler] Deep-read session endpoint ${fixedEndpointId} unavailable; fell back and pinned to ${response.endpointId}`,
+          `[zotero-aiuto] Deep-read session endpoint ${fixedEndpointId} unavailable; fell back and pinned to ${response.endpointId}`,
         );
       }
       return response;
@@ -2007,7 +2007,7 @@ export class NoteGenerator {
       for (let i = 0; i < total; i++) {
         // 检查用户是否点击了停止按钮
         if (stopped) {
-          ztoolkit.log("[AI Butler] 用户停止了批量处理");
+          ztoolkit.log("[zotero-aiuto] 用户停止了批量处理");
           break;
         }
 
@@ -2031,7 +2031,7 @@ export class NoteGenerator {
         } catch (error: any) {
           // 记录失败,但继续处理下一个条目
           failedCount++;
-          ztoolkit.log(`[AI Butler] 处理文献"${itemTitle}"失败:`, error);
+          ztoolkit.log(`[zotero-aiuto] 处理文献"${itemTitle}"失败:`, error);
         }
       }
 
@@ -2090,7 +2090,7 @@ export class NoteGenerator {
       // 发生系统级错误时禁用停止按钮
       summaryView.updateQueueButton("error");
       processingCompleted = true;
-      ztoolkit.log("[AI Butler] 批量处理过程中发生错误:", error);
+      ztoolkit.log("[zotero-aiuto] 批量处理过程中发生错误:", error);
       throw error;
     }
   }

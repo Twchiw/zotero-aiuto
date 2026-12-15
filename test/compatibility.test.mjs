@@ -61,7 +61,7 @@ for (const version of [
   test("modern host " + version + " never loads legacy polyfills", async () => {
     const { context, calls, host } = bootstrapHost();
     host.version = version;
-    host.__addonInstance__ = host.AIButler;
+    host.__addonInstance__ = host.ZoteroAiuto;
     host.PreferencePanes = { register() {} };
     host.ItemPaneManager = { registerSection() {} };
     host.ItemTreeManager = { registerColumn() {} };
@@ -99,7 +99,7 @@ for (const nativeGlobals of [false, true]) {
     let mainWindow = null;
     host.getMainWindow = () => mainWindow;
     host.version = "7.0.32";
-    host.__addonInstance__ = host.AIButler;
+    host.__addonInstance__ = host.ZoteroAiuto;
     host.PreferencePanes = { register() {} };
     host.ItemPaneManager = { registerSection() {} };
     host.ItemTreeManager = { registerColumn() {} };
@@ -169,12 +169,12 @@ test("modern documents are untouched even when a DOM capability is absent", asyn
 test("failed modern startup releases its scope and chrome registration", async () => {
   const { context, calls, host } = bootstrapHost();
   host.version = "10.0.6";
-  host.__addonInstance__ = host.AIButler;
+  host.__addonInstance__ = host.ZoteroAiuto;
   host.PreferencePanes = { register() {} };
   host.ItemPaneManager = { registerSection() {} };
   host.ItemTreeManager = { registerColumn() {} };
   host.Reader = { registerEventListener() {} };
-  host.AIButler.hooks.onStartup = async () => {
+  host.ZoteroAiuto.hooks.onStartup = async () => {
     throw new Error("startup failure");
   };
   Object.assign(context, {
@@ -322,7 +322,7 @@ function bootstrapHost() {
   const listeners = new Set();
   const host = {
     version: "6.0.27",
-    AIButler: {
+    ZoteroAiuto: {
       hooks: {
         onStartup: async () => calls.push("startup"),
         onShutdown: async () => calls.push("shutdown"),
@@ -401,9 +401,10 @@ function bootstrapHost() {
 
 test("only application startup requests queue recovery", async () => {
   const { context, host } = bootstrapHost();
-  host.__addonInstance__ = host.AIButler;
+  host.__addonInstance__ = host.ZoteroAiuto;
   const recovery = [];
-  host.AIButler.hooks.onStartup = (isAppStartup) => recovery.push(isAppStartup);
+  host.ZoteroAiuto.hooks.onStartup = (isAppStartup) =>
+    recovery.push(isAppStartup);
   vm.runInContext(await read("addon/bootstrap.js"), context);
   // APP_STARTUP, ADDON_ENABLE and ADDON_UPGRADE on the same host.
   for (const reason of [context.APP_STARTUP, 3, 7]) {
@@ -416,13 +417,29 @@ test("only application startup requests queue recovery", async () => {
 test("one XPI contains both host manifests without lowering modern support", () => {
   const zip = new AdmZip(
     fileURLToPath(
-      new URL("../.scaffold/build/zotero-ai-butler.xpi", import.meta.url),
+      new URL("../.scaffold/build/zotero-aiuto.xpi", import.meta.url),
     ),
   );
   const manifest = JSON.parse(zip.readAsText("manifest.json"));
+  assert.equal(manifest.name, "zotero-aiuto");
+  assert.equal(manifest.applications.zotero.id, "zotero-aiuto@github.com");
+  assert.equal(
+    manifest.applications.zotero.update_url,
+    "https://github.com/Twchiw/zotero-aiuto/releases/download/release/update.json",
+  );
+  assert.ok(zip.getEntry("content/zotero-aiuto-theme.css"));
+  assert.ok(
+    zip
+      .readAsText("prefs.js")
+      .includes("extensions.zotero.zotero-aiuto.provider"),
+  );
+  assert.ok(
+    zip.readAsText("bootstrap.js").includes("Zotero.ZoteroAiuto.hooks"),
+  );
   assert.equal(manifest.applications.zotero.strict_min_version, "7.0.0");
   assert.equal(manifest.applications.zotero.strict_max_version, "10.*");
   const legacy = zip.readAsText("install.rdf");
+  assert.ok(legacy.includes("<em:id>zotero-aiuto@github.com</em:id>"));
   assert.match(legacy, /<em:minVersion>6\.0\.27<\/em:minVersion>/);
   assert.match(legacy, /<em:maxVersion>6\.\*<\/em:maxVersion>/);
   assert.match(legacy, /zotero@chnm\.gmu\.edu/);
@@ -430,12 +447,12 @@ test("one XPI contains both host manifests without lowering modern support", () 
   assert.ok(
     zip
       .readAsText("chrome.manifest")
-      .includes("content aiButler legacy/content/"),
+      .includes("content zotero-aiuto legacy/content/"),
   );
   assert.ok(zip.getEntry("legacy/content/scripts/compatibility.js"));
   assert.ok(!zip.getEntry("content/scripts/compatibility.js"));
-  assert.ok(zip.getEntry("content/scripts/aiButler.js"));
-  assert.ok(zip.getEntry("legacy/content/scripts/aiButler.js"));
+  assert.ok(zip.getEntry("content/scripts/zotero-aiuto.js"));
+  assert.ok(zip.getEntry("legacy/content/scripts/zotero-aiuto.js"));
   assert.ok(zip.getEntry("content/legacyOptions.xul"));
   for (const entry of zip
     .getEntries()
@@ -456,13 +473,14 @@ test("legacy bootstrap resolves resourceURI and cleans its window listener", asy
   vm.runInContext(await read(".scaffold/build/addon/bootstrap.js"), context);
   await context.startup(
     {
-      id: "zotero-ai-butler@github.com",
+      id: "zotero-aiuto@github.com",
       resourceURI: { spec: "file:///addon/" },
     },
     1,
   );
   const script = calls.find(
-    (call) => call.uri === "file:///addon/legacy/content/scripts/aiButler.js",
+    (call) =>
+      call.uri === "file:///addon/legacy/content/scripts/zotero-aiuto.js",
   );
   assert.equal(script.scope.Zotero, host);
   assert.equal(script.scope.globalThis, script.scope);
@@ -536,11 +554,12 @@ test("modern bootstrap preserves native capabilities and permits trusted package
   context.ChromeUtils = { importESModule: () => ({}) };
   vm.runInContext(await read(".scaffold/build/addon/bootstrap.js"), context);
   await context.startup(
-    { id: "zotero-ai-butler@github.com", rootURI: "jar:file:///addon.xpi!/" },
+    { id: "zotero-aiuto@github.com", rootURI: "jar:file:///addon.xpi!/" },
     1,
   );
   const script = calls.find(
-    (call) => call.uri === "jar:file:///addon.xpi!/content/scripts/aiButler.js",
+    (call) =>
+      call.uri === "jar:file:///addon.xpi!/content/scripts/zotero-aiuto.js",
   );
   assert.equal(script.scope.IOUtils, context.IOUtils);
   assert.equal(script.scope.PathUtils, context.PathUtils);
@@ -636,7 +655,7 @@ test("legacy columns use Zotero 6 persistence sets and preserve later plugin pat
   });
   const item = {
     getField: (field) => {
-      assert.notEqual(field, "aiButler-status");
+      assert.notEqual(field, "zoteroAiuto-status");
       return "Native field";
     },
   };
@@ -663,20 +682,20 @@ test("legacy columns use Zotero 6 persistence sets and preserve later plugin pat
   vm.runInContext(compiled.outputFiles[0].text, context);
   context.LegacyUI.registerLegacyWindow(window);
   context.LegacyUI.legacyItemColumns.registerColumn({
-    dataKey: "aiButler-status",
+    dataKey: "zoteroAiuto-status",
     zoteroPersist: ["width"],
     dataProvider: () => "Completed",
   });
   const column = view.getColumns()[0];
   assert.ok(column.zoteroPersist.has("width"));
-  assert.equal(view.getRow(0).ref.getField("aiButler-status"), "Completed");
+  assert.equal(view.getRow(0).ref.getField("zoteroAiuto-status"), "Completed");
   assert.equal(item.getField("title"), "Native field");
   const pluginColumns = view.getColumns;
   const laterColumns = function () {
     return pluginColumns.call(this).concat({ dataKey: "another-plugin" });
   };
   view.getColumns = laterColumns;
-  context.LegacyUI.legacyItemColumns.unregisterColumn("aiButler-status");
+  context.LegacyUI.legacyItemColumns.unregisterColumn("zoteroAiuto-status");
   assert.equal(item.getField, originalField);
   assert.equal(view.getColumns, laterColumns);
   assert.equal(view.getColumns()[0].dataKey, "another-plugin");

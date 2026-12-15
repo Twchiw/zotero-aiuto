@@ -13,6 +13,6 @@
 
 ---
 
-- [📦 GitHub 仓库](https://github.com/steven-jianhao-li/zotero-AI-Butler)
-- [📥 下载插件](https://github.com/steven-jianhao-li/zotero-AI-Butler/releases)
-- [💬 讨论区](https://github.com/steven-jianhao-li/zotero-AI-Butler/discussions)
+- [📦 GitHub 仓库](https://github.com/Twchiw/zotero-aiuto)
+- [📥 下载插件](https://github.com/Twchiw/zotero-aiuto/releases)
+- [💬 讨论区](https://github.com/Twchiw/zotero-aiuto/discussions)

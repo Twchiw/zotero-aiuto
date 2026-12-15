@@ -50,13 +50,13 @@ function readTestLocaleMessages(locale = "zh-CN") {
 }
 
 // Only a process-level opt-in may enable paid requests. Never read the switch from .env.
-const liveProviders = process.env.AIBUTLER_LIVE_PROVIDER_TESTS === "1";
+const liveProviders = process.env.ZOTERO_AIUTO_LIVE_PROVIDER_TESTS === "1";
 let env = {};
 if (liveProviders && fs.existsSync(envPath)) {
   env = parseEnv(fs.readFileSync(envPath, "utf8"));
 }
 
-const provider = env.AIBUTLER_PROVIDER || "google";
+const provider = env.ZOTERO_AIUTO_PROVIDER || "google";
 const stream = String(env.STREAM || "true").toLowerCase() === "true";
 const temperature = env.TEMPERATURE || "0.7";
 const topP = env.TOP_P || "1.0";
@@ -90,7 +90,7 @@ const kv = [
 ];
 
 const pkgJsonPath = path.join(root, "package.json");
-let prefsPrefix = "extensions.zotero.aiButler";
+let prefsPrefix = "extensions.zotero.zotero-aiuto";
 try {
   const pkg = requireJSON(pkgJsonPath);
   prefsPrefix = pkg?.config?.prefsPrefix || prefsPrefix;
@@ -135,7 +135,7 @@ lines.push("      current: {");
 lines.push("        formatMessagesSync(requests) {");
 lines.push("          return requests.map(({ id, args }) => {");
 lines.push(
-  "            const rawId = String(id || '').replace(/^zotero-ai-butler-/, '');",
+  "            const rawId = String(id || '').replace(/^zotero-aiuto-/, '');",
 );
 lines.push(
   "            const value = localeMessages[rawId] ?? localeMessages[id];",
@@ -147,7 +147,7 @@ lines.push("          });");
 lines.push("        },");
 lines.push("      },");
 lines.push("    };");
-lines.push(`    globalThis.__aiButlerLiveProviderTests = ${liveProviders};`);
+lines.push(`    globalThis.__zoteroAiutoLiveProviderTests = ${liveProviders};`);
 lines.push("  } catch (e) { /* ignore in non-test env */ }");
 lines.push("})();");
 lines.push("export {};\n");

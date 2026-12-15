@@ -12,7 +12,7 @@ export type OverlayTourSource = "startup" | "dashboard" | "settings";
 
 type OverlayTourPlacement = "top" | "right" | "bottom" | "left" | "center";
 type OverlayTourCardDock = "bottom" | "right";
-type OverlayTourHost = "zotero" | "aiButler";
+type OverlayTourHost = "zotero" | "zoteroAiuto";
 type OverlayTourStageId =
   | "entry"
   | "pages"
@@ -87,7 +87,7 @@ type OverlayTourState = {
   advanceStepId: string | null;
 };
 
-const OVERLAY_ID = "ai-butler-onboarding-overlay-tour";
+const OVERLAY_ID = "zotero-aiuto-onboarding-overlay-tour";
 // The same tour mounts in HTML dashboards and legacy XUL library windows.
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
 const CARD_WIDTH = 420;
@@ -116,11 +116,12 @@ export async function startOnboardingOverlayTour(
   // Window readiness can arrive after a toolbar click has advanced the tour.
   state.navigationCleanup = MainWindow.getInstance().onNavigationChange(() => {
     const current = activeTour;
-    if (current?.steps[current.index].host === "aiButler") renderActiveStep();
+    if (current?.steps[current.index].host === "zoteroAiuto")
+      renderActiveStep();
   });
   attachTourEvents(state);
 
-  ztoolkit.log(`[AI-Butler] 启动覆盖式新手教程: ${source}`);
+  ztoolkit.log(`[zotero-aiuto] 启动覆盖式新手教程: ${source}`);
   renderActiveStep();
   return true;
 }
@@ -145,7 +146,7 @@ function buildTourSteps(): OverlayTourStep[] {
       title: getString("onboarding-step-entry-toolbar-title"),
       description: getString("onboarding-step-entry-toolbar-description"),
       host: "zotero",
-      target: "#ai-butler-library-toolbar-btn",
+      target: "#zotero-aiuto-library-toolbar-btn",
       placement: "bottom",
       requireTargetClick: true,
       advanceOnTargetClick: true,
@@ -158,8 +159,8 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-content-dashboard-stage"),
       title: getString("onboarding-step-content-dashboard-title"),
       description: getString("onboarding-step-content-dashboard-description"),
-      host: "aiButler",
-      target: "#ai-butler-dashboard-view",
+      host: "zoteroAiuto",
+      target: "#zotero-aiuto-dashboard-view",
       placement: "left",
       cardDock: "bottom",
     },
@@ -169,7 +170,7 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-page-summary-stage"),
       title: getString("onboarding-step-page-summary-title"),
       description: getString("onboarding-step-page-summary-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#tab-summary",
       placement: "bottom",
       requireTargetClick: true,
@@ -182,8 +183,8 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-content-summary-stage"),
       title: getString("onboarding-step-content-summary-title"),
       description: getString("onboarding-step-content-summary-description"),
-      host: "aiButler",
-      target: "#ai-butler-summary-view",
+      host: "zoteroAiuto",
+      target: "#zotero-aiuto-summary-view",
       placement: "left",
       cardDock: "bottom",
     },
@@ -193,7 +194,7 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-page-tasks-stage"),
       title: getString("onboarding-step-page-tasks-title"),
       description: getString("onboarding-step-page-tasks-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#tab-tasks",
       placement: "bottom",
       requireTargetClick: true,
@@ -206,8 +207,8 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-content-tasks-stage"),
       title: getString("onboarding-step-content-tasks-title"),
       description: getString("onboarding-step-content-tasks-description"),
-      host: "aiButler",
-      target: "#ai-butler-task-queue-view",
+      host: "zoteroAiuto",
+      target: "#zotero-aiuto-task-queue-view",
       placement: "left",
       cardDock: "bottom",
     },
@@ -217,7 +218,7 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-page-settings-stage"),
       title: getString("onboarding-step-page-settings-title"),
       description: getString("onboarding-step-page-settings-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#tab-settings",
       placement: "bottom",
       requireTargetClick: true,
@@ -230,8 +231,8 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-content-settings-stage"),
       title: getString("onboarding-step-content-settings-title"),
       description: getString("onboarding-step-content-settings-description"),
-      host: "aiButler",
-      target: "#ai-butler-settings-scaffold",
+      host: "zoteroAiuto",
+      target: "#zotero-aiuto-settings-scaffold",
       placement: "left",
       cardDock: "bottom",
     },
@@ -241,7 +242,7 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-setup-go-dashboard-stage"),
       title: getString("onboarding-step-setup-go-dashboard-title"),
       description: getString("onboarding-step-setup-go-dashboard-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#tab-dashboard",
       placement: "bottom",
       requireTargetClick: true,
@@ -254,8 +255,8 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-setup-open-stage"),
       title: getString("onboarding-step-setup-open-title"),
       description: getString("onboarding-step-setup-open-description"),
-      host: "aiButler",
-      target: "#ai-butler-quick-action-setup",
+      host: "zoteroAiuto",
+      target: "#zotero-aiuto-quick-action-setup",
       placement: "top",
       requireTargetClick: true,
       advanceOnSetupApplied: true,
@@ -267,7 +268,7 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-model-go-settings-stage"),
       title: getString("onboarding-step-model-go-settings-title"),
       description: getString("onboarding-step-model-go-settings-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#tab-settings",
       placement: "bottom",
       requireTargetClick: true,
@@ -280,7 +281,7 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-model-platform-stage"),
       title: getString("onboarding-step-model-platform-title"),
       description: getString("onboarding-step-model-platform-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#settings-nav-modelPlatform",
       placement: "right",
       requireTargetClick: true,
@@ -293,14 +294,14 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-model-deepseek-card-stage"),
       title: getString("onboarding-step-model-deepseek-card-title"),
       description: getString("onboarding-step-model-deepseek-card-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: (doc) =>
         queryFirst(
           [
             "#endpoint-expand-endpoint-preset-deepseek",
             "#endpoint-card-endpoint-preset-deepseek",
-            '[data-ai-butler-endpoint-name="DeepSeek"]',
-            "#ai-butler-endpoint-settings-panel article",
+            '[data-zotero-aiuto-endpoint-name="DeepSeek"]',
+            "#zotero-aiuto-endpoint-settings-panel article",
           ],
           doc,
         ),
@@ -320,7 +321,7 @@ function buildTourSteps(): OverlayTourStep[] {
       description: getString(
         "onboarding-step-model-detail-overview-description",
       ),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#endpoint-card-endpoint-preset-deepseek",
       placement: "left",
       cardDock: "bottom",
@@ -333,13 +334,13 @@ function buildTourSteps(): OverlayTourStep[] {
       description: getString(
         "onboarding-step-model-scroll-to-test-description",
       ),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#endpoint-card-endpoint-preset-deepseek",
       placement: "left",
       cardDock: "bottom",
       waitForVisibleSelectors: [
         "#endpoint-test-button-endpoint-preset-deepseek",
-        ".ai-butler-endpoint-test-button",
+        ".zotero-aiuto-endpoint-test-button",
       ],
     },
     {
@@ -348,7 +349,7 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-model-test-button-stage"),
       title: getString("onboarding-step-model-test-button-title"),
       description: getString("onboarding-step-model-test-button-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#endpoint-test-button-endpoint-preset-deepseek",
       placement: "top",
       requireTargetClick: true,
@@ -361,7 +362,7 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-model-test-result-stage"),
       title: getString("onboarding-step-model-test-result-title"),
       description: getString("onboarding-step-model-test-result-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#endpoint-status-endpoint-preset-deepseek",
       placement: "top",
       fallbackDescription: getString(
@@ -378,11 +379,11 @@ function buildTourSteps(): OverlayTourStep[] {
       description: getString(
         "onboarding-step-model-to-library-transition-description",
       ),
-      host: "aiButler",
+      host: "zoteroAiuto",
       placement: "center",
       action: {
-        label: getString("onboarding-action-close-ai-butler-continue"),
-        run: closeAiButlerWindowSoon,
+        label: getString("onboarding-action-close-zotero-aiuto-continue"),
+        run: closeZoteroAiutoWindowSoon,
         advance: true,
       },
     },
@@ -438,7 +439,7 @@ function buildTourSteps(): OverlayTourStep[] {
       title: getString("onboarding-step-task-open-dashboard-title"),
       description: getString("onboarding-step-task-open-dashboard-description"),
       host: "zotero",
-      target: "#ai-butler-library-toolbar-btn",
+      target: "#zotero-aiuto-library-toolbar-btn",
       placement: "bottom",
       requireTargetClick: true,
       advanceOnTargetClick: true,
@@ -453,7 +454,7 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-task-progress-stage"),
       title: getString("onboarding-step-task-progress-title"),
       description: getString("onboarding-step-task-progress-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#tab-tasks",
       placement: "bottom",
       requireTargetClick: true,
@@ -468,7 +469,7 @@ function buildTourSteps(): OverlayTourStep[] {
       description: getString(
         "onboarding-step-summary-task-progress-description",
       ),
-      host: "aiButler",
+      host: "zoteroAiuto",
       targetRect: getTrackedSummaryTaskRect,
       placement: "top",
       fallbackDescription: getString(
@@ -483,11 +484,11 @@ function buildTourSteps(): OverlayTourStep[] {
       description: getString(
         "onboarding-step-summary-close-dashboard-description",
       ),
-      host: "aiButler",
+      host: "zoteroAiuto",
       placement: "center",
       action: {
-        label: getString("onboarding-action-close-ai-butler-continue"),
-        run: closeAiButlerWindowSoon,
+        label: getString("onboarding-action-close-zotero-aiuto-continue"),
+        run: closeZoteroAiutoWindowSoon,
         advance: true,
       },
     },
@@ -513,34 +514,38 @@ function buildTourSteps(): OverlayTourStep[] {
       placement: "right",
     },
     {
-      id: "sidebar-ai-butler",
+      id: "sidebar-zotero-aiuto",
       stageId: "summary",
-      stageTitle: getString("onboarding-step-sidebar-ai-butler-stage"),
-      title: getString("onboarding-step-sidebar-ai-butler-title"),
-      description: getString("onboarding-step-sidebar-ai-butler-description"),
+      stageTitle: getString("onboarding-step-sidebar-zotero-aiuto-stage"),
+      title: getString("onboarding-step-sidebar-zotero-aiuto-title"),
+      description: getString(
+        "onboarding-step-sidebar-zotero-aiuto-description",
+      ),
       host: "zotero",
-      target: getAiButlerSidebarEntry,
+      target: getZoteroAiutoSidebarEntry,
       placement: "left",
       requireTargetClick: true,
       advanceOnTargetClick: true,
       advanceDelayMs: 450,
       fallbackDescription: getString(
-        "onboarding-step-sidebar-ai-butler-fallback",
+        "onboarding-step-sidebar-zotero-aiuto-fallback",
       ),
     },
     {
-      id: "sidebar-ai-butler-content",
+      id: "sidebar-zotero-aiuto-content",
       stageId: "summary",
-      stageTitle: getString("onboarding-step-sidebar-ai-butler-content-stage"),
-      title: getString("onboarding-step-sidebar-ai-butler-content-title"),
+      stageTitle: getString(
+        "onboarding-step-sidebar-zotero-aiuto-content-stage",
+      ),
+      title: getString("onboarding-step-sidebar-zotero-aiuto-content-title"),
       description: getString(
-        "onboarding-step-sidebar-ai-butler-content-description",
+        "onboarding-step-sidebar-zotero-aiuto-content-description",
       ),
       host: "zotero",
-      targetRect: getAiButlerSidebarContentRect,
+      targetRect: getZoteroAiutoSidebarContentRect,
       placement: "left",
       fallbackDescription: getString(
-        "onboarding-step-sidebar-ai-butler-content-fallback",
+        "onboarding-step-sidebar-zotero-aiuto-content-fallback",
       ),
     },
     {
@@ -563,8 +568,8 @@ function buildTourSteps(): OverlayTourStep[] {
       target: (doc) =>
         queryFirst(
           [
-            "#zotero-itemmenu-ai-butler-multi-round",
-            "#zotero-itemmenu-ai-butler-root",
+            "#zotero-itemmenu-zotero-aiuto-multi-round",
+            "#zotero-itemmenu-zotero-aiuto-root",
             "#zotero-items-tree",
             "#items-tree-main-default",
             "#zotero-items-pane",
@@ -585,7 +590,7 @@ function buildTourSteps(): OverlayTourStep[] {
         "onboarding-step-deep-read-open-dashboard-description",
       ),
       host: "zotero",
-      target: "#ai-butler-library-toolbar-btn",
+      target: "#zotero-aiuto-library-toolbar-btn",
       placement: "bottom",
       requireTargetClick: true,
       advanceOnTargetClick: true,
@@ -600,7 +605,7 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-deep-read-tasks-stage"),
       title: getString("onboarding-step-deep-read-tasks-title"),
       description: getString("onboarding-step-deep-read-tasks-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#tab-tasks",
       placement: "bottom",
       requireTargetClick: true,
@@ -613,7 +618,7 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-deep-read-explain-stage"),
       title: getString("onboarding-step-deep-read-explain-title"),
       description: getString("onboarding-step-deep-read-explain-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       targetRect: getTaskQueueListRect,
       placement: "top",
       fallbackDescription: getString(
@@ -626,7 +631,7 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-final-settings-tab-stage"),
       title: getString("onboarding-step-final-settings-tab-title"),
       description: getString("onboarding-step-final-settings-tab-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#tab-settings",
       placement: "bottom",
       requireTargetClick: true,
@@ -641,7 +646,7 @@ function buildTourSteps(): OverlayTourStep[] {
       description: getString(
         "onboarding-step-final-settings-catalog-description",
       ),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#settings-sidebar",
       placement: "right",
     },
@@ -653,7 +658,7 @@ function buildTourSteps(): OverlayTourStep[] {
       description: getString(
         "onboarding-step-final-ui-settings-nav-description",
       ),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#settings-nav-ui",
       placement: "right",
       requireTargetClick: true,
@@ -670,7 +675,7 @@ function buildTourSteps(): OverlayTourStep[] {
       description: getString(
         "onboarding-step-final-auto-deepread-setting-description",
       ),
-      host: "aiButler",
+      host: "zoteroAiuto",
       target: "#ui-setting-auto-scan-deep-read",
       placement: "left",
       nextLabel: getString("onboarding-step-final-auto-deepread-setting-next"),
@@ -684,7 +689,7 @@ function buildTourSteps(): OverlayTourStep[] {
       stageTitle: getString("onboarding-step-finish-stage"),
       title: getString("onboarding-step-finish-title"),
       description: getString("onboarding-step-finish-description"),
-      host: "aiButler",
+      host: "zoteroAiuto",
       placement: "center",
     },
   ];
@@ -810,11 +815,11 @@ function attachTourEvents(state: OverlayTourState): void {
   state.doc.addEventListener("keydown", state.keyHandler, true);
   state.doc.addEventListener("click", state.clickHandler, true);
   state.doc.addEventListener(
-    "ai-butler-setup-wizard-applied",
+    "zotero-aiuto-setup-wizard-applied",
     state.setupAppliedHandler,
   );
   state.win.addEventListener(
-    "ai-butler-setup-wizard-applied",
+    "zotero-aiuto-setup-wizard-applied",
     state.setupAppliedHandler,
   );
 }
@@ -827,11 +832,11 @@ function detachTourEvents(state: OverlayTourState): void {
   state.doc.removeEventListener("keydown", state.keyHandler, true);
   state.doc.removeEventListener("click", state.clickHandler, true);
   state.doc.removeEventListener(
-    "ai-butler-setup-wizard-applied",
+    "zotero-aiuto-setup-wizard-applied",
     state.setupAppliedHandler,
   );
   state.win.removeEventListener(
-    "ai-butler-setup-wizard-applied",
+    "zotero-aiuto-setup-wizard-applied",
     state.setupAppliedHandler,
   );
 }
@@ -870,7 +875,7 @@ function renderActiveStep(): void {
   try {
     syncStepTracking(state, step);
   } catch (error) {
-    ztoolkit.log("[AI-Butler] 新手教程步骤跟踪失败:", error);
+    ztoolkit.log("[zotero-aiuto] 新手教程步骤跟踪失败:", error);
   }
   const stepWin = getStepWindow(step);
   if (stepWin && stepWin !== state.win) {
@@ -918,7 +923,8 @@ function renderActiveStep(): void {
 
 function scrollTourTarget(event: WheelEvent): void {
   const state = activeTour;
-  if (!state || state.root.querySelector(".ai-butler-tour-skip-dialog")) return;
+  if (!state || state.root.querySelector(".zotero-aiuto-tour-skip-dialog"))
+    return;
   const step = state.steps[state.index];
   const target = resolveTarget(step, state.doc);
   let ancestor = target?.parentElement;
@@ -1209,8 +1215,8 @@ function renderCard(
               else setTimeout(renderActiveStep, 180);
             })
             .catch((error) => {
-              ztoolkit.log("[AI-Butler] Tutorial action failed:", error);
-              new ztoolkit.ProgressWindow("AI Butler", { closeTime: 5000 })
+              ztoolkit.log("[zotero-aiuto] Tutorial action failed:", error);
+              new ztoolkit.ProgressWindow("zotero-aiuto", { closeTime: 5000 })
                 .createLine({ text: String(error), type: "error" })
                 .show();
             })
@@ -1252,12 +1258,12 @@ function renderCard(
   positionCard(state, step, rect);
 }
 
-function closeAiButlerWindowSoon(): void {
+function closeZoteroAiutoWindowSoon(): void {
   const win = MainWindow.getInstance();
   Zotero.Promise.delay(80)
     .then(() => win.close())
     .catch((error) => {
-      ztoolkit.log("[AI-Butler] 新手教程关闭 AI 管家窗口失败:", error);
+      ztoolkit.log("[zotero-aiuto] 新手教程关闭 zotero-aiuto 窗口失败:", error);
     });
 }
 
@@ -1265,14 +1271,14 @@ function showSkipConfirmationDialog(): void {
   const state = activeTour;
   if (!state) return;
   state.root
-    .querySelectorAll<HTMLElement>(".ai-butler-tour-skip-dialog")
+    .querySelectorAll<HTMLElement>(".zotero-aiuto-tour-skip-dialog")
     .forEach((element: HTMLElement) => element.remove());
 
   const backdrop = state.doc.createElementNS(
     HTML_NAMESPACE,
     "div",
   ) as HTMLDivElement;
-  backdrop.className = "ai-butler-tour-skip-dialog";
+  backdrop.className = "zotero-aiuto-tour-skip-dialog";
   Object.assign(backdrop.style, {
     position: "fixed",
     top: "0",
@@ -1351,7 +1357,7 @@ function showSkipConfirmationDialog(): void {
     "primary",
     () => {
       state.options.onComplete();
-      new ztoolkit.ProgressWindow("AI Butler", { closeTime: 2200 })
+      new ztoolkit.ProgressWindow("zotero-aiuto", { closeTime: 2200 })
         .createLine({
           text: getString("onboarding-skip-done"),
           type: "default",
@@ -1566,10 +1572,10 @@ function beginImportTracking(state: OverlayTourState): void {
           },
         },
         ["item"],
-        `ai-butler-onboarding-import-watch-${Date.now()}`,
+        `zotero-aiuto-onboarding-import-watch-${Date.now()}`,
       );
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 注册新手教程导入监听失败:", error);
+      ztoolkit.log("[zotero-aiuto] 注册新手教程导入监听失败:", error);
     }
   }
   let shouldRunInitialPoll = false;
@@ -1577,14 +1583,14 @@ function beginImportTracking(state: OverlayTourState): void {
     shouldRunInitialPoll = true;
     state.importPollTimer = state.win.setInterval(() => {
       void pollImportTracking(state).catch((error) =>
-        ztoolkit.log("[AI-Butler] 新手教程导入轮询失败:", error),
+        ztoolkit.log("[zotero-aiuto] 新手教程导入轮询失败:", error),
       );
     }, 1400);
   }
   if (shouldRunInitialPoll) {
     state.win.setTimeout(() => {
       void pollImportTracking(state).catch((error) =>
-        ztoolkit.log("[AI-Butler] 新手教程导入初始轮询失败:", error),
+        ztoolkit.log("[zotero-aiuto] 新手教程导入初始轮询失败:", error),
       );
     }, 80);
   }
@@ -1595,7 +1601,7 @@ function stopImportTracking(state: OverlayTourState): void {
     try {
       Zotero.Notifier.unregisterObserver(state.importObserverId);
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 注销新手教程导入监听失败:", error);
+      ztoolkit.log("[zotero-aiuto] 注销新手教程导入监听失败:", error);
     }
     state.importObserverId = null;
   }
@@ -1845,7 +1851,7 @@ function getTaskQueueListRect(doc: Document, win: Window): DOMRect | null {
   const listRect = list ? getVisibleRect(list, win) : null;
   if (listRect) return listRect;
 
-  const view = doc.getElementById("ai-butler-task-queue-view");
+  const view = doc.getElementById("zotero-aiuto-task-queue-view");
   const viewRect = view ? getVisibleRect(view, win) : null;
   const header = doc.getElementById("task-header-wrapper");
   const headerRect = header ? getVisibleRect(header, win) : null;
@@ -1869,7 +1875,7 @@ function getTrackedSummaryTaskRect(doc: Document, win: Window): DOMRect | null {
   const selectors = [
     task ? `[data-task-id="${cssEscape(task.id)}"]` : "",
     state.trackedSummaryTaskId
-      ? `#ai-butler-task-${cssEscape(sanitizeTaskElementId(state.trackedSummaryTaskId))}`
+      ? `#zotero-aiuto-task-${cssEscape(sanitizeTaskElementId(state.trackedSummaryTaskId))}`
       : "",
     state.trackedItemId ? `[data-item-id="${state.trackedItemId}"]` : "",
   ].filter(Boolean);
@@ -1903,7 +1909,7 @@ function appendLiveStatus(
   try {
     task = getTrackedTask(state);
   } catch (error) {
-    ztoolkit.log("[AI-Butler] 读取新手教程任务状态失败:", error);
+    ztoolkit.log("[zotero-aiuto] 读取新手教程任务状态失败:", error);
   }
   const panel = state.doc.createElementNS(
     HTML_NAMESPACE,
@@ -2023,7 +2029,7 @@ function renderStepCelebration(
 
 function clearConfetti(state: OverlayTourState): void {
   state.root
-    .querySelectorAll<HTMLElement>(".ai-butler-tour-confetti")
+    .querySelectorAll<HTMLElement>(".zotero-aiuto-tour-confetti")
     .forEach((piece: HTMLElement) => piece.remove());
 }
 
@@ -2042,7 +2048,7 @@ function renderConfetti(state: OverlayTourState): void {
       HTML_NAMESPACE,
       "div",
     ) as HTMLDivElement;
-    piece.className = "ai-butler-tour-confetti";
+    piece.className = "zotero-aiuto-tour-confetti";
     const size = 6 + Math.random() * 8;
     const startX = Math.random() * state.win.innerWidth;
     const drift = (Math.random() - 0.5) * 360;
@@ -2167,7 +2173,7 @@ function createTourButton(
 function shouldAutoAdvanceStep(step: OverlayTourStep, doc: Document): boolean {
   if (step.id === "deep-read-tasks") {
     const tab = doc.getElementById("tab-tasks");
-    const queue = doc.getElementById("ai-butler-task-queue-view");
+    const queue = doc.getElementById("zotero-aiuto-task-queue-view");
     return (
       tab?.getAttribute("aria-current") === "page" &&
       tab.getClientRects().length > 0 &&
@@ -2300,7 +2306,7 @@ function goPrev(): void {
 function finishTour(): void {
   const options = activeTour?.options;
   options?.onComplete();
-  new ztoolkit.ProgressWindow("AI Butler", { closeTime: 2400 })
+  new ztoolkit.ProgressWindow("zotero-aiuto", { closeTime: 2400 })
     .createLine({
       text: getString("onboarding-completed-toast"),
       type: "success",
@@ -2330,13 +2336,13 @@ function resolveTarget(step: OverlayTourStep, doc: Document): Element | null {
 }
 
 function getStepWindow(step: OverlayTourStep): Window | null {
-  if (step.host === "aiButler") {
+  if (step.host === "zoteroAiuto") {
     return MainWindow.getInstance().getDialogWindow() || Zotero.getMainWindow();
   }
   return Zotero.getMainWindow();
 }
 
-function getAiButlerDocument(): Document {
+function getZoteroAiutoDocument(): Document {
   return (
     MainWindow.getInstance().getDialogWindow()?.document ||
     getCurrentTourDocument()
@@ -2437,20 +2443,20 @@ function getCollectionAreaRect(doc: Document, win: Window): DOMRect | null {
   return null;
 }
 
-function getAiButlerSidebarContentRect(
+function getZoteroAiutoSidebarContentRect(
   doc: Document,
   win: Window,
 ): DOMRect | null {
-  const legacyPanel = doc.getElementById("ai-butler-legacy-panel");
+  const legacyPanel = doc.getElementById("zotero-aiuto-legacy-panel");
   const legacyRect = legacyPanel ? getVisibleRect(legacyPanel, win) : null;
   if (legacyRect) return legacyRect;
   const candidates = queryVisibleAll(
     [
-      '[data-pane="ai-butler-chat-section"]',
-      "#ai-butler-quick-chat-btn",
-      "#ai-butler-refresh-btn",
-      ".ai-butler-note-section",
-      "#ai-butler-inline-chat",
+      '[data-pane="zotero-aiuto-chat-section"]',
+      "#zotero-aiuto-quick-chat-btn",
+      "#zotero-aiuto-refresh-btn",
+      ".zotero-aiuto-note-section",
+      "#zotero-aiuto-inline-chat",
       "#zotero-item-pane section",
       "#item-pane section",
     ],
@@ -2479,16 +2485,16 @@ function getAiButlerSidebarContentRect(
   );
 }
 
-function getAiButlerSidebarEntry(doc: Document): Element | null {
+function getZoteroAiutoSidebarEntry(doc: Document): Element | null {
   const win = doc.defaultView || Zotero.getMainWindow();
   // Zotero 6 hosts the assistant in the horizontal item-pane tab strip.
-  const legacyTab = doc.getElementById("ai-butler-legacy-tab");
+  const legacyTab = doc.getElementById("zotero-aiuto-legacy-tab");
   if (legacyTab && getVisibleRect(legacyTab, win)) return legacyTab;
-  const sidenavLabel = getString("aibutler-itempane-ai-section-sidenav");
+  const sidenavLabel = getString("aiuto-itempane-sidenav");
   const explicit = queryFirst(
     [
-      '#zotero-item-pane [data-pane="ai-butler-chat-section"]',
-      '#item-pane [data-pane="ai-butler-chat-section"]',
+      '#zotero-item-pane [data-pane="zotero-aiuto-chat-section"]',
+      '#item-pane [data-pane="zotero-aiuto-chat-section"]',
       `[aria-label="${sidenavLabel}"]`,
       `[title="${sidenavLabel}"]`,
       `[tooltiptext="${sidenavLabel}"]`,
@@ -2502,7 +2508,7 @@ function getAiButlerSidebarEntry(doc: Document): Element | null {
     .filter((element): element is Element => {
       const rect = getVisibleRect(element, win);
       if (!rect || !isRightEdgeRect(rect, win)) return false;
-      return elementLooksLikeAiButlerSidenav(element);
+      return elementLooksLikeZoteroAiutoSidenav(element);
     })
     .sort((a, b) => {
       const rectA = getVisibleRect(a, win);
@@ -2523,7 +2529,7 @@ function isRightEdgeRect(rect: DOMRect, win: Window): boolean {
   return rect.left >= Math.max(0, win.innerWidth - 120);
 }
 
-function elementLooksLikeAiButlerSidenav(element: Element): boolean {
+function elementLooksLikeZoteroAiutoSidenav(element: Element): boolean {
   const attrs = [
     element.id,
     element.className?.toString?.() || "",
@@ -2536,9 +2542,9 @@ function elementLooksLikeAiButlerSidenav(element: Element): boolean {
     .join(" ")
     .toLowerCase();
   const localizedSidenavLabel = getString(
-    "aibutler-itempane-ai-section-sidenav",
+    "aiuto-itempane-sidenav",
   ).toLowerCase();
-  if (attrs.includes("ai-butler") || attrs.includes(localizedSidenavLabel)) {
+  if (attrs.includes("zotero-aiuto") || attrs.includes(localizedSidenavLabel)) {
     return true;
   }
 
@@ -2550,7 +2556,7 @@ function elementLooksLikeAiButlerSidenav(element: Element): boolean {
     image?.getAttribute("href") ||
     image?.getAttribute("xlink:href") ||
     "";
-  return imageSrc.includes("icon24.png") || imageSrc.includes("ai-butler");
+  return imageSrc.includes("icon24.png") || imageSrc.includes("zotero-aiuto");
 }
 
 function getRightItemPaneSidenavFallback(

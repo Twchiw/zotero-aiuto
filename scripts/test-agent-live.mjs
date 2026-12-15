@@ -40,7 +40,7 @@ await build({
   logLevel: "silent",
 });
 
-const verificationCode = `BUTLER-PDF-${randomBytes(5).toString("hex").toUpperCase()}`;
+const verificationCode = `AIUTO-PDF-${randomBytes(5).toString("hex").toUpperCase()}`;
 function makePdf() {
   const lines = [
     "Alpha: a synthetic research paper",
@@ -169,9 +169,10 @@ globalThis.IOUtils = { exists: async () => true };
 globalThis.Zotero = {
   locale: "en-US",
   Prefs: {
-    get: (key) => prefs.get(key.replace(/^extensions\.zotero\.aiButler\./, "")),
+    get: (key) =>
+      prefs.get(key.replace(/^extensions\.zotero\.zotero-aiuto\./, "")),
     set: (key, value) =>
-      prefs.set(key.replace(/^extensions\.zotero\.aiButler\./, ""), value),
+      prefs.set(key.replace(/^extensions\.zotero\.zotero-aiuto\./, ""), value),
   },
   Libraries: {
     userLibraryID: 1,

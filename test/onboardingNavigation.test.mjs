@@ -385,7 +385,7 @@ test("an already selected visible task queue satisfies the navigation step", asy
   const host = tutorialHost();
   const target = host.addTarget("tab-tasks");
   target.setAttribute("aria-current", "page");
-  host.addTarget("ai-butler-task-queue-view");
+  host.addTarget("zotero-aiuto-task-queue-view");
   host.showDashboard();
   await enterDeepRead(host);
   await host.flushTimers();
@@ -397,7 +397,7 @@ test("an already selected visible task queue satisfies the navigation step", asy
 test("an unrelated tab or hidden queue does not satisfy the navigation step", async () => {
   const host = tutorialHost();
   const target = host.addTarget("tab-tasks");
-  const queue = host.addTarget("ai-butler-task-queue-view");
+  const queue = host.addTarget("zotero-aiuto-task-queue-view");
   host.showDashboard();
   await enterDeepRead(host);
   await host.flushTimers();
@@ -415,7 +415,7 @@ test("an unrelated tab or hidden queue does not satisfy the navigation step", as
 test("queue clicks from the dashboard realm advance once", async () => {
   const host = tutorialHost();
   const target = host.addTarget("tab-tasks");
-  host.addTarget("ai-butler-task-queue-view");
+  host.addTarget("zotero-aiuto-task-queue-view");
   host.showDashboard();
   await enterDeepRead(host);
   target.dispatchEvent(new Event("click"));
@@ -441,7 +441,7 @@ test("unrelated dashboard navigation leaves a library tutorial card untouched", 
 test("leaving the selected queue before its scheduled advance keeps the tutorial on navigation", async () => {
   const host = tutorialHost();
   const target = host.addTarget("tab-tasks");
-  host.addTarget("ai-butler-task-queue-view");
+  host.addTarget("zotero-aiuto-task-queue-view");
   target.setAttribute("aria-current", "page");
   host.showDashboard();
   await enterDeepRead(host);

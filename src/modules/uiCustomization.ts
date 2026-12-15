@@ -183,7 +183,7 @@ function parseJson(raw: string | undefined): unknown {
   try {
     return JSON.parse(raw);
   } catch (error) {
-    ztoolkit.log("[AI-Butler] UI 个性化配置解析失败:", error);
+    ztoolkit.log("[zotero-aiuto] UI 个性化配置解析失败:", error);
     return undefined;
   }
 }

@@ -107,7 +107,7 @@ export class AiNoteService {
 
       return target ? { note: target, rawHtml } : null;
     } catch (error) {
-      ztoolkit.log(`[AI-Butler] find ${kind} note failed:`, error);
+      ztoolkit.log(`[zotero-aiuto] find ${kind} note failed:`, error);
       return null;
     }
   }
@@ -225,7 +225,7 @@ export class AiNoteService {
         if (isFollowUpChatNote(tags, html)) return note as Zotero.Item;
       }
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 查找旧追问笔记失败:", error);
+      ztoolkit.log("[zotero-aiuto] 查找旧追问笔记失败:", error);
     }
     return null;
   }
@@ -332,7 +332,7 @@ export class AiNoteService {
       try {
         await (note as any).saveTx?.();
       } catch (error) {
-        ztoolkit.log("[AI-Butler] normalize summary note failed:", error);
+        ztoolkit.log("[zotero-aiuto] normalize summary note failed:", error);
       }
     }
     return normalizedHtml;

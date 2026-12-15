@@ -9,7 +9,7 @@ export class AgentStore {
   private writes = new Map<string, Promise<void>>();
 
   static directory(): string {
-    return PathUtils.join(Zotero.DataDirectory.dir, "ai-butler-agent");
+    return PathUtils.join(Zotero.DataDirectory.dir, "zotero-aiuto-agent");
   }
 
   static async openDirectory(): Promise<void> {
@@ -74,7 +74,7 @@ export class AgentStore {
           session.status = "cancelled";
         sessions.push(session);
       } catch (error) {
-        ztoolkit.log("[AI-Butler Agent] Cannot load session", name, error);
+        ztoolkit.log("[zotero-aiuto Agent] Cannot load session", name, error);
       }
     }
     return sessions.sort((a, b) => b.updatedAt - a.updatedAt);

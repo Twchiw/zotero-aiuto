@@ -1,6 +1,6 @@
-# Zotero AI Butler 使用文档
+# zotero-aiuto 使用文档
 
-欢迎使用 **Zotero AI Butler**（AI 管家）！本文档将帮助您快速上手插件配置并解决常见问题。
+欢迎使用 **zotero-aiuto**！本文档将帮助您快速上手插件配置并解决常见问题。
 
 ## 📚 文档导航
 
@@ -14,7 +14,7 @@
 
 ## 🔗 相关链接
 
-- [GitHub 仓库](https://github.com/steven-jianhao-li/zotero-AI-Butler)
-- [Releases 下载](https://github.com/steven-jianhao-li/zotero-AI-Butler/releases)
-- [问题反馈 (Issues)](https://github.com/steven-jianhao-li/zotero-AI-Butler/issues)
-- [讨论区 (Discussions)](https://github.com/steven-jianhao-li/zotero-AI-Butler/discussions)
+- [GitHub 仓库](https://github.com/Twchiw/zotero-aiuto)
+- [Releases 下载](https://github.com/Twchiw/zotero-aiuto/releases)
+- [问题反馈 (Issues)](https://github.com/Twchiw/zotero-aiuto/issues)
+- [讨论区 (Discussions)](https://github.com/Twchiw/zotero-aiuto/discussions)

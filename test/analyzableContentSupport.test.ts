@@ -24,7 +24,7 @@ describe("analyzable content source support", function () {
   let snapshotPath: string;
 
   beforeEach(function () {
-    snapshotPath = getTempPath("zotero-ai-butler-snapshot-test.xhtml");
+    snapshotPath = getTempPath("zotero-aiuto-snapshot-test.xhtml");
     originalGetAsync = Zotero.Items.getAsync;
     originalHasPDFAttachment = PDFExtractor.hasPDFAttachment;
     originalGetAllPdfAttachments = PDFExtractor.getAllPdfAttachments;
@@ -65,7 +65,7 @@ describe("analyzable content source support", function () {
       attachmentContentType: "text/html",
       isAttachment: () => true,
       getField: () => "Newer Snapshot",
-      getFilePathAsync: async () => getTempPath("zotero-ai-butler-newer.html"),
+      getFilePathAsync: async () => getTempPath("zotero-aiuto-newer.html"),
     } as Zotero.Item;
     attachments.set(1, olderSnapshot);
     attachments.set(2, newerSnapshot);

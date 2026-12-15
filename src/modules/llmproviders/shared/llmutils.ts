@@ -28,6 +28,6 @@ export function logPromptCacheUsage(tag: string, usage: any): void {
   if (cacheHit === undefined && cacheMiss === undefined) return;
 
   ztoolkit.log(
-    `[AI-Butler] ${tag} prompt cache usage: input=${totalInput ?? "unknown"}, hit=${cacheHit ?? 0}, miss=${cacheMiss ?? 0}`,
+    `[zotero-aiuto] ${tag} prompt cache usage: input=${totalInput ?? "unknown"}, hit=${cacheHit ?? 0}, miss=${cacheMiss ?? 0}`,
   );
 }

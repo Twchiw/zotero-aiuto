@@ -248,8 +248,8 @@ if (!fs.existsSync(BUILD_ROOT)) {
     if (hasMojibake(pageSource)) {
       fail(`Built static page contains common mojibake markers: ${rel}`);
     }
-    if (!pageSource.includes("window.aiButlerL10n")) {
-      fail(`Built static page is missing aiButlerL10n helper: ${rel}`);
+    if (!pageSource.includes("window.zoteroAiutoL10n")) {
+      fail(`Built static page is missing zoteroAiutoL10n helper: ${rel}`);
     }
   }
 }

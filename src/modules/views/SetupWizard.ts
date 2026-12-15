@@ -99,7 +99,7 @@ export function showSetupWizard(
 }
 
 function dispatchSetupWizardApplied(doc: Document): void {
-  const eventName = "ai-butler-setup-wizard-applied";
+  const eventName = "zotero-aiuto-setup-wizard-applied";
   const documents = new Set<Document>([doc, Zotero.getMainWindow().document]);
   documents.forEach((targetDoc) => {
     try {
@@ -108,7 +108,7 @@ function dispatchSetupWizardApplied(doc: Document): void {
       targetDoc.dispatchEvent(event);
       targetDoc.defaultView?.dispatchEvent(event);
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 发送初始化配置完成事件失败:", error);
+      ztoolkit.log("[zotero-aiuto] 发送初始化配置完成事件失败:", error);
     }
   });
 }
@@ -678,8 +678,8 @@ export function openExternalUrl(url: string): void {
     }
     win?.open?.(url, "_blank");
   } catch (error) {
-    ztoolkit.log("[AI-Butler] 打开外部链接失败:", error);
-    new ztoolkit.ProgressWindow("AI Butler", { closeTime: 3000 })
+    ztoolkit.log("[zotero-aiuto] 打开外部链接失败:", error);
+    new ztoolkit.ProgressWindow("zotero-aiuto", { closeTime: 3000 })
       .createLine({
         text: getString("setup-wizard-open-link-failed", { args: { url } }),
         type: "fail",

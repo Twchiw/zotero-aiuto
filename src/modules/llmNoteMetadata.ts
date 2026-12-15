@@ -3,7 +3,7 @@ import type { LLMResponse } from "./llmproviders/types";
 import type { LLMTask } from "./llmService";
 
 export interface LLMNoteMetadata {
-  schema: "AI_BUTLER_LLM_NOTE_BLOCK";
+  schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK" | "AI_BUTLER_LLM_NOTE_BLOCK";
   version: 1;
   blockId: string;
   task: LLMTask | "chat";
@@ -38,10 +38,10 @@ export interface ParsedLLMNoteSummaryBlock {
   endIndex?: number;
 }
 
-const BEGIN_PREFIX = "AI_BUTLER_LLM_BLOCK_BEGIN::v1::";
-const META_PREFIX = "AI_BUTLER_LLM_META_B64URL::v1::";
-const END_PREFIX = "AI_BUTLER_LLM_BLOCK_END::v1::";
-export const LEGACY_SUMMARY_BLOCK_ID = "__ai_butler_legacy_summary__";
+const BEGIN_PREFIX = "ZOTERO_AIUTO_LLM_BLOCK_BEGIN::v1::";
+const META_PREFIX = "ZOTERO_AIUTO_LLM_META_B64URL::v1::";
+const END_PREFIX = "ZOTERO_AIUTO_LLM_BLOCK_END::v1::";
+export const LEGACY_SUMMARY_BLOCK_ID = "__zotero_aiuto_legacy_summary__";
 
 function randomToken(): string {
   return Math.random().toString(36).slice(2, 12);
@@ -113,7 +113,7 @@ function renderVisibleMetadata(
   const blockId = escapeHtml(metadata.blockId);
   const encoded = escapeHtml(encodedMetadata);
   return [
-    `<p data-ai-butler-llm-source="v1" data-ai-butler-llm-block-id="${blockId}" data-ai-butler-llm-meta="${encoded}" style="margin: 0 0 12px 0; padding: 6px 8px; border-left: 3px solid #59c0bc; background: #f4fbfb; color: #3d5f5d; font-size: 12px; line-height: 1.45;">`,
+    `<p data-zotero-aiuto-llm-source="v1" data-zotero-aiuto-llm-block-id="${blockId}" data-zotero-aiuto-llm-meta="${encoded}" style="margin: 0 0 12px 0; padding: 6px 8px; border-left: 3px solid #59c0bc; background: #f4fbfb; color: #3d5f5d; font-size: 12px; line-height: 1.45;">`,
     `<strong>${getString("llm-metadata-source-label")}</strong>`,
     joinLocalizedLabelValue(
       getString("llm-metadata-provider-label"),
@@ -176,7 +176,8 @@ function isMetadata(value: unknown): value is LLMNoteMetadata {
   const item = value as Partial<LLMNoteMetadata> | null;
   return (
     !!item &&
-    item.schema === "AI_BUTLER_LLM_NOTE_BLOCK" &&
+    (item.schema === "ZOTERO_AIUTO_LLM_NOTE_BLOCK" ||
+      item.schema === "AI_BUTLER_LLM_NOTE_BLOCK") &&
     item.version === 1 &&
     typeof item.blockId === "string" &&
     typeof item.providerId === "string" &&
@@ -186,11 +187,11 @@ function isMetadata(value: unknown): value is LLMNoteMetadata {
 }
 
 function metadataBlockRegex(): RegExp {
-  return /<!--\s*AI_BUTLER_LLM_BLOCK_BEGIN::v1::([^:\s]+)::[^>]*?-->\s*<!--\s*AI_BUTLER_LLM_META_B64URL::v1::([A-Za-z0-9_-]+)\s*-->([\s\S]*?)<!--\s*AI_BUTLER_LLM_BLOCK_END::v1::\1::[a-f0-9]+\s*-->/g;
+  return /<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_BLOCK_BEGIN::v1::([^:\s]+)::[^>]*?-->\s*<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_META_B64URL::v1::([A-Za-z0-9_-]+)\s*-->([\s\S]*?)<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_BLOCK_END::v1::\1::[a-f0-9]+\s*-->/g;
 }
 
 function visibleMetadataRegex(): RegExp {
-  return /<([a-z][\w:-]*)\b(?=[^>]*\bdata-ai-butler-llm-source=(["'])v1\2)([^>]*)>[\s\S]*?<\/\1>/gi;
+  return /<([a-z][\w:-]*)\b(?=[^>]*\bdata-(?:zotero-aiuto|ai-butler)-llm-source=(["'])v1\2)([^>]*)>[\s\S]*?<\/\1>/gi;
 }
 
 function visibleMetadataTextRegex(): RegExp {
@@ -199,8 +200,12 @@ function visibleMetadataTextRegex(): RegExp {
 
 function readHtmlAttribute(html: string, name: string): string {
   const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const attributePattern = escapedName.replace(
+    /^data-zotero-aiuto-/,
+    "data-(?:zotero-aiuto|ai-butler)-",
+  );
   const match = html.match(
-    new RegExp(`\\b${escapedName}\\s*=\\s*(["'])([\\s\\S]*?)\\1`, "i"),
+    new RegExp(`\\b${attributePattern}\\s*=\\s*(["'])([\\s\\S]*?)\\1`, "i"),
   );
   return match ? unescapeHtml(match[2]) : "";
 }
@@ -295,7 +300,7 @@ function inferVisibleMetadata(
   visibleHtml: string,
   blockHtml: string,
 ): LLMNoteMetadata {
-  const encoded = readHtmlAttribute(visibleHtml, "data-ai-butler-llm-meta");
+  const encoded = readHtmlAttribute(visibleHtml, "data-zotero-aiuto-llm-meta");
   if (encoded) {
     try {
       const parsed = JSON.parse(base64UrlToUtf8(encoded));
@@ -316,15 +321,15 @@ function inferVisibleMetadata(
     readHtmlAttribute(visibleHtml, "title") ||
     (text.match(/生成时间[:：]\s*(.*?)$/)?.[1] || "").trim();
   const isChat =
-    /AI_BUTLER_CHAT_PAIR_|来自快速追问|<h2>\s*AI\s+管家\s*-\s*后续追问\s*-/i.test(
+    /(?:ZOTERO_AIUTO|AI_BUTLER)_CHAT_PAIR_|来自快速追问|<h2>\s*(?:zotero-aiuto|AI\s+管家)\s*-\s*(?:后续追问|Follow-up Chat)\s*-/i.test(
       blockHtml,
     );
   const blockId =
-    readHtmlAttribute(visibleHtml, "data-ai-butler-llm-block-id") ||
+    readHtmlAttribute(visibleHtml, "data-zotero-aiuto-llm-block-id") ||
     `visible-${isChat ? "chat" : "summary"}-${hashString(blockHtml)}`;
 
   return {
-    schema: "AI_BUTLER_LLM_NOTE_BLOCK",
+    schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK",
     version: 1,
     blockId,
     task: isChat ? "chat" : "summary",
@@ -341,7 +346,7 @@ export class LLMNoteMetadataService {
     response?: LLMResponse | null,
   ): LLMNoteMetadata {
     return {
-      schema: "AI_BUTLER_LLM_NOTE_BLOCK",
+      schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK",
       version: 1,
       blockId: makeBlockId(task),
       task,
@@ -362,7 +367,7 @@ export class LLMNoteMetadataService {
     const normalized: LLMNoteMetadata = {
       ...metadata,
       blockId,
-      schema: "AI_BUTLER_LLM_NOTE_BLOCK",
+      schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK",
       version: 1,
     };
     const encoded = utf8ToBase64Url(JSON.stringify(normalized));
@@ -566,18 +571,24 @@ export class LLMNoteMetadataService {
 
   static stripMetadataComments(html: string): string {
     return html
-      .replace(/<!--\s*AI_BUTLER_LLM_BLOCK_BEGIN::v1::[^>]*?-->\s*/g, "")
       .replace(
-        /<!--\s*AI_BUTLER_LLM_META_B64URL::v1::[A-Za-z0-9_-]+\s*-->\s*/g,
+        /<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_BLOCK_BEGIN::v1::[^>]*?-->\s*/g,
         "",
       )
-      .replace(/\s*<!--\s*AI_BUTLER_LLM_BLOCK_END::v1::[^>]*?-->/g, "");
+      .replace(
+        /<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_META_B64URL::v1::[A-Za-z0-9_-]+\s*-->\s*/g,
+        "",
+      )
+      .replace(
+        /\s*<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_BLOCK_END::v1::[^>]*?-->/g,
+        "",
+      );
   }
 
   static stripVisibleMetadata(html: string): string {
     return html
       .replace(
-        /<([a-z][\w:-]*)\b(?=[^>]*\bdata-ai-butler-llm-source=(["'])v1\2)[^>]*>[\s\S]*?<\/\1>\s*/gi,
+        /<([a-z][\w:-]*)\b(?=[^>]*\bdata-(?:zotero-aiuto|ai-butler)-llm-source=(["'])v1\2)[^>]*>[\s\S]*?<\/\1>\s*/gi,
         "",
       )
       .replace(visibleMetadataTextRegex(), "");

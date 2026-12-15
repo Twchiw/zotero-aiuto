@@ -42,7 +42,7 @@ type PluginPrefsMap = _ZoteroTypes.Prefs["PluginPrefsMap"];
 /**
  * 配置键前缀
  * 所有配置项都会自动添加此前缀,形成完整的配置键
- * 例如: "ai-butler.openaiApiKey"
+ * 例如: "extensions.zotero.zotero-aiuto.openaiApiKey"
  */
 const PREFS_PREFIX = config.prefsPrefix;
 

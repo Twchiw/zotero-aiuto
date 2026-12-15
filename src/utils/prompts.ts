@@ -170,7 +170,7 @@ export const DEFAULT_SUMMARY_PROMPT_EN = `Explain this paper in English in as mu
 
 const LEGACY_DEFAULT_SUMMARY_PROMPTS = [
   `帮我用中文讲一下这篇论文，讲的越详细越好，我有这个领域的通用基础，但是没有这个小方向的基础。输出的时候只包含关于论文的讲解，不要包含寒暄的内容。开始时先用一段话总结这篇论文的核心内容。如果有公式，应该用$内联公式$和$$行间公式$$格式。`,
-  `# 角色\n您好，我是您的AI管家。我将为您 meticulously 地阅读这篇论文，并为您整理一份详尽的笔记。\n\n# 任务\n请为我分析下方提供的学术论文，并生成一份包含以下三个部分的综合性总结：\n\n### 第一部分：核心摘要\n请用一个段落高度概括论文的核心内容，包括研究问题、方法、关键发现和主要结论，让我能迅速掌握论文的精髓。\n\n### 第二部分：章节详解\n请识别并划分论文的主要章节（如引言、方法、结果、讨论等），并为每个章节提供一个清晰的标题和详细的内容总结。\n\n### 第三部分：创新与局限\n请根据论文内容，分析并总结其主要创新点和存在的局限性，并指出未来可能的研究方向。\n\n# 输出要求\n- 结构清晰，逻辑严谨。\n- 语言精炼，准确传达。\n- 请使用中文进行回答。`,
+  `# 角色\n您好，我是您的 zotero-aiuto。我将为您 meticulously 地阅读这篇论文，并为您整理一份详尽的笔记。\n\n# 任务\n请为我分析下方提供的学术论文，并生成一份包含以下三个部分的综合性总结：\n\n### 第一部分：核心摘要\n请用一个段落高度概括论文的核心内容，包括研究问题、方法、关键发现和主要结论，让我能迅速掌握论文的精髓。\n\n### 第二部分：章节详解\n请识别并划分论文的主要章节（如引言、方法、结果、讨论等），并为每个章节提供一个清晰的标题和详细的内容总结。\n\n### 第三部分：创新与局限\n请根据论文内容，分析并总结其主要创新点和存在的局限性，并指出未来可能的研究方向。\n\n# 输出要求\n- 结构清晰，逻辑严谨。\n- 语言精炼，准确传达。\n- 请使用中文进行回答。`,
 ];
 
 /**
@@ -384,7 +384,7 @@ export type MultiRoundPromptPhase =
   MultiRoundSequentialDynamicPhase | MultiRoundIndependentPhase;
 
 export const MULTI_ROUND_PROMPT_TEMPLATE_SCHEMA =
-  "zotero-ai-butler.multi-round-prompt-template";
+  "zotero-aiuto.multi-round-prompt-template";
 export const MULTI_ROUND_PROMPT_TEMPLATE_EXPORT_VERSION = 2;
 export const DEFAULT_DEEP_READ_CHAPTER_LIMIT = 12;
 export const MAX_DEEP_READ_CHAPTER_LIMIT = 12;
@@ -653,7 +653,10 @@ export function parseMultiRoundPromptTemplateExport(
       "\u5bfc\u5165\u5185\u5bb9\u5fc5\u987b\u662f JSON \u5bf9\u8c61",
     );
   }
-  if (parsed.schema !== MULTI_ROUND_PROMPT_TEMPLATE_SCHEMA) {
+  if (
+    parsed.schema !== MULTI_ROUND_PROMPT_TEMPLATE_SCHEMA &&
+    parsed.schema !== "zotero-ai-butler.multi-round-prompt-template"
+  ) {
     throw new Error("\u6a21\u677f JSON schema \u4e0d\u5339\u914d");
   }
   if (parsed.version !== MULTI_ROUND_PROMPT_TEMPLATE_EXPORT_VERSION) {

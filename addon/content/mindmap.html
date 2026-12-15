@@ -77,8 +77,8 @@
     <script>
       (function () {
         const zh = {
-          pageTitle: "AI Butler 思维导图",
-          opmlTitle: "AI Butler 思维导图",
+          pageTitle: "zotero-aiuto 思维导图",
+          opmlTitle: "zotero-aiuto 思维导图",
           zoomOut: "缩小",
           zoomIn: "放大",
           fit: "适应画布",
@@ -92,8 +92,8 @@
           exporting: "⏳ 导出中...",
         };
         const en = {
-          pageTitle: "AI Butler Mind Map",
-          opmlTitle: "AI Butler Mind Map",
+          pageTitle: "zotero-aiuto Mind Map",
+          opmlTitle: "zotero-aiuto Mind Map",
           zoomOut: "Zoom out",
           zoomIn: "Zoom in",
           fit: "Fit to canvas",
@@ -117,7 +117,7 @@
           return "zh-CN";
         }
         const map = locale().toLowerCase().startsWith("zh") ? zh : en;
-        window.aiButlerL10n = function (key) {
+        window.zoteroAiutoL10n = function (key) {
           return map[key] || zh[key] || key;
         };
         document.documentElement.lang = locale().toLowerCase().startsWith("zh")
@@ -147,12 +147,12 @@
 
     <script>
       document.querySelectorAll("[data-i18n-title]").forEach((el) => {
-        el.title = window.aiButlerL10n(el.dataset.i18nTitle);
+        el.title = window.zoteroAiutoL10n(el.dataset.i18nTitle);
       });
       document.querySelectorAll("[data-i18n-text]").forEach((el) => {
-        el.textContent = window.aiButlerL10n(el.dataset.i18nText);
+        el.textContent = window.zoteroAiutoL10n(el.dataset.i18nText);
       });
-      document.title = window.aiButlerL10n("pageTitle");
+      document.title = window.zoteroAiutoL10n("pageTitle");
       let markmap = null;
       let currentMarkdown = "";
 
@@ -190,12 +190,12 @@
             root,
           );
 
-          console.log("[AI-Butler Mindmap] 渲染成功");
+          console.log("[zotero-aiuto Mindmap] 渲染成功");
         } catch (err) {
-          console.error("[AI-Butler Mindmap] 渲染失败:", err);
+          console.error("[zotero-aiuto Mindmap] 渲染失败:", err);
           container.innerHTML =
             '<div class="error">' +
-            window.aiButlerL10n("renderFailed") +
+            window.zoteroAiutoL10n("renderFailed") +
             err.message +
             "</div>";
         }
@@ -270,7 +270,7 @@
           if (!markmap) return;
 
           const exportBtn = document.getElementById("export-png");
-          exportBtn.textContent = window.aiButlerL10n("exporting");
+          exportBtn.textContent = window.zoteroAiutoL10n("exporting");
           exportBtn.disabled = true;
 
           try {
@@ -373,7 +373,7 @@
                 "*",
               );
 
-              console.log("[AI-Butler Mindmap] PNG 导出完成");
+              console.log("[zotero-aiuto Mindmap] PNG 导出完成");
               exportBtn.textContent = "📷 PNG";
               exportBtn.disabled = false;
             };
@@ -386,7 +386,7 @@
 
             img.src = imgSrc;
           } catch (err) {
-            console.error("[AI-Butler Mindmap] PNG 导出失败:", err);
+            console.error("[zotero-aiuto Mindmap] PNG 导出失败:", err);
             exportBtn.textContent = "📷 PNG";
             exportBtn.disabled = false;
           }
@@ -399,7 +399,7 @@
           if (!currentMarkdown) return;
 
           const exportBtn = document.getElementById("export-opml");
-          exportBtn.textContent = window.aiButlerL10n("exporting");
+          exportBtn.textContent = window.zoteroAiutoL10n("exporting");
           exportBtn.disabled = true;
 
           try {
@@ -417,11 +417,11 @@
               "*",
             );
 
-            console.log("[AI-Butler Mindmap] OPML 导出数据已发送");
+            console.log("[zotero-aiuto Mindmap] OPML 导出数据已发送");
             exportBtn.textContent = "📄 OPML";
             exportBtn.disabled = false;
           } catch (err) {
-            console.error("[AI-Butler Mindmap] OPML 导出失败:", err);
+            console.error("[zotero-aiuto Mindmap] OPML 导出失败:", err);
             exportBtn.textContent = "📄 OPML";
             exportBtn.disabled = false;
           }
@@ -438,7 +438,7 @@
       // Markdown 转 OPML 函数
       function markdownToOpml(markdown) {
         const lines = markdown.split("\n").filter((l) => l.trim());
-        const opmlTitle = escapeOpmlText(window.aiButlerL10n("opmlTitle"));
+        const opmlTitle = escapeOpmlText(window.zoteroAiutoL10n("opmlTitle"));
         let opml = `<?xml version="1.0" encoding="UTF-8"?>
 <opml version="2.0">
   <head>

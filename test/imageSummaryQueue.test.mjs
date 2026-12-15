@@ -1,3 +1,4 @@
+import pkg from "../package.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -71,6 +72,7 @@ function fixture(items, existingImages = []) {
   const queueModule = loadSource(
     "modules/taskQueue.ts",
     {
+      "../../package.json": pkg,
       "../utils/locale": locale,
       "../utils/prefs": { getPref: () => undefined },
       "./taskArtifacts": {

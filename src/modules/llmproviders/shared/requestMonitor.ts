@@ -97,7 +97,7 @@ export class LLMRequestMonitor {
     try {
       this.options.onActivity?.({ kind, diagnostics: this.snapshot() });
     } catch (error) {
-      ztoolkit.log("[AI-Butler] Request activity callback failed:", error);
+      ztoolkit.log("[zotero-aiuto] Request activity callback failed:", error);
     }
   }
 
@@ -129,7 +129,7 @@ export class LLMRequestMonitor {
     try {
       this.abort();
     } catch (error) {
-      ztoolkit.log("[AI-Butler] Could not abort timed-out request:", error);
+      ztoolkit.log("[zotero-aiuto] Could not abort timed-out request:", error);
     }
   }
 

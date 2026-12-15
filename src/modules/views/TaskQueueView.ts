@@ -90,7 +90,7 @@ export class TaskQueueView extends BaseView {
    */
   protected renderContent(): HTMLElement {
     const container = this.createElement("div", {
-      id: "ai-butler-task-queue-view",
+      id: "zotero-aiuto-task-queue-view",
       styles: {
         display: "flex",
         flexDirection: "column",
@@ -717,7 +717,7 @@ export class TaskQueueView extends BaseView {
       accentColor: statusColors[task.status],
       classes: ["task-item"],
     });
-    taskItem.id = `ai-butler-task-${this.sanitizeTaskElementId(task.id)}`;
+    taskItem.id = `zotero-aiuto-task-${this.sanitizeTaskElementId(task.id)}`;
     taskItem.dataset.taskId = task.id;
     taskItem.dataset.itemId = String(task.itemId);
     taskItem.style.marginBottom = "10px";
@@ -730,10 +730,10 @@ export class TaskQueueView extends BaseView {
         const zoteroPane = Zotero.getActiveZoteroPane();
         await zoteroPane?.selectItem(task.itemId);
         ztoolkit.log(
-          `[AI-Butler] 定位到文献: ${task.title} (ID: ${task.itemId})`,
+          `[zotero-aiuto] 定位到文献: ${task.title} (ID: ${task.itemId})`,
         );
       } catch (error) {
-        ztoolkit.log(`[AI-Butler] 定位文献失败:`, error);
+        ztoolkit.log(`[zotero-aiuto] 定位文献失败:`, error);
       }
     });
 
@@ -1225,7 +1225,7 @@ export class TaskQueueView extends BaseView {
     const unknownValue = getString("common-unknown-value");
     const noneValue = getString("common-none-value");
     return [
-      "AI-Butler task error details",
+      "zotero-aiuto task error details",
       `generatedAt: ${new Date().toISOString()}`,
       `taskId: ${task.id}`,
       `taskType: ${task.taskType || "summary"}`,
@@ -1275,7 +1275,7 @@ export class TaskQueueView extends BaseView {
           if (!document.execCommand("copy"))
             throw new Error(getString("task-queue-copy-failed"));
         } catch {
-          new ztoolkit.ProgressWindow("AI Butler", { closeTime: 2200 })
+          new ztoolkit.ProgressWindow("zotero-aiuto", { closeTime: 2200 })
             .createLine({
               text: getString("task-queue-copy-failed"),
               type: "fail",
@@ -1288,7 +1288,7 @@ export class TaskQueueView extends BaseView {
       }
     }
 
-    new ztoolkit.ProgressWindow("AI Butler", { closeTime: 1500 })
+    new ztoolkit.ProgressWindow("zotero-aiuto", { closeTime: 1500 })
       .createLine({
         text: getString("task-queue-error-details-copied"),
         type: "success",
@@ -1465,7 +1465,7 @@ export class TaskQueueView extends BaseView {
           );
         if (markedComplete || task.status === TaskStatus.COMPLETED) {
           this.syncFromManager();
-          new ztoolkit.ProgressWindow("AI Butler", {
+          new ztoolkit.ProgressWindow("zotero-aiuto", {
             closeOnClick: true,
             closeTime: 3000,
           })
@@ -1482,7 +1482,7 @@ export class TaskQueueView extends BaseView {
         summaryMode: "deepRead",
       });
 
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 3000,
       })
@@ -1492,7 +1492,7 @@ export class TaskQueueView extends BaseView {
         })
         .show();
     } catch (error: any) {
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 5000,
       })

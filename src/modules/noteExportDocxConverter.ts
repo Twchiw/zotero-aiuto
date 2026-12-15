@@ -43,7 +43,7 @@ export async function noteHtmlToDocxBytes(options: {
     return await withZoteroBrowserGlobals(async () => {
       const doc = new DocxDocument({
         title: `${options.kindLabel} - ${options.title}`,
-        creator: "AI-Butler",
+        creator: "zotero-aiuto",
         styles: {
           default: {
             document: {
@@ -67,7 +67,7 @@ export async function noteHtmlToDocxBytes(options: {
     });
   } catch (error) {
     ztoolkit.log(
-      "[AI-Butler][NoteExport] docx 依赖生成失败，使用内置 DOCX 生成器:",
+      "[zotero-aiuto][NoteExport] docx 依赖生成失败，使用内置 DOCX 生成器:",
       error,
     );
     return buildSimpleDocx(options);
@@ -80,10 +80,10 @@ function buildDocxBlocks(options: {
   kindLabel: string;
 }): DocxBlock[] {
   const doc = new DOMParser().parseFromString(
-    `<div id="ai-butler-export-root">${sanitizeNoteHtmlForDocx(options.html)}</div>`,
+    `<div id="zotero-aiuto-export-root">${sanitizeNoteHtmlForDocx(options.html)}</div>`,
     "text/html",
   );
-  const root = doc.getElementById("ai-butler-export-root");
+  const root = doc.getElementById("zotero-aiuto-export-root");
   if (root) applyHeadingNumbering(doc, root);
   const blocks: DocxBlock[] = [];
 
@@ -102,10 +102,10 @@ function buildDocxBlocks(options: {
 
 export function sanitizeNoteHtmlForDocx(html: string): string {
   const doc = new DOMParser().parseFromString(
-    `<div id="ai-butler-export-root">${html || ""}</div>`,
+    `<div id="zotero-aiuto-export-root">${html || ""}</div>`,
     "text/html",
   );
-  const root = doc.getElementById("ai-butler-export-root");
+  const root = doc.getElementById("zotero-aiuto-export-root");
   if (!root) return "";
 
   for (const element of Array.from(
@@ -611,10 +611,10 @@ function buildDocumentXml(options: {
 
 function htmlToWordParagraphs(html: string): string[] {
   const doc = new DOMParser().parseFromString(
-    `<div id="ai-butler-export-root">${sanitizeNoteHtmlForDocx(html)}</div>`,
+    `<div id="zotero-aiuto-export-root">${sanitizeNoteHtmlForDocx(html)}</div>`,
     "text/html",
   );
-  const root = doc.getElementById("ai-butler-export-root");
+  const root = doc.getElementById("zotero-aiuto-export-root");
   if (!root) return [];
   applyHeadingNumbering(doc, root);
   const paragraphs: string[] = [];

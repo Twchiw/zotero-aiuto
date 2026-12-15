@@ -1,6 +1,6 @@
-# Zotero AI Butler 使用文档
+# zotero-aiuto 使用文档
 
-> 您的专属 AI 管家，自动精读论文，生成结构化笔记。
+> 您的文献助手，自动精读论文，生成结构化笔记。
 
 ## 📚 文档导航
 
@@ -12,7 +12,7 @@
 
 ## 🔗 相关链接
 
-- [GitHub 仓库](https://github.com/steven-jianhao-li/zotero-AI-Butler)
-- [Releases 下载](https://github.com/steven-jianhao-li/zotero-AI-Butler/releases)
-- [问题反馈 (Issues)](https://github.com/steven-jianhao-li/zotero-AI-Butler/issues)
-- [讨论区 (Discussions)](https://github.com/steven-jianhao-li/zotero-AI-Butler/discussions)
+- [GitHub 仓库](https://github.com/Twchiw/zotero-aiuto)
+- [Releases 下载](https://github.com/Twchiw/zotero-aiuto/releases)
+- [问题反馈 (Issues)](https://github.com/Twchiw/zotero-aiuto/issues)
+- [讨论区 (Discussions)](https://github.com/Twchiw/zotero-aiuto/discussions)

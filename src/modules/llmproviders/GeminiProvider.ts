@@ -414,7 +414,7 @@ export class GeminiProvider implements ILlmProvider {
       }
       uploadUrl = urlMatch[1].trim();
     } catch (error: any) {
-      ztoolkit.log("[AI-Butler] Gemini 文件上传初始化失败:", error);
+      ztoolkit.log("[zotero-aiuto] Gemini 文件上传初始化失败:", error);
       throw new Error(
         providerStreamUnexpectedEnd(
           "Gemini file upload initialization",
@@ -447,10 +447,10 @@ export class GeminiProvider implements ILlmProvider {
         throw new Error(providerRequestFailed("Gemini file URI"));
       }
 
-      ztoolkit.log(`[AI-Butler] 文件上传成功: ${displayName} -> ${fileUri}`);
+      ztoolkit.log(`[zotero-aiuto] 文件上传成功: ${displayName} -> ${fileUri}`);
       return fileUri;
     } catch (error: any) {
-      ztoolkit.log("[AI-Butler] Gemini 文件上传失败:", error);
+      ztoolkit.log("[zotero-aiuto] Gemini 文件上传失败:", error);
       throw new Error(
         providerStreamUnexpectedEnd("Gemini file upload", error.message),
         { cause: error },
@@ -499,11 +499,11 @@ export class GeminiProvider implements ILlmProvider {
           },
         });
         ztoolkit.log(
-          `[AI-Butler] 添加 PDF 附件 (${i + 1}/${pdfFiles.length}): ${pdfFile.displayName}, base64 长度: ${pdfFile.base64Content.length}`,
+          `[zotero-aiuto] 添加 PDF 附件 (${i + 1}/${pdfFiles.length}): ${pdfFile.displayName}, base64 长度: ${pdfFile.base64Content.length}`,
         );
       } else {
         ztoolkit.log(
-          `[AI-Butler] PDF 文件 ${pdfFile.displayName} 无 base64 内容，跳过`,
+          `[zotero-aiuto] PDF 文件 ${pdfFile.displayName} 无 base64 内容，跳过`,
         );
       }
     }
@@ -513,7 +513,7 @@ export class GeminiProvider implements ILlmProvider {
     }
 
     ztoolkit.log(
-      `[AI-Butler] 准备发送 ${fileParts.length} 个 PDF 附件到 Gemini`,
+      `[zotero-aiuto] 准备发送 ${fileParts.length} 个 PDF 附件到 Gemini`,
     );
 
     // 构建请求

@@ -71,7 +71,7 @@ export function renderAgentMarkdown(host: HTMLElement, source: string): void {
   } catch (error) {
     host.classList.remove("agent-markdown");
     host.textContent = source;
-    ztoolkit.log("[AI-Butler Agent] Markdown rendering failed", error);
+    ztoolkit.log("[zotero-aiuto Agent] Markdown rendering failed", error);
   }
 }
 
@@ -190,7 +190,7 @@ function appendTokens(host: HTMLElement, tokens: Token[], depth = 0): void {
             errorHost.textContent = ` (${message})`;
             errorHost.hidden = false;
             ztoolkit.log(
-              "[AI-Butler Agent] Citation navigation failed:",
+              "[zotero-aiuto Agent] Citation navigation failed:",
               error,
             );
           });

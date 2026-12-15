@@ -30,7 +30,7 @@ type ScannerFixture = {
 
 describe("Task source filtering (#418)", function () {
   const globals = globalThis as unknown as Record<string, unknown>;
-  const queuePref = "extensions.zotero.aibutler.taskQueue";
+  const queuePref = "extensions.zotero.zotero-aiuto.taskQueue";
   let previous: Record<string, unknown>;
   let originalProbe: typeof TaskArtifacts.probe;
   let originalHasNote: typeof AiNoteService.hasNote;

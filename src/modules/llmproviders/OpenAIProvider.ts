@@ -346,11 +346,11 @@ export class OpenAIProvider implements ILlmProvider {
           file_data: `data:application/pdf;base64,${pdfFile.base64Content}`,
         });
         ztoolkit.log(
-          `[AI-Butler] 添加 PDF 附件 (${i + 1}/${pdfFiles.length}): ${pdfFile.displayName}, base64 长度: ${pdfFile.base64Content.length}`,
+          `[zotero-aiuto] 添加 PDF 附件 (${i + 1}/${pdfFiles.length}): ${pdfFile.displayName}, base64 长度: ${pdfFile.base64Content.length}`,
         );
       } else {
         ztoolkit.log(
-          `[AI-Butler] PDF 文件 ${pdfFile.displayName} 无 base64 内容，跳过`,
+          `[zotero-aiuto] PDF 文件 ${pdfFile.displayName} 无 base64 内容，跳过`,
         );
       }
     }
@@ -360,7 +360,7 @@ export class OpenAIProvider implements ILlmProvider {
     }
 
     ztoolkit.log(
-      `[AI-Butler] 准备发送 ${fileParts.length} 个 PDF 附件到 OpenAI`,
+      `[zotero-aiuto] 准备发送 ${fileParts.length} 个 PDF 附件到 OpenAI`,
     );
 
     const input: any[] = [

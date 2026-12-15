@@ -5,24 +5,27 @@ export const SUMMARY_NOTE_TAG = "AI-Summary";
 export const DEEP_READ_NOTE_TAG = "AI-DeepRead";
 export const INCOMPLETE_NOTE_TAG = "AI-Incomplete";
 const TABLE_NOTE_TAG = "AI-Table";
-const CHAT_NOTE_TAG = "AI-Butler-Chat";
+const CHAT_NOTE_TAGS = ["zotero-aiuto-Chat", "AI-Butler-Chat"];
 const MINDMAP_NOTE_TAG = "AI-Mindmap";
 const IMAGE_NOTE_TAGS = ["AI-Image-Summary", "AI-ImageSummary"];
 
+// Accept existing Zotero notes without rewriting their titles or tags.
 const AI_SUMMARY_HEADING_RE =
-  /<h[12]>\s*AI\s*(?:\u603b\u7ed3|\u7ba1\u5bb6\s*-\s*(?!\u540e\u7eed\u8ffd\u95ee))/;
-const AI_BUTLER_DEEP_READ_HEADING_RE =
-  /<h[12]>\s*AI\s*(?:\u7cbe\u8bfb|\u7ba1\u5bb6\s*-\s*\u7cbe\u8bfb)\s*-/;
+  /<h[12]>\s*(?:AI\s*总结|(?:zotero-aiuto|AI\s*(?:管家|Butler))\s*-\s*(?!\s*(?:后续追问|Follow-up)))/i;
+const DEEP_READ_HEADING_RE =
+  /<h[12]>\s*(?:AI\s*精读|(?:zotero-aiuto|AI\s*管家)\s*-\s*精读)\s*-/;
 const DEEP_READ_SLOT_MARKER_RE =
   /<!--\s*zab:(?:slot|deep-read-plan):[\s\S]*?-->/i;
-const AI_BUTLER_CHAT_HEADING_RE =
-  /<h2>\s*AI\s*管家\s*-\s*后续追问(?:\s*-|\s*笔记|[\s<])/;
-const AI_BUTLER_MINDMAP_HEADING_RE = /AI\s*管家思维导图\s*-/;
-const AI_BUTLER_IMAGE_HEADING_RE = /AI\s*管家一图总结\s*-/;
-const AI_BUTLER_TABLE_HEADING_RE = /AI\s*管家.*(?:填表|表格)/;
-const AI_BUTLER_REVIEW_HEADING_RE = /AI\s*管家.*(?:文献综述|综述)/;
+const CHAT_HEADING_RE =
+  /<h2>\s*(?:zotero-aiuto|AI\s*(?:管家|Butler))\s*-?\s*(?:后续追问|追问|Follow-up(?: Chat)?)(?:\s*-|\s*笔记|[\s<])/i;
+export const MINDMAP_HEADING_RE =
+  /(?:zotero-aiuto|AI\s*(?:管家|Butler))\s*(?:思维导图|Mind Map)\s*-/i;
+const IMAGE_HEADING_RE =
+  /(?:zotero-aiuto|AI\s*(?:管家|Butler))\s*(?:一图总结|One-Image Summary)\s*-/i;
+const TABLE_HEADING_RE = /(?:zotero-aiuto|AI\s*管家).*(?:填表|表格)/;
+const REVIEW_HEADING_RE = /(?:zotero-aiuto|AI\s*管家).*(?:文献综述|综述)/;
 
-export type AiButlerNoteType =
+export type ZoteroAiutoNoteType =
   | "summary"
   | "deepRead"
   | "imageSummary"
@@ -41,8 +44,8 @@ export function isFollowUpChatNote(tags: NoteTag[], noteHtml: string): boolean {
     hasNoteTag(tags, SUMMARY_NOTE_TAG) ||
     hasNoteTag(tags, DEEP_READ_NOTE_TAG);
   return (
-    hasNoteTag(tags, CHAT_NOTE_TAG) ||
-    (!hasSummaryTag && AI_BUTLER_CHAT_HEADING_RE.test(noteHtml))
+    CHAT_NOTE_TAGS.some((tag) => hasNoteTag(tags, tag)) ||
+    (!hasSummaryTag && CHAT_HEADING_RE.test(noteHtml))
   );
 }
 
@@ -54,17 +57,16 @@ export function isRegularSummaryNote(
   const isMisTaggedSummary = isMisTaggedDeepReadSummaryNote(tags, noteHtml);
   const isTableNote = hasNoteTag(tags, TABLE_NOTE_TAG);
   const isMindmapNote =
-    hasNoteTag(tags, MINDMAP_NOTE_TAG) ||
-    AI_BUTLER_MINDMAP_HEADING_RE.test(noteHtml);
+    hasNoteTag(tags, MINDMAP_NOTE_TAG) || MINDMAP_HEADING_RE.test(noteHtml);
   const isImageNote =
     IMAGE_NOTE_TAGS.some((tag) => hasNoteTag(tags, tag)) ||
-    AI_BUTLER_IMAGE_HEADING_RE.test(noteHtml);
+    IMAGE_HEADING_RE.test(noteHtml);
   const isReviewNote =
-    hasNoteTag(tags, "AI-Review") || AI_BUTLER_REVIEW_HEADING_RE.test(noteHtml);
+    hasNoteTag(tags, "AI-Review") || REVIEW_HEADING_RE.test(noteHtml);
   const isDeepRead =
     !isMisTaggedSummary &&
     (hasNoteTag(tags, DEEP_READ_NOTE_TAG) ||
-      AI_BUTLER_DEEP_READ_HEADING_RE.test(noteHtml));
+      DEEP_READ_HEADING_RE.test(noteHtml));
 
   if (
     isDeepRead ||
@@ -91,8 +93,7 @@ export function isDeepReadNote(tags: NoteTag[], noteHtml: string): boolean {
     return false;
   }
   return (
-    hasNoteTag(tags, DEEP_READ_NOTE_TAG) ||
-    AI_BUTLER_DEEP_READ_HEADING_RE.test(noteHtml)
+    hasNoteTag(tags, DEEP_READ_NOTE_TAG) || DEEP_READ_HEADING_RE.test(noteHtml)
   );
 }
 
@@ -103,7 +104,7 @@ export function isMisTaggedDeepReadSummaryNote(
   return (
     hasNoteTag(tags, DEEP_READ_NOTE_TAG) &&
     AI_SUMMARY_HEADING_RE.test(noteHtml) &&
-    !AI_BUTLER_DEEP_READ_HEADING_RE.test(noteHtml) &&
+    !DEEP_READ_HEADING_RE.test(noteHtml) &&
     !DEEP_READ_SLOT_MARKER_RE.test(noteHtml)
   );
 }
@@ -120,10 +121,10 @@ export function isLegacySummaryNote(
   );
 }
 
-export function classifyAiButlerNote(
+export function classifyZoteroAiutoNote(
   tags: NoteTag[],
   noteHtml: string,
-): AiButlerNoteType | null {
+): ZoteroAiutoNoteType | null {
   if (hasNoteTag(tags, INCOMPLETE_NOTE_TAG)) return null;
   if (isFollowUpChatNote(tags, noteHtml)) {
     return "chat";
@@ -136,26 +137,17 @@ export function classifyAiButlerNote(
   }
   if (
     IMAGE_NOTE_TAGS.some((tag) => hasNoteTag(tags, tag)) ||
-    AI_BUTLER_IMAGE_HEADING_RE.test(noteHtml)
+    IMAGE_HEADING_RE.test(noteHtml)
   ) {
     return "imageSummary";
   }
-  if (
-    hasNoteTag(tags, MINDMAP_NOTE_TAG) ||
-    AI_BUTLER_MINDMAP_HEADING_RE.test(noteHtml)
-  ) {
+  if (hasNoteTag(tags, MINDMAP_NOTE_TAG) || MINDMAP_HEADING_RE.test(noteHtml)) {
     return "mindmap";
   }
-  if (
-    hasNoteTag(tags, TABLE_NOTE_TAG) ||
-    AI_BUTLER_TABLE_HEADING_RE.test(noteHtml)
-  ) {
+  if (hasNoteTag(tags, TABLE_NOTE_TAG) || TABLE_HEADING_RE.test(noteHtml)) {
     return "tableFill";
   }
-  if (
-    hasNoteTag(tags, "AI-Review") ||
-    AI_BUTLER_REVIEW_HEADING_RE.test(noteHtml)
-  ) {
+  if (hasNoteTag(tags, "AI-Review") || REVIEW_HEADING_RE.test(noteHtml)) {
     return "review";
   }
 

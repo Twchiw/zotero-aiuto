@@ -360,7 +360,7 @@ export class OllamaProvider implements ILlmProvider {
       }
       return this.extractText(data);
     } catch (error) {
-      ztoolkit.log("[AI-Butler] Ollama stream parse error:", error);
+      ztoolkit.log("[zotero-aiuto] Ollama stream parse error:", error);
       return "";
     }
   }

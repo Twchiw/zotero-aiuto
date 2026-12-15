@@ -23,8 +23,8 @@ type ToastLine = {
 };
 
 const HTML_NS = "http://www.w3.org/1999/xhtml";
-const STYLE_ID = "ai-butler-modern-progress-window-style";
-const STACK_ID = "ai-butler-modern-progress-window-stack";
+const STYLE_ID = "zotero-aiuto-modern-progress-window-style";
+const STACK_ID = "zotero-aiuto-modern-progress-window-stack";
 
 /**
  * A drop-in replacement for ztoolkit's ProgressWindow helper.
@@ -136,7 +136,7 @@ export class ModernProgressWindow extends ProgressWindowHelper {
     ModernProgressWindow.openWindows.add(this);
 
     this.targetWindow?.requestAnimationFrame(() => {
-      this.root?.classList.add("ai-butler-toast--visible");
+      this.root?.classList.add("zotero-aiuto-toast--visible");
     });
 
     if (this.options.closeTime && this.options.closeTime > 0) {
@@ -206,8 +206,8 @@ export class ModernProgressWindow extends ProgressWindowHelper {
       return this;
     }
 
-    root.classList.remove("ai-butler-toast--visible");
-    root.classList.add("ai-butler-toast--closing");
+    root.classList.remove("zotero-aiuto-toast--visible");
+    root.classList.add("zotero-aiuto-toast--closing");
 
     const remove = () => {
       root.remove();
@@ -277,7 +277,7 @@ export class ModernProgressWindow extends ProgressWindowHelper {
   pointer-events: none;
 }
 
-.ai-butler-toast {
+.zotero-aiuto-toast {
   box-sizing: border-box;
   width: 100%;
   padding: 13px 15px 14px;
@@ -295,17 +295,17 @@ export class ModernProgressWindow extends ProgressWindowHelper {
   backdrop-filter: blur(16px);
 }
 
-.ai-butler-toast--visible {
+.zotero-aiuto-toast--visible {
   opacity: 1;
   transform: translateY(0) scale(1);
 }
 
-.ai-butler-toast--closing {
+.zotero-aiuto-toast--closing {
   opacity: 0;
   transform: translateY(8px) scale(0.985);
 }
 
-.ai-butler-toast__headline {
+.zotero-aiuto-toast__headline {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -316,25 +316,25 @@ export class ModernProgressWindow extends ProgressWindowHelper {
   line-height: 1.35;
 }
 
-.ai-butler-toast__headline img {
+.zotero-aiuto-toast__headline img {
   width: 16px;
   height: 16px;
   flex: 0 0 auto;
 }
 
-.ai-butler-toast__title {
+.zotero-aiuto-toast__title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.ai-butler-toast__body {
+.zotero-aiuto-toast__body {
   display: flex;
   flex-direction: column;
   gap: 7px;
 }
 
-.ai-butler-toast__line {
+.zotero-aiuto-toast__line {
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr);
   gap: 9px;
@@ -344,7 +344,7 @@ export class ModernProgressWindow extends ProgressWindowHelper {
   line-height: 1.45;
 }
 
-.ai-butler-toast__mark {
+.zotero-aiuto-toast__mark {
   width: 8px;
   height: 8px;
   margin-top: 5px;
@@ -353,34 +353,34 @@ export class ModernProgressWindow extends ProgressWindowHelper {
   box-shadow: 0 0 0 3px rgba(79, 124, 255, 0.14);
 }
 
-.ai-butler-toast__mark--success {
+.zotero-aiuto-toast__mark--success {
   background: #2eae63;
   box-shadow: 0 0 0 3px rgba(46, 174, 99, 0.16);
 }
 
-.ai-butler-toast__mark--error {
+.zotero-aiuto-toast__mark--error {
   background: #dc3f4d;
   box-shadow: 0 0 0 3px rgba(220, 63, 77, 0.16);
 }
 
-.ai-butler-toast__mark--warning {
+.zotero-aiuto-toast__mark--warning {
   background: #d89a18;
   box-shadow: 0 0 0 3px rgba(216, 154, 24, 0.18);
 }
 
-.ai-butler-toast__mark img {
+.zotero-aiuto-toast__mark img {
   width: 14px;
   height: 14px;
   display: block;
   margin: -3px 0 0 -3px;
 }
 
-.ai-butler-toast__text {
+.zotero-aiuto-toast__text {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.ai-butler-toast__progress {
+.zotero-aiuto-toast__progress {
   grid-column: 2;
   height: 3px;
   margin-top: 1px;
@@ -389,32 +389,32 @@ export class ModernProgressWindow extends ProgressWindowHelper {
   overflow: hidden;
 }
 
-.ai-butler-toast__progress-bar {
+.zotero-aiuto-toast__progress-bar {
   height: 100%;
   border-radius: inherit;
   background: #4f7cff;
   transition: width 180ms ease;
 }
 
-.ai-butler-toast__description {
+.zotero-aiuto-toast__description {
   color: #6b7484;
   font-size: 12px;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
-#${STACK_ID}.ai-butler-toast-stack--dark .ai-butler-toast {
+#${STACK_ID}.zotero-aiuto-toast-stack--dark .zotero-aiuto-toast {
   border-color: rgba(255, 255, 255, 0.12);
   background: rgba(34, 38, 46, 0.96);
   color: #f4f6f8;
   box-shadow: 0 16px 42px rgba(0, 0, 0, 0.34), 0 2px 10px rgba(0, 0, 0, 0.18);
 }
 
-#${STACK_ID}.ai-butler-toast-stack--dark .ai-butler-toast__line {
+#${STACK_ID}.zotero-aiuto-toast-stack--dark .zotero-aiuto-toast__line {
   color: #c4cbd6;
 }
 
-#${STACK_ID}.ai-butler-toast-stack--dark .ai-butler-toast__description {
+#${STACK_ID}.zotero-aiuto-toast-stack--dark .zotero-aiuto-toast__description {
   color: #aeb7c4;
 }
 `;
@@ -430,14 +430,17 @@ export class ModernProgressWindow extends ProgressWindowHelper {
     const existing = doc.getElementById(STACK_ID);
     if (existing) {
       const stack = existing as HTMLElement;
-      stack.classList.toggle("ai-butler-toast-stack--dark", this.isDarkMode());
+      stack.classList.toggle(
+        "zotero-aiuto-toast-stack--dark",
+        this.isDarkMode(),
+      );
       return stack;
     }
 
     const stack = this.createHtmlElement(doc, "div");
     stack.id = STACK_ID;
-    stack.className = "ai-butler-toast-stack";
-    stack.classList.toggle("ai-butler-toast-stack--dark", this.isDarkMode());
+    stack.className = "zotero-aiuto-toast-stack";
+    stack.classList.toggle("zotero-aiuto-toast-stack--dark", this.isDarkMode());
     const parent = doc.documentElement ?? doc.body;
     parent?.appendChild(stack);
     return stack;
@@ -445,7 +448,7 @@ export class ModernProgressWindow extends ProgressWindowHelper {
 
   private createToastElement(doc: Document): HTMLElement {
     const root = this.createHtmlElement(doc, "div");
-    root.className = "ai-butler-toast";
+    root.className = "zotero-aiuto-toast";
     root.setAttribute("role", "status");
 
     if (this.options.closeOnClick) {
@@ -461,14 +464,14 @@ export class ModernProgressWindow extends ProgressWindowHelper {
     });
 
     const headline = this.createHtmlElement(doc, "div");
-    headline.className = "ai-butler-toast__headline";
+    headline.className = "zotero-aiuto-toast__headline";
 
     const title = this.createHtmlElement(doc, "span");
-    title.className = "ai-butler-toast__title";
+    title.className = "zotero-aiuto-toast__title";
     headline.appendChild(title);
 
     const body = this.createHtmlElement(doc, "div");
-    body.className = "ai-butler-toast__body";
+    body.className = "zotero-aiuto-toast__body";
 
     root.append(headline, body);
     return root;
@@ -483,8 +486,8 @@ export class ModernProgressWindow extends ProgressWindowHelper {
     if (!doc) {
       return;
     }
-    const headline = this.root.querySelector(".ai-butler-toast__headline");
-    const body = this.root.querySelector(".ai-butler-toast__body");
+    const headline = this.root.querySelector(".zotero-aiuto-toast__headline");
+    const body = this.root.querySelector(".zotero-aiuto-toast__body");
     if (!headline || !body) {
       return;
     }
@@ -500,7 +503,7 @@ export class ModernProgressWindow extends ProgressWindowHelper {
     }
 
     const title = this.createHtmlElement(doc, "span");
-    title.className = "ai-butler-toast__title";
+    title.className = "zotero-aiuto-toast__title";
     title.textContent = `${this.headline}${this.headlinePostText}`;
     headlineElement.appendChild(title);
 
@@ -510,7 +513,7 @@ export class ModernProgressWindow extends ProgressWindowHelper {
     }
     for (const description of this.descriptions) {
       const desc = this.createHtmlElement(doc, "div");
-      desc.className = "ai-butler-toast__description";
+      desc.className = "zotero-aiuto-toast__description";
       desc.textContent = description;
       bodyElement.appendChild(desc);
     }
@@ -518,10 +521,10 @@ export class ModernProgressWindow extends ProgressWindowHelper {
 
   private createLineElement(doc: Document, line: ToastLine): HTMLElement {
     const row = this.createHtmlElement(doc, "div");
-    row.className = "ai-butler-toast__line";
+    row.className = "zotero-aiuto-toast__line";
 
     const mark = this.createHtmlElement(doc, "span");
-    mark.className = `ai-butler-toast__mark ai-butler-toast__mark--${line.type}`;
+    mark.className = `zotero-aiuto-toast__mark zotero-aiuto-toast__mark--${line.type}`;
     if (line.icon) {
       const icon = this.createHtmlElement(doc, "img");
       icon.src = line.icon;
@@ -530,7 +533,7 @@ export class ModernProgressWindow extends ProgressWindowHelper {
     }
 
     const text = this.createHtmlElement(doc, "div");
-    text.className = "ai-butler-toast__text";
+    text.className = "zotero-aiuto-toast__text";
     text.textContent = line.text;
 
     row.append(mark, text);
@@ -541,10 +544,10 @@ export class ModernProgressWindow extends ProgressWindowHelper {
       line.progress < 100
     ) {
       const progress = this.createHtmlElement(doc, "div");
-      progress.className = "ai-butler-toast__progress";
+      progress.className = "zotero-aiuto-toast__progress";
 
       const bar = this.createHtmlElement(doc, "div");
-      bar.className = "ai-butler-toast__progress-bar";
+      bar.className = "zotero-aiuto-toast__progress-bar";
       bar.style.width = `${Math.max(0, Math.min(100, line.progress))}%`;
       progress.appendChild(bar);
       row.appendChild(progress);

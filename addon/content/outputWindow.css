@@ -1,243 +1,251 @@
-/* AI Butler Output Window Custom Styles */
+/* zotero-aiuto Output Window Custom Styles */
 
-#ai-butler-summary-view,
-#ai-butler-summary-view *,
-#ai-butler-window-scaffold,
+#zotero-aiuto-summary-view,
+#zotero-aiuto-summary-view *,
+#zotero-aiuto-window-scaffold,
 #view-container {
   box-sizing: border-box;
 }
 
-#ai-butler-summary-view,
-#ai-butler-summary-view > *,
-#ai-butler-summary-view #ai-butler-chat-container,
-#ai-butler-summary-view #ai-butler-chat-input-area,
-#ai-butler-output-content,
-#ai-butler-output-content .item-output,
-#ai-butler-output-content .item-content,
-#ai-butler-output-content .ai-butler-chat-pair,
-#ai-butler-output-content .ai-butler-card-body,
-#ai-butler-output-content .ai-msg-user,
-#ai-butler-output-content .ai-msg-assistant,
-#ai-butler-output-content .chat-message-content {
+#zotero-aiuto-summary-view,
+#zotero-aiuto-summary-view > *,
+#zotero-aiuto-summary-view #zotero-aiuto-chat-container,
+#zotero-aiuto-summary-view #zotero-aiuto-chat-input-area,
+#zotero-aiuto-output-content,
+#zotero-aiuto-output-content .item-output,
+#zotero-aiuto-output-content .item-content,
+#zotero-aiuto-output-content .zotero-aiuto-chat-pair,
+#zotero-aiuto-output-content .zotero-aiuto-card-body,
+#zotero-aiuto-output-content .ai-msg-user,
+#zotero-aiuto-output-content .ai-msg-assistant,
+#zotero-aiuto-output-content .chat-message-content {
   min-width: 0;
   max-width: 100%;
 }
 
-#ai-butler-output-content,
-#ai-butler-output-content h1,
-#ai-butler-output-content h2,
-#ai-butler-output-content h3,
-#ai-butler-output-content h4,
-#ai-butler-output-content h5,
-#ai-butler-output-content h6,
-#ai-butler-output-content p,
-#ai-butler-output-content li,
-#ai-butler-output-content blockquote,
-#ai-butler-output-content td,
-#ai-butler-output-content th,
-#ai-butler-output-content .item-content,
-#ai-butler-output-content .chat-message-content {
+#zotero-aiuto-output-content,
+#zotero-aiuto-output-content h1,
+#zotero-aiuto-output-content h2,
+#zotero-aiuto-output-content h3,
+#zotero-aiuto-output-content h4,
+#zotero-aiuto-output-content h5,
+#zotero-aiuto-output-content h6,
+#zotero-aiuto-output-content p,
+#zotero-aiuto-output-content li,
+#zotero-aiuto-output-content blockquote,
+#zotero-aiuto-output-content td,
+#zotero-aiuto-output-content th,
+#zotero-aiuto-output-content .item-content,
+#zotero-aiuto-output-content .chat-message-content {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
-#ai-butler-output-content img,
-#ai-butler-output-content video,
-#ai-butler-output-content canvas,
-#ai-butler-output-content svg {
+#zotero-aiuto-output-content img,
+#zotero-aiuto-output-content video,
+#zotero-aiuto-output-content canvas,
+#zotero-aiuto-output-content svg {
   max-width: 100%;
   height: auto;
 }
 
-#ai-butler-output-content pre,
-#ai-butler-output-content code,
-#ai-butler-output-content .math-fallback {
+#zotero-aiuto-output-content pre,
+#zotero-aiuto-output-content code,
+#zotero-aiuto-output-content .math-fallback {
   max-width: 100%;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
-#ai-butler-output-content table {
+#zotero-aiuto-output-content table {
   display: block;
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
 }
 
-#ai-butler-output-content .katex-display {
+#zotero-aiuto-output-content .katex-display {
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
 }
 
-.ai-butler-compact #ai-butler-summary-view > div:first-child {
+.zotero-aiuto-compact #zotero-aiuto-summary-view > div:first-child {
   padding: 14px 16px 0 !important;
 }
 
-.ai-butler-compact #ai-butler-summary-view > div:first-child h2 {
+.zotero-aiuto-compact #zotero-aiuto-summary-view > div:first-child h2 {
   margin-bottom: 12px !important;
   padding-bottom: 8px !important;
   font-size: 18px !important;
 }
 
-.ai-butler-compact #ai-butler-summary-view #ai-butler-chat-container {
+.zotero-aiuto-compact #zotero-aiuto-summary-view #zotero-aiuto-chat-container {
   padding: 10px 16px !important;
 }
 
-.ai-butler-compact #ai-butler-summary-view #ai-butler-chat-toggle-button {
+.zotero-aiuto-compact
+  #zotero-aiuto-summary-view
+  #zotero-aiuto-chat-toggle-button {
   margin-bottom: 8px !important;
 }
 
-.ai-butler-compact #ai-butler-summary-view #ai-butler-chat-input-area {
+.zotero-aiuto-compact #zotero-aiuto-summary-view #zotero-aiuto-chat-input-area {
   gap: 8px !important;
 }
 
-.ai-butler-compact #ai-butler-summary-view #ai-butler-chat-input {
+.zotero-aiuto-compact #zotero-aiuto-summary-view #zotero-aiuto-chat-input {
   min-height: 64px !important;
   padding: 8px !important;
 }
 
-.ai-butler-compact #ai-butler-summary-view > div:last-child {
+.zotero-aiuto-compact #zotero-aiuto-summary-view > div:last-child {
   padding: 10px 16px 12px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view > div:first-child,
-.ai-butler-compact
-  #ai-butler-task-queue-view
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view > div:first-child,
+.zotero-aiuto-compact
+  #zotero-aiuto-task-queue-view
   #task-header-wrapper
   > div:first-child {
   padding: 14px 20px 0 !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view > div:first-child h2,
-.ai-butler-compact #ai-butler-task-queue-view #task-header-wrapper h2 {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view > div:first-child h2,
+.zotero-aiuto-compact #zotero-aiuto-task-queue-view #task-header-wrapper h2 {
   margin-bottom: 10px !important;
   padding-bottom: 7px !important;
   font-size: 18px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view #butler-status-card {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view #assistant-status-card {
   margin: 0 20px 12px !important;
   padding: 18px 24px !important;
   border-radius: 8px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view #status-icon {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view #status-icon {
   font-size: 34px !important;
   margin-bottom: 8px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view #status-text {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view #status-text {
   font-size: 20px !important;
   margin-bottom: 6px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view #status-detail {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view #status-detail {
   font-size: 13px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view #stats-section,
-.ai-butler-compact #ai-butler-task-queue-view #stats-section {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view #stats-section,
+.zotero-aiuto-compact #zotero-aiuto-task-queue-view #stats-section {
   grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)) !important;
   gap: 8px !important;
   padding: 0 20px 10px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view .stat-card,
-.ai-butler-compact #ai-butler-task-queue-view .stat-card {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view .stat-card,
+.zotero-aiuto-compact #zotero-aiuto-task-queue-view .stat-card {
   min-height: 0 !important;
   padding: 10px 12px !important;
   border-radius: 6px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view .stat-card .ai-card__header,
-.ai-butler-compact #ai-butler-task-queue-view .stat-card .ai-card__header {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view .stat-card .ai-card__header,
+.zotero-aiuto-compact
+  #zotero-aiuto-task-queue-view
+  .stat-card
+  .ai-card__header {
   margin-bottom: 4px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view .stat-card .ai-card__title,
-.ai-butler-compact #ai-butler-task-queue-view .stat-card .ai-card__title {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view .stat-card .ai-card__title,
+.zotero-aiuto-compact #zotero-aiuto-task-queue-view .stat-card .ai-card__title {
   font-size: 11px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view .stat-card .ai-card__value,
-.ai-butler-compact #ai-butler-task-queue-view .stat-card .ai-card__value {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view .stat-card .ai-card__value,
+.zotero-aiuto-compact #zotero-aiuto-task-queue-view .stat-card .ai-card__value {
   font-size: 24px !important;
   line-height: 1.05 !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view .stat-card .ai-card__icon {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view .stat-card .ai-card__icon {
   font-size: 18px !important;
 }
 
-.ai-butler-compact
-  #ai-butler-task-queue-view
+.zotero-aiuto-compact
+  #zotero-aiuto-task-queue-view
   #task-header-wrapper
   > div:last-child {
   gap: 6px !important;
   padding: 0 20px 8px !important;
 }
 
-.ai-butler-compact #ai-butler-task-queue-view #task-header-wrapper button,
-.ai-butler-compact #ai-butler-task-queue-view #task-header-wrapper input {
+.zotero-aiuto-compact #zotero-aiuto-task-queue-view #task-header-wrapper button,
+.zotero-aiuto-compact #zotero-aiuto-task-queue-view #task-header-wrapper input {
   min-height: 0 !important;
   padding: 5px 10px !important;
   font-size: 12px !important;
   line-height: 1.15 !important;
 }
 
-.ai-butler-compact #ai-butler-task-queue-view #task-header-wrapper input {
+.zotero-aiuto-compact #zotero-aiuto-task-queue-view #task-header-wrapper input {
   min-width: 150px !important;
 }
 
-.ai-butler-compact #ai-butler-task-queue-view #task-header-wrapper span {
+.zotero-aiuto-compact #zotero-aiuto-task-queue-view #task-header-wrapper span {
   margin-left: 2px !important;
   margin-right: 2px !important;
 }
 
-.ai-butler-compact #ai-butler-task-queue-view #task-list-container {
+.zotero-aiuto-compact #zotero-aiuto-task-queue-view #task-list-container {
   padding: 0 20px 12px !important;
 }
 
-.ai-butler-compact #ai-butler-task-queue-view .task-item {
+.zotero-aiuto-compact #zotero-aiuto-task-queue-view .task-item {
   padding: 12px !important;
   margin-bottom: 8px !important;
 }
 
-.ai-butler-compact #ai-butler-task-queue-view .task-item .ai-card__header {
+.zotero-aiuto-compact
+  #zotero-aiuto-task-queue-view
+  .task-item
+  .ai-card__header {
   margin-bottom: 4px !important;
 }
 
-.ai-butler-compact #ai-butler-task-queue-view .task-item .ai-card__title {
+.zotero-aiuto-compact #zotero-aiuto-task-queue-view .task-item .ai-card__title {
   font-size: 13px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view > div:nth-child(4),
-.ai-butler-compact #ai-butler-dashboard-view > div:nth-child(5) {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view > div:nth-child(4),
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view > div:nth-child(5) {
   padding: 0 20px 12px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view h3 {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view h3 {
   margin-bottom: 8px !important;
   font-size: 15px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view button {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view button {
   padding: 10px 12px !important;
   gap: 6px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view button span {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view button span {
   font-size: 16px !important;
 }
 
-.ai-butler-compact #ai-butler-dashboard-view #activity-list {
+.zotero-aiuto-compact #zotero-aiuto-dashboard-view #activity-list {
   padding: 10px !important;
   max-height: 220px !important;
 }
 
-#ai-butler-stop-button {
+#zotero-aiuto-stop-button {
   font-size: 16px !important;
   font-weight: 700 !important;
   padding: 12px 32px !important;
@@ -265,13 +273,13 @@
   appearance: none !important;
 }
 
-#ai-butler-stop-button:hover:not(:disabled) {
+#zotero-aiuto-stop-button:hover:not(:disabled) {
   background-color: #f44336 !important;
   transform: translateY(-1px) !important;
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2) !important;
 }
 
-#ai-butler-stop-button:disabled {
+#zotero-aiuto-stop-button:disabled {
   background-color: #9e9e9e !important;
   color: #ffffff !important;
   cursor: not-allowed !important;
@@ -280,27 +288,27 @@
 }
 
 /* KaTeX: do not inherit chat word-break / overflow-wrap (breaks glyphs) */
-#ai-butler-output-content .katex,
-#ai-butler-output-content .katex *,
-#ai-butler-output-content .katex-display,
-#ai-butler-output-content .katex-inline,
-#ai-butler-output-content .katex-scroll-container,
-#ai-butler-summary-view .katex,
-#ai-butler-summary-view .katex *,
-#ai-butler-summary-view .katex-display,
-#ai-butler-summary-view .katex-inline {
+#zotero-aiuto-output-content .katex,
+#zotero-aiuto-output-content .katex *,
+#zotero-aiuto-output-content .katex-display,
+#zotero-aiuto-output-content .katex-inline,
+#zotero-aiuto-output-content .katex-scroll-container,
+#zotero-aiuto-summary-view .katex,
+#zotero-aiuto-summary-view .katex *,
+#zotero-aiuto-summary-view .katex-display,
+#zotero-aiuto-summary-view .katex-inline {
   overflow-wrap: normal !important;
   word-break: normal !important;
   color: inherit;
 }
 
-#ai-butler-output-content .katex .base,
-#ai-butler-summary-view .katex .base {
+#zotero-aiuto-output-content .katex .base,
+#zotero-aiuto-summary-view .katex .base {
   white-space: nowrap !important;
 }
 
-#ai-butler-output-content .katex-display,
-#ai-butler-summary-view .katex-display {
+#zotero-aiuto-output-content .katex-display,
+#zotero-aiuto-summary-view .katex-display {
   display: block;
   text-align: center;
   white-space: normal !important;
@@ -310,23 +318,23 @@
   overflow-y: hidden;
 }
 
-#ai-butler-output-content .katex-inline,
-#ai-butler-summary-view .katex-inline {
+#zotero-aiuto-output-content .katex-inline,
+#zotero-aiuto-summary-view .katex-inline {
   display: inline;
   white-space: nowrap;
   max-width: 100%;
 }
 
-#ai-butler-output-content .katex-scroll-container,
-#ai-butler-summary-view .katex-scroll-container {
+#zotero-aiuto-output-content .katex-scroll-container,
+#zotero-aiuto-summary-view .katex-scroll-container {
   width: 100%;
   max-width: 100%;
   overflow-x: auto;
   overflow-y: visible;
 }
 
-#ai-butler-output-content .katex-error,
-#ai-butler-summary-view .katex-error {
+#zotero-aiuto-output-content .katex-error,
+#zotero-aiuto-summary-view .katex-error {
   color: #e57373;
   background: transparent;
 }

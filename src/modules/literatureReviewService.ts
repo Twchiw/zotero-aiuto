@@ -182,7 +182,7 @@ export class LiteratureReviewService {
         }
       } catch (e) {
         ztoolkit.log(
-          `[AI-Butler] 添加 AI-Reviewed 标签失败: ${parentItem.getField("title")}`,
+          `[zotero-aiuto] 添加 AI-Reviewed 标签失败: ${parentItem.getField("title")}`,
           e,
         );
       }
@@ -508,7 +508,7 @@ ${entryList}
           }
         } catch (error) {
           ztoolkit.log(
-            `[AI-Butler] 追加填表失败: ${task.parentItem.getField("title")}`,
+            `[zotero-aiuto] 追加填表失败: ${task.parentItem.getField("title")}`,
             error,
           );
           if (error instanceof TableSchemaError) {
@@ -998,7 +998,7 @@ ${entryList}
           results.set(task.parentItem.id, table);
         } catch (error) {
           ztoolkit.log(
-            `[AI-Butler] 填表失败: ${task.parentItem.getField("title")}`,
+            `[zotero-aiuto] 填表失败: ${task.parentItem.getField("title")}`,
             error,
           );
           throwIfAborted(abortSignal);
@@ -1058,7 +1058,7 @@ ${entryList}
         // 获取原始 PDF 文件路径
         const filePath = await pdfAtt.getFilePathAsync();
         if (!filePath) {
-          ztoolkit.log(`[AI-Butler] PDF 附件无文件路径: ${pdfAtt.id}`);
+          ztoolkit.log(`[zotero-aiuto] PDF 附件无文件路径: ${pdfAtt.id}`);
           continue;
         }
 
@@ -1099,7 +1099,7 @@ ${entryList}
           title: newTitle,
         });
       } catch (error) {
-        ztoolkit.log(`[AI-Butler] 添加 PDF 附件失败:`, error);
+        ztoolkit.log(`[zotero-aiuto] 添加 PDF 附件失败:`, error);
         // 继续处理其他附件
       }
     }
@@ -1149,7 +1149,7 @@ ${entryList}
         // 获取文件路径
         const filePath = await pdfAtt.getFilePathAsync();
         if (!filePath) {
-          ztoolkit.log(`[AI-Butler] PDF 附件无文件路径: ${pdfAtt.id}`);
+          ztoolkit.log(`[zotero-aiuto] PDF 附件无文件路径: ${pdfAtt.id}`);
           continue;
         }
 
@@ -1192,7 +1192,7 @@ ${entryList}
         });
       } catch (error) {
         ztoolkit.log(
-          `[AI-Butler] 提取 PDF 内容失败: ${attachmentTitle}`,
+          `[zotero-aiuto] 提取 PDF 内容失败: ${attachmentTitle}`,
           error,
         );
         // 继续处理其他文献

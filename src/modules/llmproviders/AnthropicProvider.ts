@@ -462,11 +462,11 @@ export class AnthropicProvider implements ILlmProvider {
           },
         });
         ztoolkit.log(
-          `[AI-Butler] 添加 PDF 附件 (${i + 1}/${pdfFiles.length}): ${pdfFile.displayName}, base64 长度: ${pdfFile.base64Content.length}`,
+          `[zotero-aiuto] 添加 PDF 附件 (${i + 1}/${pdfFiles.length}): ${pdfFile.displayName}, base64 长度: ${pdfFile.base64Content.length}`,
         );
       } else {
         ztoolkit.log(
-          `[AI-Butler] PDF 文件 ${pdfFile.displayName} 无 base64 内容，跳过`,
+          `[zotero-aiuto] PDF 文件 ${pdfFile.displayName} 无 base64 内容，跳过`,
         );
       }
     }
@@ -476,7 +476,7 @@ export class AnthropicProvider implements ILlmProvider {
     }
 
     ztoolkit.log(
-      `[AI-Butler] 准备发送 ${documentParts.length} 个 PDF 附件到 Anthropic`,
+      `[zotero-aiuto] 准备发送 ${documentParts.length} 个 PDF 附件到 Anthropic`,
     );
 
     const endpoint = `${baseUrl}/v1/messages`;

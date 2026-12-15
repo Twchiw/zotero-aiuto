@@ -70,11 +70,11 @@ describe("AI note refactor UI helpers", function () {
 
   it("keeps sidebar summary and deep-read element IDs separate", function () {
     expect(
-      getSidebarNoteElementId("ai-butler-note-content", "summary"),
-    ).to.equal("ai-butler-note-content");
+      getSidebarNoteElementId("zotero-aiuto-note-content", "summary"),
+    ).to.equal("zotero-aiuto-note-content");
     expect(
-      getSidebarNoteElementId("ai-butler-note-content", "deepRead"),
-    ).to.equal("ai-butler-note-content-deepRead");
+      getSidebarNoteElementId("zotero-aiuto-note-content", "deepRead"),
+    ).to.equal("zotero-aiuto-note-content-deepRead");
   });
 
   it("keeps sidebar persisted state keys separate with summary fallback keys", function () {

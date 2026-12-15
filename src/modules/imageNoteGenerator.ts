@@ -64,7 +64,7 @@ export class ImageNoteGenerator {
       note.setNote(`<p>${getString("image-note-generating-placeholder")}</p>`);
       note.addTag(this.IMAGE_NOTE_TAG);
       await note.saveTx();
-      ztoolkit.log(`[AI-Butler] 创建新的一图总结笔记: ${note.id}`);
+      ztoolkit.log(`[zotero-aiuto] 创建新的一图总结笔记: ${note.id}`);
     }
 
     // 将 base64 转换为 Blob
@@ -74,7 +74,7 @@ export class ImageNoteGenerator {
     );
     if (normalizedMimeType !== mimeType) {
       ztoolkit.log(
-        `[AI-Butler] Normalize image MIME for embedded note: ${mimeType || "unknown"} -> ${normalizedMimeType}`,
+        `[zotero-aiuto] Normalize image MIME for embedded note: ${mimeType || "unknown"} -> ${normalizedMimeType}`,
       );
     }
 
@@ -88,7 +88,7 @@ export class ImageNoteGenerator {
     });
 
     ztoolkit.log(
-      `[AI-Butler] 创建图片附件: key=${attachment.key}, noteID=${note.id}`,
+      `[zotero-aiuto] 创建图片附件: key=${attachment.key}, noteID=${note.id}`,
     );
 
     // 格式化笔记内容（使用 data-attachment-key 引用）
@@ -102,7 +102,7 @@ export class ImageNoteGenerator {
     await note.saveTx();
 
     ztoolkit.log(
-      `[AI-Butler] ${isUpdate ? "更新" : "创建"}一图总结笔记完成: ${note.id}`,
+      `[zotero-aiuto] ${isUpdate ? "更新" : "创建"}一图总结笔记完成: ${note.id}`,
     );
     return note;
   }
@@ -303,7 +303,7 @@ export class ImageNoteGenerator {
 
       return this.createImageNote(item, base64, mimeType);
     } catch (error: any) {
-      ztoolkit.log(`[AI-Butler] 从文件创建一图总结笔记失败:`, error);
+      ztoolkit.log(`[zotero-aiuto] 从文件创建一图总结笔记失败:`, error);
       throw new Error(
         getString("image-note-error-read-file-failed", {
           args: { message: error.message || error },
@@ -326,7 +326,9 @@ export class ImageNoteGenerator {
   ): Promise<Zotero.Item | null> {
     try {
       const noteIDs = (item as any).getNotes?.() || [];
-      ztoolkit.log(`[AI-Butler] 查找一图总结笔记，共 ${noteIDs.length} 个笔记`);
+      ztoolkit.log(
+        `[zotero-aiuto] 查找一图总结笔记，共 ${noteIDs.length} 个笔记`,
+      );
 
       for (const nid of noteIDs) {
         const n = await Zotero.Items.getAsync(nid);
@@ -339,7 +341,7 @@ export class ImageNoteGenerator {
         // 检查标题是否匹配 (多种模式)
         const noteHtml: string = (n as any).getNote?.() || "";
 
-        // 模式1: 精确匹配 "AI 管家一图总结 -"
+        // 模式1: 精确匹配 "zotero-aiuto 一图总结 -"
         const titleMatch1 = [
           this.LEGACY_NOTE_TITLE_PREFIX,
           this.getNoteTitlePrefix(),
@@ -350,7 +352,7 @@ export class ImageNoteGenerator {
         // 模式2: 宽松匹配 "一图总结"
         const titleMatch2 = /<h2>[^<]*一图总结[^<]*<\/h2>/i.test(noteHtml);
 
-        // 模式3: 匹配标题中包含 "AI 管家一图总结"
+        // 模式3: 兼容旧版一图总结标题
         const titleMatch3 = noteHtml.includes(
           "AI " +
             String.fromCodePoint(31649, 23478, 19968, 22270, 24635, 32467),
@@ -358,16 +360,16 @@ export class ImageNoteGenerator {
 
         if (hasTag || titleMatch1 || titleMatch2 || titleMatch3) {
           ztoolkit.log(
-            `[AI-Butler] 找到一图总结笔记: ID=${nid}, hasTag=${hasTag}, titleMatch1=${titleMatch1}, titleMatch2=${titleMatch2}, titleMatch3=${titleMatch3}`,
+            `[zotero-aiuto] 找到一图总结笔记: ID=${nid}, hasTag=${hasTag}, titleMatch1=${titleMatch1}, titleMatch2=${titleMatch2}, titleMatch3=${titleMatch3}`,
           );
           return n as Zotero.Item;
         }
       }
 
-      ztoolkit.log(`[AI-Butler] 未找到一图总结笔记`);
+      ztoolkit.log(`[zotero-aiuto] 未找到一图总结笔记`);
       return null;
     } catch (error) {
-      ztoolkit.log(`[AI-Butler] 查找一图总结笔记失败:`, error);
+      ztoolkit.log(`[zotero-aiuto] 查找一图总结笔记失败:`, error);
       return null;
     }
   }
@@ -402,12 +404,12 @@ export class ImageNoteGenerator {
       }
 
       ztoolkit.log(
-        "[AI-Butler] 笔记中未找到图片，HTML 内容:",
+        "[zotero-aiuto] 笔记中未找到图片，HTML 内容:",
         noteHtml.substring(0, 500),
       );
       return null;
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 提取笔记图片失败:", error);
+      ztoolkit.log("[zotero-aiuto] 提取笔记图片失败:", error);
       return null;
     }
   }
@@ -425,13 +427,13 @@ export class ImageNoteGenerator {
       // 匹配 data-attachment-key 属性
       const match = noteHtml.match(/data-attachment-key=["']([^"']+)["']/i);
       if (match && match[1]) {
-        ztoolkit.log(`[AI-Butler] 找到附件 key: ${match[1]}`);
+        ztoolkit.log(`[zotero-aiuto] 找到附件 key: ${match[1]}`);
         return match[1];
       }
 
       return null;
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 提取附件 key 失败:", error);
+      ztoolkit.log("[zotero-aiuto] 提取附件 key 失败:", error);
       return null;
     }
   }
@@ -465,7 +467,7 @@ export class ImageNoteGenerator {
         if (attachment && (attachment as any).isFileAttachment?.()) {
           const filePath = await (attachment as any).getFilePathAsync?.();
           if (filePath) {
-            ztoolkit.log(`[AI-Butler] 附件文件路径: ${filePath}`);
+            ztoolkit.log(`[zotero-aiuto] 附件文件路径: ${filePath}`);
 
             // 读取文件并转换为 Base64
             const contents = await Zotero.File.getBinaryContentsAsync(filePath);
@@ -487,10 +489,10 @@ export class ImageNoteGenerator {
         }
       }
 
-      ztoolkit.log("[AI-Butler] 无法从笔记获取图片");
+      ztoolkit.log("[zotero-aiuto] 无法从笔记获取图片");
       return null;
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 获取笔记图片失败:", error);
+      ztoolkit.log("[zotero-aiuto] 获取笔记图片失败:", error);
       return null;
     }
   }
@@ -518,16 +520,16 @@ export class ImageNoteGenerator {
         if (attachment && (attachment as any).isFileAttachment?.()) {
           const filePath = await (attachment as any).getFilePathAsync?.();
           if (filePath) {
-            ztoolkit.log(`[AI-Butler] 获取图片附件路径: ${filePath}`);
+            ztoolkit.log(`[zotero-aiuto] 获取图片附件路径: ${filePath}`);
             return filePath;
           }
         }
       }
 
-      ztoolkit.log("[AI-Butler] 无法获取图片附件路径");
+      ztoolkit.log("[zotero-aiuto] 无法获取图片附件路径");
       return null;
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 获取图片附件路径失败:", error);
+      ztoolkit.log("[zotero-aiuto] 获取图片附件路径失败:", error);
       return null;
     }
   }

@@ -117,7 +117,7 @@ export class ThemeManager {
 
     // 修复字体 URL：将相对路径转换为绝对 chrome:// URL
     // 原始: url(fonts/KaTeX_AMS-Regular.woff2)
-    // 转换为: url(chrome://zotero-ai-butler/content/fonts/KaTeX_AMS-Regular.woff2)
+    // 转换为: url(chrome://zotero-aiuto/content/fonts/KaTeX_AMS-Regular.woff2)
     const fontBaseUrl = `chrome://${config.addonRef}/content/fonts/`;
     css = css.replace(/url\(fonts\//g, `url(${fontBaseUrl}`);
 
@@ -136,7 +136,7 @@ export class ThemeManager {
       }
       return await response.text();
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 加载主题 CSS 失败:", error);
+      ztoolkit.log("[zotero-aiuto] 加载主题 CSS 失败:", error);
       return "";
     }
   }
@@ -147,11 +147,11 @@ export class ThemeManager {
    */
   public adaptCssForSidebar(css: string): string {
     // 替换 body 选择器为容器选择器
-    let adapted = css.replace(/body\s*\{/g, ".ai-butler-note-content {");
+    let adapted = css.replace(/body\s*\{/g, ".zotero-aiuto-note-content {");
 
     // 替换 Typora 专用的 #write 选择器
-    adapted = adapted.replace(/#write\s*/g, ".ai-butler-note-content ");
-    adapted = adapted.replace(/#write\{/g, ".ai-butler-note-content{");
+    adapted = adapted.replace(/#write\s*/g, ".zotero-aiuto-note-content ");
+    adapted = adapted.replace(/#write\{/g, ".zotero-aiuto-note-content{");
 
     // 调整 .markdown-body 的 padding（侧边栏空间有限）
     adapted = adapted.replace(
@@ -171,14 +171,14 @@ export class ThemeManager {
     // 添加数学公式样式 - 横向滚动，完整高度显示
     const mathStyles = `
 /* 公式滚动容器 - 使用 table 布局强制宽度约束 */
-.ai-butler-note-content .katex-scroll-container {
+.zotero-aiuto-note-content .katex-scroll-container {
   display: table;
   table-layout: fixed;
   width: 100%;
   overflow: hidden;
   box-sizing: border-box;
 }
-.ai-butler-note-content .katex-scroll-container > .katex-display {
+.zotero-aiuto-note-content .katex-scroll-container > .katex-display {
   display: block;
   overflow-x: auto;
   overflow-y: visible;
@@ -186,96 +186,96 @@ export class ThemeManager {
   scrollbar-width: thin;
   scrollbar-color: #888 #f0f0f0;
 }
-.ai-butler-note-content .katex-scroll-container > .katex-display::-webkit-scrollbar {
+.zotero-aiuto-note-content .katex-scroll-container > .katex-display::-webkit-scrollbar {
   height: 8px;
 }
-.ai-butler-note-content .katex-scroll-container > .katex-display::-webkit-scrollbar-track {
+.zotero-aiuto-note-content .katex-scroll-container > .katex-display::-webkit-scrollbar-track {
   background: #f0f0f0;
   border-radius: 4px;
 }
-.ai-butler-note-content .katex-scroll-container > .katex-display::-webkit-scrollbar-thumb {
+.zotero-aiuto-note-content .katex-scroll-container > .katex-display::-webkit-scrollbar-thumb {
   background: #888;
   border-radius: 4px;
 }
-.ai-butler-note-content .katex-scroll-container > .katex-display::-webkit-scrollbar-thumb:hover {
+.zotero-aiuto-note-content .katex-scroll-container > .katex-display::-webkit-scrollbar-thumb:hover {
   background: #555;
 }
 
 /* 公式内容容器 */
-.ai-butler-note-content .katex-display,
-.ai-butler-note-content .katex-block {
+.zotero-aiuto-note-content .katex-display,
+.zotero-aiuto-note-content .katex-block {
   padding: 8px 0;
   margin: 8px 0;
   text-align: center;
 }
-.ai-butler-note-content .katex-display::-webkit-scrollbar,
-.ai-butler-note-content .katex-block::-webkit-scrollbar {
+.zotero-aiuto-note-content .katex-display::-webkit-scrollbar,
+.zotero-aiuto-note-content .katex-block::-webkit-scrollbar {
   height: 8px;
 }
-.ai-butler-note-content .katex-display::-webkit-scrollbar-track,
-.ai-butler-note-content .katex-block::-webkit-scrollbar-track {
+.zotero-aiuto-note-content .katex-display::-webkit-scrollbar-track,
+.zotero-aiuto-note-content .katex-block::-webkit-scrollbar-track {
   background: #f0f0f0;
   border-radius: 4px;
 }
-.ai-butler-note-content .katex-display::-webkit-scrollbar-thumb,
-.ai-butler-note-content .katex-block::-webkit-scrollbar-thumb {
+.zotero-aiuto-note-content .katex-display::-webkit-scrollbar-thumb,
+.zotero-aiuto-note-content .katex-block::-webkit-scrollbar-thumb {
   background: #888;
   border-radius: 4px;
 }
-.ai-butler-note-content .katex-display::-webkit-scrollbar-thumb:hover,
-.ai-butler-note-content .katex-block::-webkit-scrollbar-thumb:hover {
+.zotero-aiuto-note-content .katex-display::-webkit-scrollbar-thumb:hover,
+.zotero-aiuto-note-content .katex-block::-webkit-scrollbar-thumb:hover {
   background: #555;
 }
 
-.ai-butler-note-content .katex-inline {
+.zotero-aiuto-note-content .katex-inline {
   display: inline;
   vertical-align: baseline;
 }
 
 /* 公式字体大小：使用 1em 跟随父容器字体大小缩放 */
-.ai-butler-note-content .katex {
+.zotero-aiuto-note-content .katex {
   font-size: 1em !important;  /* 跟随父容器字体大小 */
   white-space: nowrap;
 }
 
 /* 标题内的公式使用固定大小，不继承标题的大字体 */
-.ai-butler-note-content h1 .katex { font-size: 0.5em !important; }
-.ai-butler-note-content h2 .katex { font-size: 0.6em !important; }
-.ai-butler-note-content h3 .katex { font-size: 0.7em !important; }
-.ai-butler-note-content h4 .katex { font-size: 0.8em !important; }
-.ai-butler-note-content h5 .katex { font-size: 0.9em !important; }
-.ai-butler-note-content h6 .katex { font-size: 1em !important; }
+.zotero-aiuto-note-content h1 .katex { font-size: 0.5em !important; }
+.zotero-aiuto-note-content h2 .katex { font-size: 0.6em !important; }
+.zotero-aiuto-note-content h3 .katex { font-size: 0.7em !important; }
+.zotero-aiuto-note-content h4 .katex { font-size: 0.8em !important; }
+.zotero-aiuto-note-content h5 .katex { font-size: 0.9em !important; }
+.zotero-aiuto-note-content h6 .katex { font-size: 1em !important; }
 
 /* 确保公式完整显示高度 */
-.ai-butler-note-content .katex .base {
+.zotero-aiuto-note-content .katex .base {
   display: inline-block;
   vertical-align: baseline;
 }
-.ai-butler-note-content .katex-html {
+.zotero-aiuto-note-content .katex-html {
   white-space: nowrap;
 }
 
 /* 确保笔记内容容器不会被公式撑大 */
-.ai-butler-note-content-wrapper {
+.zotero-aiuto-note-content-wrapper {
   overflow-x: hidden !important;
   width: 100% !important;
   max-width: 100% !important;
 }
-.ai-butler-note-content {
+.zotero-aiuto-note-content {
   width: 100% !important;
   max-width: 100% !important;
   overflow-x: hidden !important;
   user-select: text !important;
   cursor: text;
 }
-.ai-butler-note-content * {
+.zotero-aiuto-note-content * {
   user-select: text !important;
 }
 
 /* 约束 Zotero 侧边栏容器和父元素的宽度 */
 .item-pane-custom-section-container,
-.ai-butler-note-section,
-.ai-butler-note-header {
+.zotero-aiuto-note-section,
+.zotero-aiuto-note-header {
   width: 100% !important;
   max-width: 100% !important;
   overflow: hidden !important;
@@ -283,15 +283,15 @@ export class ThemeManager {
 }
 
 /* 确保整个侧边栏区域的内容不会溢出 */
-[data-pane="item-pane"] .ai-butler-note-section,
-.item-details .ai-butler-note-section {
+[data-pane="item-pane"] .zotero-aiuto-note-section,
+.item-details .zotero-aiuto-note-section {
   width: 100% !important;
   max-width: 100% !important;
   overflow: hidden !important;
 }
 
 /* 表格样式 - 动态宽度 + 自动换行 + 横向滚动 */
-.ai-butler-note-content table {
+.zotero-aiuto-note-content table {
   display: block !important;
   width: 100%;
   max-width: 100%;
@@ -300,63 +300,63 @@ export class ThemeManager {
   border-collapse: collapse;
   box-sizing: border-box;
 }
-.ai-butler-note-content table th,
-.ai-butler-note-content table td {
+.zotero-aiuto-note-content table th,
+.zotero-aiuto-note-content table td {
   word-wrap: break-word;
   overflow-wrap: break-word;
   padding: 6px 13px;
 }
 /* 表格滚动容器样式 */
-.ai-butler-note-content table::-webkit-scrollbar {
+.zotero-aiuto-note-content table::-webkit-scrollbar {
   height: 8px;
 }
-.ai-butler-note-content table::-webkit-scrollbar-track {
+.zotero-aiuto-note-content table::-webkit-scrollbar-track {
   background: #f0f0f0;
   border-radius: 4px;
 }
-.ai-butler-note-content table::-webkit-scrollbar-thumb {
+.zotero-aiuto-note-content table::-webkit-scrollbar-thumb {
   background: #888;
   border-radius: 4px;
 }
-.ai-butler-note-content table::-webkit-scrollbar-thumb:hover {
+.zotero-aiuto-note-content table::-webkit-scrollbar-thumb:hover {
   background: #555;
 }
 
 /* 暗色模式下的文字颜色修正 */
 @media (prefers-color-scheme: dark) {
-  .ai-butler-note-content,
-  .ai-butler-note-content p,
-  .ai-butler-note-content li,
-  .ai-butler-note-content h1,
-  .ai-butler-note-content h2,
-  .ai-butler-note-content h3,
-  .ai-butler-note-content h4,
-  .ai-butler-note-content h5,
-  .ai-butler-note-content h6,
-  .ai-butler-note-content blockquote,
-  .ai-butler-note-content td,
-  .ai-butler-note-content th {
+  .zotero-aiuto-note-content,
+  .zotero-aiuto-note-content p,
+  .zotero-aiuto-note-content li,
+  .zotero-aiuto-note-content h1,
+  .zotero-aiuto-note-content h2,
+  .zotero-aiuto-note-content h3,
+  .zotero-aiuto-note-content h4,
+  .zotero-aiuto-note-content h5,
+  .zotero-aiuto-note-content h6,
+  .zotero-aiuto-note-content blockquote,
+  .zotero-aiuto-note-content td,
+  .zotero-aiuto-note-content th {
     color: #e0e0e0 !important;
   }
-  .ai-butler-note-content {
+  .zotero-aiuto-note-content {
     background-color: #1e1e1e !important;
   }
-  .ai-butler-note-content code {
+  .zotero-aiuto-note-content code {
     background-color: #2d2d2d !important;
     color: #e0e0e0 !important;
   }
-  .ai-butler-note-content pre {
+  .zotero-aiuto-note-content pre {
     background-color: #2d2d2d !important;
   }
-  .ai-butler-note-content blockquote {
+  .zotero-aiuto-note-content blockquote {
     background-color: rgba(255, 255, 255, 0.05) !important;
     border-left-color: #666 !important;
   }
-  .ai-butler-note-content table tr:nth-child(2n),
-  .ai-butler-note-content thead {
+  .zotero-aiuto-note-content table tr:nth-child(2n),
+  .zotero-aiuto-note-content thead {
     background-color: rgba(255, 255, 255, 0.05) !important;
   }
-  .ai-butler-note-content hr {
+  .zotero-aiuto-note-content hr {
     background-color: #444 !important;
   }
 }

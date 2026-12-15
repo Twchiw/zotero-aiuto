@@ -1,6 +1,6 @@
 /**
  * ================================================================
- * AI-Butler 插件生命周期钩子函数模块
+ * zotero-aiuto 插件生命周期钩子函数模块
  * ================================================================
  *
  * 本模块定义了插件在各个生命周期阶段的行为处理函数
@@ -191,7 +191,7 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   bindUICustomizationRefreshEvent(win);
 
   // 注册文献库工具栏按钮
-  // 用户可以在文献库界面快速访问 AI 管家
+  // 用户可以在文献库界面快速访问 zotero-aiuto
   registerLibraryToolbarButton(win);
 
   // 显示启动成功提示（仅一次）
@@ -353,13 +353,13 @@ function initializeDefaultPrefsOnStartup() {
       }
     } catch (error) {
       // 配置读取失败时记录错误
-      ztoolkit.log(`[AI-Butler] 启动时初始化配置失败: ${key}`, error);
+      ztoolkit.log(`[zotero-aiuto] 启动时初始化配置失败: ${key}`, error);
 
       // 尝试强制设置默认值
       try {
         setPref(key as any, defaultValue);
       } catch (e) {
-        ztoolkit.log(`[AI-Butler] 启动时强制设置配置失败: ${key}`, e);
+        ztoolkit.log(`[zotero-aiuto] 启动时强制设置配置失败: ${key}`, e);
       }
     }
   }
@@ -368,31 +368,31 @@ function initializeDefaultPrefsOnStartup() {
 }
 
 /**
- * 统一打开 AI 管家仪表盘
+ * 统一打开 zotero-aiuto 仪表盘
  *
- * 工具栏 🤖 与右键菜单“AI 管家仪表盘”必须共用同一入口，
+ * 工具栏 🤖 与右键菜单“zotero-aiuto 仪表盘”必须共用同一入口，
  * 避免不同入口落到不同面板或不同状态上下文。
  */
-async function openAIButlerDashboardFromUnifiedEntry(): Promise<void> {
+async function openZoteroAiutoDashboardFromUnifiedEntry(): Promise<void> {
   const mainWin = MainWindow.getInstance();
   await mainWin.open("dashboard");
 }
 
-const UI_CUSTOMIZATION_CHANGED_EVENT = "ai-butler-ui-customization-changed";
+const UI_CUSTOMIZATION_CHANGED_EVENT = "zotero-aiuto-ui-customization-changed";
 const windowListenerCleanups = new Map<Window, (() => void)[]>();
 
 const CONTEXT_MENU_DOM_IDS: Record<ContextMenuItemId, string> = {
-  generateSummary: "zotero-itemmenu-ai-butler-summary",
-  multiRoundReanalyze: "zotero-itemmenu-ai-butler-multi-round",
-  dashboard: "zotero-itemmenu-ai-butler-dashboard",
-  imageSummary: "zotero-itemmenu-ai-butler-image-summary",
-  mindmap: "zotero-itemmenu-ai-butler-mindmap",
-  refreshTable: "zotero-itemmenu-ai-butler-refresh-table",
-  chatWithAI: "zotero-itemmenu-ai-butler-chat",
-  literatureReview: "zotero-collectionmenu-ai-butler-literature-review",
+  generateSummary: "zotero-itemmenu-zotero-aiuto-summary",
+  multiRoundReanalyze: "zotero-itemmenu-zotero-aiuto-multi-round",
+  dashboard: "zotero-itemmenu-zotero-aiuto-dashboard",
+  imageSummary: "zotero-itemmenu-zotero-aiuto-image-summary",
+  mindmap: "zotero-itemmenu-zotero-aiuto-mindmap",
+  refreshTable: "zotero-itemmenu-zotero-aiuto-refresh-table",
+  chatWithAI: "zotero-itemmenu-zotero-aiuto-chat",
+  literatureReview: "zotero-collectionmenu-zotero-aiuto-literature-review",
   clearCollectionAiNotes:
-    "zotero-collectionmenu-ai-butler-clear-collection-ai-notes",
-  exportCollectionNotes: "zotero-collectionmenu-ai-butler-export-notes",
+    "zotero-collectionmenu-zotero-aiuto-clear-collection-ai-notes",
+  exportCollectionNotes: "zotero-collectionmenu-zotero-aiuto-export-notes",
 };
 
 type ContextMenuScope = "item" | "collection";
@@ -402,8 +402,8 @@ type ContextMenuDefinition = {
 };
 
 const CONTEXT_MENU_ROOT_DOM_IDS: Record<ContextMenuScope, string> = {
-  item: "zotero-itemmenu-ai-butler-root",
-  collection: "zotero-collectionmenu-ai-butler-root",
+  item: "zotero-itemmenu-zotero-aiuto-root",
+  collection: "zotero-collectionmenu-zotero-aiuto-root",
 };
 
 const CONTEXT_MENU_POPUP_IDS: Record<ContextMenuScope, string[]> = {
@@ -443,17 +443,17 @@ function setContextMenuElementVisibility(
 }
 
 function bindContextMenuVisibilityUpdater(popup: Element): void {
-  const flagKey = "__aiButlerContextMenuVisibilityBound";
+  const flagKey = "__zoteroAiutoContextMenuVisibilityBound";
   if ((popup as any)[flagKey]) return;
   (popup as any)[flagKey] = true;
 
   const updateVisibility = (event: Event) => {
     const root = event.currentTarget as Element;
     const candidates = Array.from(
-      root.querySelectorAll("[data-ai-butler-context-menu='true']"),
+      root.querySelectorAll("[data-zotero-aiuto-context-menu='true']"),
     ) as Element[];
     for (const element of candidates) {
-      const getVisibility = (element as any).__aiButlerGetVisibility as
+      const getVisibility = (element as any).__zoteroAiutoGetVisibility as
         | ((element: Element, event: Event) => boolean | Promise<boolean>)
         | undefined;
       if (!getVisibility) continue;
@@ -461,7 +461,7 @@ function bindContextMenuVisibilityUpdater(popup: Element): void {
         (visible) =>
           setContextMenuElementVisibility(element, visible !== false),
         (error) => {
-          ztoolkit.log("[AI-Butler] 更新右键菜单可见性失败:", error);
+          ztoolkit.log("[zotero-aiuto] 更新右键菜单可见性失败:", error);
           setContextMenuElementVisibility(element, false);
         },
       );
@@ -479,7 +479,7 @@ function createContextMenuElement(doc: Document, options: any): XULElement {
   const element = doc.createXULElement(tag) as XULElement;
   element.setAttribute("id", options.id);
   element.setAttribute("label", options.label);
-  element.setAttribute("data-ai-butler-context-menu", "true");
+  element.setAttribute("data-zotero-aiuto-context-menu", "true");
 
   if (options.icon) {
     element.setAttribute("image", options.icon);
@@ -494,7 +494,7 @@ function createContextMenuElement(doc: Document, options: any): XULElement {
   }
 
   if (typeof options.getVisibility === "function") {
-    (element as any).__aiButlerGetVisibility = options.getVisibility;
+    (element as any).__zoteroAiutoGetVisibility = options.getVisibility;
   }
 
   if (tag === "menu") {
@@ -516,7 +516,7 @@ function registerContextMenuElement(
 ): void {
   const popup = getContextMenuPopup(doc, scope);
   if (!popup) {
-    ztoolkit.log(`[AI-Butler] 找不到 ${scope} 右键菜单容器`);
+    ztoolkit.log(`[zotero-aiuto] 找不到 ${scope} 右键菜单容器`);
     return;
   }
   bindContextMenuVisibilityUpdater(popup);
@@ -537,22 +537,22 @@ async function isContextMenuOptionVisible(
     }
     return true;
   } catch (error) {
-    ztoolkit.log("[AI-Butler] 判断右键菜单项可见性失败:", error);
+    ztoolkit.log("[zotero-aiuto] 判断右键菜单项可见性失败:", error);
     return false;
   }
 }
 
-export function refreshAIButlerContextMenuItems(): void {
+export function refreshZoteroAiutoContextMenuItems(): void {
   registerContextMenuItem();
 }
 
 function bindUICustomizationRefreshEvent(win: Window): void {
-  const flagKey = "__aiButlerUICustomizationRefreshBound";
+  const flagKey = "__zoteroAiutoUICustomizationRefreshBound";
   if ((win as any)[flagKey]) return;
   (win as any)[flagKey] = true;
 
   const refreshMenus = () => {
-    refreshAIButlerContextMenuItems();
+    refreshZoteroAiutoContextMenuItems();
   };
   win.addEventListener(UI_CUSTOMIZATION_CHANGED_EVENT, refreshMenus);
   windowListenerCleanups.get(win)?.push(() => {
@@ -567,12 +567,12 @@ function unregisterWindowListeners(win: Window): void {
   unregisterContextMenuItems(win.document);
 }
 
-function showAIButlerToast(
+function showZoteroAiutoToast(
   text: string,
   type: "default" | "success" | "error" | "warning" = "default",
   closeTime: number = 3000,
 ): void {
-  new ztoolkit.ProgressWindow("AI Butler", {
+  new ztoolkit.ProgressWindow("zotero-aiuto", {
     closeOnClick: true,
     closeTime,
   })
@@ -886,7 +886,7 @@ function showCollectionCleanChoiceDialog(collectionName: string): Promise<{
       });
       const input = doc.createElement("input");
       input.type = "radio";
-      input.name = "ai-butler-clean-scope";
+      input.name = "zotero-aiuto-clean-scope";
       input.value = option.value;
       input.checked = option.checked;
       Object.assign(input.style, {
@@ -937,7 +937,7 @@ function showCollectionCleanChoiceDialog(collectionName: string): Promise<{
     });
     const chatCheckbox = doc.createElement("input");
     chatCheckbox.type = "checkbox";
-    chatCheckbox.id = "ai-butler-clean-chat-records";
+    chatCheckbox.id = "zotero-aiuto-clean-chat-records";
     chatCheckbox.checked = false;
     Object.assign(chatCheckbox.style, {
       marginTop: "2px",
@@ -984,7 +984,7 @@ function showCollectionCleanChoiceDialog(collectionName: string): Promise<{
 
     const getScope = (): CollectionAiNoteCleanScope => {
       const selected = body.querySelector(
-        'input[name="ai-butler-clean-scope"]:checked',
+        'input[name="zotero-aiuto-clean-scope"]:checked',
       ) as HTMLInputElement | null;
       return selected?.value === "all" ? "all" : "summary";
     };
@@ -1170,7 +1170,7 @@ async function maybeOpenTaskPanelAfterQueue(): Promise<void> {
   try {
     mainWin.getTaskQueueView().refresh();
   } catch (e) {
-    ztoolkit.log("[AI-Butler] 刷新任务队列视图失败:", e);
+    ztoolkit.log("[zotero-aiuto] 刷新任务队列视图失败:", e);
   }
 }
 
@@ -1243,7 +1243,7 @@ function registerContextMenuItem(win?: Window) {
         label: getString("menuitem-dashboard"),
         icon: menuIcon,
         commandListener: async (_ev: Event) => {
-          await openAIButlerDashboardFromUnifiedEntry();
+          await openZoteroAiutoDashboardFromUnifiedEntry();
         },
         getVisibility: () => isContextMenuItemEnabled("dashboard"),
       },
@@ -1370,7 +1370,7 @@ function registerContextMenuItem(win?: Window) {
         registerContextMenuElement(targetWin.document, scope, {
           tag: "menu",
           id: CONTEXT_MENU_ROOT_DOM_IDS[scope],
-          label: getString("menu-root-ai-butler"),
+          label: getString("menu-root-zotero-aiuto"),
           icon: menuIcon,
           children,
           getVisibility: async (_elem: XUL.Menu, ev: Event) => {
@@ -1399,18 +1399,18 @@ function registerContextMenuItem(win?: Window) {
 /**
  * 注册文献库工具栏按钮
  *
- * 在 Zotero 主窗口的文献库工具栏中添加"AI 管家"按钮
- * 用户点击后可以打开 AI 管家主界面
+ * 在 Zotero 主窗口的文献库工具栏中添加"zotero-aiuto"按钮
+ * 用户点击后可以打开 zotero-aiuto 主界面
  *
  * 技术实现:
  * - 在 onMainWindowLoad 时创建按钮并添加到工具栏
  * - 使用唯一 ID 防止重复创建
- * - 点击后打开 AI 管家仪表盘
+ * - 点击后打开 zotero-aiuto 仪表盘
  */
 function registerLibraryToolbarButton(win: Window) {
   try {
     const doc = win.document;
-    const buttonId = "ai-butler-library-toolbar-btn";
+    const buttonId = "zotero-aiuto-library-toolbar-btn";
 
     // 若已存在旧按钮，先移除后重建，确保与右键入口绑定到同一逻辑
     const existing = doc.getElementById(buttonId);
@@ -1422,7 +1422,7 @@ function registerLibraryToolbarButton(win: Window) {
     // zotero-items-toolbar 是文献列表上方的工具栏
     const toolbar = doc.getElementById("zotero-items-toolbar");
     if (!toolbar) {
-      ztoolkit.log("[AI-Butler] 找不到文献库工具栏");
+      ztoolkit.log("[zotero-aiuto] 找不到文献库工具栏");
       return;
     }
 
@@ -1439,7 +1439,10 @@ function registerLibraryToolbarButton(win: Window) {
     const button = doc.createXULElement("toolbarbutton") as XULElement;
     const iconURI = `chrome://${config.addonRef}/content/icons/icon24.png`;
     button.setAttribute("image", iconURI);
-    button.setAttribute("tooltiptext", getString("library-toolbar-ai-butler"));
+    button.setAttribute(
+      "tooltiptext",
+      getString("library-toolbar-zotero-aiuto"),
+    );
     button.setAttribute("class", "zotero-tb-button");
     (button as any).style.cssText = `
       list-style-image: url("${iconURI}");
@@ -1449,10 +1452,10 @@ function registerLibraryToolbarButton(win: Window) {
     // 点击事件
     button.addEventListener("click", async () => {
       try {
-        await openAIButlerDashboardFromUnifiedEntry();
+        await openZoteroAiutoDashboardFromUnifiedEntry();
       } catch (error: any) {
-        ztoolkit.log("[AI-Butler] 打开 AI 管家失败:", error);
-        new ztoolkit.ProgressWindow("AI Butler", {
+        ztoolkit.log("[zotero-aiuto] 打开 zotero-aiuto 失败:", error);
+        new ztoolkit.ProgressWindow("zotero-aiuto", {
           closeOnClick: true,
           closeTime: 3000,
         })
@@ -1470,9 +1473,9 @@ function registerLibraryToolbarButton(win: Window) {
     toolbar.appendChild(buttonContainer);
     windowListenerCleanups.get(win)?.push(() => buttonContainer.remove());
 
-    ztoolkit.log("[AI-Butler] 文献库工具栏按钮已添加");
+    ztoolkit.log("[zotero-aiuto] 文献库工具栏按钮已添加");
   } catch (error) {
-    ztoolkit.log("[AI-Butler] 注册文献库工具栏按钮失败:", error);
+    ztoolkit.log("[zotero-aiuto] 注册文献库工具栏按钮失败:", error);
   }
 }
 
@@ -1498,7 +1501,7 @@ function registerReaderToolbarButton() {
   const createToolbarButton = (doc: Document, reader: any) => {
     // 创建按钮容器
     const buttonContainer = doc.createElement("div");
-    buttonContainer.className = "ai-butler-toolbar-container";
+    buttonContainer.className = "zotero-aiuto-toolbar-container";
     buttonContainer.style.cssText = `
       display: flex;
       align-items: center;
@@ -1508,7 +1511,7 @@ function registerReaderToolbarButton() {
     // 创建按钮 - 使用图标而非文字以适应窄工具栏
     const button = doc.createElement("button");
     const iconURI = `chrome://${config.addonRef}/content/icons/icon24.png`;
-    button.className = "toolbar-button ai-butler-reader-chat-btn";
+    button.className = "toolbar-button zotero-aiuto-reader-chat-btn";
     button.title = getString("reader-toolbar-chat-title");
     button.style.cssText = `
       padding: 4px 8px;
@@ -1547,7 +1550,7 @@ function registerReaderToolbarButton() {
           reader._item ||
           (reader._itemID ? await Zotero.Items.getAsync(reader._itemID) : null);
         if (!readerItem) {
-          new ztoolkit.ProgressWindow("AI Butler", {
+          new ztoolkit.ProgressWindow("zotero-aiuto", {
             closeOnClick: true,
             closeTime: 3000,
           })
@@ -1566,7 +1569,7 @@ function registerReaderToolbarButton() {
           // 是附件，获取父条目 ID
           const parentId = readerItem.parentItemID;
           if (!parentId) {
-            new ztoolkit.ProgressWindow("AI Butler", {
+            new ztoolkit.ProgressWindow("zotero-aiuto", {
               closeOnClick: true,
               closeTime: 3000,
             })
@@ -1585,8 +1588,8 @@ function registerReaderToolbarButton() {
 
         await handleOpenAIChat(targetItemId);
       } catch (error: any) {
-        ztoolkit.log("[AI-Butler] Reader 工具栏按钮点击失败:", error);
-        new ztoolkit.ProgressWindow("AI Butler", {
+        ztoolkit.log("[zotero-aiuto] Reader 工具栏按钮点击失败:", error);
+        new ztoolkit.ProgressWindow("zotero-aiuto", {
           closeOnClick: true,
           closeTime: 3000,
         })
@@ -1632,23 +1635,24 @@ function registerReaderToolbarButton() {
           if (!toolbar) continue;
 
           // 检查是否已经添加过按钮
-          if (toolbar.querySelector(".ai-butler-toolbar-container")) continue;
+          if (toolbar.querySelector(".zotero-aiuto-toolbar-container"))
+            continue;
 
           // 创建并添加按钮
           const buttonContainer = createToolbarButton(doc, reader);
           toolbar.appendChild(buttonContainer);
         }
         ztoolkit.log(
-          `[AI-Butler] 已为 ${readers.length} 个已打开的 Reader 添加工具栏按钮`,
+          `[zotero-aiuto] 已为 ${readers.length} 个已打开的 Reader 添加工具栏按钮`,
         );
       } catch (err) {
-        ztoolkit.log("[AI-Butler] 处理已打开的 Reader 失败:", err);
+        ztoolkit.log("[zotero-aiuto] 处理已打开的 Reader 失败:", err);
       }
     }, 1000);
 
-    ztoolkit.log("[AI-Butler] Reader 工具栏按钮已注册");
+    ztoolkit.log("[zotero-aiuto] Reader 工具栏按钮已注册");
   } catch (error) {
-    ztoolkit.log("[AI-Butler] 注册 Reader 工具栏按钮失败:", error);
+    ztoolkit.log("[zotero-aiuto] 注册 Reader 工具栏按钮失败:", error);
   }
 }
 
@@ -1671,7 +1675,7 @@ async function registerItemPaneSection() {
       await import("./modules/ItemPaneSection");
     registerSection(handleOpenAIChat);
   } catch (error) {
-    ztoolkit.log("[AI-Butler] 注册条目面板区块失败:", error);
+    ztoolkit.log("[zotero-aiuto] 注册条目面板区块失败:", error);
   }
 }
 
@@ -1695,8 +1699,8 @@ async function handleOpenAIChat(itemId: number): Promise<void> {
       await (summaryView as any).loadItemForChat(itemId);
     }
   } catch (error: any) {
-    ztoolkit.log("[AI-Butler] 打开 AI 追问失败:", error);
-    new ztoolkit.ProgressWindow("AI Butler", {
+    ztoolkit.log("[zotero-aiuto] 打开 AI 追问失败:", error);
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 3000,
     })
@@ -1769,7 +1773,7 @@ async function handleGenerateSummary() {
             .join("\n")
         : getString("summary-endpoint-none-enabled");
     // API 未配置,显示友好的错误提示
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 5000, // 5秒后自动关闭
     })
@@ -1788,7 +1792,7 @@ async function handleGenerateSummary() {
 
   if (items.length === 0) {
     // 未选中任何条目,提示用户
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 3000,
     })
@@ -1801,7 +1805,7 @@ async function handleGenerateSummary() {
   }
 
   // 第三步:单篇优先入队，多选按普通队列遵守批次设置
-  const progressWin = new ztoolkit.ProgressWindow("AI Butler", {
+  const progressWin = new ztoolkit.ProgressWindow("zotero-aiuto", {
     closeOnClick: true,
     closeTime: 4000,
   });
@@ -1840,7 +1844,7 @@ async function handleGenerateSummary() {
     }
     progressWin.show();
   } catch (error: any) {
-    ztoolkit.log("[AI-Butler] 入队失败:", error);
+    ztoolkit.log("[zotero-aiuto] 入队失败:", error);
     progressWin
       .createLine({
         text: getString("summary-queue-failed", {
@@ -1870,7 +1874,9 @@ async function onMainWindowUnload(win: Window): Promise<void> {
   unregisterLegacyWindow(win);
   // 移除文献库工具栏按钮
   try {
-    const button = win.document.getElementById("ai-butler-library-toolbar-btn");
+    const button = win.document.getElementById(
+      "zotero-aiuto-library-toolbar-btn",
+    );
     if (button) {
       button.remove();
     }
@@ -2008,7 +2014,7 @@ async function handleImageSummary() {
   // 1. 获取选中条目
   const items = Zotero.getActiveZoteroPane()?.getSelectedItems() ?? [];
   if (!items || items.length === 0) {
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 3000,
     })
@@ -2021,7 +2027,7 @@ async function handleImageSummary() {
   }
 
   if (!items.every((item) => item.isRegularItem())) {
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 3000,
     })
@@ -2040,7 +2046,7 @@ async function handleImageSummary() {
     const taskIds = await manager.addImageSummaryTasks(items, priority);
 
     // 显示开始提示
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 3000,
     })
@@ -2054,8 +2060,8 @@ async function handleImageSummary() {
       })
       .show();
   } catch (error: any) {
-    ztoolkit.log("[AI-Butler] 添加一图总结任务失败:", error);
-    new ztoolkit.ProgressWindow("AI Butler", {
+    ztoolkit.log("[zotero-aiuto] 添加一图总结任务失败:", error);
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 5000,
     })
@@ -2078,7 +2084,7 @@ async function handleMindmapGeneration() {
   // 1. 获取选中条目
   const items = Zotero.getActiveZoteroPane()?.getSelectedItems() ?? [];
   if (!items || items.length === 0) {
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 3000,
     })
@@ -2093,7 +2099,7 @@ async function handleMindmapGeneration() {
   // 只处理第一个选中的条目
   const item = items[0];
   if (!item.isRegularItem()) {
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 3000,
     })
@@ -2112,7 +2118,7 @@ async function handleMindmapGeneration() {
     await manager.addMindmapTask(item);
 
     // 显示开始提示
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 3000,
     })
@@ -2122,8 +2128,8 @@ async function handleMindmapGeneration() {
       })
       .show();
   } catch (error: any) {
-    ztoolkit.log("[AI-Butler] 添加思维导图任务失败:", error);
-    new ztoolkit.ProgressWindow("AI Butler", {
+    ztoolkit.log("[zotero-aiuto] 添加思维导图任务失败:", error);
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 5000,
     })
@@ -2141,7 +2147,7 @@ async function handleMindmapGeneration() {
  * 处理文献综述生成
 
  *
- * 当用户在分类上右键点击"AI管家文献综述"时触发
+ * 当用户在分类上右键点击"zotero-aiuto 文献综述"时触发
  * 获取当前选中的分类，打开综述配置界面
  */
 async function handleLiteratureReview() {
@@ -2151,7 +2157,7 @@ async function handleLiteratureReview() {
     const collection = getSelectedCollection(zoteroPane);
 
     if (!collection) {
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 3000,
       })
@@ -2173,8 +2179,8 @@ async function handleLiteratureReview() {
       await reviewView.setCollection(collection);
     }
   } catch (error: any) {
-    ztoolkit.log("[AI-Butler] 打开文献综述失败:", error);
-    new ztoolkit.ProgressWindow("AI Butler", {
+    ztoolkit.log("[zotero-aiuto] 打开文献综述失败:", error);
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 5000,
     })
@@ -2189,7 +2195,7 @@ async function handleLiteratureReview() {
 }
 
 /**
- * 清空当前分类及子分类中的 AI 管家笔记，可选择按原类型重新入普通队列。
+ * 清空当前分类及子分类中的 zotero-aiuto 笔记，可选择按原类型重新入普通队列。
  */
 async function handleClearCollectionAiNotes() {
   try {
@@ -2197,14 +2203,17 @@ async function handleClearCollectionAiNotes() {
     const collection = getSelectedCollection(zoteroPane);
 
     if (!collection) {
-      showAIButlerToast(getString("collection-error-no-collection"), "error");
+      showZoteroAiutoToast(
+        getString("collection-error-no-collection"),
+        "error",
+      );
       return;
     }
 
     const choice = await showCollectionCleanChoiceDialog(collection.name);
     if (!choice) return;
 
-    showAIButlerToast(
+    showZoteroAiutoToast(
       getString("collection-clean-toast-scanning"),
       "default",
       1800,
@@ -2216,7 +2225,7 @@ async function handleClearCollectionAiNotes() {
     );
 
     if (plan.notes.length === 0) {
-      showAIButlerToast(
+      showZoteroAiutoToast(
         getString("collection-clean-toast-none-found", {
           args: { collection: collection.name },
         }),
@@ -2257,7 +2266,7 @@ async function handleClearCollectionAiNotes() {
           })
         : "";
 
-    showAIButlerToast(
+    showZoteroAiutoToast(
       getString("collection-clean-toast-complete", {
         args: {
           deleted: result.deletedNotes,
@@ -2270,8 +2279,8 @@ async function handleClearCollectionAiNotes() {
       5200,
     );
   } catch (error: any) {
-    ztoolkit.log("[AI-Butler] Failed to clear collection AI notes:", error);
-    showAIButlerToast(
+    ztoolkit.log("[zotero-aiuto] Failed to clear collection AI notes:", error);
+    showZoteroAiutoToast(
       getString("collection-clean-toast-failed", {
         args: { error: error.message || error },
       }),
@@ -2292,7 +2301,10 @@ async function handleExportCollectionNotes() {
   try {
     const collection = getSelectedCollection();
     if (!collection) {
-      showAIButlerToast(getString("collection-error-no-collection"), "error");
+      showZoteroAiutoToast(
+        getString("collection-error-no-collection"),
+        "error",
+      );
       return;
     }
 
@@ -2315,7 +2327,7 @@ async function handleExportCollectionNotes() {
       });
       if (choice.addToAutoWatch) {
         addWatchedCollection(collection.id);
-        showAIButlerToast(
+        showZoteroAiutoToast(
           getString("collection-export-toast-auto-watch-added"),
           "success",
           2200,
@@ -2346,7 +2358,7 @@ async function handleExportCollectionNotes() {
       config: { ...config, rootPath, conflictStrategy },
     });
 
-    showAIButlerToast(
+    showZoteroAiutoToast(
       getString("collection-export-toast-complete", {
         args: {
           exportedItems: result.exportedItems,
@@ -2361,10 +2373,10 @@ async function handleExportCollectionNotes() {
     );
     if (result.warnings.length) {
       ztoolkit.log(
-        "[AI-Butler][NoteExport] 分类导出警告/失败详情:",
+        "[zotero-aiuto][NoteExport] 分类导出警告/失败详情:",
         result.warnings,
       );
-      showAIButlerToast(
+      showZoteroAiutoToast(
         getString("collection-export-toast-warnings", {
           args: {
             details: result.warnings
@@ -2381,8 +2393,8 @@ async function handleExportCollectionNotes() {
       );
     }
   } catch (error: any) {
-    ztoolkit.log("[AI-Butler] 分类 AI 笔记导出失败:", error);
-    showAIButlerToast(
+    ztoolkit.log("[zotero-aiuto] 分类 AI 笔记导出失败:", error);
+    showZoteroAiutoToast(
       getString("collection-export-toast-failed", {
         args: { error: error?.message || error },
       }),
@@ -2523,8 +2535,11 @@ function showCollectionExportDialog(
         );
         if (selected) pathInput.value = selected;
       } catch (error) {
-        ztoolkit.log("[AI-Butler] Failed to choose export directory:", error);
-        showAIButlerToast(
+        ztoolkit.log(
+          "[zotero-aiuto] Failed to choose export directory:",
+          error,
+        );
+        showZoteroAiutoToast(
           getString("collection-export-toast-browse-failed"),
           "error",
         );
@@ -2649,7 +2664,7 @@ function showCollectionExportDialog(
     confirmButton.addEventListener("click", () => {
       const rootPath = pathInput.value.trim();
       if (!rootPath) {
-        showAIButlerToast(
+        showZoteroAiutoToast(
           getString("collection-export-toast-directory-required"),
           "warning",
         );
@@ -2718,12 +2733,12 @@ function createDialogCheckbox(
 /**
  * 刷新文献表格
  *
- * 当用户在文献右键点击"AI管家刷新文献表格"时触发
+ * 当用户在文献右键点击"zotero-aiuto 刷新文献表格"时触发
  * 为选中文献的 PDF 附件重新填表，已有表格强制覆盖
  */
 async function handleRefreshTable() {
   if (!isTableFeatureEnabled()) {
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 3000,
     })
@@ -2739,7 +2754,7 @@ async function handleRefreshTable() {
     (item) => item.isRegularItem(),
   );
   if (items.length === 0) {
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 3000,
     })
@@ -2762,10 +2777,10 @@ async function handleRefreshTable() {
     try {
       mainWin.getTaskQueueView().refresh();
     } catch (e) {
-      ztoolkit.log("[AI-Butler] 刷新任务队列视图失败:", e);
+      ztoolkit.log("[zotero-aiuto] 刷新任务队列视图失败:", e);
     }
 
-    const progressWin = new ztoolkit.ProgressWindow("AI Butler", {
+    const progressWin = new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 4000,
     });
@@ -2787,8 +2802,8 @@ async function handleRefreshTable() {
     }
     progressWin.show();
   } catch (error: any) {
-    ztoolkit.log("[AI-Butler] 填表失败:", error);
-    new ztoolkit.ProgressWindow("AI Butler", {
+    ztoolkit.log("[zotero-aiuto] 填表失败:", error);
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 5000,
     })
@@ -2814,7 +2829,7 @@ async function handleMultiRoundSummary() {
   // 2. 获取选中条目
   const items = Zotero.getActiveZoteroPane()?.getSelectedItems() ?? [];
   if (!items || items.length === 0) {
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 3000,
     })
@@ -2838,7 +2853,7 @@ async function handleMultiRoundSummary() {
       summaryMode: "deepRead",
     });
 
-    const progressWin = new ztoolkit.ProgressWindow("AI Butler", {
+    const progressWin = new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 3000,
     });
@@ -2870,8 +2885,8 @@ async function handleMultiRoundSummary() {
     }
     progressWin.show();
   } catch (error: any) {
-    ztoolkit.log("[AI Butler] 加入重分析队列失败:", error);
-    new ztoolkit.ProgressWindow("AI Butler", {
+    ztoolkit.log("[zotero-aiuto] 加入重分析队列失败:", error);
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 5000,
     })

@@ -1,24 +1,24 @@
 {
-  "name": "zotero-ai-butler",
+  "name": "zotero-aiuto",
   "type": "module",
   "version": "5.2.0",
-  "description": "Your personal AI butler, automatically and meticulously reads papers and summarizes notes.",
+  "description": "AI-assisted reading, literature reviews, and note-taking in Zotero.",
   "config": {
-    "addonName": "zotero-ai-butler",
-    "addonID": "zotero-ai-butler@github.com",
-    "addonRef": "aiButler",
-    "addonInstance": "AIButler",
-    "prefsPrefix": "extensions.zotero.aiButler"
+    "addonName": "zotero-aiuto",
+    "addonID": "zotero-aiuto@github.com",
+    "addonRef": "zotero-aiuto",
+    "addonInstance": "ZoteroAiuto",
+    "prefsPrefix": "extensions.zotero.zotero-aiuto"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/steven-jianhao-li/zotero-AI-Butler.git"
+    "url": "git+https://github.com/Twchiw/zotero-aiuto.git"
   },
   "author": "Steven Jianhao Li",
   "bugs": {
-    "url": "https://github.com/steven-jianhao-li/zotero-AI-Butler/issues"
+    "url": "https://github.com/Twchiw/zotero-aiuto/issues"
   },
-  "homepage": "https://github.com/steven-jianhao-li/zotero-AI-Butler#readme",
+  "homepage": "https://github.com/Twchiw/zotero-aiuto#readme",
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "start": "zotero-plugin serve",

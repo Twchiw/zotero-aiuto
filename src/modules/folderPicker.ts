@@ -28,7 +28,7 @@ export async function pickFolder(
 
     const path = resolvePickerPath(fp.file);
     if (!path) {
-      ztoolkit.log("[AI-Butler][FolderPicker] 未能从目录选择器读取路径", {
+      ztoolkit.log("[zotero-aiuto][FolderPicker] 未能从目录选择器读取路径", {
         result,
         file: fp.file,
       });
@@ -57,7 +57,7 @@ function restoreWindowFocus(win: Window | null): void {
     try {
       win.focus();
     } catch (error) {
-      ztoolkit.log("[AI-Butler][FolderPicker] 恢复窗口焦点失败:", error);
+      ztoolkit.log("[zotero-aiuto][FolderPicker] 恢复窗口焦点失败:", error);
     }
   };
 

@@ -879,7 +879,7 @@ export class ApiSettingsPage {
           msg = getString("settings-api-pdf-mode-selected-mineru");
 
         try {
-          new ztoolkit.ProgressWindow("AI Butler", {
+          new ztoolkit.ProgressWindow("zotero-aiuto", {
             closeOnClick: true,
             closeTime: 2500,
           })
@@ -1277,7 +1277,7 @@ export class ApiSettingsPage {
             ? getString("settings-api-pdf-attachment-selected-all")
             : getString("settings-api-pdf-attachment-selected-default");
         try {
-          new ztoolkit.ProgressWindow("AI Butler", {
+          new ztoolkit.ProgressWindow("zotero-aiuto", {
             closeOnClick: true,
             closeTime: 2500,
           })

@@ -220,7 +220,7 @@ export class NoteExportSettingsPage {
           saveCurrentSettings(true);
         }
       } catch (error) {
-        ztoolkit.log("[AI-Butler][NoteExport] 选择导出目录失败:", error);
+        ztoolkit.log("[zotero-aiuto][NoteExport] 选择导出目录失败:", error);
         showToast(getString("settings-note-export-folder-failed"), "error");
       }
     });

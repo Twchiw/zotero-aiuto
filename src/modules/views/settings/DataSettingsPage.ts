@@ -456,7 +456,7 @@ export class DataSettingsPage {
         })
         .show();
     } catch (error: any) {
-      ztoolkit.log(`[AI Butler] 清空空 ${label} 失败:`, error);
+      ztoolkit.log(`[zotero-aiuto] 清空空 ${label} 失败:`, error);
       new ztoolkit.ProgressWindow(getString("settings-data-progress-title"))
         .createLine({
           text: getString("settings-data-operation-failed", {

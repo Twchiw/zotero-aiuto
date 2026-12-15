@@ -21,6 +21,7 @@ import {
   isTableSeparator,
   templateForEntries,
 } from "../literatureTable";
+import { config } from "../../../package.json";
 import { BaseView } from "./BaseView";
 import { MainWindow } from "./MainWindow";
 import { LiteratureReviewService } from "../literatureReviewService";
@@ -53,22 +54,14 @@ interface PromptPreset {
   prompt: string;
 }
 
-const REVIEW_PRESETS_PREF_KEY =
-  "extensions.zotero.ai-butler.literatureReviewReviewPromptPresets";
-const REVIEW_CURRENT_PRESET_PREF_KEY =
-  "extensions.zotero.ai-butler.literatureReviewReviewPromptCurrentPreset";
-const TABLE_PRESETS_PREF_KEY =
-  "extensions.zotero.ai-butler.literatureReviewTablePromptPresets";
-const TABLE_CURRENT_PRESET_PREF_KEY =
-  "extensions.zotero.ai-butler.literatureReviewTablePromptCurrentPreset";
-const TARGETED_PROMPT_PREF_KEY =
-  "extensions.zotero.ai-butler.literatureReviewTargetedPrompt";
-const TARGETED_APPEND_TABLE_ENTRIES_PREF_KEY =
-  "extensions.zotero.ai-butler.literatureReviewTargetedAppendTableEntries";
-const TARGETED_NEW_TABLE_ENTRIES_PREF_KEY =
-  "extensions.zotero.ai-butler.literatureReviewTargetedNewTableEntries";
-const TARGETED_SELECTED_TABLE_ENTRIES_PREF_KEY =
-  "extensions.zotero.ai-butler.literatureReviewTargetedSelectedTableEntries";
+const REVIEW_PRESETS_PREF_KEY = `${config.prefsPrefix}.literatureReviewReviewPromptPresets`;
+const REVIEW_CURRENT_PRESET_PREF_KEY = `${config.prefsPrefix}.literatureReviewReviewPromptCurrentPreset`;
+const TABLE_PRESETS_PREF_KEY = `${config.prefsPrefix}.literatureReviewTablePromptPresets`;
+const TABLE_CURRENT_PRESET_PREF_KEY = `${config.prefsPrefix}.literatureReviewTablePromptCurrentPreset`;
+const TARGETED_PROMPT_PREF_KEY = `${config.prefsPrefix}.literatureReviewTargetedPrompt`;
+const TARGETED_APPEND_TABLE_ENTRIES_PREF_KEY = `${config.prefsPrefix}.literatureReviewTargetedAppendTableEntries`;
+const TARGETED_NEW_TABLE_ENTRIES_PREF_KEY = `${config.prefsPrefix}.literatureReviewTargetedNewTableEntries`;
+const TARGETED_SELECTED_TABLE_ENTRIES_PREF_KEY = `${config.prefsPrefix}.literatureReviewTargetedSelectedTableEntries`;
 const MAX_PRESETS = 5;
 
 function getDefaultTableHeaderFirstCell(): string {
@@ -185,7 +178,7 @@ export class LiteratureReviewView extends BaseView {
    */
   protected renderContent(): HTMLElement {
     const container = this.createElement("div", {
-      id: "ai-butler-literature-review",
+      id: "zotero-aiuto-literature-review",
       styles: {
         display: "flex",
         flexDirection: "column",
@@ -1684,7 +1677,7 @@ export class LiteratureReviewView extends BaseView {
 
     const selectedPdfs = this.collectSelectedPdfAttachments();
     if (selectedPdfs.length === 0) {
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 3000,
       })
@@ -1725,7 +1718,7 @@ export class LiteratureReviewView extends BaseView {
         tableTemplate,
       );
 
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 3000,
       })
@@ -1740,8 +1733,8 @@ export class LiteratureReviewView extends BaseView {
       // 跳转到任务队列界面
       MainWindow.getInstance().switchTab("tasks");
     } catch (error: any) {
-      ztoolkit.log("[AI-Butler] 添加综述任务失败:", error);
-      new ztoolkit.ProgressWindow("AI Butler", {
+      ztoolkit.log("[zotero-aiuto] 添加综述任务失败:", error);
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 5000,
       })
@@ -1769,7 +1762,7 @@ export class LiteratureReviewView extends BaseView {
 
     const selectedPdfs = this.collectSelectedPdfAttachments();
     if (selectedPdfs.length === 0) {
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 3000,
       })
@@ -1788,7 +1781,7 @@ export class LiteratureReviewView extends BaseView {
       this.firstCollectionTableTemplate || tableTemplate;
     const selectedTableEntries = this.collectSelectedTargetedTableEntries();
     if (selectedTableEntries.length === 0) {
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 3000,
       })
@@ -1806,7 +1799,7 @@ export class LiteratureReviewView extends BaseView {
       ? this.parseExtraTargetedTableEntries(extraEntriesRaw)
       : [];
     if (appendExtraEntries && extraEntries.length === 0) {
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 3000,
       })
@@ -1867,7 +1860,7 @@ export class LiteratureReviewView extends BaseView {
         },
       );
 
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 3500,
       })
@@ -1881,8 +1874,8 @@ export class LiteratureReviewView extends BaseView {
 
       MainWindow.getInstance().switchTab("tasks");
     } catch (error: any) {
-      ztoolkit.log("[AI-Butler] 添加针对性提问任务失败:", error);
-      new ztoolkit.ProgressWindow("AI Butler", {
+      ztoolkit.log("[zotero-aiuto] 添加针对性提问任务失败:", error);
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 5000,
       })
@@ -1901,7 +1894,7 @@ export class LiteratureReviewView extends BaseView {
    */
   private async handleFillTables(): Promise<void> {
     if (!isTableFeatureEnabled()) {
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 3000,
       })
@@ -1917,7 +1910,7 @@ export class LiteratureReviewView extends BaseView {
 
     const selectedPdfs = this.collectSelectedPdfAttachments();
     if (selectedPdfs.length === 0) {
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 3000,
       })
@@ -1948,7 +1941,7 @@ export class LiteratureReviewView extends BaseView {
         }
       }
 
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 3000,
       })
@@ -1963,8 +1956,8 @@ export class LiteratureReviewView extends BaseView {
       // 跳转到任务队列界面
       MainWindow.getInstance().switchTab("tasks");
     } catch (error: any) {
-      ztoolkit.log("[AI-Butler] 添加填表任务失败:", error);
-      new ztoolkit.ProgressWindow("AI Butler", {
+      ztoolkit.log("[zotero-aiuto] 添加填表任务失败:", error);
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 5000,
       })
@@ -2112,7 +2105,7 @@ export class LiteratureReviewView extends BaseView {
         true,
       );
     } catch (e) {
-      ztoolkit.log("[AI-Butler] 保存预设失败:", e);
+      ztoolkit.log("[zotero-aiuto] 保存预设失败:", e);
     }
   }
 
@@ -2171,7 +2164,7 @@ export class LiteratureReviewView extends BaseView {
     }
     this.updateReviewPresetSelect();
     this.savePromptPresets();
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 2000,
     })
@@ -2194,7 +2187,7 @@ export class LiteratureReviewView extends BaseView {
     }
     this.updateTablePresetSelect();
     this.savePromptPresets();
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 2000,
     })

@@ -115,7 +115,7 @@ export class EndpointSettingsPanel {
       HTML_NAMESPACE,
       "section",
     ) as HTMLElementTagNameMap["section"];
-    this.root.id = "ai-butler-endpoint-settings-panel";
+    this.root.id = "zotero-aiuto-endpoint-settings-panel";
     this.endpoints = LLMEndpointManager.getEndpoints();
     this.render();
   }
@@ -195,7 +195,7 @@ export class EndpointSettingsPanel {
       "#59c0bc",
       "small",
     );
-    addButton.id = "ai-butler-add-endpoint-button";
+    addButton.id = "zotero-aiuto-add-endpoint-button";
     addButton.addEventListener("click", () => this.openAddEndpointDialog());
 
     header.appendChild(addButton);
@@ -648,7 +648,7 @@ export class EndpointSettingsPanel {
       "article",
     ) as HTMLElementTagNameMap["article"];
     card.id = `endpoint-card-${endpoint.id}`;
-    card.setAttribute("data-ai-butler-endpoint-name", endpoint.name || "");
+    card.setAttribute("data-zotero-aiuto-endpoint-name", endpoint.name || "");
     Object.assign(card.style, {
       border: "1px solid var(--ai-border)",
       borderRadius: "8px",
@@ -1309,7 +1309,7 @@ export class EndpointSettingsPanel {
       "small",
     );
     testButton.id = `endpoint-test-button-${endpoint.id}`;
-    testButton.classList.add("ai-butler-endpoint-test-button");
+    testButton.classList.add("zotero-aiuto-endpoint-test-button");
     const copyButton = createStyledButton(
       t("endpoint-copy-details"),
       "#777",

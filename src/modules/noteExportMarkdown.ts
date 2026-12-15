@@ -17,7 +17,7 @@ export async function noteHtmlToMarkdown(html: string): Promise<string> {
         if (plugin) service.use(plugin);
       } catch (error) {
         ztoolkit.log(
-          "[AI-Butler][NoteExport] GFM Markdown 插件加载失败:",
+          "[zotero-aiuto][NoteExport] GFM Markdown 插件加载失败:",
           error,
         );
       }
@@ -34,7 +34,7 @@ export async function noteHtmlToMarkdown(html: string): Promise<string> {
     });
   } catch (error) {
     ztoolkit.log(
-      "[AI-Butler][NoteExport] Turndown 在 Zotero 运行时不可用，使用内置 Markdown 转换:",
+      "[zotero-aiuto][NoteExport] Turndown 在 Zotero 运行时不可用，使用内置 Markdown 转换:",
       error,
     );
     return `${simpleHtmlToMarkdown(html).trim()}\n`;
@@ -43,10 +43,10 @@ export async function noteHtmlToMarkdown(html: string): Promise<string> {
 
 function sanitizeHtmlForMarkdown(html: string): string {
   const doc = new DOMParser().parseFromString(
-    `<div id="ai-butler-export-root">${html || ""}</div>`,
+    `<div id="zotero-aiuto-export-root">${html || ""}</div>`,
     "text/html",
   );
-  const root = doc.getElementById("ai-butler-export-root");
+  const root = doc.getElementById("zotero-aiuto-export-root");
   if (!root) return "";
   for (const element of Array.from(
     root.querySelectorAll("script, style"),
@@ -64,10 +64,10 @@ async function loadTurndown(): Promise<any> {
 function simpleHtmlToMarkdown(html: string): string {
   try {
     const doc = new DOMParser().parseFromString(
-      `<div id="ai-butler-export-root">${sanitizeHtmlForMarkdown(html)}</div>`,
+      `<div id="zotero-aiuto-export-root">${sanitizeHtmlForMarkdown(html)}</div>`,
       "text/html",
     );
-    const root = doc.getElementById("ai-butler-export-root");
+    const root = doc.getElementById("zotero-aiuto-export-root");
     if (!root) return stripHtml(html);
     const lines: string[] = [];
     for (const child of Array.from(root.childNodes) as Node[]) {

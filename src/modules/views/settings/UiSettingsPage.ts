@@ -832,25 +832,25 @@ export class UiSettingsPage {
         await import("../../ItemPaneSection");
       await applySidebarSettingsChange({ rebuild: options.rebuildSidebar });
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 刷新侧边栏个性化设置失败:", error);
+      ztoolkit.log("[zotero-aiuto] 刷新侧边栏个性化设置失败:", error);
     }
 
     try {
-      const { refreshAIButlerContextMenuItems } =
+      const { refreshZoteroAiutoContextMenuItems } =
         await import("../../../hooks");
-      refreshAIButlerContextMenuItems();
+      refreshZoteroAiutoContextMenuItems();
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 立即刷新右键菜单失败:", error);
+      ztoolkit.log("[zotero-aiuto] 立即刷新右键菜单失败:", error);
     }
 
     try {
       const win = Zotero.getMainWindow();
       const CustomEventCtor = (win as any).CustomEvent || CustomEvent;
       win.dispatchEvent(
-        new CustomEventCtor("ai-butler-ui-customization-changed"),
+        new CustomEventCtor("zotero-aiuto-ui-customization-changed"),
       );
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 刷新右键菜单个性化设置失败:", error);
+      ztoolkit.log("[zotero-aiuto] 刷新右键菜单个性化设置失败:", error);
     }
   }
 }

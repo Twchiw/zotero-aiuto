@@ -97,7 +97,7 @@ export async function getAnthropicMaxTokens(
       if (isAbortError(error, options.abortSignal))
         throw normalizeAbortError(error, options.abortSignal);
       ztoolkit.log(
-        "[AI-Butler] Model output limit unavailable; using configured/fallback token budget.",
+        "[zotero-aiuto] Model output limit unavailable; using configured/fallback token budget.",
       );
     } finally {
       cleanup?.();

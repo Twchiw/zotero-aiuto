@@ -15,12 +15,12 @@ type AiStatusColumnKind = "summary" | "deepRead";
 const COLUMN_CONFIGS = [
   {
     kind: "summary",
-    dataKey: "aiButlerSummaryStatus",
+    dataKey: "zoteroAiutoSummaryStatus",
     labelKey: "library-status-column-summary",
   },
   {
     kind: "deepRead",
-    dataKey: "aiButlerDeepReadStatus",
+    dataKey: "zoteroAiutoDeepReadStatus",
     labelKey: "library-status-column-deep-read",
   },
 ] as const satisfies Array<{
@@ -262,7 +262,7 @@ export function registerLibraryStatusColumn(): void {
 
       if (!result) {
         logLibraryStatusColumn(
-          "[AI-Butler] AI 状态列注册失败",
+          "[zotero-aiuto] AI 状态列注册失败",
           getString(columnConfig.labelKey),
         );
         continue;
@@ -278,11 +278,11 @@ export function registerLibraryStatusColumn(): void {
     bindQueueRefreshCallbacks();
     bindNoteRefreshNotifier();
     logLibraryStatusColumn(
-      "[AI-Butler] AI 状态列已注册",
+      "[zotero-aiuto] AI 状态列已注册",
       registeredDataKeys.join(", "),
     );
   } catch (error) {
-    logLibraryStatusColumn("[AI-Butler] AI 状态列注册失败", error);
+    logLibraryStatusColumn("[zotero-aiuto] AI 状态列注册失败", error);
   }
 }
 
@@ -301,7 +301,7 @@ export function unregisterLibraryStatusColumn(): void {
     try {
       Zotero.Notifier.unregisterObserver(notifierID);
     } catch (error) {
-      logLibraryStatusColumn("[AI-Butler] 注销 AI 状态列监听失败", error);
+      logLibraryStatusColumn("[zotero-aiuto] 注销 AI 状态列监听失败", error);
     }
     notifierID = null;
   }
@@ -313,7 +313,11 @@ export function unregisterLibraryStatusColumn(): void {
         : Zotero.ItemTreeManager
       ).unregisterColumn(dataKey);
     } catch (error) {
-      logLibraryStatusColumn("[AI-Butler] 注销 AI 状态列失败", dataKey, error);
+      logLibraryStatusColumn(
+        "[zotero-aiuto] 注销 AI 状态列失败",
+        dataKey,
+        error,
+      );
     }
   }
   registeredDataKeys = [];
@@ -351,7 +355,7 @@ function provideStatusData(
         : resolveDeepReadStatusFromTasks(tasks, hasDeepReadNote(item, itemId));
     return serializeStatusData(data);
   } catch (error) {
-    logLibraryStatusColumn("[AI-Butler] 读取 AI 状态列失败", error);
+    logLibraryStatusColumn("[zotero-aiuto] 读取 AI 状态列失败", error);
     return DEFAULT_STATUS_JSON;
   }
 }
@@ -545,7 +549,7 @@ function bindNoteRefreshNotifier(): void {
       },
     },
     ["item", "item-tag"],
-    "ai-butler-library-status-column",
+    "zotero-aiuto-library-status-column",
   );
 }
 
@@ -646,7 +650,7 @@ async function flushRefresh(): Promise<void> {
       true,
     );
   } catch (error) {
-    logLibraryStatusColumn("[AI-Butler] AI status row redraw failed", error);
+    logLibraryStatusColumn("[zotero-aiuto] AI status row redraw failed", error);
   }
 }
 
@@ -666,7 +670,7 @@ function invalidateStatusRowCaches(itemIDs: number[] | null): void {
     }
   } catch (error) {
     logLibraryStatusColumn(
-      "[AI-Butler] AI status row cache invalidation failed",
+      "[zotero-aiuto] AI status row cache invalidation failed",
       error,
     );
   }

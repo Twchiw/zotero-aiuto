@@ -12,6 +12,7 @@
  * @author AI-Butler Team
  */
 
+import { MINDMAP_HEADING_RE } from "./aiNoteClassifier";
 import { PDFExtractor } from "./pdfExtractor";
 import LLMService from "./llmService";
 import {
@@ -100,7 +101,7 @@ export class MindmapService {
       const mindmapMarkdown = mindmapResult.markdown;
 
       ztoolkit.log(
-        `[AI-Butler] 思维导图生成完成，长度: ${mindmapMarkdown.length}`,
+        `[zotero-aiuto] 思维导图生成完成，长度: ${mindmapMarkdown.length}`,
       );
 
       // ========== 阶段 3: 保存笔记 ==========
@@ -128,7 +129,7 @@ export class MindmapService {
         0,
       );
 
-      ztoolkit.log("[AI-Butler] 思维导图生成失败:", error);
+      ztoolkit.log("[zotero-aiuto] 思维导图生成失败:", error);
 
       throw error;
     }
@@ -188,7 +189,7 @@ export class MindmapService {
         prompt,
       );
       ztoolkit.log(
-        "[AI-Butler] 思维导图内容格式异常:",
+        "[zotero-aiuto] 思维导图内容格式异常:",
         trimmedContent.substring(0, 500),
       );
       throw new Error(
@@ -306,7 +307,7 @@ export class MindmapService {
       if (existingNote) await existingNote.erase();
     });
 
-    ztoolkit.log(`[AI-Butler] 思维导图笔记已创建: ${noteTitle}`);
+    ztoolkit.log(`[zotero-aiuto] 思维导图笔记已创建: ${noteTitle}`);
 
     return note;
   }
@@ -331,7 +332,7 @@ export class MindmapService {
 
       // 也检查笔记标题
       const noteHtml: string = (note as any).getNote?.() || "";
-      if (/<h2>\s*AI\s*管家思维导图\s*-/.test(noteHtml)) {
+      if (MINDMAP_HEADING_RE.test(noteHtml)) {
         return note;
       }
     }

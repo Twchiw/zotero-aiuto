@@ -26,6 +26,7 @@ import { LLMIncompleteError } from "./llmproviders/shared/completion";
  * @author AI-Butler Team
  */
 
+import { config } from "../../package.json";
 import { getString } from "../utils/locale";
 import { getPref } from "../utils/prefs";
 import { getConfiguredTableReviewPrompt } from "../utils/prompts";
@@ -40,6 +41,8 @@ import type { LLMApiAttemptDiagnostic } from "./llmService";
 import { isAbortError } from "./llmproviders/shared/requestAbort";
 import { TaskArtifacts, type FixedTaskArtifactType } from "./taskArtifacts";
 import { isTableFeatureEnabled } from "./uiCustomization";
+
+const TASK_QUEUE_PREF = `${config.prefsPrefix}.taskQueue`;
 
 function logTaskQueue(...args: Parameters<ZToolkit["log"]>): void {
   try {
@@ -585,14 +588,14 @@ export class TaskQueueManager {
 
     if (artifact.probeFailed) {
       logTaskQueue(
-        `[AI-Butler] 任务 ${task.id} 产物探测失败，按策略决定是否重新生成: ${artifact.reason || "unknown"}`,
+        `[zotero-aiuto] 任务 ${task.id} 产物探测失败，按策略决定是否重新生成: ${artifact.reason || "unknown"}`,
       );
       return policyRequiresRegeneration;
     }
 
     if (!artifact.exists) {
       logTaskQueue(
-        `[AI-Butler] 任务 ${task.id} 的真实产物缺失，重新生成: ${artifact.reason || "missing"}`,
+        `[zotero-aiuto] 任务 ${task.id} 的真实产物缺失，重新生成: ${artifact.reason || "missing"}`,
       );
       return true;
     }
@@ -738,7 +741,7 @@ export class TaskQueueManager {
 
   private async hasUsableTaskSource(item: Zotero.Item): Promise<boolean> {
     if (!isQueueableAiSourceItem(item)) {
-      logTaskQueue(`[AI-Butler] 跳过非顶层文献 AI 任务: ${item.id}`);
+      logTaskQueue(`[zotero-aiuto] 跳过非顶层文献 AI 任务: ${item.id}`);
       throw new Error(getInvalidAiSourceItemMessage());
     }
     return ContentExtractor.hasUsableAnalyzableAttachment(item);
@@ -1013,7 +1016,9 @@ export class TaskQueueManager {
     );
     const skippedCount = items.length - taskIds.length;
     if (skippedCount > 0) {
-      logTaskQueue(`[AI-Butler] 跳过 ${skippedCount} 篇无可用分析附件的文献`);
+      logTaskQueue(
+        `[zotero-aiuto] 跳过 ${skippedCount} 篇无可用分析附件的文献`,
+      );
     }
     return taskIds;
   }
@@ -2005,7 +2010,7 @@ export class TaskQueueManager {
   /**
    * 清空指定文献和任务类型对应的队列记录。
    *
-   * 用于批量删除 AI 管家笔记时同步移除旧任务，再按需要重新入普通队列。
+   * 用于批量删除 zotero-aiuto 笔记时同步移除旧任务，再按需要重新入普通队列。
    */
   public async clearTasksForItems(
     itemIds: Iterable<number>,
@@ -2793,7 +2798,7 @@ export class TaskQueueManager {
         this.notifyProgress(taskId, 100, getInvalidAiSourceItemMessage());
         this.notifyComplete(taskId, false, getInvalidAiSourceItemMessage());
         logTaskQueue(
-          `[AI-Butler] 任务目标不是顶层文献，已跳过执行: ${task.title} (${taskId})`,
+          `[zotero-aiuto] 任务目标不是顶层文献，已跳过执行: ${task.title} (${taskId})`,
         );
         return false;
       }
@@ -3100,7 +3105,7 @@ export class TaskQueueManager {
     const unknownValue = getString("common-unknown-value");
     const noneValue = getString("common-none-value");
     const lines = [
-      "AI-Butler task error details",
+      "zotero-aiuto task error details",
       `generatedAt: ${new Date().toISOString()}`,
       `taskId: ${task.id}`,
       `taskType: ${task.taskType || "summary"}`,
@@ -3350,10 +3355,12 @@ export class TaskQueueManager {
         return;
       }
 
-      logTaskQueue(`[AI-Butler] 自动触发一图总结: ${item.getField("title")}`);
+      logTaskQueue(
+        `[zotero-aiuto] 自动触发一图总结: ${item.getField("title")}`,
+      );
       await this.addImageSummaryTask(item);
     } catch (error) {
-      logTaskQueue(`[AI-Butler] 自动触发一图总结失败:`, error);
+      logTaskQueue(`[zotero-aiuto] 自动触发一图总结失败:`, error);
     }
   }
 
@@ -3400,10 +3407,7 @@ export class TaskQueueManager {
 
   private mergeStoredDeletedFixedTasks(): void {
     try {
-      const stored = Zotero.Prefs.get(
-        "extensions.zotero.aibutler.taskQueue",
-        true,
-      ) as string;
+      const stored = Zotero.Prefs.get(TASK_QUEUE_PREF, true) as string;
       if (!stored) return;
       const data = JSON.parse(stored);
       for (const raw of data?.deletedFixedTasks || []) {
@@ -3436,10 +3440,7 @@ export class TaskQueueManager {
    */
   private loadFromStorage(resetProcessingTasks: boolean): void {
     try {
-      const stored = Zotero.Prefs.get(
-        "extensions.zotero.aibutler.taskQueue",
-        true,
-      ) as string;
+      const stored = Zotero.Prefs.get(TASK_QUEUE_PREF, true) as string;
       if (!stored) {
         return;
       }
@@ -3520,11 +3521,7 @@ export class TaskQueueManager {
         savedAt,
       };
 
-      Zotero.Prefs.set(
-        "extensions.zotero.aibutler.taskQueue",
-        JSON.stringify(data),
-        true,
-      );
+      Zotero.Prefs.set(TASK_QUEUE_PREF, JSON.stringify(data), true);
       this.lastLoadedSnapshotAt = savedAt;
       this.clearedDeletedFixedTaskKeys.clear();
     } catch (error) {

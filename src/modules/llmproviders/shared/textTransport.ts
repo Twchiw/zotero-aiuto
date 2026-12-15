@@ -320,7 +320,7 @@ export async function requestLLMText(args: {
       delivery = delivery
         .then(() => onProgress(text))
         .catch((error) =>
-          ztoolkit.log("[AI-Butler] Stream callback failed:", error),
+          ztoolkit.log("[zotero-aiuto] Stream callback failed:", error),
         );
   });
   let processed = 0;
@@ -419,7 +419,7 @@ export async function requestLLMText(args: {
       object(payload.options).num_predict,
   );
   ztoolkit.log(
-    `[AI-Butler] ${provider}: completion=${result.completion}, reason=${result.finishReason}, maxOutputTokens=${result.maxOutputTokens ?? "server-default"}, outputTokens=${result.usage?.outputTokens ?? "unknown"}`,
+    `[zotero-aiuto] ${provider}: completion=${result.completion}, reason=${result.finishReason}, maxOutputTokens=${result.maxOutputTokens ?? "server-default"}, outputTokens=${result.usage?.outputTokens ?? "unknown"}`,
   );
   return result;
 }

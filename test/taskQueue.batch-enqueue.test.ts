@@ -35,7 +35,7 @@ type QueueFixture = Pick<TaskQueueManager, keyof TaskQueueManager> & {
   executeNextBatch(): Promise<void>;
 };
 
-const queuePref = "extensions.zotero.aibutler.taskQueue";
+const queuePref = "extensions.zotero.zotero-aiuto.taskQueue";
 const finishedTableStatuses = [
   TaskStatus.COMPLETED,
   TaskStatus.FAILED,

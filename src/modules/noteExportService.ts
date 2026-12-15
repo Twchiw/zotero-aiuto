@@ -110,7 +110,7 @@ export class NoteExportService {
         });
         mergeItemResult(result, itemResult);
       } catch (error: any) {
-        ztoolkit.log("[AI-Butler][NoteExport] 单篇论文导出失败:", {
+        ztoolkit.log("[zotero-aiuto][NoteExport] 单篇论文导出失败:", {
           itemId: entry.item.id,
           title: getItemTitle(entry.item),
           error,

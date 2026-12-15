@@ -1,7 +1,7 @@
 import { getPref } from "../utils/prefs";
 import { sanitizePathSegment } from "./noteExportPaths";
 
-const ATTACHMENT_TITLE_PREFIX = "[AI-Butler] MinerU Markdown";
+const ATTACHMENT_TITLE_PREFIX = "[zotero-aiuto] MinerU Markdown";
 const ATTACHMENT_TAG = "AI-MinerU-Markdown";
 
 type MineruMarkdownFileNameMode = "title" | "citationKey" | "citationKey-title";
@@ -35,7 +35,7 @@ export class MineruMarkdownSaver {
         }
       } catch (error) {
         ztoolkit.log(
-          "[AI-Butler][MinerU] 读取已保存 Markdown 附件失败:",
+          "[zotero-aiuto][MinerU] 读取已保存 Markdown 附件失败:",
           error,
         );
       }
@@ -95,7 +95,7 @@ export class MineruMarkdownSaver {
         if (typeof content === "string" && content.trim()) return content;
       }
     } catch (error) {
-      ztoolkit.log("[AI-Butler][MinerU] 读取外部 Markdown 缓存失败:", error);
+      ztoolkit.log("[zotero-aiuto][MinerU] 读取外部 Markdown 缓存失败:", error);
     }
     return null;
   }
@@ -162,7 +162,7 @@ export class MineruMarkdownSaver {
       return attachment;
     } catch (error) {
       ztoolkit.log(
-        "[AI-Butler][MinerU] 保存 Markdown 为 Zotero 子附件失败:",
+        "[zotero-aiuto][MinerU] 保存 Markdown 为 Zotero 子附件失败:",
         error,
       );
       return null;
@@ -198,7 +198,10 @@ export class MineruMarkdownSaver {
       await this.writeAssetsNextToMarkdown(targetPath, assets);
       return targetPath;
     } catch (error) {
-      ztoolkit.log("[AI-Butler][MinerU] 同步 Markdown 到外部目录失败:", error);
+      ztoolkit.log(
+        "[zotero-aiuto][MinerU] 同步 Markdown 到外部目录失败:",
+        error,
+      );
       return null;
     }
   }
@@ -269,7 +272,7 @@ export class MineruMarkdownSaver {
     markdown: string,
   ): Promise<string> {
     const tempDir = Services.dirsvc.get("TmpD", Ci.nsIFile).path;
-    const dir = PathUtils.join(tempDir, "zotero-ai-butler-mineru");
+    const dir = PathUtils.join(tempDir, "zotero-aiuto-mineru");
     await IOUtils.makeDirectory(dir, {
       ignoreExisting: true,
       createAncestors: true,

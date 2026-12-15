@@ -56,7 +56,7 @@ function defineMissingGlobal(target: any, key: string, value: unknown): void {
       });
     } catch (error) {
       ztoolkit.log(
-        `[AI-Butler][NoteExport] 注入浏览器全局对象失败: ${key}`,
+        `[zotero-aiuto][NoteExport] 注入浏览器全局对象失败: ${key}`,
         error,
       );
     }

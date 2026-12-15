@@ -1,6 +1,6 @@
 import {
-  classifyAiButlerNote,
-  type AiButlerNoteType,
+  classifyZoteroAiutoNote,
+  type ZoteroAiutoNoteType,
   type NoteTag,
 } from "./aiNoteClassifier";
 import { TaskQueueManager, type TaskType } from "./taskQueue";
@@ -87,7 +87,7 @@ const COLLECTION_CLEAN_TYPE_LABEL_KEYS: Record<
 };
 
 function isRegeneratableNoteType(
-  type: AiButlerNoteType | null,
+  type: ZoteroAiutoNoteType | null,
 ): type is RegeneratableAiNoteType {
   return (
     type === "summary" ||
@@ -99,7 +99,7 @@ function isRegeneratableNoteType(
 }
 
 function isCleanableNoteType(
-  type: AiButlerNoteType | null,
+  type: ZoteroAiutoNoteType | null,
 ): type is CleanableAiNoteType {
   return (
     type === "summary" ||
@@ -161,7 +161,7 @@ export class CollectionAiNoteCleaner {
         const tags: NoteTag[] =
           (note as { getTags?: () => NoteTag[] }).getTags?.() || [];
         const noteHtml = (note as { getNote?: () => string }).getNote?.() || "";
-        const noteType = classifyAiButlerNote(tags, noteHtml);
+        const noteType = classifyZoteroAiutoNote(tags, noteHtml);
 
         if (!isCleanableNoteType(noteType) || !cleanableTypes.has(noteType)) {
           continue;
@@ -244,7 +244,7 @@ export class CollectionAiNoteCleaner {
       } catch (error) {
         failedDeletes += 1;
         ztoolkit.log(
-          `[AI-Butler] 删除 AI 管家笔记失败: ${noteRecord.noteId}`,
+          `[zotero-aiuto] 删除 zotero-aiuto 笔记失败: ${noteRecord.noteId}`,
           error,
         );
       }

@@ -1,6 +1,6 @@
 /**
  * Preferences window loader script
- * This script runs inside the Zotero preferences pane window for AI-Butler.
+ * This script runs inside the Zotero preferences pane window for zotero-aiuto.
  * It delegates initialization to the addon's hooks without requiring inline scripts.
  */
 import { config } from "../package.json";
@@ -21,9 +21,9 @@ import { config } from "../package.json";
         doc?.defaultView || (globalThis as any).window || (globalThis as any);
       hooks.onPrefsEvent("load", { window: win as Window });
     } else {
-      console.warn("[AI-Butler][Prefs] hooks.onPrefsEvent not available");
+      console.warn("[zotero-aiuto][Prefs] hooks.onPrefsEvent not available");
     }
   } catch (e) {
-    console.error("[AI-Butler][Prefs] prefs-entry execution error:", e);
+    console.error("[zotero-aiuto][Prefs] prefs-entry execution error:", e);
   }
 })();

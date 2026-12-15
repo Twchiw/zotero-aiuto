@@ -25,7 +25,7 @@ async function startup(data, reason) {
   var majorVersion = versionMatch ? Number(versionMatch[1]) : 0;
   if (majorVersion < 6)
     throw new Error(
-      "AI Butler: unsupported or unrecognized Zotero version: " +
+      "zotero-aiuto: unsupported or unrecognized Zotero version: " +
         Zotero.version,
     );
   var legacy = majorVersion === 6;
@@ -56,7 +56,7 @@ async function startup(data, reason) {
     if (typeof Localization === "undefined") missing.push("Localization");
     if (missing.length)
       throw new Error(
-        "AI Butler: modern Zotero " +
+        "zotero-aiuto: modern Zotero " +
           Zotero.version +
           " is missing required capabilities: " +
           missing.join(", "),

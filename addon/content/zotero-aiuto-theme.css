@@ -1,7 +1,7 @@
-/* AI Butler 统一主题变量与基础组件样式 */
+/* zotero-aiuto 统一主题变量与基础组件样式 */
 
 /* 亮色变量（作用域：根容器）*/
-.ai-butler-root {
+.zotero-aiuto-root {
   --ai-bg: #f5f5f5;
   --ai-surface: #ffffff;
   --ai-surface-2: #fafafa;
@@ -25,8 +25,8 @@
 }
 
 /* 暗色变量（作用域：根容器 + 备用直接应用场景）*/
-.ai-butler-root.ai-butler-dark,
-.ai-butler-dark {
+.zotero-aiuto-root.zotero-aiuto-dark,
+.zotero-aiuto-dark {
   --ai-bg: #141414;
   --ai-surface: #1e1e1e;
   --ai-surface-2: #232323;
@@ -50,12 +50,12 @@
 }
 
 /* 基础容器着色（尽量使用变量，避免硬编码）*/
-.ai-butler-root,
-.ai-butler-dark {
+.zotero-aiuto-root,
+.zotero-aiuto-dark {
   color: var(--ai-text);
 }
 
-#ai-butler-main-window {
+#zotero-aiuto-main-window {
   background: var(--ai-bg) !important;
 }
 
@@ -82,55 +82,55 @@
 }
 
 /* A bounded navigation row also neutralizes Zotero's native button margins. */
-#tab-bar.ai-butler-main-tabs {
+#tab-bar.zotero-aiuto-main-tabs {
   border-bottom: 1px solid var(--ai-border) !important;
 }
 
-.ai-butler-main-tabs .tab-button {
+.zotero-aiuto-main-tabs .tab-button {
   -moz-appearance: none;
   appearance: none;
 }
 
-.ai-butler-main-tabs .main-tab-icon {
+.zotero-aiuto-main-tabs .main-tab-icon {
   flex: none;
   font-size: 14px;
   line-height: 1;
 }
 
-.ai-butler-main-tabs .main-tab-label {
+.zotero-aiuto-main-tabs .main-tab-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.ai-butler-main-tabs .tab-button:focus-visible {
+.zotero-aiuto-main-tabs .tab-button:focus-visible {
   outline: 2px solid var(--ai-accent);
   outline-offset: -2px;
 }
 
 @media (max-width: 540px) {
-  #tab-bar.ai-butler-main-tabs {
+  #tab-bar.zotero-aiuto-main-tabs {
     padding-inline: 4px !important;
     gap: 2px !important;
   }
 
-  .ai-butler-main-tabs .tab-button {
+  .zotero-aiuto-main-tabs .tab-button {
     padding-inline: 3px !important;
     font-size: 12px !important;
   }
 
-  .ai-butler-main-tabs .main-tab-icon {
+  .zotero-aiuto-main-tabs .main-tab-icon {
     display: none;
   }
 }
 
 /* 表单控件（输入、选择、文本域）*/
-.ai-butler-root input,
-.ai-butler-root select,
-.ai-butler-root textarea,
-.ai-butler-dark input,
-.ai-butler-dark select,
-.ai-butler-dark textarea {
+.zotero-aiuto-root input,
+.zotero-aiuto-root select,
+.zotero-aiuto-root textarea,
+.zotero-aiuto-dark input,
+.zotero-aiuto-dark select,
+.zotero-aiuto-dark textarea {
   background: var(--ai-input-bg) !important;
   color: var(--ai-input-text) !important;
   border-color: var(--ai-input-border) !important;
@@ -241,19 +241,19 @@
 }
 
 /* 通用标题样式(section heading) */
-.ai-butler-root h3,
-.ai-butler-dark h3 {
+.zotero-aiuto-root h3,
+.zotero-aiuto-dark h3 {
   color: var(--ai-text) !important;
 }
 
 /* 表单组标签 */
-.ai-butler-root label,
-.ai-butler-dark label {
+.zotero-aiuto-root label,
+.zotero-aiuto-dark label {
   color: var(--ai-text) !important;
 }
 
 /* 表单组描述文字 */
-.ai-butler-root .form-description,
-.ai-butler-dark .form-description {
+.zotero-aiuto-root .form-description,
+.zotero-aiuto-dark .form-description {
   color: var(--ai-text-muted) !important;
 }

@@ -204,14 +204,14 @@ type LLMEndpoint = {
 `LLMResponse` 现在包含 `endpointId`、`providerName`、`providerId`、`model`、`generatedAt`。保存到 Zotero 的 LLM 笔记应通过 `src/modules/llmNoteMetadata.ts` 写入 HTML comment metadata block：
 
 ```html
-<!-- AI_BUTLER_LLM_BLOCK_BEGIN::v1::<blockId>::<nonce> -->
-<!-- AI_BUTLER_LLM_META_B64URL::v1::<base64url-json> -->
-<h2>AI 管家 - paper title</h2>
-<div data-ai-butler-llm-source="v1">AI 来源：供应商、模型、生成时间</div>
+<!-- ZOTERO_AIUTO_LLM_BLOCK_BEGIN::v1::<blockId>::<nonce> -->
+<!-- ZOTERO_AIUTO_LLM_META_B64URL::v1::<base64url-json> -->
+<h2>zotero-aiuto - paper title</h2>
+<div data-zotero-aiuto-llm-source="v1">AI 来源：供应商、模型、生成时间</div>
 ...visible generated content...
-<!-- AI_BUTLER_LLM_BLOCK_END::v1::<blockId>::<checksum> -->
+<!-- ZOTERO_AIUTO_LLM_BLOCK_END::v1::<blockId>::<checksum> -->
 ```
 
-侧边栏渲染正文前必须调用 `LLMNoteMetadataService.stripSidebarMetadata()`，不要把机器用注释或正文来源栏重复显示到侧边栏正文里；`data-ai-butler-llm-source="v1"` 来源栏是面向 Zotero 笔记正文的可见内容。侧边栏需要读取结构化来源时，用 `getLatest()` 或多模型场景中的 `parseAll()`，并通过标题旁的供应商选择框切换 block。
+侧边栏渲染正文前必须调用 `LLMNoteMetadataService.stripSidebarMetadata()`，不要把机器用注释或正文来源栏重复显示到侧边栏正文里；`data-zotero-aiuto-llm-source="v1"` 来源栏是面向 Zotero 笔记正文的可见内容。侧边栏需要读取结构化来源时，用 `getLatest()` 或多模型场景中的 `parseAll()`，并通过标题旁的供应商选择框切换 block。
 
 多模型同时总结通过 `multiModelSummaryEnabled` 和 `multiModelSummaryEndpointIds` 控制，只在 `NoteGenerator.generateNoteForItem()` 中生效。开启后，总结工作流会按用户选择并行调用 `LLMService.generateWithEndpoint()` / `chatWithEndpoint()`，每个成功模型写入一个独立 metadata block；其他 LLM 功能仍使用主路由策略。部分供应商失败时保存成功结果，全部失败时抛错且不创建错误笔记。

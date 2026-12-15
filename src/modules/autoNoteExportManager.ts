@@ -49,7 +49,7 @@ export class AutoNoteExportManager {
     const timerId = setTimeout(() => {
       this.pendingTimers.delete(itemId);
       this.exportIfEligible(itemId).catch((error) => {
-        ztoolkit.log("[AI-Butler][AutoNoteExport] 自动导出失败:", error);
+        ztoolkit.log("[zotero-aiuto][AutoNoteExport] 自动导出失败:", error);
       });
     }, 1200) as any as number;
     this.pendingTimers.set(itemId, timerId);
@@ -82,7 +82,7 @@ export class AutoNoteExportManager {
       requireBothNotes: true,
     });
     ztoolkit.log(
-      `[AI-Butler][AutoNoteExport] 自动导出完成: ${result.title}, exported=${result.exportedFiles}, skipped=${result.skippedFiles}`,
+      `[zotero-aiuto][AutoNoteExport] 自动导出完成: ${result.title}, exported=${result.exportedFiles}, skipped=${result.skippedFiles}`,
     );
     return result.success;
   }

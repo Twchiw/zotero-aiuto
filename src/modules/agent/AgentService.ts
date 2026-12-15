@@ -62,7 +62,7 @@ export class AgentService {
       try {
         listener();
       } catch (error) {
-        ztoolkit.log("[AI-Butler Agent] View update failed", error);
+        ztoolkit.log("[zotero-aiuto Agent] View update failed", error);
       }
     }
   }

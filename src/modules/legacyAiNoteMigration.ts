@@ -63,7 +63,7 @@ export async function promptLegacyAiNoteRenameIfNeeded(): Promise<void> {
     });
   } catch (error) {
     ztoolkit.log(
-      "[AI-Butler] Legacy AI note compatibility prompt failed:",
+      "[zotero-aiuto] Legacy AI note compatibility prompt failed:",
       error,
     );
   }
@@ -123,7 +123,7 @@ async function getLibraryItems(libraryID: number): Promise<Zotero.Item[]> {
     return (await Zotero.Items.getAll(libraryID)) as Zotero.Item[];
   } catch (error) {
     ztoolkit.log(
-      "[AI-Butler] Failed to scan library " +
+      "[zotero-aiuto] Failed to scan library " +
         libraryID +
         " for legacy AI notes:",
       error,
@@ -178,7 +178,7 @@ async function markLegacyNotesAsSummary(
       renamed += 1;
     } catch (error) {
       ztoolkit.log(
-        "[AI-Butler] Failed to mark legacy AI note " +
+        "[zotero-aiuto] Failed to mark legacy AI note " +
           record.noteId +
           " as AI summary:",
         error,
@@ -197,7 +197,7 @@ function renameLegacyHeading(html: string): string {
 
 function showRenameResult(renamed: number, total: number): void {
   try {
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 5000,
     })

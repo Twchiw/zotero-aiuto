@@ -40,7 +40,7 @@ export class TaskArtifacts {
       };
     } catch (error) {
       ztoolkit.log(
-        `[AI-Butler] Failed to probe ${taskType} artifact for item ${item.id}:`,
+        `[zotero-aiuto] Failed to probe ${taskType} artifact for item ${item.id}:`,
         error,
       );
       return {

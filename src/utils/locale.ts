@@ -1,5 +1,5 @@
 /**
- * i18n helpers for Zotero AI Butler.
+ * i18n helpers for zotero-aiuto.
  */
 
 import { config } from "../../package.json";

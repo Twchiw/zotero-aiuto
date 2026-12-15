@@ -83,7 +83,7 @@ export class AutoScanManager {
         },
       },
       ["item"],
-      "ai-butler-auto-scan",
+      "zotero-aiuto-auto-scan",
     );
 
     this.running = true;

@@ -10,14 +10,14 @@ import { ProviderRegistry } from "../src/modules/llmproviders/ProviderRegistry";
 // 输出结果：成功/失败/配置缺失/不支持/超时分类。
 // =================================================
 
-// 最小 1 页 PDF 的 Base64（内嵌 “Hello AI Butler” 文本）
+// 最小 1 页 PDF 的 Base64（内嵌 “Hello zotero-aiuto” 文本）
 const PDF_BASE64 =
   "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFsgMyAwIFIgXSAvQ291bnQgMSA+PgplbmRvYmoKMyAwIG9iago8PCAvVHlwZSAvUGFnZSAvUGFyZW50IDIgMCBSIC9NZWRpYUJveCBbMCAwIDIwMCAyMDAgXSAvQ29udGVudHMgNCAwIFIgL0RvUmVzb3VyY2VzIDUgMCBSID4+CmVuZG9iago0IDAgb2JqCjw8IC9MZW5ndGggNTUgPj4Kc3RyZWFtCkJUIC9GMSAyNCBUZiA3MiAxMjAgVGQgKEhlbGxvIEFJIEJ1dGxlcikgVGogIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvUmVzb3VyY2VzIC9Gb250IDw8IC9GMSA2IDAgUiA+PiA+PgplbmRvYmoKNiAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgL05hbWUgL0YxID4+CmVuZG9iagp4cmVmCjAgNwowMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDEgMDAwMDAgbiAKMDAwMDAwMDY2IDAwMDAwIG4gCjAwMDAwMDE1NSAwMDAwMCBuIAowMDAwMDAyNzAgMDAwMDAgbiAKMDAwMDAwMzYyIDAwMDAwIG4gCjAwMDAwMDQ2NSAwMDAwMCBuIAp0cmFpbGVyCjw8IC9TaXplIDYgL1Jvb3QgMSAwIFIgL0luZm8gNyAwIFIgL0lEIFsgPDY5NzRmZjYyMWI1ZTgxODJjYTVmZWFmMTE2ZmE0NmNkPiA8Njk3NGZmNjIxYjVlODE4MmNhNWZlYWYxMTZmYTQ2Y2Q+IF0gPj4Kc3RhcnR4cmVmCjUyMAolJUVPRgo=";
 
 function getPrefSafe(key: string): string | boolean | undefined {
   try {
     // @ts-expect-error Zotero global available in test harness
-    return Zotero?.Prefs?.get?.(`extensions.zotero.aiButler.${key}`);
+    return Zotero?.Prefs?.get?.(`extensions.zotero.zotero-aiuto.${key}`);
   } catch {
     return undefined;
   }
@@ -25,7 +25,7 @@ function getPrefSafe(key: string): string | boolean | undefined {
 
 function setPrefSafe(key: string, value: any) {
   try {
-    Zotero?.Prefs?.set?.(`extensions.zotero.aiButler.${key}`, value, true);
+    Zotero?.Prefs?.set?.(`extensions.zotero.zotero-aiuto.${key}`, value, true);
   } catch (_e) {
     /* noop */
   }
@@ -55,7 +55,7 @@ async function runSummary(
   try {
     const content = base64
       ? PDF_BASE64
-      : "This is a tiny test text about AI Butler.";
+      : "This is a tiny test text about zotero-aiuto.";
     const chunks: string[] = [];
     const result = await LLMClient.generateSummary(
       content,
@@ -141,8 +141,8 @@ async function runConnection(providerId: string): Promise<TestResult> {
 const providers = ProviderRegistry.list();
 // Test profiles can already contain usable endpoints even without a local .env.
 const liveProviders =
-  (globalThis as { __aiButlerLiveProviderTests?: boolean })
-    .__aiButlerLiveProviderTests === true;
+  (globalThis as { __zoteroAiutoLiveProviderTests?: boolean })
+    .__zoteroAiutoLiveProviderTests === true;
 
 describe("LLM Providers", function () {
   it("should have at least one provider registered", function () {

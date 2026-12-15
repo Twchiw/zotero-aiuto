@@ -206,7 +206,7 @@ describe("TaskQueue settings reload and startup resume (#467)", function () {
 
   it("restores each review's original prompt and falls back for legacy snapshots", async function () {
     const Queue = TaskQueueManager as unknown as new () => TaskQueueManager;
-    const queueKey = "extensions.zotero.aibutler.taskQueue";
+    const queueKey = "extensions.zotero.zotero-aiuto.taskQueue";
     const promptKey = `${config.prefsPrefix}.tableReviewPrompt`;
     const attachment = { id: 42, parentID: 41 } as Zotero.Item;
     const parent = { id: 41, getField: () => "Example" } as Zotero.Item;
@@ -283,7 +283,7 @@ describe("TaskQueue settings reload and startup resume (#467)", function () {
   });
 
   it("aborts in-flight work on unload and preserves the successor's snapshot", async function () {
-    const queueKey = "extensions.zotero.aibutler.taskQueue";
+    const queueKey = "extensions.zotero.zotero-aiuto.taskQueue";
     const pending = task(1, TaskStatus.PENDING);
     prefs.set(queueKey, JSON.stringify({ tasks: [pending] }));
     let entered!: () => void;

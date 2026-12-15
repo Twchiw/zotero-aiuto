@@ -27,8 +27,8 @@ await mkdir(probe, { recursive: true });
 await mkdir(extensions, { recursive: true });
 await mkdir(library);
 await copyFile(
-  process.argv[3] || ".scaffold/build/zotero-ai-butler.xpi",
-  path.join(extensions, "zotero-ai-butler@github.com.xpi"),
+  process.argv[3] || ".scaffold/build/zotero-aiuto.xpi",
+  path.join(extensions, "zotero-aiuto@github.com.xpi"),
 );
 const prefs = {
   "extensions.logging.enabled": true,
@@ -40,9 +40,9 @@ const prefs = {
   // Each run gets a fresh profile. Skip Zotero's browser welcome page and in-app tips.
   "extensions.zotero.firstRun2": false,
   "extensions.zotero.firstRunGuidance": false,
-  "extensions.zotero.aiButler.onboardingTutorialSeenVersion": "1",
-  "extensions.zotero.aiButler.autoScan": false,
-  "extensions.zotero.aiButler.noteExportEnabled": false,
+  "extensions.zotero.zotero-aiuto.onboardingTutorialSeenVersion": "1",
+  "extensions.zotero.zotero-aiuto.autoScan": false,
+  "extensions.zotero.zotero-aiuto.noteExportEnabled": false,
   "extensions.zotero.sync.autoSync": false,
   "extensions.zotero.automaticScraperUpdates": false,
   // A fresh test profile must never install integrations into the user's Office folders.
@@ -69,13 +69,13 @@ await writeFile(
 );
 await writeFile(
   path.join(probe, "install.rdf"),
-  '<?xml version="1.0"?><RDF xmlns="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:em="http://www.mozilla.org/2004/em-rdf#"><Description about="urn:mozilla:install-manifest"><em:id>ai-butler-compat-probe@example.org</em:id><em:name>Compatibility probe</em:name><em:version>1.0</em:version><em:type>2</em:type><em:bootstrap>true</em:bootstrap><em:targetApplication><Description><em:id>zotero@chnm.gmu.edu</em:id><em:minVersion>6.0.27</em:minVersion><em:maxVersion>6.*</em:maxVersion></Description></em:targetApplication></Description></RDF>',
+  '<?xml version="1.0"?><RDF xmlns="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:em="http://www.mozilla.org/2004/em-rdf#"><Description about="urn:mozilla:install-manifest"><em:id>zotero-aiuto-compat-probe@example.org</em:id><em:name>Compatibility probe</em:name><em:version>1.0</em:version><em:type>2</em:type><em:bootstrap>true</em:bootstrap><em:targetApplication><Description><em:id>zotero@chnm.gmu.edu</em:id><em:minVersion>6.0.27</em:minVersion><em:maxVersion>6.*</em:maxVersion></Description></em:targetApplication></Description></RDF>',
 );
 const probeManifest = JSON.parse(
   await readFile(".scaffold/build/addon/manifest.json", "utf8"),
 );
 probeManifest.name = "Compatibility probe";
-probeManifest.applications.zotero.id = "ai-butler-compat-probe@example.org";
+probeManifest.applications.zotero.id = "zotero-aiuto-compat-probe@example.org";
 probeManifest.applications.zotero.update_url =
   "https://example.invalid/compatibility-probe.json";
 delete probeManifest.icons;
@@ -188,7 +188,7 @@ await writeFile(
 const probeZip = new AdmZip();
 probeZip.addLocalFolder(probe);
 probeZip.writeZip(
-  path.join(extensions, "ai-butler-compat-probe@example.org.xpi"),
+  path.join(extensions, "zotero-aiuto-compat-probe@example.org.xpi"),
 );
 const child = spawn(
   executable,
@@ -208,7 +208,7 @@ const captureOutput = (chunk) => {
   const diagnostic = String(chunk)
     .split("\n")
     .filter((line) =>
-      /AI_BUTLER_PROBE:|invalid manifest|Extension is invalid/i.test(line),
+      /ZOTERO_AIUTO_PROBE:|invalid manifest|Extension is invalid/i.test(line),
     );
   if (diagnostic.length) console.log(diagnostic.join("\n"));
 };

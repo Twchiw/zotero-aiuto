@@ -6,14 +6,14 @@
  * 本模块提供插件工作状态的可视化概览
  *
  * 主要职责:
- * 1. 展示管家工作状态 (工作中/休息中)
+ * 1. 展示助手工作状态 (工作中/休息中)
  * 2. 显示实时统计数据和图表
  * 3. 展示最近处理的文献列表
  * 4. 提供快速操作入口
  * 5. 显示系统健康状态
  *
  * 显示内容:
- * - 管家状态卡片
+ * - 助手状态卡片
  * - 统计数据总览
  * - 处理趋势图表
  * - 最近活动列表
@@ -34,9 +34,9 @@ import { openInteractiveOnboardingTour } from "../onboarding";
 import { createCard, createStyledButton } from "./ui/components";
 
 /**
- * 管家状态枚举
+ * 助手状态枚举
  */
-export enum ButlerStatus {
+export enum AiutoStatus {
   WORKING = "working", // 工作中
   IDLE = "idle", // 休息中
   ERROR = "error", // 错误状态
@@ -69,8 +69,8 @@ export interface RecentActivity {
  * 仪表盘视图类
  */
 export class DashboardView extends BaseView {
-  /** 当前管家状态 */
-  private butlerStatus: ButlerStatus = ButlerStatus.IDLE;
+  /** 当前助手状态 */
+  private aiutoStatus: AiutoStatus = AiutoStatus.IDLE;
 
   /** 统计数据 */
   private stats: DashboardStats = {
@@ -181,7 +181,7 @@ export class DashboardView extends BaseView {
    */
   protected renderContent(): HTMLElement {
     const container = this.createElement("div", {
-      id: "ai-butler-dashboard-view",
+      id: "zotero-aiuto-dashboard-view",
       styles: {
         position: "relative",
         display: "flex",
@@ -195,7 +195,7 @@ export class DashboardView extends BaseView {
     // 头部区域
     const header = this.createHeader();
 
-    // 管家状态卡片
+    // 助手状态卡片
     this.statusCard = this.createStatusCard();
 
     // 统计数据区域
@@ -242,13 +242,13 @@ export class DashboardView extends BaseView {
   }
 
   /**
-   * 创建管家状态卡片
+   * 创建助手状态卡片
    *
    * @private
    */
   private createStatusCard(): HTMLElement {
     const card = this.createElement("div", {
-      id: "butler-status-card",
+      id: "zotero-aiuto-status-card",
       styles: {
         margin: "0 20px 20px 20px",
         padding: "30px",
@@ -474,11 +474,11 @@ export class DashboardView extends BaseView {
       );
 
       if (action.id === "setup") {
-        button.id = "ai-butler-quick-action-setup";
+        button.id = "zotero-aiuto-quick-action-setup";
       } else if (action.id === "task-queue") {
-        button.id = "ai-butler-quick-action-tasks";
+        button.id = "zotero-aiuto-quick-action-tasks";
       } else if (action.id === "onboarding") {
-        button.id = "ai-butler-quick-action-onboarding";
+        button.id = "zotero-aiuto-quick-action-onboarding";
       }
 
       button.addEventListener("click", () => {
@@ -547,18 +547,18 @@ export class DashboardView extends BaseView {
   }
 
   /**
-   * 更新管家状态
+   * 更新助手状态
    *
    * @param status 状态
    * @param currentItem 当前处理的文献标题
    * @param remaining 剩余数量
    */
-  public updateButlerStatus(
-    status: ButlerStatus,
+  public updateAiutoStatus(
+    status: AiutoStatus,
     currentItem?: string,
     remaining?: number,
   ): void {
-    this.butlerStatus = status;
+    this.aiutoStatus = status;
 
     if (!this.statusCard) return;
 
@@ -569,7 +569,7 @@ export class DashboardView extends BaseView {
     if (!statusIcon || !statusText || !statusDetail) return;
 
     switch (status) {
-      case ButlerStatus.WORKING:
+      case AiutoStatus.WORKING:
         statusIcon.textContent = "🧐";
         statusText.textContent = getString("dashboard-status-working");
         statusDetail.textContent = currentItem
@@ -588,7 +588,7 @@ export class DashboardView extends BaseView {
           "linear-gradient(135deg, #f093fb 0%, #f5576c 100%)";
         break;
 
-      case ButlerStatus.IDLE:
+      case AiutoStatus.IDLE:
         statusIcon.textContent = "😴";
         statusText.textContent = getString("dashboard-status-idle");
         statusDetail.textContent = getString("dashboard-status-idle-detail", {
@@ -598,7 +598,7 @@ export class DashboardView extends BaseView {
           "linear-gradient(135deg, #667eea 0%, #764ba2 100%)";
         break;
 
-      case ButlerStatus.ERROR:
+      case AiutoStatus.ERROR:
         statusIcon.textContent = "😵";
         statusText.textContent = getString("dashboard-status-error");
         statusDetail.textContent = getString("dashboard-status-error-detail");
@@ -793,7 +793,7 @@ export class DashboardView extends BaseView {
    * @private
    */
   private async handleQuickAction(action: string): Promise<void> {
-    ztoolkit.log(`[AI Butler] 快捷操作: ${action}`);
+    ztoolkit.log(`[zotero-aiuto] 快捷操作: ${action}`);
 
     switch (action) {
       case "setup":
@@ -815,7 +815,7 @@ export class DashboardView extends BaseView {
       case "start-auto-scan":
         setPref("autoScan", true);
         AutoScanManager.getInstance().start();
-        new ztoolkit.ProgressWindow("AI Butler")
+        new ztoolkit.ProgressWindow("zotero-aiuto")
           .createLine({
             text: getString("dashboard-auto-scan-started"),
             type: "success",
@@ -826,7 +826,7 @@ export class DashboardView extends BaseView {
       case "pause-auto-scan":
         setPref("autoScan", false);
         AutoScanManager.getInstance().stop();
-        new ztoolkit.ProgressWindow("AI Butler")
+        new ztoolkit.ProgressWindow("zotero-aiuto")
           .createLine({
             text: getString("dashboard-auto-scan-paused"),
             type: "default",
@@ -841,7 +841,7 @@ export class DashboardView extends BaseView {
 
       case "clear-completed":
         this.taskQueueManager.clearCompleted();
-        new ztoolkit.ProgressWindow("AI Butler")
+        new ztoolkit.ProgressWindow("zotero-aiuto")
           .createLine({
             text: getString("dashboard-completed-cleared"),
             type: "success",
@@ -856,7 +856,7 @@ export class DashboardView extends BaseView {
         break;
 
       default:
-        new ztoolkit.ProgressWindow("AI Butler")
+        new ztoolkit.ProgressWindow("zotero-aiuto")
           .createLine({
             text: getString("dashboard-feature-in-development", {
               args: { action },
@@ -875,7 +875,7 @@ export class DashboardView extends BaseView {
   private getMainWindow(): MainWindow | null {
     // 从全局存储获取主窗口实例
     const win = Zotero.getMainWindow();
-    return ((win as any).__aiButlerMainWindow as MainWindow) || null;
+    return ((win as any).__zoteroAiutoMainWindow as MainWindow) || null;
   }
 
   // ==================== 数据刷新 ====================
@@ -919,17 +919,17 @@ export class DashboardView extends BaseView {
     // 获取队列统计数据
     const queueStats = this.taskQueueManager.getStats();
 
-    // 计算管家状态
-    const butlerStatus = this.calculateButlerStatus(queueStats);
+    // 计算助手状态
+    const aiutoStatus = this.calculateAiutoStatus(queueStats);
 
     // 获取当前处理的任务
     const processingTask = this.taskQueueManager.getTasksByStatus(
       TaskStatus.PROCESSING,
     )[0];
 
-    // 更新管家状态
-    this.updateButlerStatus(
-      butlerStatus,
+    // 更新助手状态
+    this.updateAiutoStatus(
+      aiutoStatus,
       processingTask?.title,
       queueStats.pending + queueStats.priority,
     );
@@ -959,20 +959,20 @@ export class DashboardView extends BaseView {
   }
 
   /**
-   * 计算管家状态
+   * 计算助手状态
    *
    * @private
    */
-  private calculateButlerStatus(stats: QueueStats): ButlerStatus {
+  private calculateAiutoStatus(stats: QueueStats): AiutoStatus {
     if (stats.processing > 0) {
-      return ButlerStatus.WORKING;
+      return AiutoStatus.WORKING;
     }
 
     if (stats.failed > 0 && stats.pending === 0 && stats.priority === 0) {
-      return ButlerStatus.ERROR;
+      return AiutoStatus.ERROR;
     }
 
-    return ButlerStatus.IDLE;
+    return AiutoStatus.IDLE;
   }
 
   /**
@@ -1068,7 +1068,7 @@ export class DashboardView extends BaseView {
 
     // 显示通知
     if (success) {
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeTime: 3000,
       })
         .createLine({
@@ -1079,7 +1079,7 @@ export class DashboardView extends BaseView {
         })
         .show();
     } else {
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeTime: 5000,
       })
         .createLine({

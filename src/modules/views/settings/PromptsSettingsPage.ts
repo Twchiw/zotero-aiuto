@@ -2672,11 +2672,11 @@ export class PromptsSettingsPage {
   } {
     const doc = Zotero.getMainWindow().document;
     this.container
-      .querySelectorAll(".ai-butler-page-dialog")
+      .querySelectorAll(".zotero-aiuto-page-dialog")
       .forEach((node: Element) => node.remove());
 
     const overlay = doc.createElement("div");
-    overlay.className = "ai-butler-page-dialog";
+    overlay.className = "zotero-aiuto-page-dialog";
     Object.assign(overlay.style, {
       position: "fixed",
       inset: "0",

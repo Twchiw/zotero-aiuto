@@ -256,7 +256,7 @@ function protectDisplayCode(markdown: string): {
 } {
   const codeBlocks: string[] = [];
   const protect = (match: string): string => {
-    const placeholder = `AIBUTLERCODEBLOCK${codeBlocks.length}END`;
+    const placeholder = `ZOTEROAIUTOCODEBLOCK${codeBlocks.length}END`;
     codeBlocks.push(match);
     return placeholder;
   };
@@ -315,7 +315,7 @@ export function markdownToDisplayHtml(markdown: string): string {
   html = html.replace(/\\\\([()[\]])/g, "\\$1");
 
   const pushFormula = (content: string, isBlock: boolean): string => {
-    const placeholder = `AI_BUTLER_FORMULA_${isBlock ? "BLOCK" : "INLINE"}_${formulas.length}_END`;
+    const placeholder = `ZOTERO_AIUTO_FORMULA_${isBlock ? "BLOCK" : "INLINE"}_${formulas.length}_END`;
     formulas.push({ content: String(content || "").trim(), isBlock });
     return placeholder;
   };
@@ -343,7 +343,7 @@ export function markdownToDisplayHtml(markdown: string): string {
   );
 
   html = html.replace(
-    /AIBUTLERCODEBLOCK(\d+)END/g,
+    /ZOTEROAIUTOCODEBLOCK(\d+)END/g,
     (_match, index: string) =>
       protectedCode.codeBlocks[parseInt(index, 10)] ?? _match,
   );
@@ -382,12 +382,12 @@ export function markdownToDisplayHtml(markdown: string): string {
   };
 
   html = html.replace(
-    /<p>\s*AI_BUTLER_FORMULA_BLOCK_(\d+)_END\s*<\/p>/g,
+    /<p>\s*ZOTERO_AIUTO_FORMULA_BLOCK_(\d+)_END\s*<\/p>/g,
     (match, index) => renderFormula(match, "BLOCK", index),
   );
 
   return html.replace(
-    /AI_BUTLER_FORMULA_(BLOCK|INLINE)_(\d+)_END/g,
+    /ZOTERO_AIUTO_FORMULA_(BLOCK|INLINE)_(\d+)_END/g,
     renderFormula,
   );
 }
@@ -430,8 +430,12 @@ function escapeRegExp(text: string): string {
 
 function readHtmlAttribute(html: string, name: string): string {
   const escapedName = escapeRegExp(name);
+  const attributePattern = escapedName.replace(
+    /^data-zotero-aiuto-/,
+    "data-(?:zotero-aiuto|ai-butler)-",
+  );
   const match = html.match(
-    new RegExp(`\\b${escapedName}\\s*=\\s*(["'])([\\s\\S]*?)\\1`, "i"),
+    new RegExp(`\\b${attributePattern}\\s*=\\s*(["'])([\\s\\S]*?)\\1`, "i"),
   );
   return match ? unescapeHtml(match[2]) : "";
 }
@@ -544,7 +548,10 @@ function findElementsByOpeningTag(
 function decodePairFromDataAttribute(
   openingTag: string,
 ): FollowUpChatPair | null {
-  const encodedJson = readHtmlAttribute(openingTag, "data-ai-butler-chat-json");
+  const encodedJson = readHtmlAttribute(
+    openingTag,
+    "data-zotero-aiuto-chat-json",
+  );
   if (!encodedJson) return null;
 
   try {
@@ -556,9 +563,11 @@ function decodePairFromDataAttribute(
 
 function isFollowUpPairOpeningTag(openingTag: string): boolean {
   return (
-    readHtmlAttribute(openingTag, "data-ai-butler-chat-pair") === "v1" ||
-    !!readHtmlAttribute(openingTag, "data-ai-butler-chat-json") ||
-    /^ai-butler-pair-/.test(readHtmlAttribute(openingTag, "id"))
+    readHtmlAttribute(openingTag, "data-zotero-aiuto-chat-pair") === "v1" ||
+    !!readHtmlAttribute(openingTag, "data-zotero-aiuto-chat-json") ||
+    /^(?:zotero-aiuto|ai-butler)-pair-/.test(
+      readHtmlAttribute(openingTag, "id"),
+    )
   );
 }
 
@@ -567,7 +576,7 @@ function inferFollowUpChatRole(
 ): "user" | "assistant" | null {
   const explicitRole = readHtmlAttribute(
     openingTag,
-    "data-ai-butler-chat-role",
+    "data-zotero-aiuto-chat-role",
   );
   if (explicitRole === "user" || explicitRole === "assistant") {
     return explicitRole;
@@ -598,8 +607,11 @@ function parsePairFromVisibleElement(
     return encodedPair;
 
   const pairId =
-    readHtmlAttribute(element.openingTag, "data-ai-butler-chat-pair-id") ||
-    readHtmlAttribute(element.openingTag, "id").replace(/^ai-butler-pair-/, "");
+    readHtmlAttribute(element.openingTag, "data-zotero-aiuto-chat-pair-id") ||
+    readHtmlAttribute(element.openingTag, "id").replace(
+      /^(?:zotero-aiuto|ai-butler)-pair-/,
+      "",
+    );
   if (!pairId) return null;
 
   let user = "";
@@ -656,7 +668,8 @@ export function parseFollowUpChatPairsFromNoteHtml(
     if (!parsed) return;
     candidates.push({ pair: parsed, index, hasRawContent: true });
   };
-  const markerPattern = /<!--\s*AI_BUTLER_CHAT_JSON:\s*([\s\S]*?)\s*-->/g;
+  const markerPattern =
+    /<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_CHAT_JSON:\s*([\s\S]*?)\s*-->/g;
   let match: RegExpExecArray | null;
 
   while ((match = markerPattern.exec(html)) !== null) {
@@ -715,19 +728,19 @@ export function buildFollowUpChatPairNoteHtml(
     assistant: options.assistantMessage,
   });
   const encodedPairJson = escapeHtml(utf8ToBase64Url(pairJson));
-  const jsonMarker = `<!-- AI_BUTLER_CHAT_JSON: ${escapeJsonForHtmlComment(
+  const jsonMarker = `<!-- ZOTERO_AIUTO_CHAT_JSON: ${escapeJsonForHtmlComment(
     pairJson,
   )} -->`;
 
   return `
-<!-- AI_BUTLER_CHAT_PAIR_START id=${pairId} -->
+<!-- ZOTERO_AIUTO_CHAT_PAIR_START id=${pairId} -->
 ${jsonMarker}
-<div id="ai-butler-pair-${pairId}" data-ai-butler-chat-pair="v1" data-ai-butler-chat-pair-id="${pairId}" data-ai-butler-chat-json="${encodedPairJson}" style="${FOLLOW_UP_CHAT_PAIR_STYLE}">
-  <div data-ai-butler-chat-role="user" style="${FOLLOW_UP_CHAT_USER_STYLE}"><strong>${getString("follow-up-note-user-label")}</strong><div>${renderedUserMessage}</div></div>
-  <div data-ai-butler-chat-role="assistant" style="${FOLLOW_UP_CHAT_ASSISTANT_STYLE}"><strong>${getString("follow-up-note-assistant-label")}</strong><div>${renderedAssistantMessage}</div></div>
+<div id="zotero-aiuto-pair-${pairId}" data-zotero-aiuto-chat-pair="v1" data-zotero-aiuto-chat-pair-id="${pairId}" data-zotero-aiuto-chat-json="${encodedPairJson}" style="${FOLLOW_UP_CHAT_PAIR_STYLE}">
+  <div data-zotero-aiuto-chat-role="user" style="${FOLLOW_UP_CHAT_USER_STYLE}"><strong>${getString("follow-up-note-user-label")}</strong><div>${renderedUserMessage}</div></div>
+  <div data-zotero-aiuto-chat-role="assistant" style="${FOLLOW_UP_CHAT_ASSISTANT_STYLE}"><strong>${getString("follow-up-note-assistant-label")}</strong><div>${renderedAssistantMessage}</div></div>
   <div style="${FOLLOW_UP_CHAT_TIME_STYLE}">${getString("follow-up-note-saved-at-label")} ${escapeHtml(savedAt)}${sourceSuffix}</div>
 </div>
-<!-- AI_BUTLER_CHAT_PAIR_END id=${pairId} -->
+<!-- ZOTERO_AIUTO_CHAT_PAIR_END id=${pairId} -->
 `;
 }
 
@@ -746,8 +759,10 @@ function expandToWrappingLlmBlock(
   startIndex: number,
   endIndex: number,
 ): { startIndex: number; endIndex: number } | null {
-  const beginPattern = /<!--\s*AI_BUTLER_LLM_BLOCK_BEGIN::v1::[\s\S]*?-->/g;
-  const endPattern = /<!--\s*AI_BUTLER_LLM_BLOCK_END::v1::[\s\S]*?-->/g;
+  const beginPattern =
+    /<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_BLOCK_BEGIN::v1::[\s\S]*?-->/g;
+  const endPattern =
+    /<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_BLOCK_END::v1::[\s\S]*?-->/g;
   const beginMatch = findLastMatchBefore(beginPattern, html, startIndex);
   if (!beginMatch) return null;
 
@@ -770,36 +785,38 @@ function removeCommentMarkedFollowUpPair(html: string, pairId: string): string {
   const markerIds = Array.from(new Set([pairId, escapeHtml(pairId)]));
   let output = html;
 
-  for (const markerId of markerIds) {
-    const startMarker = `<!-- AI_BUTLER_CHAT_PAIR_START id=${markerId} -->`;
-    const endMarker = `<!-- AI_BUTLER_CHAT_PAIR_END id=${markerId} -->`;
+  for (const prefix of ["ZOTERO_AIUTO", "AI_BUTLER"]) {
+    for (const markerId of markerIds) {
+      const startMarker = `<!-- ${prefix}_CHAT_PAIR_START id=${markerId} -->`;
+      const endMarker = `<!-- ${prefix}_CHAT_PAIR_END id=${markerId} -->`;
 
-    while (true) {
-      const startIndex = output.indexOf(startMarker);
-      if (startIndex === -1) break;
-      const markerEndIndex = output.indexOf(endMarker, startIndex);
-      if (markerEndIndex === -1) break;
-      const endIndex = markerEndIndex + endMarker.length;
-      const expanded = expandToWrappingLlmBlock(
-        output,
-        startIndex,
-        endIndex,
-      ) || {
-        startIndex,
-        endIndex,
-      };
-      output =
-        output.slice(0, expanded.startIndex) + output.slice(expanded.endIndex);
+      while (true) {
+        const startIndex = output.indexOf(startMarker);
+        if (startIndex === -1) break;
+        const markerEndIndex = output.indexOf(endMarker, startIndex);
+        if (markerEndIndex === -1) break;
+        const endIndex = markerEndIndex + endMarker.length;
+        const expanded = expandToWrappingLlmBlock(
+          output,
+          startIndex,
+          endIndex,
+        ) || {
+          startIndex,
+          endIndex,
+        };
+        output =
+          output.slice(0, expanded.startIndex) +
+          output.slice(expanded.endIndex);
+      }
     }
   }
-
   return output;
 }
 
 function visibleMetadataStartBefore(html: string, startIndex: number): number {
   const before = html.slice(0, startIndex);
   const match = before.match(
-    /(?:\s*<p\b(?=[^>]*\bdata-ai-butler-llm-source=(["'])v1\1)[^>]*>[\s\S]*?<\/p>\s*)$/i,
+    /(?:\s*<p\b(?=[^>]*\bdata-(?:zotero-aiuto|ai-butler)-llm-source=(["'])v1\1)[^>]*>[\s\S]*?<\/p>\s*)$/i,
   );
   return match ? startIndex - match[0].length : startIndex;
 }

@@ -99,7 +99,7 @@ function fixture() {
   });
   const wrap = (modelId, kind = "summary") =>
     metadata.LLMNoteMetadataService.wrapHtml("<p>Saved note</p>", {
-      schema: "AI_BUTLER_LLM_NOTE_BLOCK",
+      schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK",
       version: 1,
       blockId: `${kind}-${modelId}`,
       task: kind,

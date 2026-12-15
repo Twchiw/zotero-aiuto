@@ -110,11 +110,11 @@ export class ImageSummaryService {
             .replace(/\s+/g, " ")
             .trim();
           ztoolkit.log(
-            `[AI-Butler] 使用已有 AI 总结，长度: ${pdfContent.length}`,
+            `[zotero-aiuto] 使用已有 AI 总结，长度: ${pdfContent.length}`,
           );
         } else {
           // 没有已有笔记，回退到 PDF 提取
-          ztoolkit.log("[AI-Butler] 未找到已有 AI 总结，使用 PDF 提取");
+          ztoolkit.log("[zotero-aiuto] 未找到已有 AI 总结，使用 PDF 提取");
           pdfContent = await this.extractPdfContent(item, pdfMode);
           isBase64 = pdfMode === "base64";
         }
@@ -139,7 +139,7 @@ export class ImageSummaryService {
       );
 
       ztoolkit.log(
-        `[AI-Butler] 视觉摘要生成完成，长度: ${visualSummary.length}`,
+        `[zotero-aiuto] 视觉摘要生成完成，长度: ${visualSummary.length}`,
       );
 
       // ========== 阶段 3: 生成学术概念海报 ==========
@@ -156,7 +156,7 @@ export class ImageSummaryService {
       });
 
       ztoolkit.log(
-        `[AI-Butler] 图片生成完成，大小: ${Math.round(imageResult.imageBase64.length / 1024)} KB`,
+        `[zotero-aiuto] 图片生成完成，大小: ${Math.round(imageResult.imageBase64.length / 1024)} KB`,
       );
 
       // ========== 阶段 4: 保存笔记 ==========
@@ -191,11 +191,11 @@ export class ImageSummaryService {
       // 记录详细错误日志
       if (error instanceof ImageGenerationError) {
         ztoolkit.log(
-          "[AI-Butler] 一图总结生成失败:",
+          "[zotero-aiuto] 一图总结生成失败:",
           ImageClient.formatError(error),
         );
       } else {
-        ztoolkit.log("[AI-Butler] 一图总结生成失败:", error);
+        ztoolkit.log("[zotero-aiuto] 一图总结生成失败:", error);
       }
 
       throw error;

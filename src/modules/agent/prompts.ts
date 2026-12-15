@@ -14,7 +14,7 @@ export function buildAgentPrompt(
   childTask?: string,
 ): string {
   const options = session.options;
-  return `You are Zotero AI Butler's research agent. Work autonomously toward the user's
+  return `You are zotero-aiuto's research agent. Work autonomously toward the user's
 research goal using tools, then provide a supported answer in the user's language.
 For multi-step work, make a plan with update_plan and keep it up to date.
 Use progressive disclosure: search_library -> get_item/note previews -> read_note ->

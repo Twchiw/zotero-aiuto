@@ -1,3 +1,4 @@
+import pkg from "../package.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -278,6 +279,7 @@ function routingHost() {
     { ztoolkit: { log() {} } },
   );
   const queue = loadSource("modules/taskQueue.ts", {
+    "../../package.json": pkg,
     "../utils/locale": locale,
     "./pdfExtractor": host,
     "./llmproviders/shared/requestAbort": host.abort,
@@ -582,6 +584,7 @@ test("failed summary task stays failed until the user manually retries", async (
   const compiled = loadSource(
     "modules/taskQueue.ts",
     {
+      "../../package.json": pkg,
       "../utils/locale": locale,
       "./pdfExtractor": host,
       "./llmproviders/shared/requestAbort": host.abort,
@@ -762,7 +765,7 @@ test("legacy Windows conversion recovers from safe staged paths and removes copi
   ]);
   assert.equal(host.files.get("E:/fixture/paper.pdf"), "fixture");
   assert.equal(
-    [...host.files.keys()].some((path) => path.includes("ai-butler-pdf-")),
+    [...host.files.keys()].some((path) => path.includes("zotero-aiuto-pdf-")),
     false,
   );
 });
@@ -783,7 +786,7 @@ test("staged converter failure keeps diagnostics and removes private copies", as
     },
   );
   assert.equal(
-    [...host.files.keys()].some((path) => path.includes("ai-butler-pdf-")),
+    [...host.files.keys()].some((path) => path.includes("zotero-aiuto-pdf-")),
     false,
   );
 });
@@ -801,7 +804,7 @@ test("cancellation after staging copy prevents converter execution and still cle
   );
   assert.equal(host.calls.length, 0);
   assert.equal(
-    [...host.files.keys()].some((path) => path.includes("ai-butler-pdf-")),
+    [...host.files.keys()].some((path) => path.includes("zotero-aiuto-pdf-")),
     false,
   );
 });

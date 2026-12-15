@@ -700,7 +700,7 @@ test("a mind map replacement saves before erasing the original in one transactio
 
 test("resetting preferences clears pending work in memory and on the next queue save", async (t) => {
   const h = host(t);
-  const key = "extensions.zotero.aibutler.taskQueue";
+  const key = "extensions.zotero.zotero-aiuto.taskQueue";
   h.prefs.set(key, JSON.stringify({ tasks: [queue(h, "pending").task] }));
   h.globals.Zotero.getMainWindow = () => ({});
   h.globals.Services = { prompt: { confirm: () => true } };

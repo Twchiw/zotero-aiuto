@@ -112,7 +112,7 @@ Existing sessions retain their recorded history; missing old
 reasoning events are not fabricated from opaque replay data.
 
 The sidebar storage disclosure shows the actual
-`Zotero.DataDirectory.dir/ai-butler-agent` path and opens that folder. Each session
+`Zotero.DataDirectory.dir/zotero-aiuto-agent` path and opens that folder. Each session
 is a JSON snapshot containing conversation, evidence and approval history.
 These files are local and are not part of Zotero sync; model requests still go
 to the configured provider. Both sidebar and welcome branding use the packaged

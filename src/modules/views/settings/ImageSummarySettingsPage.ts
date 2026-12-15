@@ -817,11 +817,11 @@ export class ImageSummarySettingsPage {
   ): void {
     const doc = this.container.ownerDocument || Zotero.getMainWindow().document;
     this.container
-      .querySelectorAll(".ai-butler-image-preset-dialog")
+      .querySelectorAll(".zotero-aiuto-image-preset-dialog")
       .forEach((node: Element) => node.remove());
 
     const overlay = doc.createElement("div");
-    overlay.className = "ai-butler-image-preset-dialog";
+    overlay.className = "zotero-aiuto-image-preset-dialog";
     Object.assign(overlay.style, {
       position: "fixed",
       inset: "0",
@@ -1177,7 +1177,7 @@ export class ImageSummarySettingsPage {
         );
       }
 
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 2000,
       })
@@ -1187,8 +1187,8 @@ export class ImageSummarySettingsPage {
         })
         .show();
     } catch (error: any) {
-      ztoolkit.log("[AI-Butler] 保存一图总结设置失败:", error);
-      new ztoolkit.ProgressWindow("AI Butler", {
+      ztoolkit.log("[zotero-aiuto] 保存一图总结设置失败:", error);
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOnClick: true,
         closeTime: 3000,
       })
@@ -1302,7 +1302,7 @@ export class ImageSummarySettingsPage {
         );
       }
     } catch (error: any) {
-      ztoolkit.log("[AI-Butler] 一图总结 API 测试失败:", error);
+      ztoolkit.log("[zotero-aiuto] 一图总结 API 测试失败:", error);
 
       const fullMsg =
         error instanceof ImageGenerationError
@@ -1353,7 +1353,7 @@ export class ImageSummarySettingsPage {
       imagePrompt.value = getDefaultImageGenerationPrompt();
     }
 
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 2000,
     })

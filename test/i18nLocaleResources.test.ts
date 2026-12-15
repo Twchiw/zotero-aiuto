@@ -53,10 +53,10 @@ describe("i18n getString helper", function () {
   });
 
   it("supports scaffold-prefixed Fluent IDs while exposing stable DOM IDs", function () {
-    withMessages({ "aiButler-prefixed-key": "Prefixed value" }, () => {
+    withMessages({ "zotero-aiuto-prefixed-key": "Prefixed value" }, () => {
       expect(getString("prefixed-key")).to.equal("Prefixed value");
-      expect(getString("aiButler-prefixed-key")).to.equal("Prefixed value");
-      expect(getLocaleID("prefixed-key")).to.equal("aiButler-prefixed-key");
+      expect(getString("zotero-aiuto-prefixed-key")).to.equal("Prefixed value");
+      expect(getLocaleID("prefixed-key")).to.equal("zotero-aiuto-prefixed-key");
     });
   });
 
@@ -481,7 +481,7 @@ describe("i18n getString helper", function () {
   it("formats localized item pane and note-generation messages", function () {
     withMessages(
       {
-        "itempane-chat-note-title": "AI 管家 - 后续追问 - { $title }",
+        "itempane-chat-note-title": "zotero-aiuto - 后续追问 - { $title }",
         "itempane-chat-load-failed": "❌ 加载失败: { $message }",
         "note-generator-error-multimodel-all-failed":
           "多模型同时总结全部失败。\n{ $details }",
@@ -495,7 +495,7 @@ describe("i18n getString helper", function () {
           getString("itempane-chat-note-title", {
             args: { title: "A Great Paper" },
           }),
-        ).to.equal("AI 管家 - 后续追问 - A Great Paper");
+        ).to.equal("zotero-aiuto - 后续追问 - A Great Paper");
         expect(
           getString("itempane-chat-load-failed", {
             args: { message: "PDF missing" },
@@ -521,7 +521,8 @@ describe("i18n getString helper", function () {
 
     withMessages(
       {
-        "itempane-chat-note-title": "AI Butler - Follow-up Chat - { $title }",
+        "itempane-chat-note-title":
+          "zotero-aiuto - Follow-up Chat - { $title }",
         "itempane-chat-load-failed": "❌ Load failed: { $message }",
         "note-generator-error-multimodel-all-failed":
           "All multi-model summary calls failed.\n{ $details }",
@@ -535,7 +536,7 @@ describe("i18n getString helper", function () {
           getString("itempane-chat-note-title", {
             args: { title: "A Great Paper" },
           }),
-        ).to.equal("AI Butler - Follow-up Chat - A Great Paper");
+        ).to.equal("zotero-aiuto - Follow-up Chat - A Great Paper");
         expect(
           getString("itempane-chat-load-failed", {
             args: { message: "PDF missing" },
@@ -823,39 +824,39 @@ describe("i18n getString helper", function () {
   it("formats localized main-window fallback UI keys", function () {
     withMessages(
       {
-        "main-window-title": "AI Butler - 智能文献管家",
+        "main-window-title": "zotero-aiuto - 智能文献助手",
         "main-window-feature-in-development": "该功能正在开发中...",
-        "settings-note-export-eyebrow": "AI Butler · 笔记导出",
+        "settings-note-export-eyebrow": "zotero-aiuto · 笔记导出",
       },
       () => {
         expect(getString("main-window-title")).to.equal(
-          "AI Butler - 智能文献管家",
+          "zotero-aiuto - 智能文献助手",
         );
         expect(getString("main-window-feature-in-development")).to.equal(
           "该功能正在开发中...",
         );
         expect(getString("settings-note-export-eyebrow")).to.equal(
-          "AI Butler · 笔记导出",
+          "zotero-aiuto · 笔记导出",
         );
       },
     );
 
     withMessages(
       {
-        "main-window-title": "AI Butler - Intelligent Literature Assistant",
+        "main-window-title": "zotero-aiuto - Intelligent Literature Assistant",
         "main-window-feature-in-development":
           "This feature is under development...",
-        "settings-note-export-eyebrow": "AI Butler · Note Export",
+        "settings-note-export-eyebrow": "zotero-aiuto · Note Export",
       },
       () => {
         expect(getString("main-window-title")).to.equal(
-          "AI Butler - Intelligent Literature Assistant",
+          "zotero-aiuto - Intelligent Literature Assistant",
         );
         expect(getString("main-window-feature-in-development")).to.equal(
           "This feature is under development...",
         );
         expect(getString("settings-note-export-eyebrow")).to.equal(
-          "AI Butler · Note Export",
+          "zotero-aiuto · Note Export",
         );
       },
     );
@@ -864,9 +865,9 @@ describe("i18n getString helper", function () {
   it("formats localized onboarding step and live status messages", function () {
     withMessages(
       {
-        "onboarding-step-entry-toolbar-title": "AI 管家仪表盘",
+        "onboarding-step-entry-toolbar-title": "zotero-aiuto 仪表盘",
         "onboarding-step-entry-toolbar-description":
-          "文献库工具栏上的 🤖 会打开 AI 管家仪表盘。请直接点击这个真实按钮，教程会自动进入下一步。",
+          "文献库工具栏上的 🤖 会打开 zotero-aiuto 仪表盘。请直接点击这个真实按钮，教程会自动进入下一步。",
         "onboarding-step-final-auto-deepread-setting-next": "知道了",
         "onboarding-live-status-tracked-title":
           "已追踪到当前论文总结任务：{ $progress }%",
@@ -875,10 +876,10 @@ describe("i18n getString helper", function () {
       },
       () => {
         expect(getString("onboarding-step-entry-toolbar-title")).to.equal(
-          "AI 管家仪表盘",
+          "zotero-aiuto 仪表盘",
         );
         expect(getString("onboarding-step-entry-toolbar-description")).to.equal(
-          "文献库工具栏上的 🤖 会打开 AI 管家仪表盘。请直接点击这个真实按钮，教程会自动进入下一步。",
+          "文献库工具栏上的 🤖 会打开 zotero-aiuto 仪表盘。请直接点击这个真实按钮，教程会自动进入下一步。",
         );
         expect(
           getString("onboarding-step-final-auto-deepread-setting-next"),
@@ -900,9 +901,9 @@ describe("i18n getString helper", function () {
 
     withMessages(
       {
-        "onboarding-step-entry-toolbar-title": "AI Butler Dashboard",
+        "onboarding-step-entry-toolbar-title": "zotero-aiuto Dashboard",
         "onboarding-step-entry-toolbar-description":
-          "The 🤖 button on the library toolbar opens the AI Butler dashboard. Click the real button directly, and the tutorial will move to the next step automatically.",
+          "The 🤖 button on the library toolbar opens the zotero-aiuto dashboard. Click the real button directly, and the tutorial will move to the next step automatically.",
         "onboarding-step-final-auto-deepread-setting-next": "Got it",
         "onboarding-live-status-tracked-title":
           "Tracking the current paper summary task: { $progress }%",
@@ -911,10 +912,10 @@ describe("i18n getString helper", function () {
       },
       () => {
         expect(getString("onboarding-step-entry-toolbar-title")).to.equal(
-          "AI Butler Dashboard",
+          "zotero-aiuto Dashboard",
         );
         expect(getString("onboarding-step-entry-toolbar-description")).to.equal(
-          "The 🤖 button on the library toolbar opens the AI Butler dashboard. Click the real button directly, and the tutorial will move to the next step automatically.",
+          "The 🤖 button on the library toolbar opens the zotero-aiuto dashboard. Click the real button directly, and the tutorial will move to the next step automatically.",
         );
         expect(
           getString("onboarding-step-final-auto-deepread-setting-next"),
@@ -1033,7 +1034,7 @@ describe("i18n getString helper", function () {
         "itempane-delete-summary-confirm":
           "确定删除当前 AI 总结版本吗？\n\n{ $label }",
         "legacy-ai-note-migration-confirm-message":
-          "新版 AI 管家会把笔记分成“AI 总结”和“AI 精读”。{ $examples } { $more }",
+          "新版 zotero-aiuto 会把笔记分成“AI 总结”和“AI 精读”。{ $examples } { $more }",
         "note-generator-multimodel-loading":
           "正在使用 { $total } 个模型分析「{ $title }」",
         "note-generator-deep-read-slot-followup-complete": "已完成追问",
@@ -1051,7 +1052,7 @@ describe("i18n getString helper", function () {
             args: { examples: "• Paper", more: "共 1 条旧 AI 笔记。" },
           }),
         ).to.equal(
-          "新版 AI 管家会把笔记分成“AI 总结”和“AI 精读”。• Paper 共 1 条旧 AI 笔记。",
+          "新版 zotero-aiuto 会把笔记分成“AI 总结”和“AI 精读”。• Paper 共 1 条旧 AI 笔记。",
         );
         expect(
           getString("note-generator-multimodel-loading", {
@@ -1072,7 +1073,7 @@ describe("i18n getString helper", function () {
         "itempane-delete-summary-confirm":
           "Delete the current AI summary version?\n\n{ $label }",
         "legacy-ai-note-migration-confirm-message":
-          "The new AI Butler separates notes into AI Summary and AI Deep Reading. { $examples } { $more }",
+          "The new zotero-aiuto separates notes into AI Summary and AI Deep Reading. { $examples } { $more }",
         "note-generator-multimodel-loading":
           "Analyzing “{ $title }” with { $total } models",
         "note-generator-deep-read-slot-followup-complete":
@@ -1091,7 +1092,7 @@ describe("i18n getString helper", function () {
             args: { examples: "• Paper", more: "1 legacy AI note." },
           }),
         ).to.equal(
-          "The new AI Butler separates notes into AI Summary and AI Deep Reading. • Paper 1 legacy AI note.",
+          "The new zotero-aiuto separates notes into AI Summary and AI Deep Reading. • Paper 1 legacy AI note.",
         );
         expect(
           getString("note-generator-multimodel-loading", {
@@ -1509,7 +1510,7 @@ describe("i18n getString helper", function () {
       {
         "deep-read-note-title": "AI 精读 - { $title }",
         "deep-read-chapter-list-item": "第{ $index }章：{ $title }",
-        "image-note-title-prefix": "AI 管家一图总结 -",
+        "image-note-title-prefix": "zotero-aiuto 一图总结 -",
         "itempane-error-open-dialog-unavailable":
           "无法打开查看器：openDialog 不可用",
         "itempane-error-viewer-window-failed": "打开查看器窗口失败",
@@ -1528,7 +1529,7 @@ describe("i18n getString helper", function () {
           }),
         ).to.equal("第3章：Method");
         expect(getString("image-note-title-prefix")).to.equal(
-          "AI 管家一图总结 -",
+          "zotero-aiuto 一图总结 -",
         );
         expect(getString("itempane-error-open-dialog-unavailable")).to.equal(
           "无法打开查看器：openDialog 不可用",
@@ -1556,7 +1557,7 @@ describe("i18n getString helper", function () {
       {
         "deep-read-note-title": "AI Deep Reading - { $title }",
         "deep-read-chapter-list-item": "Chapter { $index}: { $title }",
-        "image-note-title-prefix": "AI Butler One-Image Summary -",
+        "image-note-title-prefix": "zotero-aiuto One-Image Summary -",
         "itempane-error-open-dialog-unavailable":
           "Cannot open viewer: openDialog is not available",
         "itempane-error-viewer-window-failed": "Failed to open viewer window",
@@ -1576,7 +1577,7 @@ describe("i18n getString helper", function () {
           }),
         ).to.equal("Chapter 3: Method");
         expect(getString("image-note-title-prefix")).to.equal(
-          "AI Butler One-Image Summary -",
+          "zotero-aiuto One-Image Summary -",
         );
         expect(getString("itempane-error-open-dialog-unavailable")).to.equal(
           "Cannot open viewer: openDialog is not available",
@@ -1934,7 +1935,7 @@ describe("i18n getString helper", function () {
         "itempane-note-kind-summary": "AI 总结",
         "itempane-note-deleted-kind": "已删除 { $kind }",
         "deep-read-slot-running-placeholder": "🔄 正在生成...",
-        "image-note-caption": "由 AI 管家自动生成的学术概念海报",
+        "image-note-caption": "由 zotero-aiuto 自动生成的学术概念海报",
         "llm-metadata-selector-provider-model":
           "供应商: { $provider } 模型: { $model } · { $generated } ⓘ",
         "llm-metadata-unknown-provider": "未知供应商",
@@ -1947,7 +1948,7 @@ describe("i18n getString helper", function () {
         "itempane-note-xml-copy-title": "XML 解析错误",
         "itempane-note-xml-copy-location": "位置：{ $location }",
         "itempane-note-xml-copy-context": "上下文：",
-        "follow-up-note-assistant-label": "🤖 AI 管家:",
+        "follow-up-note-assistant-label": "🤖 zotero-aiuto:",
       },
       () => {
         const kind = getString("itempane-note-kind-summary");
@@ -1961,7 +1962,7 @@ describe("i18n getString helper", function () {
           "🔄 正在生成...",
         );
         expect(getString("image-note-caption")).to.equal(
-          "由 AI 管家自动生成的学术概念海报",
+          "由 zotero-aiuto 自动生成的学术概念海报",
         );
         expect(
           getString("llm-metadata-selector-provider-model", {
@@ -1969,7 +1970,7 @@ describe("i18n getString helper", function () {
           }),
         ).to.equal("供应商: OpenAI 模型: gpt · now ⓘ");
         const zhMetadataTooltip = LLMNoteMetadataService.formatTooltip({
-          schema: "AI_BUTLER_LLM_NOTE_BLOCK",
+          schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK",
           version: 1,
           blockId: "test",
           task: "summary",
@@ -1998,7 +1999,7 @@ describe("i18n getString helper", function () {
           "上下文：",
         );
         expect(getString("follow-up-note-assistant-label")).to.equal(
-          "🤖 AI 管家:",
+          "🤖 zotero-aiuto:",
         );
       },
     );
@@ -2010,7 +2011,7 @@ describe("i18n getString helper", function () {
         "itempane-note-deleted-kind": "Deleted { $kind }",
         "deep-read-slot-running-placeholder": "🔄 Generating...",
         "image-note-caption":
-          "Academic concept poster automatically generated by AI Butler",
+          "Academic concept poster automatically generated by zotero-aiuto",
         "llm-metadata-selector-provider-model":
           "Provider: { $provider } Model: { $model } · { $generated } ⓘ",
         "llm-metadata-unknown-provider": "Unknown provider",
@@ -2023,7 +2024,7 @@ describe("i18n getString helper", function () {
         "itempane-note-xml-copy-title": "XML Parsing Error",
         "itempane-note-xml-copy-location": "Location: { $location }",
         "itempane-note-xml-copy-context": "Context:",
-        "follow-up-note-assistant-label": "🤖 AI Butler:",
+        "follow-up-note-assistant-label": "🤖 zotero-aiuto:",
       },
       () => {
         const kind = getString("itempane-note-kind-summary");
@@ -2037,7 +2038,7 @@ describe("i18n getString helper", function () {
           "🔄 Generating...",
         );
         expect(getString("image-note-caption")).to.equal(
-          "Academic concept poster automatically generated by AI Butler",
+          "Academic concept poster automatically generated by zotero-aiuto",
         );
         expect(
           getString("llm-metadata-selector-provider-model", {
@@ -2045,7 +2046,7 @@ describe("i18n getString helper", function () {
           }),
         ).to.equal("Provider: OpenAI Model: gpt · now ⓘ");
         const enMetadataTooltip = LLMNoteMetadataService.formatTooltip({
-          schema: "AI_BUTLER_LLM_NOTE_BLOCK",
+          schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK",
           version: 1,
           blockId: "test",
           task: "summary",
@@ -2074,7 +2075,7 @@ describe("i18n getString helper", function () {
           "Context:",
         );
         expect(getString("follow-up-note-assistant-label")).to.equal(
-          "🤖 AI Butler:",
+          "🤖 zotero-aiuto:",
         );
       },
     );
@@ -2089,7 +2090,7 @@ describe("i18n getString helper", function () {
         "summary-chat-open": "打开追问",
         "summary-chat-input-placeholder": "在这里输入您的问题...",
         "summary-error-inline": "出错：{ $error }",
-        "summary-chat-note-title": "AI 管家追问 - { $title }",
+        "summary-chat-note-title": "zotero-aiuto 追问 - { $title }",
         "summary-loading-elapsed": "已用时 { $seconds } 秒",
         "summary-queue-button-ready": "查看任务队列",
       },
@@ -2106,7 +2107,7 @@ describe("i18n getString helper", function () {
         ).to.equal("出错：boom");
         expect(
           getString("summary-chat-note-title", { args: { title: "Paper" } }),
-        ).to.equal("AI 管家追问 - Paper");
+        ).to.equal("zotero-aiuto 追问 - Paper");
         expect(
           getString("summary-loading-elapsed", { args: { seconds: 12 } }),
         ).to.equal("已用时 12 秒");
@@ -2124,7 +2125,7 @@ describe("i18n getString helper", function () {
         "summary-chat-open": "Open Follow-up",
         "summary-chat-input-placeholder": "Type your question here...",
         "summary-error-inline": "Error: { $error }",
-        "summary-chat-note-title": "AI Butler Follow-up - { $title }",
+        "summary-chat-note-title": "zotero-aiuto Follow-up - { $title }",
         "summary-loading-elapsed": "Elapsed { $seconds }s",
         "summary-queue-button-ready": "View Task Queue",
       },
@@ -2141,7 +2142,7 @@ describe("i18n getString helper", function () {
         ).to.equal("Error: boom");
         expect(
           getString("summary-chat-note-title", { args: { title: "Paper" } }),
-        ).to.equal("AI Butler Follow-up - Paper");
+        ).to.equal("zotero-aiuto Follow-up - Paper");
         expect(
           getString("summary-loading-elapsed", { args: { seconds: 12 } }),
         ).to.equal("Elapsed 12s");
@@ -2263,7 +2264,7 @@ describe("i18n getString helper", function () {
         "llm-error-all-endpoints-failed":
           "所有已配置的 LLM Endpoint 均调用失败。",
         "main-window-error-open-dialog-unavailable":
-          "无法打开 AI Butler 窗口：Zotero 主窗口不支持 openDialog",
+          "无法打开 zotero-aiuto 窗口：Zotero 主窗口不支持 openDialog",
         "llm-note-metadata-error-block-not-found":
           "未找到 LLM 笔记块：{ $blockId }",
       },
@@ -2298,7 +2299,7 @@ describe("i18n getString helper", function () {
           "所有已配置的 LLM Endpoint 均调用失败。",
         );
         expect(getString("main-window-error-open-dialog-unavailable")).to.equal(
-          "无法打开 AI Butler 窗口：Zotero 主窗口不支持 openDialog",
+          "无法打开 zotero-aiuto 窗口：Zotero 主窗口不支持 openDialog",
         );
         expect(
           getString("llm-note-metadata-error-block-not-found", {
@@ -2325,7 +2326,7 @@ describe("i18n getString helper", function () {
         "llm-error-all-endpoints-failed":
           "All configured LLM endpoints failed.",
         "main-window-error-open-dialog-unavailable":
-          "Cannot open AI Butler window: openDialog is not available on Zotero main window",
+          "Cannot open zotero-aiuto window: openDialog is not available on Zotero main window",
         "llm-note-metadata-error-block-not-found":
           "LLM note block not found: { $blockId }",
       },
@@ -2362,7 +2363,7 @@ describe("i18n getString helper", function () {
           "All configured LLM endpoints failed.",
         );
         expect(getString("main-window-error-open-dialog-unavailable")).to.equal(
-          "Cannot open AI Butler window: openDialog is not available on Zotero main window",
+          "Cannot open zotero-aiuto window: openDialog is not available on Zotero main window",
         );
         expect(
           getString("llm-note-metadata-error-block-not-found", {
@@ -2666,7 +2667,7 @@ describe("i18n getString helper", function () {
           "[Base64 PDF] { $content }...[已截断，原长度: { $length }]",
         "mindmap-debug-error-type": "错误类型: { $type }",
         "theme-redstriking-name": "红印",
-        "itempane-image-summary-filename-prefix": "AI管家_一图总结",
+        "itempane-image-summary-filename-prefix": "zotero-aiuto_一图总结",
         "legacy-ai-note-migration-untitled-paper": "未命名文献",
         "legacy-ai-note-migration-renamed-heading-prefix": "AI 总结 -",
       },
@@ -2682,7 +2683,7 @@ describe("i18n getString helper", function () {
         ).to.equal("错误类型: 格式不符");
         expect(getString("theme-redstriking-name")).to.equal("红印");
         expect(getString("itempane-image-summary-filename-prefix")).to.equal(
-          "AI管家_一图总结",
+          "zotero-aiuto_一图总结",
         );
         expect(getString("legacy-ai-note-migration-untitled-paper")).to.equal(
           "未命名文献",
@@ -2700,7 +2701,8 @@ describe("i18n getString helper", function () {
           "[Base64 PDF] { $content }...[truncated, original length: { $length }]",
         "mindmap-debug-error-type": "Error type: { $type }",
         "theme-redstriking-name": "Redstriking",
-        "itempane-image-summary-filename-prefix": "AI_Butler_One_Image_Summary",
+        "itempane-image-summary-filename-prefix":
+          "zotero-aiuto_One_Image_Summary",
         "legacy-ai-note-migration-untitled-paper": "Untitled paper",
         "legacy-ai-note-migration-renamed-heading-prefix": "AI Summary -",
       },
@@ -2716,7 +2718,7 @@ describe("i18n getString helper", function () {
         ).to.equal("Error type: invalid");
         expect(getString("theme-redstriking-name")).to.equal("Redstriking");
         expect(getString("itempane-image-summary-filename-prefix")).to.equal(
-          "AI_Butler_One_Image_Summary",
+          "zotero-aiuto_One_Image_Summary",
         );
         expect(getString("legacy-ai-note-migration-untitled-paper")).to.equal(
           "Untitled paper",

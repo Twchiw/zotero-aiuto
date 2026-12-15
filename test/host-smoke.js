@@ -41,7 +41,7 @@ async function runProbe() {
   hostServices.console.registerListener(observer);
   function stage(label) {
     checks.stage = label;
-    dump("AI_BUTLER_PROBE: " + label + "\n");
+    dump("ZOTERO_AIUTO_PROBE: " + label + "\n");
   }
   async function waitForPromise(promise, label) {
     stage(label);
@@ -96,37 +96,37 @@ async function runProbe() {
     var legacy = /^6\./.test(host.version);
     var addon = legacy
       ? await new Promise(function (resolve) {
-          hostAddons.getAddonByID("zotero-ai-butler@github.com", resolve);
+          hostAddons.getAddonByID("zotero-aiuto@github.com", resolve);
         })
-      : await hostAddons.getAddonByID("zotero-ai-butler@github.com");
+      : await hostAddons.getAddonByID("zotero-aiuto@github.com");
     assert(addon && addon.isActive && addon.isCompatible, "installation");
     await waitFor(function () {
-      return host.AIButler && host.AIButler.data.initialized;
+      return host.ZoteroAiuto && host.ZoteroAiuto.data.initialized;
     }, "plugin initialization");
     assert(
-      !!main.document.getElementById("ai-butler-library-toolbar-btn"),
+      !!main.document.getElementById("zotero-aiuto-library-toolbar-btn"),
       "toolbar",
     );
     assert(
-      legacy === !!main.document.getElementById("ai-butler-legacy-tab"),
+      legacy === !!main.document.getElementById("zotero-aiuto-legacy-tab"),
       "hostSpecificSidebar",
     );
     assert(
       main.ZoteroPane.itemsView.getColumns().filter(function (column) {
-        return column.dataKey.indexOf("aiButler") >= 0;
+        return column.dataKey.indexOf("zoteroAiuto") >= 0;
       }).length === 2,
       "columns",
     );
     var scope = Components.utils.getGlobalForObject(
-      host.AIButler.hooks.onStartup,
+      host.ZoteroAiuto.hooks.onStartup,
     );
-    var toolkit = host.AIButler.data.ztoolkit;
+    var toolkit = host.ZoteroAiuto.data.ztoolkit;
     var originalLog = toolkit.log.bind(toolkit);
     toolkit.log = function () {
       for (var index = 0; index < arguments.length; index++) {
         if (arguments[index] && arguments[index].stack) {
           errors.push(String(arguments[index]) + "\n" + arguments[index].stack);
-          dump("AI_BUTLER_PROBE: " + errors[errors.length - 1] + "\n");
+          dump("ZOTERO_AIUTO_PROBE: " + errors[errors.length - 1] + "\n");
         }
       }
       return originalLog.apply(null, arguments);
@@ -137,7 +137,7 @@ async function runProbe() {
     );
     var epubScope = {
       Zotero: host,
-      addon: host.AIButler,
+      addon: host.ZoteroAiuto,
       ztoolkit: toolkit,
       ChromeUtils: scope.ChromeUtils,
       IOUtils: scope.IOUtils,
@@ -153,7 +153,7 @@ async function runProbe() {
     await epubScope.EPUBProbe.runEpubHostChecks(EPUB_FIXTURE_PATH, assert);
     if (!legacy) {
       var paper = new host.Item("journalArticle");
-      paper.setField("title", "AI Butler UI regression fixture");
+      paper.setField("title", "zotero-aiuto UI regression fixture");
       await paper.saveTx();
       var note = new host.Item("note");
       note.parentID = paper.id;
@@ -161,8 +161,8 @@ async function runProbe() {
       note.addTag("AI-Generated");
       await note.saveTx();
       var sidebarVisibilityPref =
-        "extensions.zotero.aiButler.sidebarModuleVisibility";
-      var sidebarTabPref = "extensions.zotero.aiButler.sidebarActiveTab";
+        "extensions.zotero.zotero-aiuto.sidebarModuleVisibility";
+      var sidebarTabPref = "extensions.zotero.zotero-aiuto.sidebarActiveTab";
       var previousSidebarVisibility = host.Prefs.get(
         sidebarVisibilityPref,
         true,
@@ -209,7 +209,7 @@ async function runProbe() {
           var sidebarShell;
           await waitFor(function () {
             sidebarShell = main.document.querySelector(
-              ".ai-butler-sidebar-shell",
+              ".zotero-aiuto-sidebar-shell",
             );
             return (
               sidebarShell &&
@@ -255,7 +255,7 @@ async function runProbe() {
               );
             }, "sidebar recovers by scrolling without resize");
             assert(
-              sidebarBody.querySelector(".ai-butler-sidebar-shell") ===
+              sidebarBody.querySelector(".zotero-aiuto-sidebar-shell") ===
                 sidebarShell &&
                 sidebarShell.textContent === summaryBeforeScroll,
               "sidebarScrollPreservesLoadedSummary" + sidebarFixture[0].id,
@@ -272,7 +272,7 @@ async function runProbe() {
               scrollHeight: sidebarScroller.scrollHeight,
               clientHeight: sidebarScroller.clientHeight,
               currentShell:
-                sidebarBody.querySelector(".ai-butler-sidebar-shell") ===
+                sidebarBody.querySelector(".zotero-aiuto-sidebar-shell") ===
                 sidebarShell,
             };
             throw error;
@@ -289,7 +289,7 @@ async function runProbe() {
         visibility.table = true;
         var findSidebar = function (query) {
           return main.document.querySelector(
-            ".ai-butler-sidebar-shell " + query,
+            ".zotero-aiuto-sidebar-shell " + query,
           );
         };
         var toggleChat = async function (enabled) {
@@ -299,13 +299,15 @@ async function runProbe() {
             JSON.stringify(visibility),
             true,
           );
-          findSidebar(".ai-butler-sidebar-refresh").click();
+          findSidebar(".zotero-aiuto-sidebar-refresh").click();
           await waitFor(function () {
-            return !!findSidebar("#ai-butler-inline-chat textarea") === enabled;
+            return (
+              !!findSidebar("#zotero-aiuto-inline-chat textarea") === enabled
+            );
           }, "toggle quick chat");
         };
         await toggleChat(true);
-        var refill = findSidebar(".ai-butler-table-section button");
+        var refill = findSidebar(".zotero-aiuto-table-section button");
         var originalId = previousTable.id;
         refill.click();
         assert(
@@ -322,13 +324,13 @@ async function runProbe() {
             retained.getNote().includes("Existing table"),
           "missingPdfPreservesTable",
         );
-        var composer = findSidebar("#ai-butler-inline-chat textarea");
+        var composer = findSidebar("#zotero-aiuto-inline-chat textarea");
         composer.value = "Unsent question";
         composer.dispatchEvent(new main.Event("input"));
         await toggleChat(false);
         await toggleChat(true);
         assert(
-          findSidebar("#ai-butler-inline-chat textarea").value ===
+          findSidebar("#zotero-aiuto-inline-chat textarea").value ===
             "Unsent question",
           "hiddenChatPreservesDraft",
         );
@@ -373,7 +375,7 @@ async function runProbe() {
           },
         },
         ["item"],
-        "ai-butler-ui-focus-probe",
+        "zotero-aiuto-ui-focus-probe",
       );
       host.ItemTreeManager.refreshColumns = function () {
         columnRefreshes++;
@@ -408,7 +410,7 @@ async function runProbe() {
         );
     tab.setAttribute("type", "content");
     tab.setAttribute("style", "width:800px;height:600px");
-    tab.setAttribute("src", "chrome://aiButler/content/mindmap.html");
+    tab.setAttribute("src", "chrome://zotero-aiuto/content/mindmap.html");
     main.document.documentElement.appendChild(tab);
     try {
       await waitFor(function () {
@@ -426,18 +428,21 @@ async function runProbe() {
     } finally {
       tab.remove();
     }
-    await waitForPromise(host.AIButler.hooks.onOpenSettings(), "open settings");
+    await waitForPromise(
+      host.ZoteroAiuto.hooks.onOpenSettings(),
+      "open settings",
+    );
     var dashboard;
     await waitFor(function () {
       var windows = hostServices.wm.getEnumerator(null);
       while (windows.hasMoreElements()) {
         var candidate = windows.getNext();
-        if (candidate.document.getElementById("ai-butler-main-window"))
+        if (candidate.document.getElementById("zotero-aiuto-main-window"))
           dashboard = candidate;
       }
       return (
         dashboard &&
-        dashboard.document.getElementById("ai-butler-settings-scaffold")
+        dashboard.document.getElementById("zotero-aiuto-settings-scaffold")
       );
     }, "dashboard settings");
     assert(true, "settings");
@@ -454,8 +459,9 @@ async function runProbe() {
     }
     function savedBatch(size, interval) {
       return (
-        host.Prefs.get("extensions.zotero.aiButler.batchSize", true) === size &&
-        host.Prefs.get("extensions.zotero.aiButler.batchInterval", true) ===
+        host.Prefs.get("extensions.zotero.zotero-aiuto.batchSize", true) ===
+          size &&
+        host.Prefs.get("extensions.zotero.zotero-aiuto.batchInterval", true) ===
           interval
       );
     }
@@ -492,7 +498,7 @@ async function runProbe() {
       // Exercise the real click handler in a chrome dialog, using only fixture items.
       var citationScope = {
         Zotero: host,
-        addon: host.AIButler,
+        addon: host.ZoteroAiuto,
         ztoolkit: toolkit,
         URL: main.URL,
         PathUtils: PathUtils,
@@ -550,34 +556,34 @@ async function runProbe() {
     if (legacy) addon.userDisabled = true;
     else await addon.disable();
     await waitFor(function () {
-      return !host.AIButler;
+      return !host.ZoteroAiuto;
     }, "disable");
     await waitFor(function () {
       return dashboard.closed;
     }, "dashboard close");
     assert(
       dashboard.closed &&
-        !main.document.getElementById("ai-butler-library-toolbar-btn") &&
-        !main.document.getElementById("ai-butler-legacy-tab"),
+        !main.document.getElementById("zotero-aiuto-library-toolbar-btn") &&
+        !main.document.getElementById("zotero-aiuto-legacy-tab"),
       "cleanup",
     );
     if (legacy) addon.userDisabled = false;
     else await addon.enable();
     await waitFor(function () {
-      return host.AIButler && host.AIButler.data.initialized;
+      return host.ZoteroAiuto && host.ZoteroAiuto.data.initialized;
     }, "reenable");
     assert(
-      !!main.document.getElementById("ai-butler-library-toolbar-btn"),
+      !!main.document.getElementById("zotero-aiuto-library-toolbar-btn"),
       "reenable",
     );
     if (legacy) addon.userDisabled = true;
     else await addon.disable();
     await waitFor(function () {
-      return !host.AIButler;
+      return !host.ZoteroAiuto;
     }, "final cleanup");
   } catch (error) {
     checks.failure = String(error) + "\n" + error.stack;
-    dump("AI_BUTLER_PROBE: " + checks.failure + "\n");
+    dump("ZOTERO_AIUTO_PROBE: " + checks.failure + "\n");
   }
   checks.finished = true;
   var report = JSON.stringify({ checks: checks, errors: errors }, null, 2);

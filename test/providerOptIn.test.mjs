@@ -19,7 +19,7 @@ const compile = (source) =>
   transformSync(source, { loader: "ts", format: "cjs" }).code;
 
 test("provider requests require a process opt-in and never use manual credentials", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "butler-opt-in-"));
+  const root = await mkdtemp(join(tmpdir(), "zotero-aiuto-opt-in-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, "scripts"));
   await mkdir(join(root, "src", "utils"), { recursive: true });
@@ -32,7 +32,7 @@ test("provider requests require a process opt-in and never use manual credential
   await writeFile(
     join(root, ".env"),
     [
-      "AIBUTLER_LIVE_PROVIDER_TESTS=1",
+      "ZOTERO_AIUTO_LIVE_PROVIDER_TESTS=1",
       "GEMINI_API_KEY=standard-fixture",
       "MANUAL_GEMINI_API_KEY=manual-fixture",
     ].join("\n"),
@@ -41,8 +41,8 @@ test("provider requests require a process opt-in and never use manual credential
   // Register Mocha cases without running callbacks or loading any HTTP client.
   for (const enabled of [false, true]) {
     const env = { ...process.env };
-    delete env.AIBUTLER_LIVE_PROVIDER_TESTS;
-    if (enabled) env.AIBUTLER_LIVE_PROVIDER_TESTS = "1";
+    delete env.ZOTERO_AIUTO_LIVE_PROVIDER_TESTS;
+    if (enabled) env.ZOTERO_AIUTO_LIVE_PROVIDER_TESTS = "1";
     execFileSync(process.execPath, ["scripts/gen-env-setup.mjs"], {
       cwd: root,
       env,

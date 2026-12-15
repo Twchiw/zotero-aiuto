@@ -7,7 +7,7 @@ import {
 
 function metadata(blockId: string): LLMNoteMetadata {
   return {
-    schema: "AI_BUTLER_LLM_NOTE_BLOCK",
+    schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK",
     version: 1,
     blockId,
     task: "summary",
@@ -39,14 +39,14 @@ describe("LLMNoteMetadataService", function () {
       modelId: "gpt-5",
     });
     const stripped = LLMNoteMetadataService.stripMetadataComments(wrapped);
-    expect(stripped).to.contain('data-ai-butler-llm-source="v1"');
+    expect(stripped).to.contain('data-zotero-aiuto-llm-source="v1"');
     expect(stripped).to.contain("AI 来源：");
     expect(stripped).to.contain("供应商：OpenAI Primary");
     expect(stripped).to.contain("· 模型：gpt-5");
     expect(stripped).to.contain("OpenAI Primary");
     expect(stripped).to.contain("gpt-5");
     const titleIndex = stripped.indexOf("<h2>AI 总结</h2>");
-    const sourceIndex = stripped.indexOf('data-ai-butler-llm-source="v1"');
+    const sourceIndex = stripped.indexOf('data-zotero-aiuto-llm-source="v1"');
     const bodyIndex = stripped.indexOf("<div>Visible content</div>");
     expect(stripped.trim().startsWith("<h2>AI 总结</h2>")).to.equal(true);
     expect(titleIndex).to.be.lessThan(sourceIndex);
@@ -63,8 +63,8 @@ describe("LLMNoteMetadataService", function () {
 
   it("ignores similar visible text that is not a real metadata block", function () {
     const html = [
-      "<p><!-- AI_BUTLER_LLM_BLOCK_BEGIN::v1::fake::nonce --></p>",
-      "<p>AI_BUTLER_LLM_META_B64URL::v1::not-valid</p>",
+      "<p><!-- ZOTERO_AIUTO_LLM_BLOCK_BEGIN::v1::fake::nonce --></p>",
+      "<p>ZOTERO_AIUTO_LLM_META_B64URL::v1::not-valid</p>",
       "<p>normal summary text</p>",
     ].join("");
 
@@ -160,7 +160,7 @@ describe("LLMNoteMetadataService", function () {
   });
 
   it("exposes a legacy-only note as an unknown-model summary block", function () {
-    const legacy = "<h2>AI 管家 - Paper</h2><p>old summary</p>";
+    const legacy = "<h2>zotero-aiuto - Paper</h2><p>old summary</p>";
 
     const blocks = LLMNoteMetadataService.parseSummaryBlocks(legacy);
 
@@ -177,9 +177,9 @@ describe("LLMNoteMetadataService", function () {
   });
 
   it("keeps legacy content and appended summary metadata as switchable blocks", function () {
-    const legacy = "<h2>AI 管家 - Paper</h2><p>old summary</p>";
+    const legacy = "<h2>zotero-aiuto - Paper</h2><p>old summary</p>";
     const appended = LLMNoteMetadataService.wrapHtml(
-      "<h2>AI 管家 - Paper</h2><p>new summary</p>",
+      "<h2>zotero-aiuto - Paper</h2><p>new summary</p>",
       metadata("block-new"),
     );
 
@@ -203,15 +203,15 @@ describe("LLMNoteMetadataService", function () {
 
   it("uses visible source rows when Zotero strips metadata comments", function () {
     const first = [
-      "<h2>AI 管家 - Paper</h2>",
-      '<p data-ai-butler-llm-source="v1">',
+      "<h2>zotero-aiuto - Paper</h2>",
+      '<p data-zotero-aiuto-llm-source="v1">',
       '<strong>AI 来源：</strong>供应商：OpenAI Primary · 模型：gpt5.5 · 生成时间：<span title="2026-01-01T00:00:00.000Z">2026/1/1</span>',
       "</p>",
       "<div>first summary</div>",
     ].join("");
     const second = [
-      "<h2>AI 管家 - Paper</h2>",
-      '<p data-ai-butler-llm-source="v1">',
+      "<h2>zotero-aiuto - Paper</h2>",
+      '<p data-zotero-aiuto-llm-source="v1">',
       '<strong>AI 来源：</strong>供应商：OpenAI Primary · 模型：gptnew · 生成时间：<span title="2026-01-02T00:00:00.000Z">2026/1/2</span>',
       "</p>",
       "<div>second summary</div>",
@@ -235,13 +235,16 @@ describe("LLMNoteMetadataService", function () {
 
   it("uses visible blocks as source of truth when only appended comments remain", function () {
     const oldBlock = LLMNoteMetadataService.stripMetadataComments(
-      LLMNoteMetadataService.wrapHtml("<h2>AI 管家 - Paper</h2><p>old</p>", {
-        ...metadata("block-old"),
-        modelId: "gpt5.5",
-      }),
+      LLMNoteMetadataService.wrapHtml(
+        "<h2>zotero-aiuto - Paper</h2><p>old</p>",
+        {
+          ...metadata("block-old"),
+          modelId: "gpt5.5",
+        },
+      ),
     );
     const appendedBlock = LLMNoteMetadataService.wrapHtml(
-      "<h2>AI 管家 - Paper</h2><p>new</p>",
+      "<h2>zotero-aiuto - Paper</h2><p>new</p>",
       {
         ...metadata("block-new"),
         modelId: "gptnew",
@@ -266,14 +269,14 @@ describe("LLMNoteMetadataService", function () {
 
   it("infers source rows even when Zotero strips metadata data attributes", function () {
     const first = [
-      "<h2>AI 管家 - Paper</h2>",
+      "<h2>zotero-aiuto - Paper</h2>",
       "<p>",
       '<strong>AI 来源：</strong>供应商：OpenAI Primary · 模型：gpt5.5 · 生成时间：<span title="2026-01-01T00:00:00.000Z">2026/1/1</span>',
       "</p>",
       "<div>first summary</div>",
     ].join("");
     const second = [
-      "<h2>AI 管家 - Paper</h2>",
+      "<h2>zotero-aiuto - Paper</h2>",
       "<p>",
       '<strong>AI 来源：</strong>供应商：OpenAI Primary · 模型：gptnew · 生成时间：<span title="2026-01-02T00:00:00.000Z">2026/1/2</span>',
       "</p>",
@@ -340,9 +343,9 @@ describe("LLMNoteMetadataService", function () {
   });
 
   it("removes legacy summary content without deleting metadata blocks", function () {
-    const legacy = "<h2>AI 管家 - Paper</h2><p>old summary</p>";
+    const legacy = "<h2>zotero-aiuto - Paper</h2><p>old summary</p>";
     const appended = LLMNoteMetadataService.wrapHtml(
-      "<h2>AI 管家 - Paper</h2><p>new summary</p>",
+      "<h2>zotero-aiuto - Paper</h2><p>new summary</p>",
       metadata("block-new"),
     );
 
@@ -360,7 +363,7 @@ describe("LLMNoteMetadataService", function () {
 
   it("reports no summary blocks after deleting the only legacy block", function () {
     const updated = LLMNoteMetadataService.removeSummaryBlock(
-      "<h2>AI 管家 - Paper</h2><p>old summary</p>",
+      "<h2>zotero-aiuto - Paper</h2><p>old summary</p>",
       LEGACY_SUMMARY_BLOCK_ID,
     );
 

@@ -1,4 +1,4 @@
-// === AI_BUTLER_CHAT_PERSIST_V1 ===
+// === ZOTERO_AIUTO_CHAT_PERSIST_V1 ===
 // Per-item quick-chat threads stored under the Zotero profile.
 
 import { getString } from "../utils/locale";
@@ -63,7 +63,7 @@ const MAX_MESSAGES_PER_THREAD = 120;
 const MAX_CHARS_PER_MESSAGE = 50000;
 // Allow the 100k related-paper budget plus titles and markup only for enriched questions.
 const MAX_RELATED_QUESTION_CHARS = MAX_CHARS_PER_MESSAGE + 120000;
-const STORE_DIR_NAME = "ai-butler-chat";
+const STORE_DIR_NAME = "zotero-aiuto-chat";
 const STORE_FILE_NAME = "threads.json";
 const LEGACY_UNTITLED_TITLE = "新对话";
 const WRITE_DELAY_MS = 250;
@@ -284,7 +284,7 @@ export class ChatPersist {
           }
         }
       } catch (error) {
-        logPersistFailure("[AI-Butler] ChatPersist load failed:", error);
+        logPersistFailure("[zotero-aiuto] ChatPersist load failed:", error);
       } finally {
         this.loaded = true;
         this.loadingPromise = null;
@@ -324,7 +324,7 @@ export class ChatPersist {
       await this.io.ensureDirectory(dir);
       await this.io.write(storePath, JSON.stringify(this.data));
     } catch (error) {
-      logPersistFailure("[AI-Butler] ChatPersist save failed:", error);
+      logPersistFailure("[zotero-aiuto] ChatPersist save failed:", error);
     }
   }
 
@@ -528,4 +528,4 @@ export class ChatPersist {
 }
 
 export const chatPersist = new ChatPersist();
-// === END AI_BUTLER_CHAT_PERSIST_V1 ===
+// === END ZOTERO_AIUTO_CHAT_PERSIST_V1 ===

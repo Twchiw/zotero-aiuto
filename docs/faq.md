@@ -80,12 +80,12 @@ Google AI Studio 免费层级对 API 调用有配额限制，不同模型的限�
 
 ### 解决方案
 
-1. 打开 **AI 管家仪表盘** → **快捷设置**
+1. 打开 **zotero-aiuto 仪表盘** → **快捷设置**
 2. 进入 **模型平台** 页面，展开报错模型的详情
 3. 将该模型的 **PDF 处理方式** 切换为 **"文本提取"** 或 **"MinerU"**
 4. 重新尝试分析论文
 
-新版 AI 管家已将总结、思维导图、填表、文献综述和后续追问统一接入 LLM 输入中间件。每个模型都可以在 **模型平台** 页面单独覆盖 PDF 处理方式；如果仍选择 Base64，插件会按当前 Provider 的 Base64 请求结构发送 PDF，不会静默改成文本模式。
+新版 zotero-aiuto 已将总结、思维导图、填表、文献综述和后续追问统一接入 LLM 输入中间件。每个模型都可以在 **模型平台** 页面单独覆盖 PDF 处理方式；如果仍选择 Base64，插件会按当前 Provider 的 Base64 请求结构发送 PDF，不会静默改成文本模式。
 
 ![旧版设置中的 PDF 处理模式下拉框](images/quick-start-google-gemini-api-test.png)
 
@@ -107,7 +107,7 @@ Google AI Studio 免费层级对 API 调用有配额限制，不同模型的限�
 
 ### 解决方案
 
-1. 打开 **AI 管家仪表盘** → **快捷设置**
+1. 打开 **zotero-aiuto 仪表盘** → **快捷设置**
 2. 进入 **模型平台** 页面，展开该模型的详情
 3. 将 **PDF 处理方式** 切换为 **"文本提取"** 或 **"MinerU"**
 4. 重新尝试分析论文
@@ -154,7 +154,7 @@ Google AI Studio 免费层级对 API 调用有配额限制，不同模型的限�
 
 **对于已存在的空笔记，可使用「清空空 AI 总结」或「清空空 AI 精读」功能批量清理：**
 
-1. 打开 **AI 管家仪表盘** → **快捷设置** → **数据管理**
+1. 打开 **zotero-aiuto 仪表盘** → **快捷设置** → **数据管理**
 2. 点击 **"🧹 清空空 AI 总结"** 或 **"🧹 清空空 AI 精读"** 按钮
 3. 确认后，系统将扫描库中所有论文，删除对应类型中只有标题没有实际内容的空笔记
 4. 之后这些论文可以重新被 AI 分析
@@ -166,5 +166,5 @@ Google AI Studio 免费层级对 API 调用有配额限制，不同模型的限�
 如果您的问题未在此列出，欢迎：
 
 - 查看 [故障排除指南](troubleshooting.md) 进行自查
-- 在 [GitHub Discussions](https://github.com/steven-jianhao-li/zotero-AI-Butler/discussions) 中提问
-- 提交 [Issue](https://github.com/steven-jianhao-li/zotero-AI-Butler/issues) 反馈 Bug
+- 在 [GitHub Discussions](https://github.com/Twchiw/zotero-aiuto/discussions) 中提问
+- 提交 [Issue](https://github.com/Twchiw/zotero-aiuto/issues) 反馈 Bug

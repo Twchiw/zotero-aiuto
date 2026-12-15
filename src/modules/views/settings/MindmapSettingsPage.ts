@@ -286,7 +286,7 @@ export class MindmapSettingsPage {
           this.showToast(getString("settings-mindmap-toast-export-path-saved"));
         }
       } catch (e) {
-        ztoolkit.log("[AI-Butler] 选择导出目录失败:", e);
+        ztoolkit.log("[zotero-aiuto] 选择导出目录失败:", e);
         this.showToast(
           getString("settings-mindmap-toast-select-folder-failed"),
         );

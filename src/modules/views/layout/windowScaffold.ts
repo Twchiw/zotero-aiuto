@@ -77,8 +77,8 @@ function applyHostFrame(host: HTMLElement): void {
 
 function isCompactHost(host: HTMLElement): boolean {
   return (
-    host.classList.contains("ai-butler-compact") ||
-    !!host.closest(".ai-butler-compact")
+    host.classList.contains("zotero-aiuto-compact") ||
+    !!host.closest(".zotero-aiuto-compact")
   );
 }
 
@@ -94,7 +94,7 @@ export function createMainWindowScaffold<T extends string>(
   host.innerHTML = "";
 
   const root = createElement(doc, "div", {
-    id: "ai-butler-window-scaffold",
+    id: "zotero-aiuto-window-scaffold",
     styles: {
       position: "fixed",
       top: "0",
@@ -116,7 +116,7 @@ export function createMainWindowScaffold<T extends string>(
 
   const topNav = createElement(doc, "div", {
     id: "tab-bar",
-    className: "ai-butler-main-tabs",
+    className: "zotero-aiuto-main-tabs",
     styles: {
       display: "flex",
       alignItems: "center",
@@ -248,7 +248,7 @@ export function createSettingsScaffold<T extends string>(
   host.innerHTML = "";
 
   const root = createElement(doc, "div", {
-    id: "ai-butler-settings-scaffold",
+    id: "zotero-aiuto-settings-scaffold",
     styles: {
       position: "absolute",
       top: "0",

@@ -98,7 +98,7 @@ export class LibraryScannerView extends BaseView {
    */
   protected renderContent(): HTMLElement {
     const container = this.createElement("div", {
-      id: "ai-butler-scanner-view",
+      id: "zotero-aiuto-scanner-view",
       styles: {
         display: "flex",
         flexDirection: "column",
@@ -844,7 +844,7 @@ export class LibraryScannerView extends BaseView {
 
   private formatErrorDetails(error: unknown): string {
     const lines = [
-      "AI-Butler library scanner error",
+      "zotero-aiuto library scanner error",
       `generatedAt: ${new Date().toISOString()}`,
       `view: LibraryScannerView`,
     ];
@@ -935,7 +935,7 @@ export class LibraryScannerView extends BaseView {
         doc.execCommand("copy");
         textarea.remove();
       } catch {
-        new ztoolkit.ProgressWindow("AI Butler", { closeTime: 2200 })
+        new ztoolkit.ProgressWindow("zotero-aiuto", { closeTime: 2200 })
           .createLine({
             text: getString("library-scanner-copy-failed"),
             type: "fail",
@@ -958,7 +958,7 @@ export class LibraryScannerView extends BaseView {
       });
     }
 
-    new ztoolkit.ProgressWindow("AI Butler", { closeTime: 1500 })
+    new ztoolkit.ProgressWindow("zotero-aiuto", { closeTime: 1500 })
       .createLine({
         text: getString("library-scanner-error-details-copied"),
         type: "success",

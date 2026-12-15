@@ -16,7 +16,7 @@ describe("startup", function () {
     const keysFromBundledFiles = [
       "startup-begin",
       "main-window-title",
-      "ai-butler-prefpane-caption",
+      "prefpane-caption",
     ];
 
     for (const key of keysFromBundledFiles) {
@@ -119,7 +119,7 @@ describe("startup", function () {
   it("loads menu sidebar dialog and export strings from bundled Fluent resources", function () {
     const keys = [
       "menuitem-label",
-      "library-toolbar-ai-butler",
+      "library-toolbar-zotero-aiuto",
       "reader-toolbar-ai-chat",
       "itempane-ai-open-chat",
       "itempane-question-placeholder",

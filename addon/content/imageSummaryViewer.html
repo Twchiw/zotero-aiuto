@@ -85,7 +85,7 @@
           return "zh-CN";
         }
         const map = locale().toLowerCase().startsWith("zh") ? zh : en;
-        window.aiButlerL10n = function (key) {
+        window.zoteroAiutoL10n = function (key) {
           return map[key] || zh[key] || key;
         };
         document.documentElement.lang = locale().toLowerCase().startsWith("zh")
@@ -114,12 +114,14 @@
         const args = getArgs();
         const title =
           (args && args.title ? String(args.title) : "") ||
-          (window.__aiButlerTitle ? String(window.__aiButlerTitle) : "") ||
-          window.aiButlerL10n("pageTitle");
+          (window.__zoteroAiutoTitle
+            ? String(window.__zoteroAiutoTitle)
+            : "") ||
+          window.zoteroAiutoL10n("pageTitle");
         const src =
           (args && args.imageDataUri ? String(args.imageDataUri) : "") ||
-          (window.__aiButlerImageDataUri
-            ? String(window.__aiButlerImageDataUri)
+          (window.__zoteroAiutoImageDataUri
+            ? String(window.__zoteroAiutoImageDataUri)
             : "");
 
         document.title = title;
@@ -127,13 +129,13 @@
         const img = document.getElementById("img");
         const err = document.getElementById("error");
         document.getElementById("hint").textContent =
-          window.aiButlerL10n("hint");
-        img.alt = window.aiButlerL10n("alt");
+          window.zoteroAiutoL10n("hint");
+        img.alt = window.zoteroAiutoL10n("alt");
 
         if (!src) {
           img.style.display = "none";
           err.style.display = "block";
-          err.textContent = window.aiButlerL10n("noImage");
+          err.textContent = window.zoteroAiutoL10n("noImage");
           return;
         }
 
@@ -141,7 +143,7 @@
         img.addEventListener("error", () => {
           img.style.display = "none";
           err.style.display = "block";
-          err.textContent = window.aiButlerL10n("failed");
+          err.textContent = window.zoteroAiutoL10n("failed");
         });
 
         const close = () => {

@@ -19,7 +19,7 @@ import {
 
 describe("note Markdown rendering", function () {
   const chatMetadata = (blockId: string): LLMNoteMetadata => ({
-    schema: "AI_BUTLER_LLM_NOTE_BLOCK",
+    schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK",
     version: 1,
     blockId,
     task: "chat",
@@ -229,7 +229,7 @@ describe("note Markdown rendering", function () {
       sourceLabel: "来自快速追问",
     });
 
-    expect(html).to.contain("AI_BUTLER_CHAT_PAIR_START id=pair_193");
+    expect(html).to.contain("ZOTERO_AIUTO_CHAT_PAIR_START id=pair_193");
     expect(html).to.contain("<strong>social contagion</strong>");
     expect(html).to.contain('<span class="math">$x &lt; y$</span>');
     expect(html).to.contain("保存时间: 2026/5/8 12:10:56");
@@ -268,7 +268,7 @@ describe("note Markdown rendering", function () {
     });
     const strippedByZotero = html.replace(/<!--[\s\S]*?-->/g, "");
 
-    expect(strippedByZotero).to.contain("data-ai-butler-chat-json");
+    expect(strippedByZotero).to.contain("data-zotero-aiuto-chat-json");
     expect(parseFollowUpChatPairsFromNoteHtml(strippedByZotero)).to.deep.equal([
       {
         id: "pair_379",
@@ -303,7 +303,7 @@ describe("note Markdown rendering", function () {
       "pair_379_meta",
     );
     expect(parseFollowUpChatPairsFromNoteHtml(updated)).to.deep.equal([]);
-    expect(updated).not.to.contain("data-ai-butler-llm-source");
+    expect(updated).not.to.contain("data-zotero-aiuto-llm-source");
   });
 
   it("does not duplicate follow-up chats when both comments and visible data exist", function () {
@@ -323,7 +323,7 @@ describe("note Markdown rendering", function () {
   });
 
   it("parses legacy follow-up JSON comments that contain braces", function () {
-    const html = `<!-- AI_BUTLER_CHAT_JSON: {"id":"legacy_178","user":"Why {this}?","assistant":"Because {that}."} -->`;
+    const html = `<!-- ZOTERO_AIUTO_CHAT_JSON: {"id":"legacy_178","user":"Why {this}?","assistant":"Because {that}."} -->`;
 
     const pairs = parseFollowUpChatPairsFromNoteHtml(html);
 
@@ -338,9 +338,9 @@ describe("note Markdown rendering", function () {
 
   it("recovers legacy visible follow-up blocks when comments were stripped", function () {
     const legacyVisibleOnly = `
-<div id="ai-butler-pair-legacy_visible" style="margin-top:14px; padding-top:8px; border-top:1px dashed #ccc;">
+<div id="zotero-aiuto-pair-legacy_visible" style="margin-top:14px; padding-top:8px; border-top:1px dashed #ccc;">
   <div style="background-color:#e3f2fd; padding:10px; border-radius:6px; margin-bottom:8px;"><strong>👤 用户:</strong> Legacy question?</div>
-  <div style="background-color:#f5f5f5; padding:10px; border-radius:6px;"><strong>🤖 AI管家:</strong><br/><p>Legacy answer.</p></div>
+  <div style="background-color:#f5f5f5; padding:10px; border-radius:6px;"><strong>🤖 zotero-aiuto:</strong><br/><p>Legacy answer.</p></div>
   <div style="font-size:11px; color:#999; margin-top:6px;">保存时间: 2026/7/20</div>
 </div>`;
 
@@ -363,7 +363,7 @@ describe("note Markdown rendering", function () {
 
   it("normalizes legacy follow-up chat blocks for dark notes (#193)", function () {
     const legacy = `
-<div id="ai-butler-pair-pair_193" style="margin-top:14px; padding-top:8px; border-top:1px dashed #ccc;">
+<div id="zotero-aiuto-pair-pair_193" style="margin-top:14px; padding-top:8px; border-top:1px dashed #ccc;">
   <div style="background-color:#e3f2fd; padding:10px; border-radius:6px; margin-bottom:8px;">user</div>
   <div style="background-color:#f5f5f5; padding:10px; border-radius:6px;">assistant</div>
   <div style="font-size:11px; color:#999; margin-top:6px;">saved</div>

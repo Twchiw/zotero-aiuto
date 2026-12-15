@@ -33,12 +33,12 @@
 | 侧边栏对话 / 追问         | ✅       | 与论文的问答与追问                                                    |
 | 精读的“章节规划”请求      | ❌       | 必须返回 JSON，不能注入自然语言要求                                   |
 | 一图总结（image-summary） | ❌       | 输出需被图像生成器结构化解析                                          |
-| AI 管家智能体             | 部分     | 智能体对话轮次按提问作答；`read_paper` 工具生成的论文分析使用输出语言 |
+| zotero-aiuto 智能体       | 部分     | 智能体对话轮次按提问作答；`read_paper` 工具生成的论文分析使用输出语言 |
 
 ## 它是如何生效的
 
-1. 设置写入偏好 `extensions.zotero.aiButler.outputLanguage` 与
-   `extensions.zotero.aiButler.outputLanguageDomain`。
+1. 设置写入偏好 `extensions.zotero.zotero-aiuto.outputLanguage` 与
+   `extensions.zotero.zotero-aiuto.outputLanguageDomain`。
 2. 每次请求在 LLM 层统一注入一段 `<output-language>` 规则
    （单轮提示词追加在末尾，多轮对话只写入第一条 `user` 消息，幂等）。
 3. 规则由“学科口径 + 翻译规范”动态生成，包含：

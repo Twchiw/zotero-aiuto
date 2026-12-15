@@ -11,6 +11,8 @@ import { build, transformSync } from "esbuild";
 const bundle = await build({
   stdin: {
     contents: `export * from "./src/modules/aiNoteService";
+export * from "./src/modules/aiNoteClassifier";
+export * from "./src/modules/llmNoteMetadata";
 export * from "./src/modules/noteMarkdown";`,
     resolveDir: process.cwd(),
     loader: "ts",
@@ -88,7 +90,7 @@ test("an incomplete metadata copy cannot hide a saved assistant answer", () => {
     userMessage: pair.user,
     assistantMessage: "**Complete answer**",
   });
-  const html = `<!-- AI_BUTLER_CHAT_JSON: ${JSON.stringify(pair)} -->${stripComments(visible)}`;
+  const html = `<!-- ZOTERO_AIUTO_CHAT_JSON: ${JSON.stringify(pair)} -->${stripComments(visible)}`;
   assert.deepEqual(plain(parser.parseFollowUpChatPairsFromNoteHtml(html)), [
     { ...pair, assistant: "**Complete answer**" },
   ]);
@@ -103,8 +105,8 @@ test("visible answer content recovers an empty data attribute answer", () => {
       assistantMessage: "Recovered answer.",
     }),
   ).replace(
-    /data-ai-butler-chat-json="[^"]*"/,
-    `data-ai-butler-chat-json="${Buffer.from(JSON.stringify(pair)).toString("base64url")}"`,
+    /data-zotero-aiuto-chat-json="[^"]*"/,
+    `data-zotero-aiuto-chat-json="${Buffer.from(JSON.stringify(pair)).toString("base64url")}"`,
   );
   assert.equal(
     parser.parseFollowUpChatPairsFromNoteHtml(visible)[0].assistant,
@@ -211,7 +213,7 @@ test("saved quick and full follow-ups restore both roles through the full-chat v
 test("full chat also restores legacy standalone chat notes", async () => {
   const { api, Note, restore } = historyFixture();
   const note = new Note();
-  note.addTag("AI-Butler-Chat");
+  note.addTag("zotero-aiuto-Chat");
   note.setNote(
     api.buildFollowUpChatPairNoteHtml({
       pairId: "legacy",
@@ -245,5 +247,78 @@ test("simultaneous saves share one note and retain every complete turn", async (
   assert.deepEqual(
     plain(pairs).map((pair) => pair.assistant),
     ["A1", "A2", "A3"],
+  );
+});
+
+test("zotero-aiuto recognizes previous note headings and mixed chat records", () => {
+  for (const name of ["AI 管家", "zotero-aiuto"]) {
+    assert.equal(
+      parser.classifyZoteroAiutoNote([], "<h2>" + name + " - Paper</h2>"),
+      "summary",
+    );
+    assert.equal(
+      parser.classifyZoteroAiutoNote(
+        [],
+        "<h2>" + name + " - 后续追问 - Paper</h2>",
+      ),
+      "chat",
+    );
+    assert.equal(
+      parser.classifyZoteroAiutoNote(
+        [],
+        "<h2>" + name + " 思维导图 - Paper</h2>",
+      ),
+      "mindmap",
+    );
+  }
+  const pair = (pairId) =>
+    parser.buildFollowUpChatPairNoteHtml({
+      pairId,
+      userMessage: "Why?",
+      assistantMessage: "**Answer**",
+    });
+  const legacy = pair("old")
+    .replaceAll("ZOTERO_AIUTO_", "AI_BUTLER_")
+    .replaceAll("zotero-aiuto-", "ai-butler-");
+  const current = pair("new");
+  assert.match(current, /data-zotero-aiuto-chat-json/);
+  for (const html of [legacy + current, stripComments(legacy + current)]) {
+    const ids = (source) =>
+      plain(parser.parseFollowUpChatPairsFromNoteHtml(source)).map((p) => p.id);
+    assert.deepEqual(ids(html), ["old", "new"]);
+    assert.deepEqual(
+      ids(parser.removeFollowUpChatPairFromNoteHtml(html, "old")),
+      ["new"],
+    );
+  }
+});
+
+test("reads original model metadata and writes the new schema", () => {
+  const metadata = {
+    schema: "AI_BUTLER_LLM_NOTE_BLOCK",
+    version: 1,
+    blockId: "old",
+    task: "summary",
+    providerId: "test",
+    providerName: "Example",
+    generatedAt: "2026-01-01",
+    modelId: "model-one",
+  };
+  const encoded = Buffer.from(JSON.stringify(metadata)).toString("base64url");
+  const legacy =
+    "<!-- AI_BUTLER_LLM_BLOCK_BEGIN::v1::old::nonce --><!-- AI_BUTLER_LLM_META_B64URL::v1::" +
+    encoded +
+    ' --><p data-ai-butler-llm-source="v1" data-ai-butler-llm-meta="' +
+    encoded +
+    '">Source</p><p>Paper</p><!-- AI_BUTLER_LLM_BLOCK_END::v1::old::abcd -->';
+  const service = parser.LLMNoteMetadataService;
+  for (const html of [legacy, stripComments(legacy)]) {
+    assert.equal(service.parseAll(html)[0].metadata.modelId, "model-one");
+    assert.equal(service.stripSidebarMetadata(html).trim(), "<p>Paper</p>");
+  }
+  const current = service.wrapHtml("<p>New</p>", metadata);
+  assert.equal(
+    service.parseAll(current)[0].metadata.schema,
+    "ZOTERO_AIUTO_LLM_NOTE_BLOCK",
   );
 });

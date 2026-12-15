@@ -161,7 +161,7 @@ export class SummaryView extends BaseView {
    */
   protected renderContent(): HTMLElement {
     const container = this.createElement("div", {
-      id: "ai-butler-summary-view",
+      id: "zotero-aiuto-summary-view",
       styles: {
         display: "flex",
         flexDirection: "column",
@@ -227,7 +227,7 @@ export class SummaryView extends BaseView {
 
     // 创建输出容器
     this.outputContainer = this.createElement("div", {
-      id: "ai-butler-output-content",
+      id: "zotero-aiuto-output-content",
       styles: {
         fontSize: "14px",
         lineHeight: "1.6",
@@ -328,7 +328,7 @@ export class SummaryView extends BaseView {
       "#59c0bc",
       "medium",
     );
-    queueButton.id = "ai-butler-queue-button";
+    queueButton.id = "zotero-aiuto-queue-button";
     Object.assign(queueButton.style, {
       fontSize: "16px",
       minWidth: "180px",
@@ -363,7 +363,7 @@ export class SummaryView extends BaseView {
    */
   private createChatContainer(): HTMLElement {
     const container = this.createElement("div", {
-      id: "ai-butler-chat-container",
+      id: "zotero-aiuto-chat-container",
       styles: {
         display: "none", // 默认隐藏
         flexDirection: "column",
@@ -377,7 +377,7 @@ export class SummaryView extends BaseView {
 
     // 追问按钮 - 使用统一的按钮组件
     const chatButton = createStyledButton("", "#667eea", "medium");
-    chatButton.id = "ai-butler-chat-toggle-button";
+    chatButton.id = "zotero-aiuto-chat-toggle-button";
     Object.assign(chatButton.style, {
       marginBottom: "12px",
       minWidth: "0",
@@ -392,7 +392,7 @@ export class SummaryView extends BaseView {
 
     chatButton.addEventListener("click", () => {
       const inputArea = container.querySelector(
-        "#ai-butler-chat-input-area",
+        "#zotero-aiuto-chat-input-area",
       ) as HTMLElement;
       if (inputArea) {
         if (inputArea.style.display === "none" || !inputArea.style.display) {
@@ -407,7 +407,7 @@ export class SummaryView extends BaseView {
 
     // 输入区域
     const inputArea = this.createElement("div", {
-      id: "ai-butler-chat-input-area",
+      id: "zotero-aiuto-chat-input-area",
       styles: {
         display: "none", // 默认收起
         flexDirection: "column",
@@ -417,7 +417,7 @@ export class SummaryView extends BaseView {
 
     // 输入框
     this.chatInput = this.createElement("textarea", {
-      id: "ai-butler-chat-input",
+      id: "zotero-aiuto-chat-input",
       styles: {
         width: "100%",
         minHeight: "80px",
@@ -450,7 +450,7 @@ export class SummaryView extends BaseView {
       "#4caf50",
       "medium",
     );
-    this.chatSendButton.id = "ai-butler-chat-send";
+    this.chatSendButton.id = "zotero-aiuto-chat-send";
     Object.assign(this.chatSendButton.style, {
       alignSelf: "flex-end",
     });
@@ -579,7 +579,7 @@ export class SummaryView extends BaseView {
       assistantMessageContainer
     ) {
       const pairContainer = this.createElement("div", {
-        className: "ai-butler-chat-pair",
+        className: "zotero-aiuto-chat-pair",
         styles: {
           position: "relative",
           marginBottom: "18px",
@@ -619,7 +619,7 @@ export class SummaryView extends BaseView {
 
         // 再创建仅包含“AI 输出”的可折叠区域
         const asstBody = this.createElement("div", {
-          className: "ai-butler-card-body",
+          className: "zotero-aiuto-card-body",
         });
         asstBody.appendChild(assistantMessageContainer);
 
@@ -653,7 +653,7 @@ export class SummaryView extends BaseView {
         pairContainer.appendChild(asstBody);
         this.outputContainer.appendChild(pairContainer);
       } catch (e) {
-        ztoolkit.log("[AI-Butler] 包装聊天卡片失败:", e);
+        ztoolkit.log("[zotero-aiuto] 包装聊天卡片失败:", e);
       }
     }
 
@@ -862,7 +862,7 @@ export class SummaryView extends BaseView {
         assistantMessage,
       );
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 兼容保存对话到独立笔记失败:", error);
+      ztoolkit.log("[zotero-aiuto] 兼容保存对话到独立笔记失败:", error);
     }
   }
 
@@ -894,9 +894,9 @@ export class SummaryView extends BaseView {
         assistantMessage,
         metadata,
       });
-      ztoolkit.log("[AI-Butler] 追问对已保存到 AI 精读笔记");
+      ztoolkit.log("[zotero-aiuto] 追问对已保存到 AI 精读笔记");
     } catch (e) {
-      ztoolkit.log("[AI-Butler] 保存追问对到 AI 精读笔记失败:", e);
+      ztoolkit.log("[zotero-aiuto] 保存追问对到 AI 精读笔记失败:", e);
     }
   }
 
@@ -910,7 +910,7 @@ export class SummaryView extends BaseView {
       if (!item) return;
       await AiNoteService.removeFollowUpPair(item, pairId);
     } catch (e) {
-      ztoolkit.log("[AI-Butler] 从独立笔记删除追问对失败:", e);
+      ztoolkit.log("[zotero-aiuto] 从独立笔记删除追问对失败:", e);
     }
   }
 
@@ -921,7 +921,7 @@ export class SummaryView extends BaseView {
     if (!this.outputContainer) return;
 
     const card = this.createElement("div", {
-      className: "ai-butler-chat-pair",
+      className: "zotero-aiuto-chat-pair",
       styles: {
         position: "relative",
         marginBottom: "18px",
@@ -977,7 +977,7 @@ export class SummaryView extends BaseView {
 
     // 内容主体（仅助手）。默认折叠，展开时再渲染完整 Markdown/公式。
     const body = this.createElement("div", {
-      className: "ai-butler-card-body",
+      className: "zotero-aiuto-card-body",
     });
     (body as HTMLElement).style.display = "none";
 
@@ -1072,13 +1072,13 @@ export class SummaryView extends BaseView {
     // 1) UI 移除
     try {
       const pairNode = this.outputContainer?.querySelector(
-        `.ai-butler-chat-pair[data-pair-id="${pairId}"]`,
+        `.zotero-aiuto-chat-pair[data-pair-id="${pairId}"]`,
       ) as HTMLElement | null;
       if (pairNode && this.outputContainer) {
         this.outputContainer.removeChild(pairNode);
       }
     } catch (e) {
-      ztoolkit.log("[AI-Butler] 移除聊天卡片 UI 失败:", e);
+      ztoolkit.log("[zotero-aiuto] 移除聊天卡片 UI 失败:", e);
     }
 
     // 2) 内存数据移除
@@ -1195,7 +1195,7 @@ export class SummaryView extends BaseView {
       const item = await Zotero.Items.getAsync(itemId);
       if (!item) {
         this.hideLoading();
-        new ztoolkit.ProgressWindow("AI Butler", {
+        new ztoolkit.ProgressWindow("zotero-aiuto", {
           closeOnClick: true,
           closeTime: 3000,
         })
@@ -1250,7 +1250,7 @@ export class SummaryView extends BaseView {
             try {
               this.appendSummaryCard(aiSummaryText);
             } catch (e) {
-              ztoolkit.log("[AI-Butler] 渲染 AI 总结卡片失败:", e);
+              ztoolkit.log("[zotero-aiuto] 渲染 AI 总结卡片失败:", e);
             }
           } else {
             // 没有已有总结，显示欢迎提示
@@ -1281,15 +1281,15 @@ export class SummaryView extends BaseView {
           try {
             await this.loadExistingChatPairs(item);
           } catch (e) {
-            ztoolkit.log("[AI-Butler] 加载历史追问失败:", e);
+            ztoolkit.log("[zotero-aiuto] 加载历史追问失败:", e);
           }
 
           // 自动展开追问输入区域
           const inputArea = this.chatContainer?.querySelector(
-            "#ai-butler-chat-input-area",
+            "#zotero-aiuto-chat-input-area",
           ) as HTMLElement;
           const toggleBtn = this.chatContainer?.querySelector(
-            "#ai-butler-chat-toggle-button",
+            "#zotero-aiuto-chat-toggle-button",
           ) as HTMLElement;
           if (inputArea && toggleBtn) {
             inputArea.style.display = "flex";
@@ -1305,7 +1305,7 @@ export class SummaryView extends BaseView {
         } else {
           this.hideLoading();
           // 没有 PDF 内容
-          new ztoolkit.ProgressWindow("AI Butler", {
+          new ztoolkit.ProgressWindow("zotero-aiuto", {
             closeOnClick: true,
             closeTime: 3000,
           })
@@ -1318,8 +1318,8 @@ export class SummaryView extends BaseView {
         }
       } catch (err) {
         this.hideLoading();
-        ztoolkit.log("[AI-Butler] 获取 PDF 内容失败:", err);
-        new ztoolkit.ProgressWindow("AI Butler", {
+        ztoolkit.log("[zotero-aiuto] 获取 PDF 内容失败:", err);
+        new ztoolkit.ProgressWindow("zotero-aiuto", {
           closeOnClick: true,
           closeTime: 3000,
         })
@@ -1332,7 +1332,7 @@ export class SummaryView extends BaseView {
       }
     } catch (err) {
       this.hideLoading();
-      ztoolkit.log("[AI-Butler] loadItemForChat 失败:", err);
+      ztoolkit.log("[zotero-aiuto] loadItemForChat 失败:", err);
       this.clearPaperContext();
     }
   }
@@ -1418,7 +1418,7 @@ export class SummaryView extends BaseView {
           try {
             this.appendSummaryCard(aiSummaryText);
           } catch (e) {
-            ztoolkit.log("[AI-Butler] 渲染AI总结卡片失败:", e);
+            ztoolkit.log("[zotero-aiuto] 渲染AI总结卡片失败:", e);
           }
 
           // 载入并渲染已有的“后续追问”历史（如有），恢复为原生对话格式
@@ -1428,14 +1428,14 @@ export class SummaryView extends BaseView {
               await this.loadExistingChatPairs(itemObj);
             }
           } catch (e) {
-            ztoolkit.log("[AI-Butler] 加载历史追问失败:", e);
+            ztoolkit.log("[zotero-aiuto] 加载历史追问失败:", e);
           }
         } else {
           // 没有PDF内容，不显示追问按钮
           this.clearPaperContext();
         }
       } catch (err) {
-        ztoolkit.log("[AI-Butler] 获取PDF内容失败，无法启用追问功能:", err);
+        ztoolkit.log("[zotero-aiuto] 获取PDF内容失败，无法启用追问功能:", err);
         this.clearPaperContext();
       }
     } catch (err) {
@@ -1477,7 +1477,7 @@ export class SummaryView extends BaseView {
         const asstEl = this.appendChatMessage("assistant", p.assistant);
         if (this.outputContainer && userEl && asstEl) {
           const pairDiv = this.createElement("div", {
-            className: "ai-butler-chat-pair",
+            className: "zotero-aiuto-chat-pair",
             styles: {
               position: "relative",
               marginBottom: "18px",
@@ -1510,7 +1510,7 @@ export class SummaryView extends BaseView {
           // 结构：用户请求常显；AI 输出可折叠
           pairDiv.appendChild(userEl);
           const asstBody = this.createElement("div", {
-            className: "ai-butler-card-body",
+            className: "zotero-aiuto-card-body",
           });
           asstBody.appendChild(asstEl);
           const collapseBtn = this.createElement("button", {
@@ -1543,7 +1543,7 @@ export class SummaryView extends BaseView {
             pairDiv.appendChild(asstBody);
             this.outputContainer.appendChild(pairDiv);
           } catch (e) {
-            ztoolkit.log("[AI-Butler] 渲染历史聊天卡片失败:", e);
+            ztoolkit.log("[zotero-aiuto] 渲染历史聊天卡片失败:", e);
           }
         }
 
@@ -1557,7 +1557,7 @@ export class SummaryView extends BaseView {
       // 应用主题到新加载的历史聊天卡片
       this.applyTheme();
     } catch (e) {
-      ztoolkit.log("[AI-Butler] 读取并恢复历史追问失败:", e);
+      ztoolkit.log("[zotero-aiuto] 读取并恢复历史追问失败:", e);
     }
   }
 
@@ -1589,7 +1589,7 @@ export class SummaryView extends BaseView {
             p = this.onQueueButtonCallback();
           }
         } catch (err) {
-          ztoolkit.log("[AI Butler] 返回任务队列回调执行异常:", err);
+          ztoolkit.log("[zotero-aiuto] 返回任务队列回调执行异常:", err);
         }
 
         // 兜底强制导航：避免在流式大输出/渲染阻塞下标签未切换
@@ -1604,7 +1604,7 @@ export class SummaryView extends BaseView {
               mw.switchTab("tasks", true);
             }
           } catch (e) {
-            ztoolkit.log("[AI Butler] 兜底导航失败:", e);
+            ztoolkit.log("[zotero-aiuto] 兜底导航失败:", e);
           }
         };
 
@@ -1619,7 +1619,7 @@ export class SummaryView extends BaseView {
               this.updateQueueButton("ready");
             })
             .catch((err) => {
-              ztoolkit.log("[AI Butler] 返回任务队列异步回调失败:", err);
+              ztoolkit.log("[zotero-aiuto] 返回任务队列异步回调失败:", err);
               this.updateQueueButton("error");
             });
         } else {
@@ -1655,7 +1655,7 @@ export class SummaryView extends BaseView {
         (this.container as HTMLElement).style.fontSize = `${fontSize}px`;
       }
     } catch (e) {
-      ztoolkit.log("[AI Butler] 应用字体首选项失败:", e);
+      ztoolkit.log("[zotero-aiuto] 应用字体首选项失败:", e);
     }
   }
 
@@ -1678,7 +1678,7 @@ export class SummaryView extends BaseView {
     if (!doc) return;
 
     // 检查是否已添加 KaTeX CSS
-    if (doc.getElementById("ai-butler-katex-style")) {
+    if (doc.getElementById("zotero-aiuto-katex-style")) {
       this.mathJaxReady = true;
       return;
     }
@@ -1690,7 +1690,7 @@ export class SummaryView extends BaseView {
         const katexCss = await themeManager.loadKatexCss();
 
         if (!katexCss) {
-          ztoolkit.log("[AI-Butler] KaTeX CSS 加载失败，为空");
+          ztoolkit.log("[zotero-aiuto] KaTeX CSS 加载失败，为空");
           return;
         }
 
@@ -1699,19 +1699,19 @@ export class SummaryView extends BaseView {
           "http://www.w3.org/1999/xhtml",
           "style",
         );
-        styleEl.id = "ai-butler-katex-style";
+        styleEl.id = "zotero-aiuto-katex-style";
         styleEl.textContent = katexCss;
 
         // 添加到文档
         const insertTarget = doc.head || doc.documentElement;
         if (insertTarget) {
           insertTarget.appendChild(styleEl);
-          ztoolkit.log("[AI-Butler] KaTeX CSS 已加载");
+          ztoolkit.log("[zotero-aiuto] KaTeX CSS 已加载");
         }
 
         this.mathJaxReady = true;
       } catch (e) {
-        ztoolkit.log("[AI-Butler] KaTeX CSS 加载出错:", e);
+        ztoolkit.log("[zotero-aiuto] KaTeX CSS 加载出错:", e);
       }
     })();
   }
@@ -1916,10 +1916,10 @@ export class SummaryView extends BaseView {
     if (!doc || !doc.head) return;
 
     // 检查是否已添加
-    if (doc.getElementById("ai-butler-spinner-style")) return;
+    if (doc.getElementById("zotero-aiuto-spinner-style")) return;
 
     const style = doc.createElementNS("http://www.w3.org/1999/xhtml", "style");
-    style.id = "ai-butler-spinner-style";
+    style.id = "zotero-aiuto-spinner-style";
     style.textContent = `
       @keyframes spin {
         0% { transform: rotate(0deg); }
@@ -2232,7 +2232,7 @@ export class SummaryView extends BaseView {
     const copyText =
       errorDetails ||
       [
-        "AI-Butler summary error",
+        "zotero-aiuto summary error",
         `generatedAt: ${new Date().toISOString()}`,
         `title: ${itemTitle}`,
         `errorMessage: ${errorMessage}`,
@@ -2326,7 +2326,7 @@ export class SummaryView extends BaseView {
           if (!document.execCommand("copy"))
             throw new Error(getString("summary-copy-failed"));
         } catch {
-          new ztoolkit.ProgressWindow("AI Butler", { closeTime: 2200 })
+          new ztoolkit.ProgressWindow("zotero-aiuto", { closeTime: 2200 })
             .createLine({
               text: getString("summary-copy-failed"),
               type: "fail",
@@ -2339,7 +2339,7 @@ export class SummaryView extends BaseView {
       }
     }
 
-    new ztoolkit.ProgressWindow("AI Butler", { closeTime: 1500 })
+    new ztoolkit.ProgressWindow("zotero-aiuto", { closeTime: 1500 })
       .createLine({
         text: getString("summary-error-details-copied"),
         type: "success",

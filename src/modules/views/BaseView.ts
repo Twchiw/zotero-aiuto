@@ -223,29 +223,29 @@ export abstract class BaseView {
         }
       }
     } catch (e) {
-      ztoolkit.log("[AI Butler] 检测暗色模式失败:", e);
+      ztoolkit.log("[zotero-aiuto] 检测暗色模式失败:", e);
     }
 
     ztoolkit.log(
-      `[AI Butler] 暗色模式检测结果: ${isDark}, 视图: ${this.viewId}`,
+      `[zotero-aiuto] 暗色模式检测结果: ${isDark}, 视图: ${this.viewId}`,
     );
 
     // 统一改为类切换，使用全局 CSS 变量生效
     try {
-      // 确保容器具备主题作用域（若根上已添加 ai-butler-root，也可不必）
-      if (!this.container.classList.contains("ai-butler-root")) {
-        this.container.classList.add("ai-butler-root");
+      // 确保容器具备主题作用域（若根上已添加 zotero-aiuto-root，也可不必）
+      if (!this.container.classList.contains("zotero-aiuto-root")) {
+        this.container.classList.add("zotero-aiuto-root");
       }
     } catch {
       // Ignored
     }
 
     if (isDark) {
-      this.container.classList.add("ai-butler-dark");
-      ztoolkit.log(`[AI Butler] 已应用暗色主题到 ${this.viewId}`);
+      this.container.classList.add("zotero-aiuto-dark");
+      ztoolkit.log(`[zotero-aiuto] 已应用暗色主题到 ${this.viewId}`);
     } else {
-      this.container.classList.remove("ai-butler-dark");
-      ztoolkit.log(`[AI Butler] 已应用亮色主题到 ${this.viewId}`);
+      this.container.classList.remove("zotero-aiuto-dark");
+      ztoolkit.log(`[zotero-aiuto] 已应用亮色主题到 ${this.viewId}`);
     }
   }
 

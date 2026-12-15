@@ -116,7 +116,7 @@ export class MainWindow {
       try {
         listener();
       } catch (error) {
-        ztoolkit.log("[AI Butler] Navigation subscriber failed:", error);
+        ztoolkit.log("[zotero-aiuto] Navigation subscriber failed:", error);
       }
     }
   }
@@ -211,7 +211,7 @@ export class MainWindow {
         try {
           this.dialog?.window?.focus?.();
         } catch (e) {
-          ztoolkit.log("[AI Butler] 聚焦已打开窗口失败:", e);
+          ztoolkit.log("[zotero-aiuto] 聚焦已打开窗口失败:", e);
         }
         return;
       }
@@ -230,7 +230,7 @@ export class MainWindow {
             this.initializeUI();
             this.applyRootThemeClass();
           } catch (e) {
-            ztoolkit.log("[AI Butler] 初始化 UI 异常:", e);
+            ztoolkit.log("[zotero-aiuto] 初始化 UI 异常:", e);
           }
         },
         unloadCallback: () => {
@@ -243,7 +243,7 @@ export class MainWindow {
       this.dialog = this.createToolkitDialog(1, 1)
         .addCell(0, 0, {
           tag: "div",
-          id: "ai-butler-main-window",
+          id: "zotero-aiuto-main-window",
           styles: {
             width: "100%",
             height: "100%",
@@ -313,7 +313,7 @@ export class MainWindow {
       const error = new Error(
         getString("main-window-error-open-dialog-unavailable"),
       );
-      ztoolkit.log("[AI Butler] 打开主窗口失败:", error);
+      ztoolkit.log("[zotero-aiuto] 打开主窗口失败:", error);
       throw error;
     }
 
@@ -389,10 +389,10 @@ export class MainWindow {
   private applyRootThemeClass(): void {
     try {
       const root = this.dialog?.window.document.getElementById(
-        "ai-butler-main-window",
+        "zotero-aiuto-main-window",
       );
-      if (root && !root.classList.contains("ai-butler-root")) {
-        root.classList.add("ai-butler-root");
+      if (root && !root.classList.contains("zotero-aiuto-root")) {
+        root.classList.add("zotero-aiuto-root");
       }
 
       let isDark = false;
@@ -422,12 +422,12 @@ export class MainWindow {
       }
 
       if (root) {
-        root.classList.toggle("ai-butler-compact", this.useCompactLayout);
-        if (isDark) root.classList.add("ai-butler-dark");
-        else root.classList.remove("ai-butler-dark");
+        root.classList.toggle("zotero-aiuto-compact", this.useCompactLayout);
+        if (isDark) root.classList.add("zotero-aiuto-dark");
+        else root.classList.remove("zotero-aiuto-dark");
       }
     } catch (e) {
-      ztoolkit.log("[AI Butler] 初始化主题类失败", e);
+      ztoolkit.log("[zotero-aiuto] 初始化主题类失败", e);
     }
   }
 
@@ -442,7 +442,7 @@ export class MainWindow {
       try {
         dialog.window.close();
       } catch (e) {
-        ztoolkit.log("[AI Butler] 清理失败的主窗口时关闭窗口失败:", e);
+        ztoolkit.log("[zotero-aiuto] 清理失败的主窗口时关闭窗口失败:", e);
       }
     }
   }
@@ -496,7 +496,9 @@ export class MainWindow {
         return;
       }
 
-      const host = doc.getElementById("ai-butler-main-window") as HTMLElement;
+      const host = doc.getElementById(
+        "zotero-aiuto-main-window",
+      ) as HTMLElement;
 
       if (!host) {
         // 如果容器还未渲染出来，重试；达到上限后进行兜底创建
@@ -506,13 +508,13 @@ export class MainWindow {
           return;
         }
 
-        ztoolkit.log("[AI Butler] 无法找到主窗口脚手架宿主元素");
+        ztoolkit.log("[zotero-aiuto] 无法找到主窗口脚手架宿主元素");
         this.uiInitializing = false;
         return;
       }
 
-      host.classList.add("ai-butler-root");
-      host.classList.toggle("ai-butler-compact", this.useCompactLayout);
+      host.classList.add("zotero-aiuto-root");
+      host.classList.toggle("zotero-aiuto-compact", this.useCompactLayout);
 
       // 注入 CSS（只在首次完成时执行）
       this.injectStyles();
@@ -595,16 +597,16 @@ export class MainWindow {
     baseLink.rel = "stylesheet";
     baseLink.href = `chrome://${config.addonRef}/content/outputWindow.css`;
     head.appendChild(baseLink);
-    if (!doc.getElementById("ai-butler-theme-css")) {
+    if (!doc.getElementById("zotero-aiuto-theme-css")) {
       const themeLink = doc.createElement("link");
-      themeLink.id = "ai-butler-theme-css";
+      themeLink.id = "zotero-aiuto-theme-css";
       themeLink.rel = "stylesheet";
-      themeLink.href = `chrome://${config.addonRef}/content/aiButlerTheme.css`;
+      themeLink.href = `chrome://${config.addonRef}/content/zotero-aiuto-theme.css`;
       head.appendChild(themeLink);
     }
-    if (!doc.getElementById("ai-butler-agent-css")) {
+    if (!doc.getElementById("zotero-aiuto-agent-css")) {
       const agentLink = doc.createElement("link");
-      agentLink.id = "ai-butler-agent-css";
+      agentLink.id = "zotero-aiuto-agent-css";
       agentLink.rel = "stylesheet";
       agentLink.href = `chrome://${config.addonRef}/content/agent.css`;
       head.appendChild(agentLink);
@@ -737,7 +739,7 @@ export class MainWindow {
    * @private
    */
   private onLoad(): void {
-    ztoolkit.log("[AI Butler] 主窗口已加载");
+    ztoolkit.log("[zotero-aiuto] 主窗口已加载");
   }
 
   /**
@@ -752,7 +754,7 @@ export class MainWindow {
     this.resetUIState();
     this.notifyNavigationChange();
 
-    ztoolkit.log("[AI Butler] 主窗口已关闭");
+    ztoolkit.log("[zotero-aiuto] 主窗口已关闭");
   }
 
   /**

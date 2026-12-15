@@ -88,7 +88,7 @@ export function beginEdit(item, note, editor) {
       "../utils/locale": { getString: (key) => key, getLocaleID: (key) => key },
       "../compatibility/host": { isLegacyHost: () => false },
       "../../package.json": {
-        config: { addonID: "ai-butler@test", addonRef: "aibutler" },
+        config: { addonID: "zotero-aiuto@test", addonRef: "zotero-aiuto" },
       },
       ...imports,
     },
@@ -354,7 +354,7 @@ for (const action of ["save", "cancel", "failed save"]) {
     const editor = {
       isConnected: true,
       closest: () => ({ parentElement: body, querySelector: () => null }),
-      dataset: { aiButlerEditMode: "true" },
+      dataset: { zoteroAiutoEditMode: "true" },
       style: {},
       innerHTML: "unsaved changes",
     };
@@ -383,7 +383,7 @@ for (const action of ["save", "cancel", "failed save"]) {
       note.getNote = () => "changed elsewhere";
       await sidebar.saveSidebarNoteEdit(doc, item, editor);
       assert.equal(rebuilds, 0);
-      assert.equal(editor.dataset.aiButlerEditMode, "true");
+      assert.equal(editor.dataset.zoteroAiutoEditMode, "true");
     }
     if (action === "save") {
       await sidebar.saveSidebarNoteEdit(doc, item, editor);
@@ -393,7 +393,7 @@ for (const action of ["save", "cancel", "failed save"]) {
       assert.equal(saved, undefined);
     }
     assert.equal(rebuilds, 1);
-    assert.equal(editor.dataset.aiButlerEditMode, undefined);
+    assert.equal(editor.dataset.zoteroAiutoEditMode, undefined);
   });
 }
 
@@ -666,10 +666,10 @@ test("switching away during debounce refreshes only the original paper on return
   select("A");
   await new Promise(setImmediate);
   assert.deepEqual(lookups, [1]);
-  assert.deepEqual(targets, ["#ai-butler-note-content"]);
+  assert.deepEqual(targets, ["#zotero-aiuto-note-content"]);
   select("B");
   await new Promise(setImmediate);
-  assert.deepEqual(other, ["#ai-butler-table-content"]);
+  assert.deepEqual(other, ["#zotero-aiuto-table-content"]);
   select("A");
   await new Promise(setImmediate);
   assert.deepEqual(lookups, [1, 2]);
@@ -688,7 +688,7 @@ test("a tab switch during the item lookup leaves the refresh pending", async () 
   assert.deepEqual(targets, []);
   select("A");
   await new Promise(setImmediate);
-  assert.deepEqual(targets, ["#ai-butler-note-content-deepRead"]);
+  assert.deepEqual(targets, ["#zotero-aiuto-note-content-deepRead"]);
 });
 
 test("background completions coalesce independently for every cached view of the paper", async () => {
@@ -704,7 +704,10 @@ test("background completions coalesce independently for every cached view of the
   hooks.onDestroy({ body: closed.body });
   select("C");
   assert.deepEqual(lookups, []);
-  const expected = ["#ai-butler-note-content", "#ai-butler-mindmap-container"];
+  const expected = [
+    "#zotero-aiuto-note-content",
+    "#zotero-aiuto-mindmap-container",
+  ];
   select("A");
   await new Promise(setImmediate);
   assert.deepEqual(reader, expected);
@@ -729,7 +732,7 @@ test("a local note change requests a refresh only in other views of the paper", 
   assert.deepEqual(local, []);
   select("A");
   await new Promise(setImmediate);
-  assert.deepEqual(reader, ["#ai-butler-note-content"]);
+  assert.deepEqual(reader, ["#zotero-aiuto-note-content"]);
 });
 
 test("returning to a cached library retries only a still-stale section", async () => {
@@ -768,7 +771,7 @@ test("a cached reader keeps its editor even when another paper rendered last", (
   const a = open();
   const b = open("B", 2);
   const item = { id: 1, isRegularItem: () => true };
-  const editor = { style: {}, dataset: { aiButlerEditMode: "true" } };
+  const editor = { style: {}, dataset: { zoteroAiutoEditMode: "true" } };
   a.body.contains = (node) => node === editor;
   a.body.innerHTML = "uncommitted edit";
   sidebar.beginEdit(item, { id: 3, getNote: () => "original" }, editor);
@@ -788,10 +791,10 @@ test("save controls belong to the editor's own section even with duplicate IDs",
   const editor = {
     ownerDocument: { getElementById: () => other },
     closest: (selector) => {
-      assert.equal(selector, ".ai-butler-note-section");
+      assert.equal(selector, ".zotero-aiuto-note-section");
       return {
         querySelector: (id) =>
-          id === "#ai-butler-save-note-btn" ? local : null,
+          id === "#zotero-aiuto-save-note-btn" ? local : null,
       };
     },
   };
@@ -902,8 +905,8 @@ function noteFixture({ confirmDelete = false } = {}) {
     const section = {
       querySelector: (id) =>
         ({
-          "#ai-butler-note-metadata-menu": menu,
-          "#ai-butler-note-metadata-selector": selector,
+          "#zotero-aiuto-note-metadata-menu": menu,
+          "#zotero-aiuto-note-metadata-selector": selector,
         })[id] ?? null,
     };
     const content = {

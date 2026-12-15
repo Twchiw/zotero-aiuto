@@ -151,7 +151,7 @@ function parseFormats(raw: string | undefined): NoteExportFormats {
     }
     return normalizeFormats(parsed as Partial<NoteExportFormats>);
   } catch (error) {
-    ztoolkit.log("[AI-Butler][NoteExport] 解析导出格式配置失败:", error);
+    ztoolkit.log("[zotero-aiuto][NoteExport] 解析导出格式配置失败:", error);
     return { ...DEFAULT_NOTE_EXPORT_FORMATS };
   }
 }
@@ -162,7 +162,7 @@ function parseCollectionIds(raw: string | undefined): number[] {
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? normalizeCollectionIds(parsed) : [];
   } catch (error) {
-    ztoolkit.log("[AI-Butler][NoteExport] 解析监听分类配置失败:", error);
+    ztoolkit.log("[zotero-aiuto][NoteExport] 解析监听分类配置失败:", error);
     return [];
   }
 }

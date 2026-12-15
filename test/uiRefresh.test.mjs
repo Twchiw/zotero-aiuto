@@ -317,7 +317,7 @@ test("host re-renders preserve an active sidebar editor and chat", () => {
 test("host re-renders preserve quick chat while persisted history is loading (#428)", () => {
   const { sidebar, body, item } = sidebarFixture(false);
   body.querySelector = (selector) =>
-    selector === "#ai-butler-inline-chat" ? {} : null;
+    selector === "#zotero-aiuto-inline-chat" ? {} : null;
   sidebar.renderItemPaneSection(body, item, async () => {});
   assert.equal(body.innerHTML, "unsaved draft");
 });
@@ -325,7 +325,7 @@ test("host re-renders preserve quick chat while persisted history is loading (#4
 test("host re-renders preserve an unsent question before any reply (#428)", () => {
   const { sidebar, body, item } = sidebarFixture(false);
   body.querySelector = (selector) =>
-    selector === "#ai-butler-inline-chat textarea"
+    selector === "#zotero-aiuto-inline-chat textarea"
       ? { value: "unfinished question" }
       : null;
   sidebar.renderItemPaneSection(body, item, async () => {});

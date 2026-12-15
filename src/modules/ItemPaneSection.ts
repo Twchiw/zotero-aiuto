@@ -3,13 +3,14 @@
  * 条目面板侧边栏区块模块
  * ================================================================
  *
- * 在 Zotero 右侧条目面板中添加"AI 管家"区块
+ * 在 Zotero 右侧条目面板中添加"zotero-aiuto"区块
  * 提供 AI 笔记预览、一图总结展示和快速对话功能
  *
  * @module ItemPaneSection
  * @author AI-Butler Team
  */
 
+import { MINDMAP_HEADING_RE } from "./aiNoteClassifier";
 import { config } from "../../package.json";
 import { getString, getLocaleID } from "../utils/locale";
 import { getPref, setPref } from "../utils/prefs";
@@ -99,16 +100,16 @@ function getSidebarNoteKindLabel(noteKind: AiNoteKind): string {
 }
 
 const SIDEBAR_NOTE_OVERFLOW_GUARD_CSS = `
-.ai-butler-note-section,
-.ai-butler-note-section *,
-.ai-butler-note-content-wrapper,
-.ai-butler-note-content-wrapper * {
+.zotero-aiuto-note-section,
+.zotero-aiuto-note-section *,
+.zotero-aiuto-note-content-wrapper,
+.zotero-aiuto-note-content-wrapper * {
   box-sizing: border-box;
 }
-.ai-butler-note-section,
-.ai-butler-note-page,
-.ai-butler-note-content-wrapper,
-.ai-butler-note-content {
+.zotero-aiuto-note-section,
+.zotero-aiuto-note-page,
+.zotero-aiuto-note-content-wrapper,
+.zotero-aiuto-note-content {
   inline-size: 100%;
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -116,38 +117,38 @@ const SIDEBAR_NOTE_OVERFLOW_GUARD_CSS = `
   max-width: 100%;
   contain: inline-size;
 }
-.ai-butler-note-content {
+.zotero-aiuto-note-content {
   overflow-x: hidden !important;
 }
-.ai-butler-note-content p,
-.ai-butler-note-content li,
-.ai-butler-note-content blockquote,
-.ai-butler-note-content h1,
-.ai-butler-note-content h2,
-.ai-butler-note-content h3,
-.ai-butler-note-content h4,
-.ai-butler-note-content h5,
-.ai-butler-note-content h6,
-.ai-butler-note-content td,
-.ai-butler-note-content th {
+.zotero-aiuto-note-content p,
+.zotero-aiuto-note-content li,
+.zotero-aiuto-note-content blockquote,
+.zotero-aiuto-note-content h1,
+.zotero-aiuto-note-content h2,
+.zotero-aiuto-note-content h3,
+.zotero-aiuto-note-content h4,
+.zotero-aiuto-note-content h5,
+.zotero-aiuto-note-content h6,
+.zotero-aiuto-note-content td,
+.zotero-aiuto-note-content th {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-.ai-butler-note-content pre,
-.ai-butler-note-content code,
-.ai-butler-note-content .math-fallback {
+.zotero-aiuto-note-content pre,
+.zotero-aiuto-note-content code,
+.zotero-aiuto-note-content .math-fallback {
   max-width: 100%;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-.ai-butler-note-content pre {
+.zotero-aiuto-note-content pre {
   overflow-x: auto;
   overflow-y: hidden;
 }
-.ai-butler-note-content table {
+.zotero-aiuto-note-content table {
   display: table;
   inline-size: 100%;
   width: 100%;
@@ -157,16 +158,16 @@ const SIDEBAR_NOTE_OVERFLOW_GUARD_CSS = `
   border-collapse: collapse;
   overflow-wrap: anywhere;
 }
-.ai-butler-note-content th,
-.ai-butler-note-content td {
+.zotero-aiuto-note-content th,
+.zotero-aiuto-note-content td {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
   word-break: break-word;
   vertical-align: top;
 }
-.ai-butler-note-content .katex-scroll-container,
-.ai-butler-note-content .katex-display {
+.zotero-aiuto-note-content .katex-scroll-container,
+.zotero-aiuto-note-content .katex-display {
   display: block !important;
   inline-size: 100% !important;
   width: 100% !important;
@@ -179,21 +180,21 @@ const SIDEBAR_NOTE_OVERFLOW_GUARD_CSS = `
   overscroll-behavior-inline: contain;
   contain: inline-size;
 }
-.ai-butler-note-content .katex-display {
+.zotero-aiuto-note-content .katex-display {
   margin: 0.65em 0;
   padding-bottom: 0.15em;
   text-align: left;
 }
-.ai-butler-note-content .katex-scroll-container > .katex-display {
+.zotero-aiuto-note-content .katex-scroll-container > .katex-display {
   margin: 0;
 }
-.ai-butler-note-content .katex-display > .katex,
-.ai-butler-note-content .katex-scroll-container .katex {
+.zotero-aiuto-note-content .katex-display > .katex,
+.zotero-aiuto-note-content .katex-scroll-container .katex {
   display: inline-block !important;
   max-width: none !important;
   white-space: nowrap !important;
 }
-.ai-butler-note-content .katex-inline {
+.zotero-aiuto-note-content .katex-inline {
   display: inline-block;
   min-inline-size: 0;
   min-width: 0;
@@ -203,10 +204,10 @@ const SIDEBAR_NOTE_OVERFLOW_GUARD_CSS = `
   overflow-y: hidden;
   vertical-align: middle;
 }
-.ai-butler-note-content img,
-.ai-butler-note-content svg,
-.ai-butler-note-content canvas,
-.ai-butler-note-content video {
+.zotero-aiuto-note-content img,
+.zotero-aiuto-note-content svg,
+.zotero-aiuto-note-content canvas,
+.zotero-aiuto-note-content video {
   max-width: 100%;
   height: auto;
 }
@@ -369,7 +370,7 @@ function getNoteControl<T extends HTMLElement>(
 ): T | null {
   return (
     noteContent
-      .closest(".ai-butler-note-section")
+      .closest(".zotero-aiuto-note-section")
       ?.querySelector<T>(`#${getSidebarNoteElementId(baseId, kind)}`) ?? null
   );
 }
@@ -382,7 +383,7 @@ function setSidebarNoteEditStatus(
 ): void {
   const status = getNoteControl<HTMLElement>(
     noteContent,
-    "ai-butler-note-edit-status",
+    "zotero-aiuto-note-edit-status",
     kind,
   );
   if (!status) return;
@@ -406,37 +407,37 @@ function updateSidebarNoteEditControls(
 ): void {
   const editBtn = getNoteControl<HTMLButtonElement>(
     noteContent,
-    "ai-butler-edit-note-btn",
+    "zotero-aiuto-edit-note-btn",
     kind,
   );
   const saveBtn = getNoteControl<HTMLButtonElement>(
     noteContent,
-    "ai-butler-save-note-btn",
+    "zotero-aiuto-save-note-btn",
     kind,
   );
   const cancelBtn = getNoteControl<HTMLButtonElement>(
     noteContent,
-    "ai-butler-cancel-note-btn",
+    "zotero-aiuto-cancel-note-btn",
     kind,
   );
   const copyBtn = getNoteControl<HTMLButtonElement>(
     noteContent,
-    "ai-butler-copy-note-btn",
+    "zotero-aiuto-copy-note-btn",
     kind,
   );
   const deleteBtn = getNoteControl<HTMLButtonElement>(
     noteContent,
-    "ai-butler-delete-note-block-btn",
+    "zotero-aiuto-delete-note-block-btn",
     kind,
   );
   const metadataSelector = getNoteControl<HTMLSelectElement>(
     noteContent,
-    "ai-butler-note-metadata-selector",
+    "zotero-aiuto-note-metadata-selector",
     kind,
   );
   const metadataButton = getNoteControl<HTMLButtonElement>(
     noteContent,
-    "ai-butler-note-metadata-button",
+    "zotero-aiuto-note-metadata-button",
     kind,
   );
 
@@ -478,7 +479,7 @@ function resetSidebarNoteContentEditMode(noteContent: HTMLElement): void {
     sidebarNoteEditEventCleanups.delete(noteContent);
   }
   noteContent.contentEditable = "false";
-  delete noteContent.dataset.aiButlerEditMode;
+  delete noteContent.dataset.zoteroAiutoEditMode;
   noteContent.style.outline = "";
   noteContent.style.background = "";
   noteContent.style.borderRadius = "";
@@ -497,7 +498,9 @@ function finishSidebarNoteEdit(
   if (!noteContent.isConnected) return true;
   if (!editState.rebuildAfterEdit) return false;
 
-  const body = noteContent.closest(".ai-butler-sidebar-shell")?.parentElement;
+  const body = noteContent.closest(
+    ".zotero-aiuto-sidebar-shell",
+  )?.parentElement;
   const rendered = body && renderedSidebarTabs.get(body);
   if (!rendered || !body) return false;
   const remaining = getSidebarEditors(body);
@@ -509,7 +512,7 @@ function finishSidebarNoteEdit(
     rendered.rebuild();
   } catch (error) {
     // The note was already saved or cancelled. Report layout errors separately.
-    ztoolkit.log("[AI-Butler] 应用延迟的侧栏设置失败:", error);
+    ztoolkit.log("[zotero-aiuto] 应用延迟的侧栏设置失败:", error);
     return !noteContent.isConnected;
   }
   return true;
@@ -630,7 +633,7 @@ function cutSidebarEditorSelection(
     const doc = noteContent.ownerDocument;
     if (doc) {
       void copyToClipboard(doc, selectionData.text).catch((err) => {
-        ztoolkit.log("[AI-Butler] 剪切时复制到剪贴板失败:", err);
+        ztoolkit.log("[zotero-aiuto] 剪切时复制到剪贴板失败:", err);
       });
     }
   }
@@ -642,7 +645,7 @@ function handleSidebarEditorCommandEvent(
   noteContent: HTMLElement,
   event: Event,
 ): boolean {
-  if (noteContent.dataset.aiButlerEditMode !== "true") return false;
+  if (noteContent.dataset.zoteroAiutoEditMode !== "true") return false;
   if (!isSidebarEditorEventTarget(noteContent, event)) return false;
 
   if (event.type === "cut") {
@@ -705,7 +708,7 @@ function bindSidebarNoteEditEventGuards(noteContent: HTMLElement): void {
   const win = doc.defaultView;
 
   const stopEditingEvent = (event: Event): void => {
-    if (noteContent.dataset.aiButlerEditMode !== "true") return;
+    if (noteContent.dataset.zoteroAiutoEditMode !== "true") return;
     handleSidebarEditorCommandEvent(noteContent, event);
     if (event.defaultPrevented) return;
     event.stopPropagation();
@@ -797,7 +800,7 @@ function flushSidebarRefresh(context: SidebarRenderContext): void {
   if (!context.pendingTargets || context.refreshTimer !== undefined) return;
   if (context !== getSelectedSidebarContext()) return;
   void runSidebarRefresh(context).catch((error) => {
-    ztoolkit.log("[AI-Butler] Sidebar auto-refresh failed:", error);
+    ztoolkit.log("[zotero-aiuto] Sidebar auto-refresh failed:", error);
   });
 }
 
@@ -840,7 +843,7 @@ async function refreshSidebarTarget(
   if (!doc) return;
   if (target === "summary" || target === "deepRead") {
     const noteContent = body.querySelector<HTMLElement>(
-      `#${getSidebarNoteElementId("ai-butler-note-content", target)}`,
+      `#${getSidebarNoteElementId("zotero-aiuto-note-content", target)}`,
     );
     if (noteContent) {
       if (sidebarNoteEdits.has(noteContent)) {
@@ -859,10 +862,10 @@ async function refreshSidebarTarget(
 
   if (target === "imageSummary") {
     const imageContainer = body.querySelector<HTMLElement>(
-      "#ai-butler-image-container",
+      "#zotero-aiuto-image-container",
     );
     const imageBtnContainer = body.querySelector<HTMLElement>(
-      "#ai-butler-image-btn-container",
+      "#zotero-aiuto-image-btn-container",
     );
     if (imageContainer && imageBtnContainer) {
       imageContainer.innerHTML = `<div style="color: #999; text-align: center; padding: 10px;">${getString("itempane-status-refreshing")}</div>`;
@@ -872,7 +875,7 @@ async function refreshSidebarTarget(
 
   if (target === "mindmap") {
     const mindmapContainer = body.querySelector<HTMLElement>(
-      "#ai-butler-mindmap-container",
+      "#zotero-aiuto-mindmap-container",
     );
     if (mindmapContainer) {
       mindmapContainer.innerHTML = `<div style="color: #999; text-align: center; padding: 10px;">${getString("itempane-status-refreshing")}</div>`;
@@ -882,7 +885,7 @@ async function refreshSidebarTarget(
 
   if (target === "table") {
     const tableContent = body.querySelector<HTMLElement>(
-      "#ai-butler-table-content",
+      "#zotero-aiuto-table-content",
     );
     if (tableContent) {
       tableContent.innerHTML = `<div style="color: #999; text-align: center; padding: 10px;">${getString("itempane-status-refreshing")}</div>`;
@@ -906,7 +909,7 @@ async function ensureSidebarAutoRefresh(): Promise<void> {
       scheduleSidebarRefresh(parsed.target, parsed.itemId);
     });
   } catch (error) {
-    ztoolkit.log("[AI-Butler] Sidebar auto-refresh bind failed:", error);
+    ztoolkit.log("[zotero-aiuto] Sidebar auto-refresh bind failed:", error);
   }
 }
 
@@ -930,16 +933,17 @@ export function registerItemPaneSection(
 
   try {
     (Zotero as any).ItemPaneManager.registerSection({
-      paneID: "ai-butler-chat-section",
+      paneID: "zotero-aiuto-chat-section",
       pluginID: pluginID,
       header: {
+        // Fluent must set only the label. A text value replaces the section body.
         l10nID: getLocaleID("itempane-ai-section-header"),
-        label: getString("aibutler-itempane-ai-section-header"),
+        label: getString("aiuto-itempane-header"),
         icon: rootURI + "icons/icon24.png",
       },
       sidenav: {
         l10nID: getLocaleID("itempane-ai-section-sidenav"),
-        tooltiptext: getString("aibutler-itempane-ai-section-sidenav"),
+        tooltiptext: getString("aiuto-itempane-sidenav"),
         icon: rootURI + "icons/icon24.png",
       },
       onInit: ({
@@ -970,9 +974,9 @@ export function registerItemPaneSection(
       },
     });
 
-    ztoolkit.log("[AI-Butler] 条目面板区块已注册");
+    ztoolkit.log("[zotero-aiuto] 条目面板区块已注册");
   } catch (error) {
-    ztoolkit.log("[AI-Butler] 注册条目面板区块失败:", error);
+    ztoolkit.log("[zotero-aiuto] 注册条目面板区块失败:", error);
   }
 }
 
@@ -1069,8 +1073,9 @@ function readSidebarInputs(body: HTMLElement, itemId?: number) {
   if (!itemId || context?.itemId !== itemId) return {};
   return {
     draft:
-      body.querySelector<HTMLTextAreaElement>("#ai-butler-inline-chat textarea")
-        ?.value ?? context.hiddenChat?.draft,
+      body.querySelector<HTMLTextAreaElement>(
+        "#zotero-aiuto-inline-chat textarea",
+      )?.value ?? context.hiddenChat?.draft,
     previousTab: body.querySelector<HTMLElement>(
       '[role="tab"][aria-selected="true"]',
     )?.dataset.tabId,
@@ -1080,7 +1085,7 @@ function readSidebarInputs(body: HTMLElement, itemId?: number) {
 function restoreSidebarDraft(shell: HTMLElement, draft?: string): void {
   if (!draft) return;
   const input = shell.querySelector<HTMLTextAreaElement>(
-    "#ai-butler-inline-chat textarea",
+    "#zotero-aiuto-inline-chat textarea",
   );
   if (!input) return;
   input.value = draft;
@@ -1117,9 +1122,9 @@ function renderItemPaneSection(
     sameItem &&
     body.childNodes.length > 0 &&
     (chat?.isChatting ||
-      body.querySelector("#ai-butler-inline-chat") ||
+      body.querySelector("#zotero-aiuto-inline-chat") ||
       !!body.querySelector<HTMLTextAreaElement>(
-        "#ai-butler-inline-chat textarea",
+        "#zotero-aiuto-inline-chat textarea",
       )?.value)
   ) {
     previous.item = item;
@@ -1138,7 +1143,7 @@ function renderItemPaneSection(
 
   // 安全检查 doc
   if (!doc) {
-    ztoolkit.log("[AI-Butler] 无法获取 ownerDocument");
+    ztoolkit.log("[zotero-aiuto] 无法获取 ownerDocument");
     return;
   }
 
@@ -1161,7 +1166,7 @@ function renderItemPaneSection(
   // 检查是否有有效的文献条目
   if (!item || !item.isRegularItem()) {
     const hint = doc.createElement("div");
-    hint.className = "ai-butler-sidebar-empty";
+    hint.className = "zotero-aiuto-sidebar-empty";
     hint.textContent = getString("itempane-ai-no-item");
     body.appendChild(hint);
     return;
@@ -1181,27 +1186,27 @@ function renderItemPaneSection(
   const tabs = getAvailableSidebarTabs(visibility);
   if (tabs.length === 0) {
     const hint = doc.createElement("div");
-    hint.className = "ai-butler-sidebar-empty";
+    hint.className = "zotero-aiuto-sidebar-empty";
     hint.textContent = getString("itempane-no-enabled-tabs");
     body.appendChild(hint);
     return;
   }
 
   const shell = doc.createElement("div");
-  shell.className = "ai-butler-sidebar-shell";
+  shell.className = "zotero-aiuto-sidebar-shell";
 
   const header = doc.createElement("div");
-  header.className = "ai-butler-sidebar-topbar";
+  header.className = "zotero-aiuto-sidebar-topbar";
 
   const titleWrap = doc.createElement("div");
-  titleWrap.className = "ai-butler-sidebar-title-wrap";
+  titleWrap.className = "zotero-aiuto-sidebar-title-wrap";
 
   const eyebrow = doc.createElement("div");
-  eyebrow.className = "ai-butler-sidebar-eyebrow";
-  eyebrow.textContent = getString("aibutler-itempane-ai-section-header");
+  eyebrow.className = "zotero-aiuto-sidebar-eyebrow";
+  eyebrow.textContent = getString("aiuto-itempane-header");
 
   const itemTitle = doc.createElement("div");
-  itemTitle.className = "ai-butler-sidebar-item-title";
+  itemTitle.className = "zotero-aiuto-sidebar-item-title";
   itemTitle.textContent = getSidebarItemTitle(item);
   itemTitle.title = getSidebarItemTitle(item);
 
@@ -1211,7 +1216,7 @@ function renderItemPaneSection(
   const refreshBtn = doc.createElement("button");
   refreshBtn.type = "button";
   refreshBtn.className =
-    "ai-butler-sidebar-icon-button ai-butler-sidebar-refresh";
+    "zotero-aiuto-sidebar-icon-button zotero-aiuto-sidebar-refresh";
   refreshBtn.title = getString("itempane-refresh-tooltip");
   refreshBtn.textContent = "↻";
   refreshBtn.addEventListener("click", async () => {
@@ -1220,7 +1225,7 @@ function renderItemPaneSection(
     try {
       await refreshCurrentItemPaneSection({ force: true });
     } catch (err: any) {
-      ztoolkit.log("[AI-Butler] 重新渲染侧边栏失败:", err);
+      ztoolkit.log("[zotero-aiuto] 重新渲染侧边栏失败:", err);
     } finally {
       refreshBtn.textContent = "↻";
       refreshBtn.disabled = false;
@@ -1231,7 +1236,7 @@ function renderItemPaneSection(
   header.appendChild(refreshBtn);
 
   const nav = doc.createElement("div");
-  nav.className = "ai-butler-sidebar-tabs";
+  nav.className = "zotero-aiuto-sidebar-tabs";
   nav.setAttribute("role", "tablist");
 
   const tabButtons = new Map<SidebarTabId, HTMLButtonElement>();
@@ -1239,17 +1244,17 @@ function renderItemPaneSection(
   const overflowMenuItems = new Map<SidebarTabId, HTMLButtonElement>();
 
   const moreWrap = doc.createElement("div");
-  moreWrap.className = "ai-butler-sidebar-more-wrap";
+  moreWrap.className = "zotero-aiuto-sidebar-more-wrap";
 
   const moreBtn = doc.createElement("button");
   moreBtn.type = "button";
-  moreBtn.className = "ai-butler-sidebar-tab ai-butler-sidebar-more";
+  moreBtn.className = "zotero-aiuto-sidebar-tab zotero-aiuto-sidebar-more";
   moreBtn.setAttribute("aria-haspopup", "menu");
   moreBtn.setAttribute("aria-expanded", "false");
   moreBtn.textContent = "…";
 
   const moreMenu = doc.createElement("div");
-  moreMenu.className = "ai-butler-sidebar-more-menu";
+  moreMenu.className = "zotero-aiuto-sidebar-more-menu";
   moreMenu.setAttribute("role", "menu");
   moreMenu.style.display = "none";
 
@@ -1257,7 +1262,7 @@ function renderItemPaneSection(
   moreWrap.appendChild(moreMenu);
 
   const content = doc.createElement("div");
-  content.className = "ai-butler-sidebar-content";
+  content.className = "zotero-aiuto-sidebar-content";
 
   const preferredActiveTab = String(
     previousTab || getPref("sidebarActiveTab") || "chat",
@@ -1295,7 +1300,7 @@ function renderItemPaneSection(
   for (const tab of tabs) {
     const button = doc.createElement("button");
     button.type = "button";
-    button.className = "ai-butler-sidebar-tab";
+    button.className = "zotero-aiuto-sidebar-tab";
     button.dataset.tabId = tab.id;
     button.setAttribute("role", "tab");
     button.setAttribute(
@@ -1303,14 +1308,14 @@ function renderItemPaneSection(
       tab.id === activeTab ? "true" : "false",
     );
     button.title = getSidebarTabLabel(tab);
-    button.innerHTML = `<span class="ai-butler-sidebar-tab-label">${escapeHtmlForChat(getSidebarTabLabel(tab))}</span>`;
+    button.innerHTML = `<span class="zotero-aiuto-sidebar-tab-label">${escapeHtmlForChat(getSidebarTabLabel(tab))}</span>`;
     button.addEventListener("click", () => activateTab(tab.id));
     tabButtons.set(tab.id, button);
     nav.appendChild(button);
 
     const menuItem = doc.createElement("button");
     menuItem.type = "button";
-    menuItem.className = "ai-butler-sidebar-more-item";
+    menuItem.className = "zotero-aiuto-sidebar-more-item";
     menuItem.setAttribute("role", "menuitem");
     menuItem.textContent = `${tab.icon} ${getSidebarTabLabel(tab)}`;
     menuItem.addEventListener("click", () => {
@@ -1344,7 +1349,7 @@ function renderItemPaneSection(
 
   for (const tab of tabs) {
     const panel = doc.createElement("div");
-    panel.className = "ai-butler-sidebar-tab-panel";
+    panel.className = "zotero-aiuto-sidebar-tab-panel";
     panel.dataset.tabId = tab.id;
     panel.setAttribute("role", "tabpanel");
     panel.style.display = tab.id === activeTab ? "flex" : "none";
@@ -1518,13 +1523,13 @@ function findSidebarWheelTarget(
   }
 
   const activePanel = shell.querySelector(
-    '.ai-butler-sidebar-tab-panel[aria-hidden="false"]',
+    '.zotero-aiuto-sidebar-tab-panel[aria-hidden="false"]',
   ) as HTMLElement | null;
   const candidates = [
-    activePanel?.querySelector(".ai-butler-note-content-wrapper"),
-    activePanel?.querySelector(".ai-butler-quick-chat-messages"),
+    activePanel?.querySelector(".zotero-aiuto-note-content-wrapper"),
+    activePanel?.querySelector(".zotero-aiuto-quick-chat-messages"),
     activePanel,
-    shell.querySelector(".ai-butler-sidebar-content"),
+    shell.querySelector(".zotero-aiuto-sidebar-content"),
   ];
 
   for (const candidate of candidates) {
@@ -1575,24 +1580,24 @@ function cleanupSidebarWorkspace(body: HTMLElement): void {
 }
 
 function ensureSidebarWorkspaceStyles(doc: Document): void {
-  if (doc.getElementById("ai-butler-sidebar-workspace-styles")) return;
+  if (doc.getElementById("zotero-aiuto-sidebar-workspace-styles")) return;
 
   const style = doc.createElement("style");
-  style.id = "ai-butler-sidebar-workspace-styles";
+  style.id = "zotero-aiuto-sidebar-workspace-styles";
   style.textContent = `
-    .ai-butler-sidebar-shell,
-    .ai-butler-sidebar-shell * {
+    .zotero-aiuto-sidebar-shell,
+    .zotero-aiuto-sidebar-shell * {
       box-sizing: border-box;
     }
 
-    .ai-butler-sidebar-shell {
-      --ai-butler-accent: #59c0bc;
-      --ai-butler-border: rgba(88, 166, 205, 0.16);
-      --ai-butler-soft-border: rgba(88, 166, 205, 0.1);
-      --ai-butler-muted: rgba(96, 108, 122, 0.72);
-      --ai-butler-surface: rgba(255, 255, 255, 0.78);
-      --ai-butler-surface-strong: rgba(242, 249, 253, 0.86);
-      --ai-butler-blue-bg: #f8fcff;
+    .zotero-aiuto-sidebar-shell {
+      --zotero-aiuto-accent: #59c0bc;
+      --zotero-aiuto-border: rgba(88, 166, 205, 0.16);
+      --zotero-aiuto-soft-border: rgba(88, 166, 205, 0.1);
+      --zotero-aiuto-muted: rgba(96, 108, 122, 0.72);
+      --zotero-aiuto-surface: rgba(255, 255, 255, 0.78);
+      --zotero-aiuto-surface-strong: rgba(242, 249, 253, 0.86);
+      --zotero-aiuto-blue-bg: #f8fcff;
       display: flex;
       flex-direction: column;
       width: 100%;
@@ -1607,35 +1612,35 @@ function ensureSidebarWorkspaceStyles(doc: Document): void {
       border-radius: 14px 14px 0 0;
       background:
         linear-gradient(180deg, rgba(240, 249, 255, 0.82), rgba(250, 253, 255, 0.78) 82px, rgba(255, 255, 255, 0.62)),
-        var(--ai-butler-blue-bg);
+        var(--zotero-aiuto-blue-bg);
       color: inherit;
     }
 
-    .ai-butler-sidebar-topbar {
+    .zotero-aiuto-sidebar-topbar {
       display: flex;
       align-items: center;
       gap: 10px;
       min-width: 0;
       padding: 10px 10px 8px;
-      border-bottom: 1px solid var(--ai-butler-soft-border);
+      border-bottom: 1px solid var(--zotero-aiuto-soft-border);
       flex: 0 0 auto;
     }
 
-    .ai-butler-sidebar-title-wrap {
+    .zotero-aiuto-sidebar-title-wrap {
       min-width: 0;
       flex: 1 1 auto;
     }
 
-    .ai-butler-sidebar-eyebrow {
+    .zotero-aiuto-sidebar-eyebrow {
       font-size: 12px;
       font-weight: 750;
       line-height: 1.2;
       letter-spacing: 0.01em;
     }
 
-    .ai-butler-sidebar-item-title {
+    .zotero-aiuto-sidebar-item-title {
       margin-top: 2px;
-      color: var(--ai-butler-muted);
+      color: var(--zotero-aiuto-muted);
       font-size: 11px;
       line-height: 1.25;
       white-space: nowrap;
@@ -1643,14 +1648,14 @@ function ensureSidebarWorkspaceStyles(doc: Document): void {
       text-overflow: ellipsis;
     }
 
-    .ai-butler-sidebar-icon-button {
+    .zotero-aiuto-sidebar-icon-button {
       width: 28px;
       height: 28px;
       flex: 0 0 auto;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      border: 1px solid var(--ai-butler-border);
+      border: 1px solid var(--zotero-aiuto-border);
       border-radius: 9px;
       background: rgba(128, 128, 128, 0.045);
       color: inherit;
@@ -1660,17 +1665,17 @@ function ensureSidebarWorkspaceStyles(doc: Document): void {
       transition: background 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
     }
 
-    .ai-butler-sidebar-icon-button:hover {
+    .zotero-aiuto-sidebar-icon-button:hover {
       background: rgba(89, 192, 188, 0.12);
       border-color: rgba(89, 192, 188, 0.42);
     }
 
-    .ai-butler-sidebar-icon-button:disabled {
+    .zotero-aiuto-sidebar-icon-button:disabled {
       cursor: wait;
       opacity: 0.6;
     }
 
-    .ai-butler-sidebar-refresh {
+    .zotero-aiuto-sidebar-refresh {
       margin-left: auto;
       width: 30px;
       height: 30px;
@@ -1678,7 +1683,7 @@ function ensureSidebarWorkspaceStyles(doc: Document): void {
       background: rgba(255, 255, 255, 0.72);
     }
 
-    .ai-butler-sidebar-tabs {
+    .zotero-aiuto-sidebar-tabs {
       position: relative;
       display: flex;
       align-items: center;
@@ -1693,7 +1698,7 @@ function ensureSidebarWorkspaceStyles(doc: Document): void {
       flex: 0 0 auto;
     }
 
-    .ai-butler-sidebar-tab {
+    .zotero-aiuto-sidebar-tab {
       min-width: max-content;
       flex: 0 0 auto;
       display: inline-flex;
@@ -1714,51 +1719,51 @@ function ensureSidebarWorkspaceStyles(doc: Document): void {
       transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
     }
 
-    .ai-butler-sidebar-tab:hover,
-    .ai-butler-sidebar-tab.is-active {
+    .zotero-aiuto-sidebar-tab:hover,
+    .zotero-aiuto-sidebar-tab.is-active {
       background: rgba(89, 192, 188, 0.13);
       border-color: rgba(89, 192, 188, 0.38);
     }
 
-    .ai-butler-sidebar-tab.is-active {
-      color: var(--ai-butler-accent);
+    .zotero-aiuto-sidebar-tab.is-active {
+      color: var(--zotero-aiuto-accent);
       box-shadow: inset 0 0 0 1px rgba(89, 192, 188, 0.1);
     }
 
-    .ai-butler-sidebar-tab-icon {
+    .zotero-aiuto-sidebar-tab-icon {
       flex: 0 0 auto;
       font-size: 11px;
       opacity: 0.9;
     }
 
-    .ai-butler-sidebar-tab-label {
+    .zotero-aiuto-sidebar-tab-label {
       min-width: max-content;
       overflow: visible;
       text-overflow: clip;
     }
 
-    .ai-butler-sidebar-more-wrap {
+    .zotero-aiuto-sidebar-more-wrap {
       position: relative;
       display: none;
       flex: 0 0 auto;
       margin-left: 0;
     }
 
-    .ai-butler-sidebar-more-menu {
+    .zotero-aiuto-sidebar-more-menu {
       position: absolute;
       top: calc(100% + 6px);
       right: 0;
       z-index: 20;
       min-width: 116px;
       padding: 5px;
-      border: 1px solid var(--ai-butler-border);
+      border: 1px solid var(--zotero-aiuto-border);
       border-radius: 10px;
       background: rgba(250, 250, 250, 0.98);
       color: #1f2933;
       box-shadow: 0 10px 24px rgba(0, 0, 0, 0.16);
     }
 
-    .ai-butler-sidebar-more-item {
+    .zotero-aiuto-sidebar-more-item {
       width: 100%;
       display: none;
       align-items: center;
@@ -1775,12 +1780,12 @@ function ensureSidebarWorkspaceStyles(doc: Document): void {
       white-space: nowrap;
     }
 
-    .ai-butler-sidebar-more-item:hover,
-    .ai-butler-sidebar-more-item.is-active {
+    .zotero-aiuto-sidebar-more-item:hover,
+    .zotero-aiuto-sidebar-more-item.is-active {
       background: rgba(89, 192, 188, 0.13);
     }
 
-    .ai-butler-sidebar-content {
+    .zotero-aiuto-sidebar-content {
       flex: 1 1 auto;
       min-height: 0;
       width: 100%;
@@ -1791,7 +1796,7 @@ function ensureSidebarWorkspaceStyles(doc: Document): void {
       scrollbar-width: thin;
     }
 
-    .ai-butler-sidebar-tab-panel {
+    .zotero-aiuto-sidebar-tab-panel {
       width: 100%;
       max-width: 100%;
       min-width: 0;
@@ -1803,58 +1808,58 @@ function ensureSidebarWorkspaceStyles(doc: Document): void {
       padding: 10px;
     }
 
-    .ai-butler-sidebar-tab-panel > :first-child {
+    .zotero-aiuto-sidebar-tab-panel > :first-child {
       margin-top: 0 !important;
     }
 
-    .ai-butler-sidebar-tab-panel > :last-child {
+    .zotero-aiuto-sidebar-tab-panel > :last-child {
       margin-bottom: 0 !important;
     }
 
-    .ai-butler-sidebar-tab-panel[data-tab-id="chat"],
-    .ai-butler-sidebar-tab-panel[data-tab-id="mindmap"] {
+    .zotero-aiuto-sidebar-tab-panel[data-tab-id="chat"],
+    .zotero-aiuto-sidebar-tab-panel[data-tab-id="mindmap"] {
       overflow: hidden;
       overscroll-behavior: contain;
     }
 
-    .ai-butler-sidebar-tab-panel[data-tab-id="quickRead"] {
+    .zotero-aiuto-sidebar-tab-panel[data-tab-id="quickRead"] {
       overflow-y: auto;
       overflow-x: hidden;
       overscroll-behavior: contain;
     }
 
-    .ai-butler-sidebar-tab-panel[data-tab-id="quickRead"] > * {
+    .zotero-aiuto-sidebar-tab-panel[data-tab-id="quickRead"] > * {
       flex-shrink: 0;
     }
 
-    .ai-butler-sidebar-tab-panel[data-tab-id="summary"],
-    .ai-butler-sidebar-tab-panel[data-tab-id="deepRead"] {
+    .zotero-aiuto-sidebar-tab-panel[data-tab-id="summary"],
+    .zotero-aiuto-sidebar-tab-panel[data-tab-id="deepRead"] {
       padding: 0;
     }
 
-    .ai-butler-sidebar-chat-entry {
+    .zotero-aiuto-sidebar-chat-entry {
       display: flex;
       flex-direction: column;
       gap: 8px;
       width: 100%;
       margin-bottom: 10px;
       padding: 10px;
-      border: 1px solid var(--ai-butler-border);
+      border: 1px solid var(--zotero-aiuto-border);
       border-radius: 10px;
-      background: var(--ai-butler-surface);
+      background: var(--zotero-aiuto-surface);
     }
 
-    .ai-butler-sidebar-chat-entry-title {
+    .zotero-aiuto-sidebar-chat-entry-title {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      color: var(--ai-butler-muted);
+      color: var(--zotero-aiuto-muted);
       font-size: 11px;
       line-height: 1.35;
     }
 
-    .ai-butler-sidebar-empty {
+    .zotero-aiuto-sidebar-empty {
       min-height: 180px;
       display: flex;
       align-items: center;
@@ -1866,42 +1871,42 @@ function ensureSidebarWorkspaceStyles(doc: Document): void {
     }
 
     @media (max-width: 260px) {
-      .ai-butler-sidebar-tab {
+      .zotero-aiuto-sidebar-tab {
         padding: 0 10px;
       }
-      .ai-butler-sidebar-item-title {
+      .zotero-aiuto-sidebar-item-title {
         display: none;
       }
     }
 
     @media (prefers-color-scheme: dark) {
-      .ai-butler-sidebar-shell {
-        --ai-butler-accent: #71d7d2;
-        --ai-butler-border: rgba(112, 184, 214, 0.2);
-        --ai-butler-soft-border: rgba(112, 184, 214, 0.14);
-        --ai-butler-muted: rgba(203, 213, 225, 0.64);
-        --ai-butler-surface: rgba(15, 23, 42, 0.42);
-        --ai-butler-surface-strong: rgba(20, 34, 48, 0.62);
-        --ai-butler-blue-bg: #111820;
+      .zotero-aiuto-sidebar-shell {
+        --zotero-aiuto-accent: #71d7d2;
+        --zotero-aiuto-border: rgba(112, 184, 214, 0.2);
+        --zotero-aiuto-soft-border: rgba(112, 184, 214, 0.14);
+        --zotero-aiuto-muted: rgba(203, 213, 225, 0.64);
+        --zotero-aiuto-surface: rgba(15, 23, 42, 0.42);
+        --zotero-aiuto-surface-strong: rgba(20, 34, 48, 0.62);
+        --zotero-aiuto-blue-bg: #111820;
         border-color: rgba(112, 184, 214, 0.18);
         border-bottom-color: rgba(148, 163, 184, 0.12);
         background:
           linear-gradient(180deg, rgba(17, 33, 45, 0.72), rgba(15, 23, 42, 0.58) 86px, rgba(15, 23, 42, 0.38)),
-          var(--ai-butler-blue-bg);
+          var(--zotero-aiuto-blue-bg);
       }
 
-      .ai-butler-sidebar-tabs {
+      .zotero-aiuto-sidebar-tabs {
         border-bottom-color: rgba(112, 184, 214, 0.14);
         background: rgba(17, 31, 42, 0.78);
       }
 
-      .ai-butler-sidebar-icon-button,
-      .ai-butler-sidebar-refresh {
+      .zotero-aiuto-sidebar-icon-button,
+      .zotero-aiuto-sidebar-refresh {
         background: rgba(15, 23, 42, 0.55);
         border-color: rgba(148, 163, 184, 0.22);
       }
 
-      .ai-butler-sidebar-more-menu {
+      .zotero-aiuto-sidebar-more-menu {
         background: rgba(24, 31, 39, 0.98);
         color: #f3f4f6;
       }
@@ -1983,7 +1988,7 @@ function refreshStaleSidebarSections(current?: HTMLElement): void {
     const renderedKey = sidebarContexts.get(body)?.visibilityKey;
     if (renderedKey === undefined || renderedKey === visibilityKey) continue;
     refresh().catch((error: unknown) => {
-      ztoolkit.log("[AI-Butler] 刷新其他侧边栏失败:", error);
+      ztoolkit.log("[zotero-aiuto] 刷新其他侧边栏失败:", error);
     });
   }
 }
@@ -2010,13 +2015,13 @@ function observeSidebarTabSelection(): void {
           const refresh = sidebarSectionRefreshers.get(current.body);
           if (!refresh || getSidebarEditors(current.body).length) return;
           refresh().catch((error: unknown) => {
-            ztoolkit.log("[AI-Butler] 切换标签后刷新侧边栏失败:", error);
+            ztoolkit.log("[zotero-aiuto] 切换标签后刷新侧边栏失败:", error);
           });
         }, 0);
       },
     },
     ["tab"],
-    "ai-butler-sidebar",
+    "zotero-aiuto-sidebar",
   );
 }
 
@@ -2152,7 +2157,7 @@ function renderSidebarTabPanel(
       }
       if (!panel.childElementCount) {
         const hint = doc.createElement("div");
-        hint.className = "ai-butler-sidebar-empty";
+        hint.className = "zotero-aiuto-sidebar-empty";
         hint.textContent = getString("itempane-no-enabled-tabs");
         panel.appendChild(hint);
       }
@@ -2167,10 +2172,10 @@ function renderFullChatEntry(
   handleOpenAIChat: (itemId: number) => Promise<void>,
 ): void {
   const entry = doc.createElement("div");
-  entry.className = "ai-butler-sidebar-chat-entry";
+  entry.className = "zotero-aiuto-sidebar-chat-entry";
 
   const meta = doc.createElement("div");
-  meta.className = "ai-butler-sidebar-chat-entry-title";
+  meta.className = "zotero-aiuto-sidebar-chat-entry-title";
   const metaText = doc.createElement("span");
   metaText.textContent = getString("itempane-ai-open-chat-tooltip");
   meta.appendChild(metaText);
@@ -2185,7 +2190,7 @@ function renderFullChatEntry(
     try {
       await handleOpenAIChat(item.id);
     } catch (error: any) {
-      ztoolkit.log("[AI-Butler] 完整追问按钮点击失败:", error);
+      ztoolkit.log("[zotero-aiuto] 完整追问按钮点击失败:", error);
     }
   });
 
@@ -2321,7 +2326,7 @@ function renderActionButtons(
     try {
       await handleOpenAIChat(item.id);
     } catch (error: any) {
-      ztoolkit.log("[AI-Butler] 完整追问按钮点击失败:", error);
+      ztoolkit.log("[zotero-aiuto] 完整追问按钮点击失败:", error);
     }
   });
 
@@ -2336,11 +2341,11 @@ function renderActionButtons(
     quickChatBtn,
     getString("itempane-ai-temp-chat-tooltip"),
   );
-  quickChatBtn.id = "ai-butler-quick-chat-btn";
+  quickChatBtn.id = "zotero-aiuto-quick-chat-btn";
   quickChatBtn.addEventListener("click", () => {
     const ToggleEvent = doc.defaultView?.CustomEvent || CustomEvent;
     body.dispatchEvent(
-      new ToggleEvent("ai-butler-toggle-inline-chat", {
+      new ToggleEvent("zotero-aiuto-toggle-inline-chat", {
         detail: { button: quickChatBtn },
       }),
     );
@@ -2348,7 +2353,7 @@ function renderActionButtons(
 
   // 刷新按钮
   const refreshBtn = doc.createElement("button");
-  refreshBtn.id = "ai-butler-refresh-btn";
+  refreshBtn.id = "zotero-aiuto-refresh-btn";
   refreshBtn.title = getString("itempane-refresh-tooltip");
   refreshBtn.textContent = "🔄";
   refreshBtn.style.cssText = `
@@ -2378,7 +2383,7 @@ function renderActionButtons(
     try {
       await refreshCurrentItemPaneSection({ force: true });
     } catch (err: any) {
-      ztoolkit.log("[AI-Butler] 重新渲染侧边栏失败:", err);
+      ztoolkit.log("[zotero-aiuto] 重新渲染侧边栏失败:", err);
     } finally {
       refreshBtn.textContent = "🔄";
       refreshBtn.style.pointerEvents = "auto";
@@ -2410,8 +2415,8 @@ function renderNoteSection(
   const isPageMode = options.mode === "page";
   const noteSection = doc.createElement("div");
   noteSection.className = isPageMode
-    ? "ai-butler-note-section ai-butler-note-page"
-    : "ai-butler-note-section";
+    ? "zotero-aiuto-note-section zotero-aiuto-note-page"
+    : "zotero-aiuto-note-section";
   noteSection.style.cssText = isPageMode
     ? `
     display: flex;
@@ -2435,7 +2440,7 @@ function renderNoteSection(
 
   // 笔记标题栏（可折叠）- 使用继承颜色以支持暗色模式
   const noteHeader = doc.createElement("div");
-  noteHeader.className = "ai-butler-note-header";
+  noteHeader.className = "zotero-aiuto-note-header";
   noteHeader.style.cssText = isPageMode
     ? `
     display: flex;
@@ -2498,7 +2503,7 @@ function renderNoteSection(
 
   const metadataPicker = doc.createElement("span");
   metadataPicker.id = getSidebarNoteElementId(
-    "ai-butler-note-metadata-picker",
+    "zotero-aiuto-note-metadata-picker",
     noteKind,
   );
   metadataPicker.style.cssText = `
@@ -2511,14 +2516,14 @@ function renderNoteSection(
 
   const metadataSelector = doc.createElement("select");
   metadataSelector.id = getSidebarNoteElementId(
-    "ai-butler-note-metadata-selector",
+    "zotero-aiuto-note-metadata-selector",
     noteKind,
   );
   metadataSelector.style.display = "none";
 
   const metadataButton = doc.createElement("button");
   metadataButton.id = getSidebarNoteElementId(
-    "ai-butler-note-metadata-button",
+    "zotero-aiuto-note-metadata-button",
     noteKind,
   );
   metadataButton.type = "button";
@@ -2543,7 +2548,7 @@ function renderNoteSection(
 
   const metadataMenu = doc.createElement("div");
   metadataMenu.id = getSidebarNoteElementId(
-    "ai-butler-note-metadata-menu",
+    "zotero-aiuto-note-metadata-menu",
     noteKind,
   );
   metadataMenu.style.cssText = `
@@ -2639,7 +2644,7 @@ function renderNoteSection(
 
   // 笔记内容区域
   const noteContentWrapper = doc.createElement("div");
-  noteContentWrapper.className = "ai-butler-note-content-wrapper";
+  noteContentWrapper.className = "zotero-aiuto-note-content-wrapper";
   noteContentWrapper.style.cssText = isPageMode
     ? `
     position: relative;
@@ -2665,8 +2670,11 @@ function renderNoteSection(
   `;
 
   const noteContent = doc.createElement("div");
-  noteContent.className = "ai-butler-note-content markdown-body";
-  noteContent.id = getSidebarNoteElementId("ai-butler-note-content", noteKind);
+  noteContent.className = "zotero-aiuto-note-content markdown-body";
+  noteContent.id = getSidebarNoteElementId(
+    "zotero-aiuto-note-content",
+    noteKind,
+  );
   noteContent.dataset.aiNoteKind = noteKind;
   noteContent.style.cssText = `
     padding: ${isPageMode ? "14px 12px 28px" : "10px"};
@@ -2764,7 +2772,7 @@ function renderNoteSection(
     const katexCss = await themeManager.loadKatexCss();
     const adaptedCss = themeManager.adaptCssForSidebar(themeCss);
     const styleEl = doc.getElementById(
-      "ai-butler-note-theme",
+      "zotero-aiuto-note-theme",
     ) as HTMLStyleElement;
     if (styleEl) {
       styleEl.textContent =
@@ -2845,7 +2853,7 @@ function renderNoteSection(
       ? getString("itempane-note-edit-summary")
       : getString("itempane-note-edit-deep-read"),
   );
-  editBtn.id = getSidebarNoteElementId("ai-butler-edit-note-btn", noteKind);
+  editBtn.id = getSidebarNoteElementId("zotero-aiuto-edit-note-btn", noteKind);
   editBtn.addEventListener("click", async (e: Event) => {
     e.stopPropagation();
     await startSidebarNoteEdit(doc, item, noteContent);
@@ -2857,7 +2865,7 @@ function renderNoteSection(
     getString("itempane-note-delete-current-model-summary"),
   );
   deleteBlockBtn.id = getSidebarNoteElementId(
-    "ai-butler-delete-note-block-btn",
+    "zotero-aiuto-delete-note-block-btn",
     noteKind,
   );
   deleteBlockBtn.addEventListener("click", async (e: Event) => {
@@ -2873,7 +2881,7 @@ function renderNoteSection(
       : getString("itempane-note-save-deep-read-tooltip"),
     42,
   );
-  saveBtn.id = getSidebarNoteElementId("ai-butler-save-note-btn", noteKind);
+  saveBtn.id = getSidebarNoteElementId("zotero-aiuto-save-note-btn", noteKind);
   saveBtn.style.display = "none";
   saveBtn.addEventListener("click", async (e: Event) => {
     e.stopPropagation();
@@ -2886,7 +2894,10 @@ function renderNoteSection(
     getString("itempane-note-cancel-tooltip"),
     42,
   );
-  cancelBtn.id = getSidebarNoteElementId("ai-butler-cancel-note-btn", noteKind);
+  cancelBtn.id = getSidebarNoteElementId(
+    "zotero-aiuto-cancel-note-btn",
+    noteKind,
+  );
   cancelBtn.style.display = "none";
   cancelBtn.addEventListener("click", (e: Event) => {
     e.stopPropagation();
@@ -2896,7 +2907,7 @@ function renderNoteSection(
 
   const editStatus = doc.createElement("span");
   editStatus.id = getSidebarNoteElementId(
-    "ai-butler-note-edit-status",
+    "zotero-aiuto-note-edit-status",
     noteKind,
   );
   editStatus.style.cssText = `
@@ -2960,7 +2971,7 @@ function renderNoteSection(
   const copyBtn = doc.createElement("button");
   copyBtn.textContent = "📋";
   copyBtn.title = getString("itempane-copy-markdown");
-  copyBtn.id = getSidebarNoteElementId("ai-butler-copy-note-btn", noteKind);
+  copyBtn.id = getSidebarNoteElementId("zotero-aiuto-copy-note-btn", noteKind);
   copyBtn.style.cssText = `
     width: 20px;
     height: 20px;
@@ -3001,7 +3012,7 @@ function renderNoteSection(
         copyBtn.style.color = "inherit";
       }, 1500);
     } catch (err) {
-      ztoolkit.log("[AI-Butler] 复制笔记失败:", err);
+      ztoolkit.log("[zotero-aiuto] 复制笔记失败:", err);
       copyBtn.textContent = "❌";
       setTimeout(() => {
         copyBtn.textContent = "📋";
@@ -3153,7 +3164,7 @@ async function loadTableContent(
       container.innerHTML = `<div style="color: #9e9e9e; font-size: 12px; text-align: center; padding: 12px;">${getString("itempane-table-empty")}</div>`;
     }
   } catch (error) {
-    ztoolkit.log("[AI-Butler] 加载表格内容失败:", error);
+    ztoolkit.log("[zotero-aiuto] 加载表格内容失败:", error);
     container.innerHTML = `<div style="color: #9e9e9e; font-size: 12px; text-align: center; padding: 12px;">${getString("itempane-load-failed", { args: { error: escapeHtmlForChat(error instanceof Error ? error.message : String(error)) } })}</div>`;
   }
 }
@@ -3167,7 +3178,7 @@ function renderTableSection(
   item: Zotero.Item,
 ): () => void {
   const tableSection = doc.createElement("div");
-  tableSection.className = "ai-butler-table-section";
+  tableSection.className = "zotero-aiuto-table-section";
   tableSection.style.cssText = `
     margin-bottom: 12px;
     margin-top: 12px;
@@ -3327,7 +3338,7 @@ function renderTableSection(
         await loadTableContent(item, tableContentEl);
       }
     } catch (err) {
-      ztoolkit.log("[AI-Butler] 重新填表失败:", err);
+      ztoolkit.log("[zotero-aiuto] 重新填表失败:", err);
       new ztoolkit.ProgressWindow(getString("itempane-regenerate"))
         .createLine({
           text: getString("table-fill-failed", {
@@ -3381,7 +3392,7 @@ function renderTableSection(
   `;
 
   const tableContentEl = doc.createElement("div");
-  tableContentEl.id = "ai-butler-table-content";
+  tableContentEl.id = "zotero-aiuto-table-content";
   tableContentEl.style.cssText = `
     padding: 10px;
     font-size: 12px;
@@ -3472,7 +3483,7 @@ function renderImageSummarySection(
   item: Zotero.Item,
 ): void {
   const imageSummarySection = doc.createElement("div");
-  imageSummarySection.className = "ai-butler-image-summary-section";
+  imageSummarySection.className = "zotero-aiuto-image-summary-section";
   imageSummarySection.style.cssText = `
     margin-bottom: 12px;
     margin-top: 12px;
@@ -3510,7 +3521,7 @@ function renderImageSummarySection(
 
   // 按钮容器
   const imageBtnContainer = doc.createElement("div");
-  imageBtnContainer.id = "ai-butler-image-btn-container";
+  imageBtnContainer.id = "zotero-aiuto-image-btn-container";
   imageBtnContainer.style.cssText = `
     display: flex;
     align-items: center;
@@ -3535,7 +3546,7 @@ function renderImageSummarySection(
 
   // 图片容器
   const imageContainer = doc.createElement("div");
-  imageContainer.id = "ai-butler-image-container";
+  imageContainer.id = "zotero-aiuto-image-container";
   imageContainer.style.cssText = `
     padding: 10px;
     text-align: center;
@@ -3592,7 +3603,7 @@ function renderMindmapSection(
 ): void {
   const isPageMode = options.mode === "page";
   const mindmapSection = doc.createElement("div");
-  mindmapSection.className = "ai-butler-mindmap-section";
+  mindmapSection.className = "zotero-aiuto-mindmap-section";
   mindmapSection.style.cssText = isPageMode
     ? `
     flex: 1 1 auto;
@@ -3657,7 +3668,7 @@ function renderMindmapSection(
 
   // 思维导图容器
   const mindmapContainer = doc.createElement("div");
-  mindmapContainer.id = "ai-butler-mindmap-container";
+  mindmapContainer.id = "zotero-aiuto-mindmap-container";
   mindmapContainer.style.cssText = isPageMode
     ? `
     padding: 10px;
@@ -3733,16 +3744,16 @@ async function loadMindmapContent(
   try {
     // Avoid accumulating message listeners across re-renders/refreshes
     const mindmapWin: any = doc.defaultView;
-    if (mindmapWin?.__aiButlerMindmapMessageHandler) {
+    if (mindmapWin?.__zoteroAiutoMindmapMessageHandler) {
       try {
         mindmapWin.removeEventListener(
           "message",
-          mindmapWin.__aiButlerMindmapMessageHandler,
+          mindmapWin.__zoteroAiutoMindmapMessageHandler,
         );
       } catch {
         // ignore
       }
-      mindmapWin.__aiButlerMindmapMessageHandler = null;
+      mindmapWin.__zoteroAiutoMindmapMessageHandler = null;
     }
 
     // 获取正确的父条目
@@ -3769,7 +3780,7 @@ async function loadMindmapContent(
         // 优先检查标签，其次检查标题（支持新旧格式）
         const isMindmapNote =
           tags.some((t) => t.tag === "AI-Mindmap") ||
-          /AI\s*管家思维导图\s*-/.test(noteHtml);
+          MINDMAP_HEADING_RE.test(noteHtml);
 
         if (isMindmapNote) {
           if (!mindmapNote) {
@@ -3844,25 +3855,28 @@ async function loadMindmapContent(
     const markmapRegex = /```markmap\s*\n([\s\S]*?)\n```/;
     const match = noteHtml.match(markmapRegex);
 
-    ztoolkit.log("[AI-Butler] 思维导图笔记 HTML 长度:", noteHtml.length);
+    ztoolkit.log("[zotero-aiuto] 思维导图笔记 HTML 长度:", noteHtml.length);
     ztoolkit.log(
-      "[AI-Butler] 思维导图正则匹配结果:",
+      "[zotero-aiuto] 思维导图正则匹配结果:",
       match ? "匹配成功" : "匹配失败",
     );
     if (match) {
-      ztoolkit.log("[AI-Butler] 匹配的内容长度:", match[1]?.length);
+      ztoolkit.log("[zotero-aiuto] 匹配的内容长度:", match[1]?.length);
     } else {
       // 尝试调试：检查是否包含 markmap 关键字
       ztoolkit.log(
-        "[AI-Butler] 笔记是否包含 markmap:",
+        "[zotero-aiuto] 笔记是否包含 markmap:",
         noteHtml.includes("markmap"),
       );
-      ztoolkit.log("[AI-Butler] 笔记是否包含 ```:", noteHtml.includes("```"));
+      ztoolkit.log(
+        "[zotero-aiuto] 笔记是否包含 ```:",
+        noteHtml.includes("```"),
+      );
       // 尝试查找 markmap 位置
       const markmapIdx = noteHtml.indexOf("markmap");
       if (markmapIdx >= 0) {
         ztoolkit.log(
-          "[AI-Butler] markmap 周围内容:",
+          "[zotero-aiuto] markmap 周围内容:",
           noteHtml.substring(Math.max(0, markmapIdx - 20), markmapIdx + 50),
         );
       }
@@ -3913,7 +3927,7 @@ async function loadMindmapContent(
 
       // 创建 iframe 容器
       const iframeWrapper = doc.createElement("div");
-      iframeWrapper.id = "ai-butler-mindmap-wrapper";
+      iframeWrapper.id = "zotero-aiuto-mindmap-wrapper";
       iframeWrapper.style.cssText = isPageMode
         ? `
         width: 100%;
@@ -3937,7 +3951,7 @@ async function loadMindmapContent(
 
       // 创建 iframe
       const iframe = doc.createElement("iframe");
-      iframe.id = "ai-butler-mindmap-iframe";
+      iframe.id = "zotero-aiuto-mindmap-iframe";
       iframe.style.cssText = `
         width: 100%;
         height: 100%;
@@ -3956,7 +3970,7 @@ async function loadMindmapContent(
       const messageHandler = async (event: MessageEvent) => {
         if (event.data && event.data.type === "mindmap-ready") {
           ztoolkit.log(
-            "[AI-Butler] 收到 iframe ready 消息，发送 markdown 数据",
+            "[zotero-aiuto] 收到 iframe ready 消息，发送 markdown 数据",
           );
           try {
             iframe.contentWindow?.postMessage(
@@ -3966,19 +3980,19 @@ async function loadMindmapContent(
               },
               "*",
             );
-            ztoolkit.log("[AI-Butler] 已发送 markdown 数据到 iframe");
+            ztoolkit.log("[zotero-aiuto] 已发送 markdown 数据到 iframe");
           } catch (e) {
-            ztoolkit.log("[AI-Butler] 发送数据到 iframe 失败:", e);
+            ztoolkit.log("[zotero-aiuto] 发送数据到 iframe 失败:", e);
           }
         }
 
         if (event.data && event.data.type === "open-mindmap-viewer") {
-          ztoolkit.log("[AI-Butler] 收到打开思维导图预览窗口请求");
+          ztoolkit.log("[zotero-aiuto] 收到打开思维导图预览窗口请求");
           try {
             await openMindmapViewerWindow(mdContent, targetItem);
           } catch (e) {
-            ztoolkit.log("[AI-Butler] 打开思维导图预览窗口失败:", e);
-            new ztoolkit.ProgressWindow("AI Butler", {
+            ztoolkit.log("[zotero-aiuto] 打开思维导图预览窗口失败:", e);
+            new ztoolkit.ProgressWindow("zotero-aiuto", {
               closeOnClick: true,
               closeTime: 3000,
             })
@@ -3992,7 +4006,7 @@ async function loadMindmapContent(
 
         // 处理导出请求
         if (event.data && event.data.type === "export-mindmap") {
-          ztoolkit.log("[AI-Butler] 收到导出请求, 格式:", event.data.format);
+          ztoolkit.log("[zotero-aiuto] 收到导出请求, 格式:", event.data.format);
           try {
             const format = event.data.format || "png";
             const filename = event.data.filename || `mindmap.${format}`;
@@ -4011,7 +4025,10 @@ async function loadMindmapContent(
                   ignoreExisting: true,
                 });
               } catch (e) {
-                ztoolkit.log("[AI-Butler] 自定义目录创建失败，回退到桌面:", e);
+                ztoolkit.log(
+                  "[zotero-aiuto] 自定义目录创建失败，回退到桌面:",
+                  e,
+                );
                 downloadDir = "";
               }
             }
@@ -4023,7 +4040,7 @@ async function loadMindmapContent(
                 downloadDir = desktopDir.path;
               } catch (e) {
                 ztoolkit.log(
-                  "[AI-Butler] 无法获取桌面目录，使用 Zotero 数据目录:",
+                  "[zotero-aiuto] 无法获取桌面目录，使用 Zotero 数据目录:",
                   e,
                 );
                 // 回退到 Zotero 数据目录
@@ -4062,7 +4079,7 @@ async function loadMindmapContent(
               await IOUtils.write(filePath, bytes);
             }
 
-            ztoolkit.log("[AI-Butler] 思维导图已保存到:", filePath);
+            ztoolkit.log("[zotero-aiuto] 思维导图已保存到:", filePath);
 
             // 显示通知
             new ztoolkit.ProgressWindow(
@@ -4083,7 +4100,7 @@ async function loadMindmapContent(
               // 忽略打开文件失败
             }
           } catch (e) {
-            ztoolkit.log("[AI-Butler] 保存思维导图失败:", e);
+            ztoolkit.log("[zotero-aiuto] 保存思维导图失败:", e);
             new ztoolkit.ProgressWindow(
               getString("itempane-mindmap-export-failed"),
             )
@@ -4099,18 +4116,18 @@ async function loadMindmapContent(
       };
 
       if (mindmapWin) {
-        mindmapWin.__aiButlerMindmapMessageHandler = messageHandler;
+        mindmapWin.__zoteroAiutoMindmapMessageHandler = messageHandler;
         mindmapWin.addEventListener("message", messageHandler);
       }
 
       // 监听 iframe 加载完成（备用方案）
       iframe.addEventListener("load", () => {
-        ztoolkit.log("[AI-Butler] mindmap.html 加载完成");
+        ztoolkit.log("[zotero-aiuto] mindmap.html 加载完成");
 
         // 备用：如果 500ms 内没收到 ready 消息，直接发送
         setTimeout(() => {
           try {
-            ztoolkit.log("[AI-Butler] 备用方案：直接发送数据");
+            ztoolkit.log("[zotero-aiuto] 备用方案：直接发送数据");
             iframe.contentWindow?.postMessage(
               {
                 type: "render-mindmap",
@@ -4119,7 +4136,7 @@ async function loadMindmapContent(
               "*",
             );
           } catch (e) {
-            ztoolkit.log("[AI-Butler] 发送数据到 iframe 失败:", e);
+            ztoolkit.log("[zotero-aiuto] 发送数据到 iframe 失败:", e);
           }
         }, 500);
       });
@@ -4137,9 +4154,9 @@ async function loadMindmapContent(
         container.appendChild(resizeHandle);
       }
 
-      ztoolkit.log("[AI-Butler] 思维导图 iframe 创建成功");
+      ztoolkit.log("[zotero-aiuto] 思维导图 iframe 创建成功");
     } catch (renderError: any) {
-      ztoolkit.log("[AI-Butler] 思维导图渲染失败:", renderError);
+      ztoolkit.log("[zotero-aiuto] 思维导图渲染失败:", renderError);
 
       // 回退显示格式化的 Markdown
       container.innerHTML = `
@@ -4147,7 +4164,7 @@ async function loadMindmapContent(
       `;
     }
   } catch (err: any) {
-    ztoolkit.log("[AI-Butler] 加载思维导图失败:", err);
+    ztoolkit.log("[zotero-aiuto] 加载思维导图失败:", err);
     container.innerHTML = `<div style="color: #d32f2f; padding: 10px;">${getString("itempane-mindmap-load-failed", { args: { message: escapeHtmlForChat(err.message) } })}</div>`;
   }
 }
@@ -4157,18 +4174,18 @@ async function loadMindmapContent(
 
  */
 async function ensureQuickChatKatexCss(doc: Document): Promise<void> {
-  if (doc.getElementById("ai-butler-quick-chat-katex-style")) return;
+  if (doc.getElementById("zotero-aiuto-quick-chat-katex-style")) return;
   try {
     const { themeManager } = await import("./themeManager");
     const katexCss = await themeManager.loadKatexCss();
     const styleEl = doc.createElement("style");
-    styleEl.id = "ai-butler-quick-chat-katex-style";
+    styleEl.id = "zotero-aiuto-quick-chat-katex-style";
     styleEl.textContent = `${katexCss}
-#ai-butler-inline-chat,
-#ai-butler-inline-chat * {
+#zotero-aiuto-inline-chat,
+#zotero-aiuto-inline-chat * {
   box-sizing: border-box;
 }
-#ai-butler-inline-chat {
+#zotero-aiuto-inline-chat {
   width: 100%;
   inline-size: 100%;
   max-width: 100%;
@@ -4178,9 +4195,9 @@ async function ensureQuickChatKatexCss(doc: Document): Promise<void> {
   overflow-x: hidden;
   contain: inline-size;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-pair,
-#ai-butler-inline-chat .ai-butler-quick-chat-user,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-pair,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-user,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant {
   width: 100%;
   inline-size: 100%;
   max-width: 100%;
@@ -4190,8 +4207,8 @@ async function ensureQuickChatKatexCss(doc: Document): Promise<void> {
   overflow-x: hidden;
   contain: inline-size;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant * {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant * {
   min-width: 0;
   max-width: 100%;
   text-align: left;
@@ -4199,111 +4216,111 @@ async function ensureQuickChatKatexCss(doc: Document): Promise<void> {
   word-break: break-word;
   white-space: normal;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant .katex,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant .katex-display,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant .katex * {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant .katex,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant .katex-display,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant .katex * {
   max-width: none !important;
   overflow-wrap: normal !important;
   word-break: normal !important;
   white-space: nowrap !important;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant p {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant p {
   margin: 0.35em 0;
   max-width: 100%;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant h1,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant h2,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant h3,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant h4,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant h5,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant h6 {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant h1,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant h2,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant h3,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant h4,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant h5,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant h6 {
   position: relative;
   margin: 0.9em 0 0.55em;
   line-height: 1.35;
   font-weight: 700;
   color: inherit;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant h1 {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant h1 {
   font-size: 1.2em;
   text-align: center;
   padding-bottom: 0.25em;
   color: var(--main-10, inherit);
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant h1::after {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant h1::after {
   content: "";
   display: block;
   margin: 0.2em auto 0;
   width: 72px;
   border-bottom: 2px solid #f22f27;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant h2 {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant h2 {
   font-size: 1.12em;
   padding-bottom: 0.18em;
   border-bottom: 1px solid #f22f27;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant h2::before {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant h2::before {
   content: "# ";
   color: #f22f27;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant h3 {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant h3 {
   font-size: 1.05em;
   padding-left: 9px;
   border-left: 5px solid #f22f27;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant h4 {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant h4 {
   display: block;
   font-size: 1em;
   padding: 0.1em 0.45em;
   border: 1px solid #f22f27;
   border-top: 4px solid #f22f27;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant ul,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant ol {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant ul,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant ol {
   margin: 0.35em 0 0.5em 1.35em;
   padding: 0;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant li {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant li {
   margin: 0.2em 0;
   padding-left: 0.15em;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant li > p {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant li > p {
   margin: 0.15em 0;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant blockquote {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant blockquote {
   margin: 0.5em 0;
   padding-left: 0.75em;
   border-left: 3px solid rgba(89, 192, 188, 0.45);
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant pre,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant code,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant .math-fallback {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant pre,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant code,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant .math-fallback {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant table {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant table {
   display: block;
   width: 100%;
   max-width: 100%;
   overflow-x: auto;
   border-collapse: collapse;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant th,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant td {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant th,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant td {
   max-width: 220px;
   overflow-wrap: anywhere;
   word-break: break-word;
   white-space: normal;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant .katex-scroll-container,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant pre,
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant table {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant .katex-scroll-container,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant pre,
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant table {
   overflow-x: auto;
   overflow-y: hidden;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant .katex-scroll-container {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant .katex-scroll-container {
   display: block;
   width: 100%;
   inline-size: 100%;
@@ -4318,7 +4335,7 @@ async function ensureQuickChatKatexCss(doc: Document): Promise<void> {
   white-space: nowrap !important;
   contain: inline-size;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant .katex-scroll-container .katex-display {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant .katex-scroll-container .katex-display {
   display: inline-block !important;
   width: auto;
   min-width: 0;
@@ -4327,10 +4344,10 @@ async function ensureQuickChatKatexCss(doc: Document): Promise<void> {
   overflow: visible !important;
   text-align: left;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant .katex-scroll-container .katex {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant .katex-scroll-container .katex {
   display: inline-block !important;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant .katex-inline {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant .katex-inline {
   display: inline-block;
   max-width: 100%;
   overflow-x: auto;
@@ -4340,16 +4357,16 @@ async function ensureQuickChatKatexCss(doc: Document): Promise<void> {
   overflow-wrap: normal !important;
   word-break: normal !important;
 }
-#ai-butler-inline-chat .ai-butler-quick-chat-assistant .katex-inline > .katex {
+#zotero-aiuto-inline-chat .zotero-aiuto-quick-chat-assistant .katex-inline > .katex {
   display: inline-block !important;
   max-width: none !important;
 }
-#ai-butler-inline-chat .katex-display {
+#zotero-aiuto-inline-chat .katex-display {
   max-width: none !important;
   overflow-x: visible;
   overflow-y: visible;
 }
-#ai-butler-inline-chat .katex-inline {
+#zotero-aiuto-inline-chat .katex-inline {
   overflow-wrap: normal;
   word-break: normal;
 }`;
@@ -4358,7 +4375,7 @@ async function ensureQuickChatKatexCss(doc: Document): Promise<void> {
       target.appendChild(styleEl);
     }
   } catch (err) {
-    ztoolkit.log("[AI-Butler] 快速追问 KaTeX 样式加载失败:", err);
+    ztoolkit.log("[zotero-aiuto] 快速追问 KaTeX 样式加载失败:", err);
   }
 }
 
@@ -4371,7 +4388,7 @@ function createQuickChatPairActions(
   onSaved: () => void,
 ): HTMLElement {
   const actions = doc.createElement("div");
-  actions.className = "ai-butler-quick-chat-actions";
+  actions.className = "zotero-aiuto-quick-chat-actions";
   actions.style.cssText =
     "display: flex; justify-content: flex-end; margin-top: 4px; gap: 6px;";
   const copyBtn = doc.createElement("button");
@@ -4417,7 +4434,7 @@ function createQuickChatPairActions(
       saveBtn.textContent = getString("itempane-saved");
       saveBtn.style.background = "#4caf50";
     } catch (error) {
-      ztoolkit.log("[AI-Butler] 保存快速追问对话失败:", error);
+      ztoolkit.log("[zotero-aiuto] 保存快速追问对话失败:", error);
       saveBtn.textContent = getString("itempane-save-failed");
       saveBtn.style.background = "#f44336";
       saveBtn.disabled = false;
@@ -4465,7 +4482,7 @@ function renderChatArea(
   void ensureQuickChatKatexCss(doc);
 
   const chatArea = doc.createElement("div");
-  chatArea.id = "ai-butler-inline-chat";
+  chatArea.id = "zotero-aiuto-inline-chat";
   chatArea.style.cssText = `
     display: ${initiallyVisible ? "flex" : "none"};
     flex-direction: column;
@@ -4577,7 +4594,7 @@ function renderChatArea(
   };
 
   const threadSelect = doc.createElement("select");
-  threadSelect.id = "ai-butler-chat-thread-select";
+  threadSelect.id = "zotero-aiuto-chat-thread-select";
   threadSelect.title = getString("itempane-quick-chat-thread-switch");
   threadSelect.style.cssText = `
     max-width: 120px;
@@ -4600,7 +4617,7 @@ function renderChatArea(
     getString("itempane-quick-chat-thread-delete"),
     getString("itempane-quick-chat-thread-delete-title"),
   );
-  deleteThreadBtn.id = "ai-butler-chat-thread-delete";
+  deleteThreadBtn.id = "zotero-aiuto-chat-thread-delete";
   deleteThreadBtn.style.width = "auto";
   deleteThreadBtn.style.padding = "0 4px";
   deleteThreadBtn.style.fontSize = "10px";
@@ -4627,7 +4644,7 @@ function renderChatArea(
 
   // 消息显示区
   const messagesArea = doc.createElement("div");
-  messagesArea.className = "ai-butler-quick-chat-messages";
+  messagesArea.className = "zotero-aiuto-quick-chat-messages";
   messagesArea.style.cssText = `
     height: ${isPageMode ? "auto" : `${currentQuickChatHeight}px`};
     ${isPageMode ? "flex: 1 1 auto;" : ""}
@@ -4732,7 +4749,7 @@ function renderChatArea(
         index += 1;
       }
       const pairWrapper = doc.createElement("div");
-      pairWrapper.className = "ai-butler-quick-chat-pair";
+      pairWrapper.className = "zotero-aiuto-quick-chat-pair";
       const pairId = answer?.pairId || `restored_${index}`;
       pairWrapper.setAttribute("data-pair-id", pairId);
       pairWrapper.style.cssText = `
@@ -4748,7 +4765,7 @@ function renderChatArea(
         cursor: text;
       `;
       const userMsgDiv = doc.createElement("div");
-      userMsgDiv.className = "ai-butler-quick-chat-user";
+      userMsgDiv.className = "zotero-aiuto-quick-chat-user";
       userMsgDiv.style.cssText = `
         margin-bottom: 8px;
         padding: 8px;
@@ -4763,7 +4780,7 @@ function renderChatArea(
       pairWrapper.appendChild(userMsgDiv);
       if (answer) {
         const aiMsgDiv = doc.createElement("div");
-        aiMsgDiv.className = "ai-butler-quick-chat-assistant";
+        aiMsgDiv.className = "zotero-aiuto-quick-chat-assistant";
         aiMsgDiv.style.cssText = `
           margin-bottom: 8px;
           padding: 8px;
@@ -5517,7 +5534,7 @@ function renderChatArea(
   const quickChatHasVisibleMessages = (): boolean =>
     currentChatState.conversationHistory.length > 0 ||
     !!messagesArea.querySelector(
-      ".ai-butler-quick-chat-assistant, [data-pair-id]",
+      ".zotero-aiuto-quick-chat-assistant, [data-pair-id]",
     );
 
   const showPdfStatus = (html: string): void => {
@@ -5580,7 +5597,7 @@ function renderChatArea(
         }
       } catch (err: any) {
         if (!isCurrentLoad()) return;
-        ztoolkit.log("[AI-Butler] 快速追问加载 PDF 失败:", err);
+        ztoolkit.log("[zotero-aiuto] 快速追问加载 PDF 失败:", err);
         showPdfStatus(
           `<div style="color: #f44336; text-align: center; padding: 10px;">${getString("itempane-chat-load-failed", { args: { message: escapeHtmlForChat(err?.message || getString("common-unknown-error")) } })}</div>`,
         );
@@ -5618,13 +5635,16 @@ function renderChatArea(
       hideChatArea(quickChatBtn);
     }
   };
-  body.addEventListener("ai-butler-toggle-inline-chat", toggleListener);
+  body.addEventListener("zotero-aiuto-toggle-inline-chat", toggleListener);
   sidebarChats.set(owner, {
     state: currentChatState,
     sync: ensureActiveThreadLoaded,
     dispose() {
       quickChatBindGeneration++;
-      body.removeEventListener("ai-butler-toggle-inline-chat", toggleListener);
+      body.removeEventListener(
+        "zotero-aiuto-toggle-inline-chat",
+        toggleListener,
+      );
       const reason = getString("itempane-quick-chat-abort-refreshed");
       currentChatState.abortController?.abort(reason);
       quickChatPdfLoad?.controller.abort(reason);
@@ -5694,7 +5714,7 @@ function renderChatArea(
 
     // 创建对话对容器
     const pairWrapper = doc.createElement("div");
-    pairWrapper.className = "ai-butler-quick-chat-pair";
+    pairWrapper.className = "zotero-aiuto-quick-chat-pair";
     pairWrapper.style.cssText = `
       width: 100%;
       inline-size: 100%;
@@ -5715,7 +5735,7 @@ function renderChatArea(
 
     // 显示用户问题
     const userMsgDiv = doc.createElement("div");
-    userMsgDiv.className = "ai-butler-quick-chat-user";
+    userMsgDiv.className = "zotero-aiuto-quick-chat-user";
     userMsgDiv.style.cssText = `
       width: 100%;
       inline-size: 100%;
@@ -5740,7 +5760,7 @@ function renderChatArea(
 
     // 创建 AI 回复区域
     const aiMsgDiv = doc.createElement("div");
-    aiMsgDiv.className = "ai-butler-quick-chat-assistant";
+    aiMsgDiv.className = "zotero-aiuto-quick-chat-assistant";
     aiMsgDiv.style.cssText = `
       margin-bottom: 8px;
       padding: 8px;
@@ -5977,7 +5997,7 @@ function renderChatArea(
       }
       if (!isCurrentRequest()) return;
       finishTurn();
-      ztoolkit.log("[AI-Butler] 快速追问发送失败:", err);
+      ztoolkit.log("[zotero-aiuto] 快速追问发送失败:", err);
       aiMsgDiv.innerHTML = `<strong>${getString("itempane-assistant-label")}</strong> <span style="color: #f44336;">${getString("itempane-error", { args: { error: err?.message || getString("itempane-send-failed") } })}</span>`;
     } finally {
       requestController.signal.removeEventListener?.(
@@ -6265,7 +6285,7 @@ function renderQuickChatMarkdown(markdown: string): string {
       ),
     );
   } catch (error) {
-    ztoolkit.log("[AI-Butler] 快速追问渲染失败，已降级为纯文本:", error);
+    ztoolkit.log("[zotero-aiuto] 快速追问渲染失败，已降级为纯文本:", error);
     return `<p>${escapeHtmlForChat(safeMarkdown)}</p>`;
   }
 }
@@ -6291,7 +6311,7 @@ function renderQuickChatAnswer(
     else container.innerHTML = buildQuickChatAssistantHtml(markdown, suffix);
   } catch (error) {
     ztoolkit.log(
-      "[AI-Butler] 快速追问写入渲染结果失败，尝试清洗后重试:",
+      "[zotero-aiuto] 快速追问写入渲染结果失败，尝试清洗后重试:",
       error,
     );
     try {
@@ -6301,7 +6321,7 @@ function renderQuickChatAnswer(
       );
     } catch (retryError) {
       ztoolkit.log(
-        "[AI-Butler] 快速追问清洗后仍写入失败，已降级为纯文本:",
+        "[zotero-aiuto] 快速追问清洗后仍写入失败，已降级为纯文本:",
         retryError,
       );
       container.textContent = `${getString("itempane-assistant-label")}\n${sanitizeQuickChatDomString(markdown)}`;
@@ -6323,7 +6343,7 @@ async function copyQuickChatText(
       return true;
     }
   } catch (error) {
-    ztoolkit.log("[AI-Butler] 快速追问 Clipboard API 复制失败:", error);
+    ztoolkit.log("[zotero-aiuto] 快速追问 Clipboard API 复制失败:", error);
   }
 
   try {
@@ -6344,7 +6364,7 @@ async function copyQuickChatText(
     textarea.remove();
     return copied;
   } catch (error) {
-    ztoolkit.log("[AI-Butler] 快速追问 fallback 复制失败:", error);
+    ztoolkit.log("[zotero-aiuto] 快速追问 fallback 复制失败:", error);
     return false;
   }
 }
@@ -6542,7 +6562,7 @@ function hideSidebarMetadataMenu(
 ): void {
   const menu = getNoteControl<HTMLElement>(
     noteContent,
-    "ai-butler-note-metadata-menu",
+    "zotero-aiuto-note-metadata-menu",
     kind,
   );
   if (menu) menu.style.display = "none";
@@ -6554,17 +6574,17 @@ function hideSidebarMetadataPicker(
 ): void {
   const picker = getNoteControl<HTMLElement>(
     noteContent,
-    "ai-butler-note-metadata-picker",
+    "zotero-aiuto-note-metadata-picker",
     kind,
   );
   const selector = getNoteControl<HTMLSelectElement>(
     noteContent,
-    "ai-butler-note-metadata-selector",
+    "zotero-aiuto-note-metadata-selector",
     kind,
   );
   const menu = getNoteControl<HTMLElement>(
     noteContent,
-    "ai-butler-note-metadata-menu",
+    "zotero-aiuto-note-metadata-menu",
     kind,
   );
   if (selector) {
@@ -6598,7 +6618,7 @@ function updateSidebarMetadataButtonLabel(
 ): void {
   const button = getNoteControl<HTMLButtonElement>(
     noteContent,
-    "ai-butler-note-metadata-button",
+    "zotero-aiuto-note-metadata-button",
     kind,
   );
   if (!button) return;
@@ -6669,7 +6689,7 @@ function saveSidebarSummaryBlockSelection(
     selections[getSidebarMetadataSelectionKey(itemId, noteId, kind)] = blockId;
     setPref(SIDEBAR_SUMMARY_SELECTION_PREF, JSON.stringify(selections) as any);
   } catch (err) {
-    ztoolkit.log("[AI-Butler] Failed to save sidebar model selection:", err);
+    ztoolkit.log("[zotero-aiuto] Failed to save sidebar model selection:", err);
   }
 }
 
@@ -6707,7 +6727,7 @@ function repairHtmlFragmentWithHtmlParser(doc: Document, html: string): string {
     container.innerHTML = html;
     return container.innerHTML;
   } catch (err) {
-    ztoolkit.log("[AI-Butler] 修复侧边栏 HTML 片段失败:", err);
+    ztoolkit.log("[zotero-aiuto] 修复侧边栏 HTML 片段失败:", err);
     return html;
   }
 }
@@ -6735,7 +6755,7 @@ function hideSidebarNoteTitle(doc: Document, html: string): string {
       .replace(/\s+/g, " ")
       .trim();
     if (
-      /^AI\s*(?:(?:Butler|管家)\s*[-–—:：]\s*)?(?:Summary|Deep Reading|总结|精读)\s*[-–—:：]/i.test(
+      /^(?:AI\s*(?:(?:Butler|管家)\s*[-–—:：]\s*)?|zotero-aiuto\s*[-–—:：]\s*)(?:Summary|Deep Reading|总结|精读)\s*[-–—:：]/i.test(
         headingText,
       )
     ) {
@@ -6744,7 +6764,7 @@ function hideSidebarNoteTitle(doc: Document, html: string): string {
 
     return container.innerHTML;
   } catch (err) {
-    ztoolkit.log("[AI-Butler] 隐藏侧边栏笔记标题失败:", err);
+    ztoolkit.log("[zotero-aiuto] 隐藏侧边栏笔记标题失败:", err);
     return html;
   }
 }
@@ -6784,7 +6804,7 @@ async function startSidebarNoteEdit(
 
     noteContent.innerHTML = safeEditableHtml || "<p><br/></p>";
     noteContent.contentEditable = "true";
-    noteContent.dataset.aiButlerEditMode = "true";
+    noteContent.dataset.zoteroAiutoEditMode = "true";
     bindSidebarNoteEditEventGuards(noteContent);
     noteContent.style.outline = "1px solid rgba(89, 192, 188, 0.7)";
     noteContent.style.background = "rgba(89, 192, 188, 0.06)";
@@ -6804,7 +6824,7 @@ async function startSidebarNoteEdit(
       // ignore focus errors in Zotero/XUL documents
     }
   } catch (err: any) {
-    ztoolkit.log("[AI-Butler] 进入侧边栏笔记编辑失败:", err);
+    ztoolkit.log("[zotero-aiuto] 进入侧边栏笔记编辑失败:", err);
     updateSidebarNoteEditControls(
       noteContent,
       "preview",
@@ -6852,7 +6872,7 @@ async function saveSidebarNoteEdit(
       latestDateModified !== editState.originalDateModified
     ) {
       ztoolkit.log(
-        "[AI-Butler] AI note dateModified changed but HTML is unchanged; saving sidebar edits.",
+        "[zotero-aiuto] AI note dateModified changed but HTML is unchanged; saving sidebar edits.",
       );
     }
 
@@ -6903,7 +6923,7 @@ async function saveSidebarNoteEdit(
       }
     }, 1500);
   } catch (err: any) {
-    ztoolkit.log("[AI-Butler] 保存侧边栏笔记失败:", err);
+    ztoolkit.log("[zotero-aiuto] 保存侧边栏笔记失败:", err);
     editState.isSaving = false;
     updateSidebarNoteEditControls(
       noteContent,
@@ -7048,7 +7068,7 @@ async function deleteSidebarSummaryBlock(
       noteKind,
     );
   } catch (err: any) {
-    ztoolkit.log("[AI-Butler] 删除侧边栏总结失败:", err);
+    ztoolkit.log("[zotero-aiuto] 删除侧边栏总结失败:", err);
     updateSidebarNoteEditControls(
       noteContent,
       "preview",
@@ -7130,7 +7150,7 @@ async function loadNoteContent(
         (resolvedNote.note as any).setNote?.(guardedNoteHtml);
         await (resolvedNote.note as any).saveTx?.();
       } catch (error) {
-        ztoolkit.log("[AI-Butler] 修复 AI 笔记溢出样式失败:", error);
+        ztoolkit.log("[zotero-aiuto] 修复 AI 笔记溢出样式失败:", error);
       }
     }
     if (!isCurrent()) return;
@@ -7148,18 +7168,18 @@ async function loadNoteContent(
     view.selection = { noteId, blockId: selectedBlock?.blockId ?? null };
     const metadataSelector = getNoteControl<HTMLSelectElement>(
       noteContent,
-      "ai-butler-note-metadata-selector",
+      "zotero-aiuto-note-metadata-selector",
       noteKind,
     );
     if (metadataSelector && summaryBlocks.length > 0) {
       const metadataPicker = getNoteControl<HTMLElement>(
         noteContent,
-        "ai-butler-note-metadata-picker",
+        "zotero-aiuto-note-metadata-picker",
         noteKind,
       );
       const metadataMenu = getNoteControl<HTMLElement>(
         noteContent,
-        "ai-butler-note-metadata-menu",
+        "zotero-aiuto-note-metadata-menu",
         noteKind,
       );
       metadataSelector.innerHTML = "";
@@ -7293,11 +7313,11 @@ async function loadNoteContent(
 
     // 注入样式
     let styleEl = doc.getElementById(
-      "ai-butler-note-theme",
+      "zotero-aiuto-note-theme",
     ) as HTMLStyleElement;
     if (!styleEl) {
       styleEl = doc.createElement("style");
-      styleEl.id = "ai-butler-note-theme";
+      styleEl.id = "zotero-aiuto-note-theme";
       const insertTarget = doc.body || doc.documentElement;
       if (insertTarget) {
         insertTarget.appendChild(styleEl);
@@ -7332,11 +7352,11 @@ async function loadNoteContent(
         ) => {
           if (
             /text-align\s*:\s*center/i.test(paragraphAttrs) &&
-            !/\bdata-ai-butler-display-math\s*=/i.test(spanOpen)
+            !/\bdata-zotero-aiuto-display-math\s*=/i.test(spanOpen)
           ) {
             return match.replace(
               spanOpen,
-              `<span${beforeClassAttrs}class="math"${afterClassAttrs} data-ai-butler-display-math="true">`,
+              `<span${beforeClassAttrs}class="math"${afterClassAttrs} data-zotero-aiuto-display-math="true">`,
             );
           }
           return match;
@@ -7378,7 +7398,9 @@ async function loadNoteContent(
           const trimmed = unescaped.trim();
           const mathAttrs = `${beforeClassAttrs} ${afterClassAttrs}`;
           const isMarkedDisplay =
-            /\bdata-ai-butler-display-math\s*=\s*["']true["']/i.test(mathAttrs);
+            /\bdata-zotero-aiuto-display-math\s*=\s*["']true["']/i.test(
+              mathAttrs,
+            );
 
           // Check for block formula markers
           // 1. Double dollar signs $$...$$
@@ -7548,7 +7570,7 @@ async function loadNoteContent(
       }
 
       ztoolkit.log(
-        `[AI-Butler] XML Parsing Error: ${errorText}`,
+        `[zotero-aiuto] XML Parsing Error: ${errorText}`,
         errorLocation,
       );
 
@@ -7636,7 +7658,7 @@ async function loadNoteContent(
             copyBtn.textContent = getString("itempane-copy");
           }, 2000);
         } catch (e) {
-          ztoolkit.log("[AI-Butler] Copy failed:", e);
+          ztoolkit.log("[zotero-aiuto] Copy failed:", e);
           copyBtn.textContent = getString("itempane-failed");
           setTimeout(() => {
             copyBtn.textContent = getString("itempane-copy");
@@ -7682,7 +7704,7 @@ async function loadNoteContent(
   } catch (err: any) {
     if (!isCurrent()) return;
     view.selection = undefined;
-    ztoolkit.log("[AI-Butler] 加载笔记失败:", err);
+    ztoolkit.log("[zotero-aiuto] 加载笔记失败:", err);
     noteContent.innerHTML = `<div style="color: #d32f2f; padding: 10px;">${getString("itempane-note-load-failed", { args: { message: escapeHtmlForChat(err.message) } })}</div>`;
   } finally {
     view.loading = false;
@@ -7799,7 +7821,7 @@ async function loadImageSummary(
     imgElement.addEventListener("click", () => {
       void openImageSummaryViewerWindow(imgSrc, targetItem).catch((err) => {
         ztoolkit.log(
-          "[AI-Butler] 打开一图总结预览窗口失败，回退到覆盖层:",
+          "[zotero-aiuto] 打开一图总结预览窗口失败，回退到覆盖层:",
           err,
         );
         openImageOverlayFallback(doc, imgSrc);
@@ -7860,7 +7882,7 @@ async function loadImageSummary(
 
           await IOUtils.write(filePath, bytes);
 
-          new ztoolkit.ProgressWindow("AI Butler", {
+          new ztoolkit.ProgressWindow("zotero-aiuto", {
             closeOnClick: true,
             closeTime: 3000,
           })
@@ -7872,7 +7894,7 @@ async function loadImageSummary(
             })
             .show();
         } else {
-          new ztoolkit.ProgressWindow("AI Butler", {
+          new ztoolkit.ProgressWindow("zotero-aiuto", {
             closeOnClick: true,
             closeTime: 3000,
           })
@@ -7883,8 +7905,8 @@ async function loadImageSummary(
             .show();
         }
       } catch (err: any) {
-        ztoolkit.log("[AI-Butler] 下载图片失败:", err);
-        new ztoolkit.ProgressWindow("AI Butler", {
+        ztoolkit.log("[zotero-aiuto] 下载图片失败:", err);
+        new ztoolkit.ProgressWindow("zotero-aiuto", {
           closeOnClick: true,
           closeTime: 3000,
         })
@@ -7923,7 +7945,7 @@ async function loadImageSummary(
           const file = Zotero.File.pathToFile(imagePath);
           if (file.exists()) {
             file.reveal();
-            new ztoolkit.ProgressWindow("AI Butler", {
+            new ztoolkit.ProgressWindow("zotero-aiuto", {
               closeOnClick: true,
               closeTime: 2000,
             })
@@ -7933,7 +7955,7 @@ async function loadImageSummary(
               })
               .show();
           } else {
-            new ztoolkit.ProgressWindow("AI Butler", {
+            new ztoolkit.ProgressWindow("zotero-aiuto", {
               closeOnClick: true,
               closeTime: 3000,
             })
@@ -7944,7 +7966,7 @@ async function loadImageSummary(
               .show();
           }
         } else {
-          new ztoolkit.ProgressWindow("AI Butler", {
+          new ztoolkit.ProgressWindow("zotero-aiuto", {
             closeOnClick: true,
             closeTime: 3000,
           })
@@ -7955,8 +7977,8 @@ async function loadImageSummary(
             .show();
         }
       } catch (err: any) {
-        ztoolkit.log("[AI-Butler] 打开文件夹失败:", err);
-        new ztoolkit.ProgressWindow("AI Butler", {
+        ztoolkit.log("[zotero-aiuto] 打开文件夹失败:", err);
+        new ztoolkit.ProgressWindow("zotero-aiuto", {
           closeOnClick: true,
           closeTime: 3000,
         })
@@ -7974,7 +7996,7 @@ async function loadImageSummary(
     imageContainer.innerHTML = "";
     imageContainer.appendChild(imgElement);
   } catch (err: any) {
-    ztoolkit.log("[AI-Butler] 加载一图总结失败:", err);
+    ztoolkit.log("[zotero-aiuto] 加载一图总结失败:", err);
     imageContainer.innerHTML = `<div style="color: #d32f2f; font-size: 12px;">${getString("itempane-load-failed", { args: { error: err.message } })}</div>`;
   }
 }
@@ -8028,8 +8050,8 @@ async function openImageSummaryViewerWindow(
 
   // Extra fallback channel in case window.arguments isn't available for some reason
   try {
-    (dialogWin as any).__aiButlerImageDataUri = imageDataUri;
-    (dialogWin as any).__aiButlerTitle = title;
+    (dialogWin as any).__zoteroAiutoImageDataUri = imageDataUri;
+    (dialogWin as any).__zoteroAiutoTitle = title;
   } catch {
     // ignore
   }
@@ -8095,9 +8117,9 @@ async function openMindmapViewerWindow(
 
   // Extra fallback channel in case window.arguments isn't available for some reason
   try {
-    (dialogWin as any).__aiButlerMindmapMarkdown = markdown;
-    (dialogWin as any).__aiButlerTitle = title;
-    (dialogWin as any).__aiButlerPrefsPrefix = config.prefsPrefix;
+    (dialogWin as any).__zoteroAiutoMindmapMarkdown = markdown;
+    (dialogWin as any).__zoteroAiutoTitle = title;
+    (dialogWin as any).__zoteroAiutoPrefsPrefix = config.prefsPrefix;
   } catch {
     // ignore
   }
@@ -8216,7 +8238,7 @@ async function getNoteMarkdownContent(
     // 将 HTML 转换为 Markdown 文本
     return htmlToMarkdown(noteHtml);
   } catch (err) {
-    ztoolkit.log("[AI-Butler] 获取笔记 Markdown 内容失败:", err);
+    ztoolkit.log("[zotero-aiuto] 获取笔记 Markdown 内容失败:", err);
     return null;
   }
 }
@@ -8416,7 +8438,7 @@ async function copyToClipboard(doc: Document, text: string): Promise<void> {
       doc.body.removeChild(textArea);
     }
   } catch (err) {
-    ztoolkit.log("[AI-Butler] 复制到剪贴板失败:", err);
+    ztoolkit.log("[zotero-aiuto] 复制到剪贴板失败:", err);
     throw err;
   }
 }

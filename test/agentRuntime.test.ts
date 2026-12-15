@@ -272,12 +272,14 @@ describe("Agent runtime authority and recovery", function () {
       },
     };
     try {
-      expect(AgentStore.directory()).to.equal("/custom/data/ai-butler-agent");
+      expect(AgentStore.directory()).to.equal(
+        "/custom/data/zotero-aiuto-agent",
+      );
       expect(actions).to.deep.equal([]);
       await AgentStore.openDirectory();
       expect(actions).to.deep.equal([
-        "mkdir:/custom/data/ai-butler-agent",
-        "open:/custom/data/ai-butler-agent",
+        "mkdir:/custom/data/zotero-aiuto-agent",
+        "open:/custom/data/zotero-aiuto-agent",
       ]);
     } finally {
       Object.assign(globals, previous);
@@ -1070,7 +1072,9 @@ describe("Agent runtime authority and recovery", function () {
     };
     globals.IOUtils = {
       exists: async () => true,
-      getChildren: async () => ["/test/ai-butler-agent/session-test-123.json"],
+      getChildren: async () => [
+        "/test/zotero-aiuto-agent/session-test-123.json",
+      ],
       readUTF8: async () => JSON.stringify({ version: 1, session: state }),
       makeDirectory: async () => {},
       writeUTF8: async (_path: string, snapshot: string) => {

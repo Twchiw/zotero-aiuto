@@ -906,7 +906,7 @@ export class LLMService {
       try {
         await onProgress?.(added);
       } catch (error) {
-        ztoolkit.log("[AI-Butler] Continuation callback failed:", error);
+        ztoolkit.log("[zotero-aiuto] Continuation callback failed:", error);
       }
     }
     result.continuationRounds = rounds;
@@ -1480,7 +1480,7 @@ export class LLMService {
     const sanitizedText = sanitizeLLMOutputText(text);
     if (sanitizedText !== text) {
       ztoolkit.log(
-        "[AI-Butler] Removed hidden reasoning block(s) from LLM output.",
+        "[zotero-aiuto] Removed hidden reasoning block(s) from LLM output.",
       );
     }
     return {
@@ -1938,7 +1938,7 @@ export class LLMService {
 
   private static notifyError(message: string): void {
     try {
-      new ztoolkit.ProgressWindow("AI Butler", {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
         closeOtherProgressWindows: false,
       })
         .createLine({ text: message, type: "default" })

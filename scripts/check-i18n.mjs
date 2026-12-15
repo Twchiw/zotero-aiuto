@@ -419,7 +419,7 @@ function ftlValueAsStaticJsValue(value) {
 function collectStaticPageReferences(source) {
   const references = [];
   for (const match of source.matchAll(
-    /window\.aiButlerL10n(?:Args)?\(\s*(["'])([^"']+)\1/g,
+    /window\.zoteroAiutoL10n(?:Args)?\(\s*(["'])([^"']+)\1/g,
   )) {
     references.push({ key: match[2], line: lineNumberAt(source, match.index) });
   }
@@ -600,7 +600,7 @@ for (const rel of STATIC_I18N_PAGES) {
     const requiredSnippets = [
       'frameTitle: "思维导图预览"',
       'frameTitle: "Mind map preview"',
-      'window.aiButlerL10n("frameTitle")',
+      'window.zoteroAiutoL10n("frameTitle")',
     ];
     for (const snippet of requiredSnippets) {
       if (!source.includes(snippet)) {
@@ -680,8 +680,8 @@ const MIGRATED_FORBIDDEN_TEXT = [
     file: "src/modules/views/DashboardView.ts",
     texts: [
       "📊 仪表盘",
-      "AI 管家正在",
-      "管家已为您",
+      "zotero-aiuto 正在",
+      "助手已为您",
       "扫描未总结论文",
       "新手教程 / 重温教程",
       "暂无最近活动",
@@ -745,7 +745,7 @@ const MIGRATED_FORBIDDEN_TEXT = [
       "🎨 界面设置",
       "自动滚动到最新输出",
       'createSettingsPanel(\n      "右键菜单个性化"',
-      "折叠到「AI 管家」子菜单",
+      "折叠到「zotero-aiuto」子菜单",
       "侧边栏功能与排序",
       "上移",
       "下移",
@@ -809,9 +809,9 @@ const MIGRATED_FORBIDDEN_TEXT = [
   {
     file: "src/hooks.ts",
     texts: [
-      "清空分类 AI 管家笔记",
+      "清空分类 zotero-aiuto 笔记",
       "将处理分类",
-      "只清空 AI 管家的 AI 总结",
+      "只清空 zotero-aiuto 的 AI 总结",
       "同时清空后续追问记录",
       "该操作不可逆",
       "导出该分类 AI 笔记",
@@ -819,7 +819,7 @@ const MIGRATED_FORBIDDEN_TEXT = [
       "选择或输入导出目录",
       "遇到已导出文件时",
       "开始导出",
-      "AI 管家 - 与 AI 对话讨论当前论文",
+      "zotero-aiuto - 与 AI 对话讨论当前论文",
       "无法获取当前文献信息",
       "该 PDF 没有关联的父条目",
       "请先在设置中配置至少一个可用的 LLM Endpoint",
@@ -880,7 +880,7 @@ const MIGRATED_FORBIDDEN_TEXT = [
   {
     file: "src/modules/views/MainWindow.ts",
     texts: [
-      "Cannot open AI Butler window: openDialog is not available on Zotero main window",
+      "Cannot open zotero-aiuto window: openDialog is not available on Zotero main window",
     ],
   },
   {
@@ -943,7 +943,7 @@ const MIGRATED_FORBIDDEN_TEXT = [
   {
     file: "src/modules/ItemPaneSection.ts",
     texts: [
-      "重新渲染 AI 管家侧边栏",
+      "重新渲染 zotero-aiuto 侧边栏",
       "表格归纳</span>",
       "🔄 重新生成",
       "⏳ 生成中...",

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title description">
-  <title id="title">Zotero AI Butler — LLM head</title>
+  <title id="title">zotero-aiuto — LLM head</title>
   <desc id="description">Transparent-background, editable vector recreation of the blue document outline, tuxedo, yellow folded corner and two golden sparkles. All visible elements are vector paths. The letters LLM form the head above the bow tie, and are converted to paths.</desc>
   <defs>
     <!-- Standalone vector artwork. The canvas and the document interior are transparent. -->

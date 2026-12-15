@@ -1,12 +1,14 @@
-# Zotero插件：**zotero-AI-Butler【AI 管家】**
+# Zotero插件：**zotero-aiuto**
+
+基于 [Steven Jianhao Li 的 Zotero AI Butler](https://github.com/steven-jianhao-li/zotero-AI-Butler) 开发的独立分支。下方 DOI 和引用信息属于原项目。
 
 <!-- Badges -->
 <p>
-    <a href="https://github.com/steven-jianhao-li/zotero-AI-Butler/releases/latest"><img src="https://img.shields.io/github/v/release/steven-jianhao-li/zotero-AI-Butler" alt="Latest Release"></a>
-    <a href="https://github.com/steven-jianhao-li/zotero-AI-Butler/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fsteven-jianhao-li%2Fzotero-AI-Butler%2Fdownload-stats%2Fdownloads.json" alt="Downloads"></a>
+    <a href="https://github.com/Twchiw/zotero-aiuto/releases/latest"><img src="https://img.shields.io/github/v/release/Twchiw/zotero-aiuto" alt="Latest Release"></a>
+    <a href="https://github.com/Twchiw/zotero-aiuto/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FTwchiw%2Fzotero-aiuto%2Fdownload-stats%2Fdownloads.json" alt="Downloads"></a>
     <a href="https://img.shields.io/badge/Using-Zotero%20Plugin%20Template-blue?style=flat-square&logo=github"><img src="https://img.shields.io/badge/Using-Zotero%20Plugin%20Template-blue?style=flat-square&logo=github" alt="Using Zotero Plugin Template"></a>
-    <a href="https://github.com/steven-jianhao-li/zotero-AI-Butler/stargazers"><img src="https://img.shields.io/github/stars/steven-jianhao-li/zotero-AI-Butler?style=social" alt="Stars"></a>
-    <a href="https://github.com/steven-jianhao-li/zotero-AI-Butler/network/members"><img src="https://img.shields.io/github/forks/steven-jianhao-li/zotero-AI-Butler?style=social" alt="Forks"></a>
+    <a href="https://github.com/Twchiw/zotero-aiuto/stargazers"><img src="https://img.shields.io/github/stars/Twchiw/zotero-aiuto?style=social" alt="Stars"></a>
+    <a href="https://github.com/Twchiw/zotero-aiuto/network/members"><img src="https://img.shields.io/github/forks/Twchiw/zotero-aiuto?style=social" alt="Forks"></a>
     <a href="https://doi.org/10.5281/zenodo.20457937"><img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.20457937-blue" alt="DOI"></a>
 </p>
 </div>
@@ -15,12 +17,12 @@
 
 > 隐私声明：本项目为第三方开源Zotero插件，不提供任何的大模型代理服务。用户需自行申请并配置大模型API Key方可使用。本插件绝不收集、存储或上传您的任何个人数据、文献或API Key，所有的交互请求均直接从您的本地设备发送至您配置的大模型服务商处。
 
-> 如果本插件对您的研究有帮助，欢迎在论文中[引用](https://github.com/steven-jianhao-li/zotero-AI-Butler#%E5%A6%82%E4%BD%95%E5%BC%95%E7%94%A8)或致谢！
+> 如果本插件对您的研究有帮助，欢迎在论文中[引用](https://github.com/Twchiw/zotero-aiuto#%E5%A6%82%E4%BD%95%E5%BC%95%E7%94%A8)或致谢！
 
-## [点我查看 **AI Butler Wiki**——配置与使用文档](https://steven-jianhao-li.github.io/zotero-AI-Butler/)
+## [点我查看 **zotero-aiuto Wiki**——配置与使用文档](./docs/README.md)
 
 > **文献下载一时爽，打开阅读火葬场。**
-> **天书难啃骨头硬，管家嚼碎再喂粮。**
+> **天书难啃骨头硬，助手嚼碎再喂粮。**
 
 想着稍后阅读的论文，最后却变成了永不阅读？
 长篇大论的学术论文，有翻译却也抓不住重点？
@@ -31,91 +33,91 @@
 - 痛点二：读完就忘，需要反复重新阅读。 辛辛苦苦读完一篇，两天后就忘了，想回忆又得从头看起，浪费时间。
 - 痛点三：文章太长，即使有翻译插件，也难以抓住重点，读下一页忘上一页。
 
-别慌！您的专属AI管家 `Zotero-AI-Butler` 已闪亮登场！
+别慌！您的文献助手 `zotero-aiuto` 已闪亮登场！
 
-TA 是您7x24小时待命、不知疲倦且绝对忠诚的私人管家。
+TA 是您7x24小时待命、不知疲倦且绝对忠诚的研究助手。
 您只管像往常一样把文献丢进 Zotero，剩下的体力活全交给TA！
-管家会自动帮您精读论文，将文章揉碎了总结为笔记，让您“十分钟完全了解”这篇论文！
+助手会自动帮您精读论文，将文章揉碎了总结为笔记，让您“十分钟完全了解”这篇论文！
 
-**5.0 版本重磅推出「AI管家智能体」，让您的私人管家自主查文献、读论文、做研究！**
+**5.0 版本重磅推出「zotero-aiuto 智能体」，让您的研究助手自主查文献、读论文、做研究！**
 
-![AI管家智能体](./assets/images/Agent功能.png)
+![zotero-aiuto 智能体](./assets/images/Agent功能.png)
 
 ## 🎖️ 核心功能
 
-1.  **AI管家智能体（5.0 新增）**：您的私人管家现在能自主开展研究，您只管提出问题，管家负责查文献、找依据、给答案！[使用说明](./docs/agent.md)
-2.  **自动化处理**：管家自动扫描新添加的PDF文献，利用大模型生成条理清晰的Markdown笔记，和论文条目一同保存，随时都能回顾。
-3.  **论文精读**：如果说论文总结帮您把论文“读薄”，论文精读还能帮您把论文“读厚”。优秀论文值得逐章精读，管家会围绕背景、方法、实验和结论层层展开，帮助您挖掘细节、理解思路。
+1.  **zotero-aiuto 智能体（5.0 新增）**：您的研究助手现在能自主开展研究，您只管提出问题，助手负责查文献、找依据、给答案！[使用说明](./docs/agent.md)
+2.  **自动化处理**：助手自动扫描新添加的PDF文献，利用大模型生成条理清晰的Markdown笔记，和论文条目一同保存，随时都能回顾。
+3.  **论文精读**：如果说论文总结帮您把论文“读薄”，论文精读还能帮您把论文“读厚”。优秀论文值得逐章精读，助手会围绕背景、方法、实验和结论层层展开，帮助您挖掘细节、理解思路。
 4.  **多模态支持**：支持Base64上传PDF，数学公式、图表和复杂排版无损提取，中英文论文全部支持，甚至纯图PDF也能阅读总结。
 5.  **一图总结**：全网首发——用一张图总结一篇论文，利用 Nano Banana Pro 为每篇论文生成学术海报式图片，帮助快速在脑海中建立论文知识体系。“一图胜千言”，快速把握论文核心，建立文章内容记忆点。
 6.  **思维导图**：自动生成论文思维导图，将长篇论文层次结构可视化呈现。支持放大缩小、导出PNG图片和OPML大纲格式，轻松复用到其他工具中。
 7.  **多文献综述**：右键分类即可对多篇论文进行综合分析，自动生成文献综述报告，创建独立的报告条目并关联所有原始PDF。
-8.  **沉浸阅读**：内置AI管家侧边栏，支持LaTeX公式渲染和大模型追问功能，一边读论文原文，一边看论文讲解，同时随时向大模型提问。还可以[固定侧边栏为AI管家](https://github.com/steven-jianhao-li/zotero-AI-Butler?tab=readme-ov-file#8-%E4%BE%A7%E8%BE%B9%E6%A0%8F-ai-%E7%AC%94%E8%AE%B0%E9%A2%84%E8%A7%88)，切换文献再也不会打断心流！
-9.  **开源平台**：AI管家旨在提供一个自由、定制化的智能论文管理平台。所有模型提示词均可自定义——如何读文献，由您说了算；支持多个大模型的API——选择哪个大模型，也由您说了算。AI管家本身无任何收费渠道。
+8.  **沉浸阅读**：内置 zotero-aiuto 侧边栏，支持LaTeX公式渲染和大模型追问功能，一边读论文原文，一边看论文讲解，同时随时向大模型提问。还可以[固定侧边栏为 zotero-aiuto](https://github.com/Twchiw/zotero-aiuto?tab=readme-ov-file#8-%E4%BE%A7%E8%BE%B9%E6%A0%8F-ai-%E7%AC%94%E8%AE%B0%E9%A2%84%E8%A7%88)，切换文献再也不会打断心流！
+9.  **开源平台**：zotero-aiuto 旨在提供一个自由、定制化的智能论文管理平台。所有模型提示词均可自定义——如何读文献，由您说了算；支持多个大模型的API——选择哪个大模型，也由您说了算。zotero-aiuto 本身无任何收费渠道。
 
-![AI管家直观效果](./assets/images/AI管家直观效果.png)
+![zotero-aiuto 直观效果](./assets/images/AI管家直观效果.png)
 
 推荐使用 Google Gemini 3 pro 模型总结论文，用 Gemini 讲解论文很容易理解。
 
 > 没有免费的 Google Gemini 3 pro API？参考[我的自用gcli2api配置教程](https://github.com/steven-jianhao-li/zotero-AI-Butler/discussions/54#discussioncomment-15199692)部署[gcli2api](https://github.com/su-kaka/gcli2api)获得个人几乎用不完的免费Gemini 3 pro访问额度！
 
-> **您只负责思考，`Zotero-AI-Butler` 将为您的阅读扫清障碍！**
+> **您只负责思考，`zotero-aiuto` 将为您的阅读扫清障碍！**
 
 ## ✨ 功能介绍
 
-### ✦ AI管家智能体（5.0 新增）
+### ✦ zotero-aiuto 智能体（5.0 新增）
 
-5.0 版本重磅推出「AI管家智能体」，让您的私人管家自主查文献、读论文、做研究！
+5.0 版本重磅推出「zotero-aiuto 智能体」，让您的研究助手自主查文献、读论文、做研究！
 
 保留被 Coding Agent 阉割的模型原生 Base64 论文阅读能力，让大模型原生处理图表、公式，规划、工具调用、多智能体协作、上下文压缩一应俱全！
 
-您只管提出研究问题，剩下的交给 TA 管家！[使用说明](./docs/agent.md)
+您只管提出研究问题，剩下的交给 TA 助手！[使用说明](./docs/agent.md)
 
 ### 1. 智能笔记生成与查阅
 
-AI管家的核心使命是利用大模型（如 Gemini 或 OpenAI）深度阅读论文，并将总结内容自动整理为条理清晰的 Markdown 笔记，保存至 Zotero 条目下。
+zotero-aiuto 的核心使命是利用大模型（如 Gemini 或 OpenAI）深度阅读论文，并将总结内容自动整理为条理清晰的 Markdown 笔记，保存至 Zotero 条目下。
 
 - 笔记自动保存： 生成的笔记会自动保存到 Zotero 对应的条目下，笔记交互逻辑与 Zotero 原生笔记一致。
   - 笔记查阅： 点击笔记条目进行查看。
-    ![Zotero中由AI管家生成的笔记](./assets/images/Zotero中由AI管家生成的笔记.png)
+    ![Zotero中由 zotero-aiuto 生成的笔记](./assets/images/Zotero中由AI管家生成的笔记.png)
   - 对照阅读： 在阅读论文原文时，可以同时打开笔记，与原文一同阅读。
     ![生成的笔记在阅读论文时可并排查看](./assets/images/生成的笔记在阅读论文时可并排查看.png)
 
 ### 2. 灵活的三种任务触发方式
 
-AI管家提供三种方式来获取和分析您的论文。
+zotero-aiuto 提供三种方式来获取和分析您的论文。
 
 - 方式一：右键唤醒 (即时处理)
   这是最直接的交互方式。当您需要立即分析某篇特定论文时：
-  - 在论文条目上右键，选择 “召唤AI管家进行分析”。
+  - 在论文条目上右键，选择 “召唤 zotero-aiuto 进行分析”。
   - 任务将立即进入队列。您可以点击**“详情”**，实时查看大模型的分析响应过程。
 
-![右键菜单中唤醒AI管家进行分析](./assets/images/右键菜单中唤醒AI管家进行分析.gif)
+![右键菜单中唤醒 zotero-aiuto 进行分析](./assets/images/右键菜单中唤醒AI管家进行分析.gif)
 
-- **多轮对话重新精读**：如果想用更详细的模式重新分析一篇已经总结过的论文（或者想换一种模式），可以在右键菜单中选择 **“AI管家多轮对话重新精读”**，然后选择 **“多轮拼接”** 或 **“多轮总结”**。这会强制覆盖已有的AI笔记。
+- **多轮对话重新精读**：如果想用更详细的模式重新分析一篇已经总结过的论文（或者想换一种模式），可以在右键菜单中选择 **“zotero-aiuto 多轮对话重新精读”**，然后选择 **“多轮拼接”** 或 **“多轮总结”**。这会强制覆盖已有的AI笔记。
 
 - 方式二：自动巡航 (新文献自动处理)
   实现“一劳永逸”的自动化工作流。
   - 默认关闭： 为最小化对 Zotero 性能的影响，此功能默认关闭。
   - 一键开启： 您可以在 “仪表盘” -> “界面设置” 中开启 “自动扫描新文献” 功能。
-  - 自动运行： 开启后，当您将新论文（如PDF）拖入 Zotero，管家会等待 Zotero 完成元数据检索，然后自动开始分析。
+  - 自动运行： 开启后，当您将新论文（如PDF）拖入 Zotero，助手会等待 Zotero 完成元数据检索，然后自动开始分析。
   - 持久化设置： 该设置会自动保存，Zotero 重启后依然生效。
 
-![在仪表盘中开启自动扫描新文献功能后，AI管家会自动处理新添加的论文](./assets/images/在仪表盘中开启自动扫描新文献功能后，AI管家会自动处理新添加的论文.gif)
+![在仪表盘中开启自动扫描新文献功能后，zotero-aiuto 会自动处理新添加的论文](./assets/images/在仪表盘中开启自动扫描新文献功能后，AI管家会自动处理新添加的论文.gif)
 
 - 方式三：批量处理 (旧文献回溯补充)
   适用于补充总结您文献库中积压已久的旧论文。
-  - 未总结论文扫描： 在 “仪表盘” 中，点击 “扫描未分析论文”。AI管家会自动找出所有没有AI管家笔记的论文，并按您的 Zotero 目录结构清晰排列。
+  - 未总结论文扫描： 在 “仪表盘” 中，点击 “扫描未分析论文”。zotero-aiuto 会自动找出所有没有 zotero-aiuto 笔记的论文，并按您的 Zotero 目录结构清晰排列。
   - 批量选择添加：您可以自由勾选需要补充笔记的论文（可按目录全选），点击 “添加到队列”。
-  - 后台处理：AI管家会在后台按照您设置的速度，慢慢处理这些积压的论文。
+  - 后台处理：zotero-aiuto 会在后台按照您设置的速度，慢慢处理这些积压的论文。
 
 ![批量扫描未分析论文并添加到任务队列](./assets/images/批量扫描未分析论文并添加到任务队列.gif)
 
-### 3. AI管家主界面
+### 3. zotero-aiuto 主界面
 
-AI管家拥有主页面，是管理所有任务和配置的核心界面。可以通过以下两种方式打开：
-a. Zotero 顶部菜单：“编辑” -> “设置” -> “AI管家” 选项卡。
-b. 任意条目上右键 -> “AI管家仪表盘”。
+zotero-aiuto 拥有主页面，是管理所有任务和配置的核心界面。可以通过以下两种方式打开：
+a. Zotero 顶部菜单：“编辑” -> “设置” -> “zotero-aiuto” 选项卡。
+b. 任意条目上右键 -> “zotero-aiuto 仪表盘”。
 
 主界面包含五个页面：仪表盘、AI 总结、Agent、任务队列和快捷设置。
 
@@ -124,7 +126,7 @@ b. 任意条目上右键 -> “AI管家仪表盘”。
 ![仪表盘页面](./assets/images/仪表盘页面.png)
 
 - AI 总结：查看和阅读已生成的论文笔记。
-- AI管家智能体（Agent，5.0 新增）：向管家提出研究问题，查看回答和研究进度。标签位于「AI 总结」和「任务队列」之间。
+- zotero-aiuto 智能体（Agent，5.0 新增）：向助手提出研究问题，查看回答和研究进度。标签位于「AI 总结」和「任务队列」之间。
 
 - 任务队列：管理和监控所有论文分析任务。所有论文分析都基于“生产者-消费者”模式进行。可以在此页面查看所有待处理、进行中、已完成或失败的论文任务状态。
 
@@ -142,13 +144,13 @@ b. 任意条目上右键 -> “AI管家仪表盘”。
 
 ### 4. 对话与追问(Pre-release功能)
 
-AI管家支持多轮对话功能，允许用户在生成的AI总结基础上进行后续追问。
+zotero-aiuto 支持多轮对话功能，允许用户在生成的AI总结基础上进行后续追问。
 ![打开后续对话功能](assets/images/打开后续对话功能.png)
 ![后续对话功能示例](assets/images/后续对话功能示例.png)
 
 ### 5. 多平台API支持
 
-AI管家支持多种主流大模型平台，满足不同用户的需求：
+zotero-aiuto 支持多种主流大模型平台，满足不同用户的需求：
 
 | 平台                 | 推荐模型                    | 特点                                                                                |
 | -------------------- | --------------------------- | ----------------------------------------------------------------------------------- |
@@ -163,7 +165,7 @@ AI管家支持多种主流大模型平台，满足不同用户的需求：
 
 ### 6. 提示词预设管理
 
-AI管家提供强大的提示词管理功能：
+zotero-aiuto 提供强大的提示词管理功能：
 
 - **内置预设**：提供多种常用提示词模板，一键切换。
 - **自定义预设**：支持保存和管理用户自定义的提示词模板。
@@ -174,7 +176,7 @@ AI管家提供强大的提示词管理功能：
 
 #### 多轮对话与总结模式
 
-AI管家新功能——支持多轮提示词配置，用户可以自定义每轮对话的提示词，包括：研究背景与问题、研究方法与技术、实验设计与结果、结论与展望等，最终汇总多轮对话至一篇完整总结。
+zotero-aiuto 新功能——支持多轮提示词配置，用户可以自定义每轮对话的提示词，包括：研究背景与问题、研究方法与技术、实验设计与结果、结论与展望等，最终汇总多轮对话至一篇完整总结。
 
 | 模式         | 说明                       | Token消耗 | 适用场景               |
 | ------------ | -------------------------- | --------- | ---------------------- |
@@ -189,20 +191,20 @@ AI管家新功能——支持多轮提示词配置，用户可以自定义每轮
 
 ### 7. 主题适配
 
-AI管家完美适配 Zotero 的明暗主题切换，无论您使用亮色还是暗色模式，界面都能自动适配，保护您的眼睛。
+zotero-aiuto 完美适配 Zotero 的明暗主题切换，无论您使用亮色还是暗色模式，界面都能自动适配，保护您的眼睛。
 
 ![明暗主题适配](./assets/images/明暗主题适配.png)
 
 ### 8. 侧边栏 AI 笔记预览
 
-在 Zotero 右侧的条目信息面板中，AI 管家会自动展示该文献的 AI 笔记内容，方便您快速浏览。
+在 Zotero 右侧的条目信息面板中，zotero-aiuto 会自动展示该文献的 AI 笔记内容，方便您快速浏览。
 
-- **自动检测**：自动查找并显示 AI 管家生成的笔记
+- **自动检测**：自动查找并显示 zotero-aiuto 生成的笔记
 - **样式渲染**：使用精美的 CSS 样式渲染笔记内容，支持多种主题切换
 - **折叠/展开**：点击标题栏可折叠或展开笔记区域
 - **高度可调**：拖拽底部手柄调整笔记区域高度，设置自动保存
 - **字体缩放**：点击标题栏的 +/− 按钮调整字体大小
-- **快速生成**：如果没有 AI 笔记，可一键召唤 AI 管家生成
+- **快速生成**：如果没有 AI 笔记，可一键召唤 zotero-aiuto 生成
 
 ![侧边栏AI笔记预览](./assets/images/侧边栏AI笔记预览.png)
 
@@ -219,14 +221,14 @@ AI管家完美适配 Zotero 的明暗主题切换，无论您使用亮色还是�
 
 ![侧边栏LaTeX公式渲染](./assets/images/侧边栏LaTeX公式渲染.png)
 
-- **固定侧边栏**：可以使用Zotero自带的固定侧边栏功能，将AI管家侧边栏窗口固定，方便翻阅论文。
-  - **使用方法**：右键侧边栏最右侧的 AI 管家 图标，点击“固定此栏”即可固定侧边栏窗口。再次右键，点击“取消固定此栏”即可取消固定。
+- **固定侧边栏**：可以使用Zotero自带的固定侧边栏功能，将 zotero-aiuto 侧边栏窗口固定，方便翻阅论文。
+  - **使用方法**：右键侧边栏最右侧的 zotero-aiuto 图标，点击“固定此栏”即可固定侧边栏窗口。再次右键，点击“取消固定此栏”即可取消固定。
 
     ![固定侧边栏](./assets/images/固定侧边栏.png)
 
 ### 9. 笔记样式主题
 
-AI 管家支持自定义侧边栏笔记的渲染样式。
+zotero-aiuto 支持自定义侧边栏笔记的渲染样式。
 
 - **内置主题**：
   - **GitHub** (默认) - 简洁清爽的 GitHub 风格
@@ -239,7 +241,7 @@ AI 管家支持自定义侧边栏笔记的渲染样式。
 
 #### 🎨 贡献新主题
 
-欢迎为 AI 管家贡献更多漂亮的主题！
+欢迎为 zotero-aiuto 贡献更多漂亮的主题！
 
 1. 在 `addon/content/markdown_themes/` 目录下创建新的 CSS 文件（如 `your-theme-name.css`）
 2. CSS 中可使用 `#write` 或 `.markdown-body` 作为选择器前缀（会自动适配）
@@ -255,19 +257,19 @@ AI 管家支持自定义侧边栏笔记的渲染样式。
 
 ### 10. 一图总结
 
-- 右键论文父条目，选择 "召唤AI管家一图总结" 即可体验（需要提前在快捷设置中配置“一图总结”密钥哦）
-- 🎨 **欢迎优化提示词**：相信您的结果一定比示例更好看！欢迎在 [Discussion](https://github.com/steven-jianhao-li/zotero-AI-Butler/discussions) 中分享您的提示词和效果，优秀的提示词有机会被选为默认模板！
+- 右键论文父条目，选择 "召唤 zotero-aiuto 一图总结" 即可体验（需要提前在快捷设置中配置“一图总结”密钥哦）
+- 🎨 **欢迎优化提示词**：相信您的结果一定比示例更好看！欢迎在 [Discussion](https://github.com/Twchiw/zotero-aiuto/discussions) 中分享您的提示词和效果，优秀的提示词有机会被选为默认模板！
 - **自动一图总结**：在"一图总结"设置页面中，可开启"自动添加一图总结"功能。开启后，每当论文AI总结完成时，系统会自动生成一图总结。⚠️ 注意：此功能默认关闭，开启时需二次确认，因为会消耗大量API费用。
 
-![AI管家直观效果](./assets/images/AI管家直观效果.png)
+![zotero-aiuto 直观效果](./assets/images/AI管家直观效果.png)
 
 ### 11. 多文献综述生成
 
-AI管家支持对分类下的多篇论文进行综合分析，自动生成文献综述报告。
+zotero-aiuto 支持对分类下的多篇论文进行综合分析，自动生成文献综述报告。
 
 **使用方法**：
 
-1. 右键点击任意**分类**，选择 **"AI管家文献综述"**
+1. 右键点击任意**分类**，选择 **"zotero-aiuto 文献综述"**
 2. 在配置页面中设置综述名称、自定义提示词
 3. 勾选需要纳入综述的论文（支持多 PDF 选择）
 4. 点击"生成综述"
@@ -281,11 +283,11 @@ AI管家支持对分类下的多篇论文进行综合分析，自动生成文献
 
 ![Literature Review Interface](assets/images/literature-review-config.png)
 
-> 📖 详细使用说明请参阅 [文献综述文档](https://steven-jianhao-li.github.io/zotero-AI-Butler/#/literature-review)
+> 📖 详细使用说明请参阅 [文献综述文档](./docs/literature-review.md)
 
 ### 12. 思维导图
 
-AI管家支持自动生成论文思维导图，将长篇论文的层次结构可视化呈现，帮助您快速掌握论文脉络。
+zotero-aiuto 支持自动生成论文思维导图，将长篇论文的层次结构可视化呈现，帮助您快速掌握论文脉络。
 
 **功能特性**：
 
@@ -298,7 +300,7 @@ AI管家支持自动生成论文思维导图，将长篇论文的层次结构可
 
 **使用方法**：
 
-1. 右键论文条目，选择 **"召唤AI管家生成思维导图"**
+1. 右键论文条目，选择 **"召唤 zotero-aiuto 生成思维导图"**
 2. 等待AI分析完成，思维导图自动显示在侧边栏
 3. 使用工具栏按钮进行缩放、导出等操作
 
@@ -322,13 +324,13 @@ AI管家支持自动生成论文思维导图，将长篇论文的层次结构可
 
 ### 快速配置与使用
 
-1. 在任意论文上右键 -> “AI管家仪表盘” -> 打开 “设置” 选项卡。
+1. 在任意论文上右键 -> “zotero-aiuto 仪表盘” -> 打开 “设置” 选项卡。
 2. 配置API： 填入您的 API 密钥（推荐Gemini），点击 “测试连接” 确保网络通畅。
 3. 开启自动扫描： 转到 “界面设置” 选项卡，勾选 “自动扫描新文献”。
 
-> 现在，当您拖入新的PDF论文时，AI管家将在1分钟左右（取决于模型速度）自动为您生成精读笔记。
+> 现在，当您拖入新的PDF论文时，zotero-aiuto 将在1分钟左右（取决于模型速度）自动为您生成精读笔记。
 
-**体验 AI管家智能体**：在仪表盘切换到「Agent」，选择支持工具调用的模型，告诉管家您想研究什么即可。[查看使用说明](./docs/agent.md)
+**体验 zotero-aiuto 智能体**：在仪表盘切换到「Agent」，选择支持工具调用的模型，告诉助手您想研究什么即可。[查看使用说明](./docs/agent.md)
 
 ### 贡献者
 
@@ -368,4 +370,4 @@ AI管家支持自动生成论文思维导图，将长篇论文的层次结构可
 
 如果你觉得这个项目对你有帮助，请不要吝啬你的 ⭐️！
 
-[![Star History Chart](https://api.star-history.com/svg?repos=steven-jianhao-li/zotero-AI-Butler&type=Date)](https://star-history.com/#steven-jianhao-li/zotero-AI-Butler&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=Twchiw/zotero-aiuto&type=Date)](https://star-history.com/#Twchiw/zotero-aiuto&Date)

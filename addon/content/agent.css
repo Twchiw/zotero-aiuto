@@ -10,11 +10,11 @@
 #tab-bar .agent-tab .main-tab-icon {
   color: #4679df;
 }
-.ai-butler-dark #tab-bar .agent-tab {
+.zotero-aiuto-dark #tab-bar .agent-tab {
   color: #a4bff8 !important;
 }
-.ai-butler-dark #tab-bar .agent-tab:hover,
-.ai-butler-dark #tab-bar .agent-tab.active {
+.zotero-aiuto-dark #tab-bar .agent-tab:hover,
+.zotero-aiuto-dark #tab-bar .agent-tab.active {
   color: #b7ceff !important;
   background: #293750 !important;
 }
@@ -50,8 +50,8 @@
     sans-serif;
   color-scheme: light;
 }
-.ai-butler-dark .agent-view,
-.agent-view.ai-butler-dark {
+.zotero-aiuto-dark .agent-view,
+.agent-view.zotero-aiuto-dark {
   --agent-canvas: #20232a;
   --agent-rail: #191c22;
   --agent-surface: #282c34;

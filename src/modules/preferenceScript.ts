@@ -34,9 +34,9 @@ export async function registerPrefsScripts(_window: Window) {
       const name = error?.name ? String(error.name) : "";
       const message = error?.message ? String(error.message) : String(error);
       const stack = error?.stack ? String(error.stack) : "";
-      slog(`[AI-Butler][Prefs] ${label} failed: ${name} ${message}`);
+      slog(`[zotero-aiuto][Prefs] ${label} failed: ${name} ${message}`);
       if (stack) {
-        slog(`[AI-Butler][Prefs] ${label} stack:`, stack);
+        slog(`[zotero-aiuto][Prefs] ${label} stack:`, stack);
       }
     } catch {
       // ignore
@@ -84,22 +84,22 @@ export async function registerPrefsScripts(_window: Window) {
 function updatePrefsUI(win: Window) {
   const doc = win.document;
   const apiKeyInput = doc.getElementById(
-    "zotero-prefpane-ai-butler-openaiApiKey",
+    "zotero-prefpane-zotero-aiuto-openaiApiKey",
   ) as HTMLInputElement | null;
   const apiUrlInput = doc.getElementById(
-    "zotero-prefpane-ai-butler-openaiApiUrl",
+    "zotero-prefpane-zotero-aiuto-openaiApiUrl",
   ) as HTMLInputElement | null;
   const modelInput = doc.getElementById(
-    "zotero-prefpane-ai-butler-openaiApiModel",
+    "zotero-prefpane-zotero-aiuto-openaiApiModel",
   ) as HTMLInputElement | null;
   const temperatureInput = doc.getElementById(
-    "zotero-prefpane-ai-butler-temperature",
+    "zotero-prefpane-zotero-aiuto-temperature",
   ) as HTMLInputElement | null;
   const promptTextarea = doc.getElementById(
-    "zotero-prefpane-ai-butler-summaryPrompt",
+    "zotero-prefpane-zotero-aiuto-summaryPrompt",
   ) as HTMLTextAreaElement | null;
   const streamCheckbox = doc.getElementById(
-    "zotero-prefpane-ai-butler-stream",
+    "zotero-prefpane-zotero-aiuto-stream",
   ) as HTMLInputElement | null;
 
   const openaiApiKey = (getPref("openaiApiKey") as string) || "";
@@ -137,22 +137,22 @@ function updatePrefsUI(win: Window) {
 function bindPrefEvents(win: Window) {
   const doc = win.document;
   const apiKeyInput = doc.getElementById(
-    "zotero-prefpane-ai-butler-openaiApiKey",
+    "zotero-prefpane-zotero-aiuto-openaiApiKey",
   ) as HTMLInputElement | null;
   const apiUrlInput = doc.getElementById(
-    "zotero-prefpane-ai-butler-openaiApiUrl",
+    "zotero-prefpane-zotero-aiuto-openaiApiUrl",
   ) as HTMLInputElement | null;
   const modelInput = doc.getElementById(
-    "zotero-prefpane-ai-butler-openaiApiModel",
+    "zotero-prefpane-zotero-aiuto-openaiApiModel",
   ) as HTMLInputElement | null;
   const temperatureInput = doc.getElementById(
-    "zotero-prefpane-ai-butler-temperature",
+    "zotero-prefpane-zotero-aiuto-temperature",
   ) as HTMLInputElement | null;
   const promptTextarea = doc.getElementById(
-    "zotero-prefpane-ai-butler-summaryPrompt",
+    "zotero-prefpane-zotero-aiuto-summaryPrompt",
   ) as HTMLTextAreaElement | null;
   const streamCheckbox = doc.getElementById(
-    "zotero-prefpane-ai-butler-stream",
+    "zotero-prefpane-zotero-aiuto-stream",
   ) as HTMLInputElement | null;
 
   if (apiKeyInput) {
@@ -273,7 +273,9 @@ function initializeDefaultPrefs() {
 
         // 检查是否需要更新提示词
         if (shouldUpdatePrompt(currentPromptVersion, currentPrompt)) {
-          ztoolkit.log(`[AI-Butler][Prefs] 更新提示词到版本 ${PROMPT_VERSION}`);
+          ztoolkit.log(
+            `[zotero-aiuto][Prefs] 更新提示词到版本 ${PROMPT_VERSION}`,
+          );
           setPref("summaryPrompt" as any, defaultValue);
           setPref("promptVersion" as any, PROMPT_VERSION);
           continue;
@@ -285,7 +287,7 @@ function initializeDefaultPrefs() {
         // const preview = typeof defaultValue === 'string' && defaultValue.length > 50
         //   ? defaultValue.substring(0, 50) + '...'
         //   : defaultValue;
-        // ztoolkit.log(`[AI-Butler][Prefs] 初始化配置: ${key} = ${preview}`);
+        // ztoolkit.log(`[zotero-aiuto][Prefs] 初始化配置: ${key} = ${preview}`);
         setPref(key as any, defaultValue);
       } else if (
         typeof defaultValue === "string" &&
@@ -293,16 +295,16 @@ function initializeDefaultPrefs() {
         !currentValue.trim()
       ) {
         // 对于字符串类型，如果是空字符串也重置
-        // ztoolkit.log(`[AI-Butler][Prefs] 重置空配置: ${key}`);
+        // ztoolkit.log(`[zotero-aiuto][Prefs] 重置空配置: ${key}`);
         setPref(key as any, defaultValue);
       }
     } catch (error) {
-      ztoolkit.log(`[AI-Butler][Prefs] 初始化配置失败: ${key}`, error);
+      ztoolkit.log(`[zotero-aiuto][Prefs] 初始化配置失败: ${key}`, error);
       // 如果读取失败，尝试强制设置
       try {
         setPref(key as any, defaultValue);
       } catch (e) {
-        ztoolkit.log(`[AI-Butler][Prefs] 强制设置配置失败: ${key}`, e);
+        ztoolkit.log(`[zotero-aiuto][Prefs] 强制设置配置失败: ${key}`, e);
       }
     }
   }
@@ -313,7 +315,7 @@ function initializeDefaultPrefs() {
  * 取消注释 registerPrefsScripts 中的调用来启用
  */
 function diagnosePrefs() {
-  ztoolkit.log("[AI-Butler][Prefs] ========== 配置诊断开始 ==========");
+  ztoolkit.log("[zotero-aiuto][Prefs] ========== 配置诊断开始 ==========");
 
   const keys = [
     "openaiApiKey",
@@ -334,7 +336,7 @@ function diagnosePrefs() {
           ? value.substring(0, 100) + "..."
           : value;
 
-      ztoolkit.log(`[AI-Butler][Prefs] 配置项: ${key}`);
+      ztoolkit.log(`[zotero-aiuto][Prefs] 配置项: ${key}`);
       ztoolkit.log(`  - 值: ${valuePreview}`);
       ztoolkit.log(`  - 类型: ${valueType}`);
       ztoolkit.log(`  - 长度: ${valueLength}`);
@@ -342,11 +344,11 @@ function diagnosePrefs() {
         `  - 是否为空: ${value === undefined || value === null || (typeof value === "string" && !value.trim())}`,
       );
     } catch (error) {
-      ztoolkit.log(`[AI-Butler][Prefs] 读取配置失败: ${key}`, error);
+      ztoolkit.log(`[zotero-aiuto][Prefs] 读取配置失败: ${key}`, error);
     }
   }
 
-  ztoolkit.log("[AI-Butler][Prefs] ========== 配置诊断结束 ==========");
+  ztoolkit.log("[zotero-aiuto][Prefs] ========== 配置诊断结束 ==========");
 }
 
 // One-time migration from provider-scoped or misspelled keys back to global keys
@@ -394,7 +396,7 @@ function migrateToGlobalOnce() {
 }
 
 /**
- * 绑定"打开 AI 管家控制面板"按钮的点击事件
+ * 绑定"打开 zotero-aiuto 控制面板"按钮的点击事件
  *
  * 这是"反转控制权"模式的核心实现:
  * 由主脚本主动找到偏好设置页面中的按钮,并为其绑定事件监听器
@@ -436,17 +438,17 @@ function bindOpenMainWindowButton(win: Window) {
         // ignore
       }
 
-      slog("[AI-Butler][Prefs] Open main window button activated");
+      slog("[zotero-aiuto][Prefs] Open main window button activated");
 
       try {
         // Open the control panel window and switch to Settings tab
         const mainWindow = MainWindow.getInstance();
         void mainWindow.open("settings").catch((error) => {
-          slog("[AI-Butler][Prefs] Failed to open main window:", error);
+          slog("[zotero-aiuto][Prefs] Failed to open main window:", error);
 
           const message =
             error instanceof Error ? error.message : String(error);
-          new ztoolkit.ProgressWindow("AI Butler", {
+          new ztoolkit.ProgressWindow("zotero-aiuto", {
             closeOnClick: true,
             closeTime: 5000,
           })
@@ -459,10 +461,10 @@ function bindOpenMainWindowButton(win: Window) {
             .show();
         });
       } catch (error) {
-        slog("[AI-Butler][Prefs] Failed to open main window:", error);
+        slog("[zotero-aiuto][Prefs] Failed to open main window:", error);
 
         const message = error instanceof Error ? error.message : String(error);
-        new ztoolkit.ProgressWindow("AI Butler", {
+        new ztoolkit.ProgressWindow("zotero-aiuto", {
           closeOnClick: true,
           closeTime: 5000,
         })
@@ -482,19 +484,21 @@ function bindOpenMainWindowButton(win: Window) {
 
       if (!button) {
         if (attempts === 1) {
-          slog(`[AI-Butler][Prefs] Waiting for button: ${buttonId}`);
+          slog(`[zotero-aiuto][Prefs] Waiting for button: ${buttonId}`);
         }
         if (attempts < maxAttempts) {
           win.setTimeout(tryBind, 100);
           return;
         }
 
-        slog(`[AI-Butler][Prefs] Button not found after retries: ${buttonId}`);
+        slog(
+          `[zotero-aiuto][Prefs] Button not found after retries: ${buttonId}`,
+        );
         return;
       }
 
       // Remove any previously bound handler (e.g. when the pane reloads)
-      const oldListener = (button as any).__aiButlerListener;
+      const oldListener = (button as any).__zoteroAiutoListener;
       if (oldListener) {
         try {
           button.removeEventListener("click", oldListener);
@@ -508,22 +512,22 @@ function bindOpenMainWindowButton(win: Window) {
         }
       }
 
-      (button as any).__aiButlerListener = handler;
+      (button as any).__zoteroAiutoListener = handler;
 
       // XUL buttons trigger "command"; keep "click" for compatibility.
       button.addEventListener("command", handler);
       button.addEventListener("click", handler);
 
-      slog(`[AI-Butler][Prefs] Button bound: ${buttonId}`);
+      slog(`[zotero-aiuto][Prefs] Button bound: ${buttonId}`);
     };
 
     // Don't assume the pane has already been inserted when the script runs.
     win.setTimeout(tryBind, 0);
   } catch (error) {
     try {
-      ztoolkit?.log?.("[AI-Butler][Prefs] 绑定按钮事件时出错:", error);
+      ztoolkit?.log?.("[zotero-aiuto][Prefs] 绑定按钮事件时出错:", error);
     } catch {
-      console.error("[AI-Butler][Prefs] 绑定按钮事件时出错:", error);
+      console.error("[zotero-aiuto][Prefs] 绑定按钮事件时出错:", error);
     }
   }
 }

@@ -5,7 +5,7 @@
  * @author AI Butler Team
  */
 
-import { version, config, repository } from "../../../../package.json";
+import { version, config, repository, author } from "../../../../package.json";
 import { createCard, createStyledButton } from "../ui/components";
 import { openInteractiveOnboardingTour } from "../../onboarding";
 import { getString } from "../../../utils/locale";
@@ -67,7 +67,7 @@ export class AboutPage {
         ${getString("settings-about-intro-line-2")}
       </p>
       <p style="font-size: 14px; color: #666; line-height: 1.8; margin-bottom: 10px;">
-        ${getString("settings-about-intro-line-3-prefix")} <strong style="color: #59c0bc;">Zotero-AI-Butler</strong> ${getString("settings-about-intro-line-3-suffix")}
+        ${getString("settings-about-intro-line-3-prefix")} <strong style="color: #59c0bc;">${config.addonName}</strong> ${getString("settings-about-intro-line-3-suffix")}
       </p>
       <p style="font-size: 14px; color: #666; line-height: 1.8;">
         ${getString("settings-about-intro-line-4")}
@@ -175,18 +175,18 @@ export class AboutPage {
     // 项目信息
     const repoUrl =
       repository?.url?.replace(/^git\+/, "").replace(/\.git$/, "") ||
-      "https://github.com/steven-jianhao-li/zotero-AI-Butler";
+      "https://github.com/Twchiw/zotero-aiuto";
 
     const infoBody = doc.createElement("div");
     infoBody.innerHTML = `
       <p style="font-size: 14px; color: var(--ai-text-muted); margin: 8px 0;">
-        <strong>${getString("settings-about-info-name")}:</strong> ${config.addonName || "Zotero AI Butler"}
+        <strong>${getString("settings-about-info-name")}:</strong> ${config.addonName}
       </p>
       <p style="font-size: 14px; color: var(--ai-text-muted); margin: 8px 0;">
         <strong>${getString("settings-about-info-version")}:</strong> ${version || "1.0.0"}
       </p>
       <p style="font-size: 14px; color: var(--ai-text-muted); margin: 8px 0;">
-        <strong>${getString("settings-about-info-author")}:</strong> Steven Jianhao Li
+        <strong>${getString("settings-about-info-author")}:</strong> ${author}
       </p>
       <p style="font-size: 14px; color: var(--ai-text-muted); margin: 8px 0;">
         <strong>GitHub:</strong> <a href="${repoUrl}" target="_blank" style="color: #59c0bc; text-decoration: none;">${repoUrl}</a>

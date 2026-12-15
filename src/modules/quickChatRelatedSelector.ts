@@ -54,7 +54,7 @@ export async function openQuickChatRelatedSelectorDialog(
   );
 
   if (nodes.length === 0) {
-    new ztoolkit.ProgressWindow("AI Butler", {
+    new ztoolkit.ProgressWindow("zotero-aiuto", {
       closeOnClick: true,
       closeTime: 2500,
     })
@@ -577,7 +577,7 @@ function renderQuickChatRelatedSelectorOverlay(
     ) {
       didScrollToFocusedCollection = true;
       const focused = treeContainer.querySelector(
-        '[data-ai-butler-related-focused="true"]',
+        '[data-zotero-aiuto-related-focused="true"]',
       ) as HTMLElement | null;
       focused?.scrollIntoView?.({ block: "center" });
     }
@@ -602,7 +602,7 @@ function renderQuickChatRelatedDialogTree(
     if (!isRelatedDialogNodeVisible(node, normalizedFilter)) continue;
 
     const row = createDialogElement(doc, "div");
-    row.dataset.aiButlerRelatedFocused = node.focused ? "true" : "false";
+    row.dataset.zoteroAiutoRelatedFocused = node.focused ? "true" : "false";
     row.style.cssText = `
       display: flex;
       align-items: center;

@@ -16,7 +16,7 @@ import {
 function memoryIo(): ChatPersistIo & { snapshot(): string } {
   const files = new Map<string, string>();
   return {
-    getDirectory: () => "/profile/ai-butler-chat",
+    getDirectory: () => "/profile/zotero-aiuto-chat",
     async ensureDirectory() {
       return undefined;
     },
@@ -33,7 +33,7 @@ function memoryIo(): ChatPersistIo & { snapshot(): string } {
       return `${dir}/${name}`;
     },
     snapshot() {
-      return files.get("/profile/ai-butler-chat/threads.json") || "";
+      return files.get("/profile/zotero-aiuto-chat/threads.json") || "";
     },
   };
 }
@@ -127,7 +127,7 @@ describe("quick-chat persistence and abort labeling", function () {
         pairId: "pair-1",
         sourceLabel: "Compared Paper A",
         noteMetadata: {
-          schema: "AI_BUTLER_LLM_NOTE_BLOCK",
+          schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK",
           version: 1,
           blockId: "block-1",
           task: "chat",
@@ -167,7 +167,7 @@ describe("quick-chat persistence and abort labeling", function () {
   it("upgrades legacy answer IDs before trimming history (#427)", async function () {
     const io = memoryIo();
     await io.write(
-      "/profile/ai-butler-chat/threads.json",
+      "/profile/zotero-aiuto-chat/threads.json",
       JSON.stringify({
         version: 1,
         items: {

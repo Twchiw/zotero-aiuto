@@ -74,11 +74,11 @@
           return "zh-CN";
         }
         const map = locale().toLowerCase().startsWith("zh") ? zh : en;
-        window.aiButlerL10n = function (key) {
+        window.zoteroAiutoL10n = function (key) {
           return map[key] || zh[key] || key;
         };
-        window.aiButlerL10nArgs = function (key, args) {
-          let value = window.aiButlerL10n(key);
+        window.zoteroAiutoL10nArgs = function (key, args) {
+          let value = window.zoteroAiutoL10n(key);
           Object.keys(args || {}).forEach((name) => {
             value = value.replaceAll("{" + name + "}", String(args[name]));
           });
@@ -106,20 +106,22 @@
 
         const args = getArgs();
         document.getElementById("frame").title =
-          window.aiButlerL10n("frameTitle");
+          window.zoteroAiutoL10n("frameTitle");
         const title =
           (args && args.title ? String(args.title) : "") ||
-          (window.__aiButlerTitle ? String(window.__aiButlerTitle) : "") ||
-          window.aiButlerL10n("pageTitle");
+          (window.__zoteroAiutoTitle
+            ? String(window.__zoteroAiutoTitle)
+            : "") ||
+          window.zoteroAiutoL10n("pageTitle");
         const markdown =
           (args && args.markdown ? String(args.markdown) : "") ||
-          (window.__aiButlerMindmapMarkdown
-            ? String(window.__aiButlerMindmapMarkdown)
+          (window.__zoteroAiutoMindmapMarkdown
+            ? String(window.__zoteroAiutoMindmapMarkdown)
             : "");
         const prefsPrefix =
           (args && args.prefsPrefix ? String(args.prefsPrefix) : "") ||
-          (window.__aiButlerPrefsPrefix
-            ? String(window.__aiButlerPrefsPrefix)
+          (window.__zoteroAiutoPrefsPrefix
+            ? String(window.__zoteroAiutoPrefsPrefix)
             : "");
 
         document.title = title;
@@ -133,7 +135,7 @@
 
         if (!markdown) {
           errorEl.style.display = "block";
-          errorEl.textContent = window.aiButlerL10n("noContent");
+          errorEl.textContent = window.zoteroAiutoL10n("noContent");
           return;
         }
 
@@ -215,8 +217,8 @@
           }
 
           notify(
-            window.aiButlerL10n("exportSavedTitle"),
-            window.aiButlerL10nArgs("exportSavedText", { path: filePath }),
+            window.zoteroAiutoL10n("exportSavedTitle"),
+            window.zoteroAiutoL10nArgs("exportSavedText", { path: filePath }),
             "success",
           );
           try {
@@ -235,15 +237,15 @@
               );
             } catch (e) {
               errorEl.style.display = "block";
-              errorEl.textContent = window.aiButlerL10n("postFailed");
+              errorEl.textContent = window.zoteroAiutoL10n("postFailed");
             }
           }
 
           if (event.data.type === "export-mindmap") {
             saveExport(event.data).catch((e) => {
               notify(
-                window.aiButlerL10n("exportFailed"),
-                window.aiButlerL10nArgs("errorPrefix", { message: e }),
+                window.zoteroAiutoL10n("exportFailed"),
+                window.zoteroAiutoL10nArgs("errorPrefix", { message: e }),
                 "error",
               );
             });

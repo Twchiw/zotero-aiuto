@@ -454,7 +454,7 @@ export class PDFExtractor {
     })[0];
 
     ztoolkit.log(
-      `[AI Butler] Selected oldest PDF: ${pdfAttachment.getField("title")} (Added: ${pdfAttachment.dateAdded})`,
+      `[zotero-aiuto] Selected oldest PDF: ${pdfAttachment.getField("title")} (Added: ${pdfAttachment.dateAdded})`,
     );
 
     // 第三步:从 PDF 附件中提取文本
@@ -473,7 +473,7 @@ export class PDFExtractor {
       (customMineruServer || mineruApiKey.trim().length > 0)
     ) {
       ztoolkit.log(
-        "[AI Butler] MinerU pdf process mode selected, routing to MineruClient for extraction...",
+        "[zotero-aiuto] MinerU pdf process mode selected, routing to MineruClient for extraction...",
       );
       try {
         const { MineruClient } = await import("./mineruIntegration");
@@ -492,7 +492,7 @@ export class PDFExtractor {
           throw e;
         }
         ztoolkit.log(
-          "[AI Butler] MinerU extraction failed, returning to Zotero built-in extraction",
+          "[zotero-aiuto] MinerU extraction failed, returning to Zotero built-in extraction",
           e,
         );
       }
@@ -768,7 +768,7 @@ export class PDFExtractor {
         if (!/^[\x20-\x7e]+$/.test(root)) continue;
         const candidate = PathUtils.join(
           root,
-          "ai-butler-pdf-" + Zotero.Utilities.randomString(16),
+          "zotero-aiuto-pdf-" + Zotero.Utilities.randomString(16),
         );
         try {
           await IOUtils.makeDirectory(candidate, {
@@ -858,7 +858,7 @@ export class PDFExtractor {
               elapsedMs: Date.now() - startedAtMs,
             });
             ztoolkit.log(
-              "[AI Butler] PDF staging cleanup failed",
+              "[zotero-aiuto] PDF staging cleanup failed",
               temporaryPath,
               message,
             );
@@ -1385,7 +1385,7 @@ export class PDFExtractor {
     })[0];
 
     ztoolkit.log(
-      `[AI Butler] Selected oldest PDF (Base64): ${pdfAttachment.getField("title")} (Added: ${pdfAttachment.dateAdded})`,
+      `[zotero-aiuto] Selected oldest PDF (Base64): ${pdfAttachment.getField("title")} (Added: ${pdfAttachment.dateAdded})`,
     );
 
     // 第三步: 获取 PDF 文件路径；必要时先从 Zotero 云端按需下载
