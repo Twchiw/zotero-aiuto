@@ -20,6 +20,7 @@ test/00.env-setup.test.ts
 
 # agents
 AGENTS.md
+!/AGENTS.md
 .agents/
 
 # local references
