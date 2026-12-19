@@ -1,43 +1,115 @@
 /**
  * ================================================================
- * 任务队列视图
+ * 任务队列视图（macOS Sequoia 风格重构）
  * ================================================================
  *
  * 本模块提供任务队列管理的可视化界面
  *
  * 主要职责:
- * 1. 显示所有待处理/处理中/已完成/失败的文献任务
- * 2. 提供任务状态筛选和排序功能
- * 3. 支持手动操作任务(重试/删除/优先级调整)
- * 4. 实时更新任务进度和状态
- * 5. 显示任务详细信息和错误日志
- *
- * 任务状态:
- * - pending: 待处理 (灰色)
- * - processing: 处理中 (蓝色)
- * - completed: 已完成 (绿色)
- * - failed: 失败 (红色)
- * - priority: 优先处理 (橙色)
- *
- * 显示顺序:
- * 1. 优先处理
- * 2. 处理中
- * 3. 待处理
- * 4. 失败
- * 5. 已完成
+ * 1. 显示所有待处理/处理中/已完成/失败/阻断/跳过的文献任务
+ * 2. 提供一体化状态胶囊筛选、关键词搜索与模板筛选
+ * 3. 通过增量局部更新维持滚动位置、悬停态与错误文本选区
+ * 4. 支持定位、重试、批量重试失败、终止、设为优先、深度精读补齐、删除与清空已完成
  *
  * @module TaskQueueView
- * @author AI-Butler Team
  */
 
 import { BaseView } from "./BaseView";
 import { TaskQueueManager, TaskItem, TaskStatus, TaskType } from "../taskQueue";
 import { TaskArtifacts } from "../taskArtifacts";
 import { TemplateStore } from "../templates/templateStore";
-import { createCard } from "./ui/components";
+import {
+  createButton,
+  createSearchInput,
+  createSelect,
+  openConfirmSheet,
+  type CustomSelectElement,
+  type SearchInputHandle,
+} from "./ui/components";
+import { createIcon } from "./ui/icons";
 import { getString } from "../../utils/locale";
 
-// 使用任务队列模块中定义的类型,避免重复定义导致的偏差
+const LEGACY_SUMMARY_FILTER = "__legacy_summary__";
+const LEGACY_DEEP_READ_FILTER = "__legacy_deepRead__";
+
+const CORE_STATUS_FILTERS: ReadonlyArray<TaskStatus | "all"> = [
+  "all",
+  "processing" as TaskStatus,
+  "pending" as TaskStatus,
+  "completed" as TaskStatus,
+  "failed" as TaskStatus,
+];
+
+const OPTIONAL_STATUS_FILTERS: ReadonlyArray<TaskStatus> = [
+  "priority" as TaskStatus,
+  "blocked" as TaskStatus,
+  "skipped" as TaskStatus,
+];
+
+const ALL_STATUS_FILTERS: ReadonlyArray<TaskStatus | "all"> = [
+  "all",
+  "priority" as TaskStatus,
+  "processing" as TaskStatus,
+  "pending" as TaskStatus,
+  "failed" as TaskStatus,
+  "blocked" as TaskStatus,
+  "skipped" as TaskStatus,
+  "completed" as TaskStatus,
+];
+
+const STATUS_SORT_ORDER: Record<string, number> = {
+  priority: 0,
+  processing: 1,
+  pending: 2,
+  failed: 3,
+  blocked: 4,
+  skipped: 5,
+  completed: 6,
+};
+
+interface StatusPillRefs {
+  button: HTMLButtonElement;
+  countEl: HTMLElement;
+}
+
+interface TaskCardRefs {
+  root: HTMLElement;
+  task: TaskItem;
+  statusDot: HTMLElement;
+  titleEl: HTMLElement;
+  pipelineBadge: HTMLElement;
+  typeBadge: HTMLElement;
+  statusBadge: HTMLElement;
+  progressWrap: HTMLElement;
+  progressStageEl: HTMLElement;
+  progressPctEl: HTMLElement;
+  progressBar: HTMLElement;
+  detailsWrap: HTMLElement;
+  outputLine: HTMLElement;
+  skipLine: HTMLElement;
+  blockedLine: HTMLElement;
+  stageLine: HTMLElement;
+  detailLine: HTMLElement;
+  errorWrap: HTMLElement;
+  errorTextEl: HTMLElement;
+  metaEl: HTMLElement;
+  prioritizeBtn: HTMLButtonElement;
+  completeDeepReadBtn: HTMLButtonElement;
+  retryBtn: HTMLButtonElement;
+  abortBtn: HTMLButtonElement;
+  deleteBtn: HTMLButtonElement;
+  lastErrorText: string;
+  lastMetaKey: string;
+  lastStatus: TaskStatus;
+  lastStageText: string;
+  lastStageTooltip: string;
+  lastProgressPct: number;
+  lastPipelineKey: string;
+  lastTypeBadgeText: string;
+  lastDetailsKey: string;
+  lastAborting: boolean;
+  lastCheckingDeepRead: boolean;
+}
 
 /**
  * 任务队列视图类
@@ -55,11 +127,8 @@ export class TaskQueueView extends BaseView {
   /** 任务类型筛选: all(全部), summary(AI 总结), deepRead(AI 精读) */
   private filterTaskType: TaskType | "all" = "all";
 
-  /** 模板筛选: all 或具体 templateId */
+  /** 模板筛选: all、具体 templateId 或历史兼容项 */
   private filterTemplateId: string = "all";
-
-  /** 模板筛选按钮行容器 */
-  private templateFilterRow: HTMLElement | null = null;
 
   /** 文本搜索关键字 */
   private searchQuery: string = "";
@@ -76,8 +145,27 @@ export class TaskQueueView extends BaseView {
 
   private syncScheduled = false;
 
-  /** 统计信息容器 */
-  private statsContainer: HTMLElement | null = null;
+  /** 顶栏状态胶囊引用 */
+  private statusPills: Map<TaskStatus | "all", StatusPillRefs> = new Map();
+
+  /** 顶栏批量操作按钮 */
+  private retryAllFailedBtn: HTMLButtonElement | null = null;
+  private clearCompletedBtn: HTMLButtonElement | null = null;
+
+  /** 搜索框与模板筛选下拉 */
+  private searchInputHandle: SearchInputHandle | null = null;
+  private templateSelectWrap: HTMLElement | null = null;
+  private templateSelect: CustomSelectElement | null = null;
+  private lastTemplateOptionsKey = "";
+
+  /** 增量更新缓存 */
+  private taskCardMap: Map<string, TaskCardRefs> = new Map();
+  private emptyStateEl: HTMLElement | null = null;
+  private lastEmptyMode: "none" | "empty" | "filtered" = "none";
+
+  /** 正在终止 / 检查深度精读的任务集合 */
+  private abortingTaskIds: Set<string> = new Set();
+  private checkingDeepReadIds: Set<string> = new Set();
 
   /**
    * 构造函数
@@ -92,494 +180,326 @@ export class TaskQueueView extends BaseView {
    * @protected
    */
   protected renderContent(): HTMLElement {
+    const doc = this.getDoc();
+
     const container = this.createElement("div", {
       id: "zotero-aiuto-task-queue-view",
-      styles: {
-        display: "flex",
-        flexDirection: "column",
-        height: "100%",
-        width: "100%",
-        // 关键: 允许子元素(任务列表)在 flex 布局中正确计算可滚动高度
-        minHeight: "0",
-        fontFamily: "system-ui, -apple-system, sans-serif",
-        // 确保容器本身不滚动，滚动由内部 taskListContainer 处理
-        overflow: "hidden",
-      },
+      className: "ai-page ai-task-page",
     });
 
-    // 头部包装,整体置顶吸附,形成"冻结表头"
     const headerWrapper = this.createElement("div", {
       id: "task-header-wrapper",
-      styles: {
-        position: "sticky", // 使用 sticky 定位实现冻结效果
-        top: "0", // 固定在容器顶部
-        flexShrink: "0", // 不允许收缩
-        backgroundColor: "var(--ai-surface)",
-        // 防止下方滚动内容透出
-        boxShadow: "0 2px 4px rgba(0,0,0,0.08)",
-        zIndex: "10", // 提高层级确保在滚动内容之上
-      },
+      className: "ai-task-header",
     });
 
-    // 头部区域
-    const header = this.createHeader();
-    // 统计信息区域
-    this.statsContainer = this.createStatsSection();
-    // 筛选和操作按钮区域
-    const filterBar = this.createFilterBar();
-    headerWrapper.appendChild(header);
-    headerWrapper.appendChild(this.statsContainer);
-    headerWrapper.appendChild(filterBar);
+    headerWrapper.appendChild(this.createHeaderTop(doc));
+    headerWrapper.appendChild(this.createStatusPillBar(doc));
+    headerWrapper.appendChild(this.createToolbar(doc));
 
-    // 任务列表区域
     this.taskListContainer = this.createElement("div", {
       id: "task-list-container",
-      styles: {
-        flex: "1",
-        // 关键: 允许该容器在父 flex 容器中变为可滚动区域
-        minHeight: "0",
-        overflow: "auto",
-        padding: "0 20px 20px 20px",
-      },
+      className: "ai-task-list",
     });
 
     container.appendChild(headerWrapper);
     container.appendChild(this.taskListContainer);
 
+    this.updateStats();
+    this.syncTemplateFilterSelect();
+    this.renderTaskList();
+
     return container;
   }
 
-  /**
-   * 创建头部区域
-   *
-   * @private
-   */
-  private createHeader(): HTMLElement {
-    return this.createElement("div", {
-      styles: {
-        padding: "20px 20px 0 20px",
-        flexShrink: "0",
-      },
-      children: [
-        this.createElement("h2", {
-          styles: {
-            margin: "0 0 20px 0",
-            fontSize: "20px",
-            borderBottom: "2px solid #59c0bc",
-            paddingBottom: "10px",
-          },
-          textContent: getString("task-queue-title"),
-        }),
-      ],
+  private createHeaderTop(doc: Document): HTMLElement {
+    const top = this.createElement("div", {
+      className: "ai-task-header__top",
     });
+
+    const title = this.createElement("h2", {
+      className: "ai-task-header__title",
+      textContent: getString("task-queue-heading"),
+    });
+
+    const actions = this.createElement("div", {
+      className: "ai-task-header__actions",
+    });
+
+    this.retryAllFailedBtn = createButton({
+      label: getString("task-queue-retry-all-failed"),
+      icon: "rotate-ccw",
+      variant: "secondary",
+      size: "sm",
+      disabled: true,
+      doc,
+      onClick: () => {
+        void this.retryAllFailedTasks();
+      },
+    });
+
+    this.clearCompletedBtn = createButton({
+      label: getString("task-queue-clear-completed-label"),
+      icon: "trash",
+      variant: "secondary",
+      size: "sm",
+      disabled: true,
+      doc,
+      onClick: () => {
+        void this.confirmClearCompletedTasks();
+      },
+    });
+
+    actions.appendChild(this.retryAllFailedBtn);
+    actions.appendChild(this.clearCompletedBtn);
+    top.appendChild(title);
+    top.appendChild(actions);
+
+    return top;
   }
 
-  /**
-   * 创建统计信息区域
-   *
-   * @private
-   */
-  private createStatsSection(): HTMLElement {
-    return this.createElement("div", {
+  private createStatusPillBar(doc: Document): HTMLElement {
+    const bar = this.createElement("div", {
       id: "stats-section",
-      styles: {
-        padding: "0 20px 20px 20px",
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-        gap: "15px",
-      },
-      children: [
-        this.createStatCard(
-          "total",
-          getString("task-queue-stat-total"),
-          "0",
-          "#607d8b",
-        ),
-        this.createStatCard(
-          "priority",
-          getString("task-queue-status-priority"),
-          "0",
-          "#ff9800",
-        ),
-        this.createStatCard(
-          "processing",
-          getString("task-queue-status-processing"),
-          "0",
-          "#2196f3",
-        ),
-        this.createStatCard(
-          "pending",
-          getString("task-queue-status-pending"),
-          "0",
-          "#9e9e9e",
-        ),
-        this.createStatCard(
-          "completed",
-          getString("task-queue-status-completed"),
-          "0",
-          "#4caf50",
-        ),
-        this.createStatCard(
-          "skipped",
-          getString("task-queue-status-skipped"),
-          "0",
-          "#607d8b",
-        ),
-        this.createStatCard(
-          "blocked",
-          getString("task-queue-status-blocked"),
-          "0",
-          "#f59e0b",
-        ),
-        this.createStatCard(
-          "failed",
-          getString("task-queue-status-failed"),
-          "0",
-          "#f44336",
-        ),
-      ],
-    });
-  }
-
-  /**
-   * 创建统计卡片
-   *
-   * @private
-   */
-  private createStatCard(
-    id: string,
-    label: string,
-    value: string,
-    color: string,
-  ): HTMLElement {
-    const card = createCard("stat", label, undefined, {
-      accentColor: color,
-      value,
-      icon: undefined,
-      classes: ["stat-card"],
-    });
-    card.id = `stat-${id}`;
-    return card;
-  }
-
-  /**
-   * 创建筛选栏
-   *
-   * @private
-   */
-  private createFilterBar(): HTMLElement {
-    const filterBar = this.createElement("div", {
-      styles: {
-        padding: "0 20px 15px 20px",
-        display: "flex",
-        flexDirection: "column",
-        gap: "10px",
-      },
-    });
-
-    const statusRow = this.createElement("div", {
-      styles: {
-        display: "flex",
-        gap: "10px",
-        alignItems: "center",
-        flexWrap: "wrap",
-      },
-    });
-
-    const typeRow = this.createElement("div", {
-      styles: {
-        display: "flex",
-        gap: "10px",
-        alignItems: "center",
-        flexWrap: "wrap",
-      },
-    });
-
-    // 状态筛选按钮
-    const filterButtons = [
-      { label: getString("task-queue-filter-all"), value: "all" },
-      {
-        label: getString("task-queue-status-priority"),
-        value: TaskStatus.PRIORITY,
-      },
-      {
-        label: getString("task-queue-status-processing"),
-        value: TaskStatus.PROCESSING,
-      },
-      {
-        label: getString("task-queue-status-pending"),
-        value: TaskStatus.PENDING,
-      },
-      {
-        label: getString("task-queue-status-failed"),
-        value: TaskStatus.FAILED,
-      },
-      {
-        label: getString("task-queue-status-blocked"),
-        value: TaskStatus.BLOCKED,
-      },
-      {
-        label: getString("task-queue-status-skipped"),
-        value: TaskStatus.SKIPPED,
-      },
-      {
-        label: getString("task-queue-status-completed"),
-        value: TaskStatus.COMPLETED,
-      },
-    ];
-
-    filterButtons.forEach((btn) => {
-      const isActive = btn.value === this.filterStatus;
-      const button = this.createElement("button", {
-        className: `filter-btn ${btn.value === this.filterStatus ? "active" : ""}`,
-        styles: {
-          padding: "8px 16px",
-          border: "1px solid var(--ai-accent)",
-          borderRadius: "4px",
-          backgroundColor: isActive ? "var(--ai-accent-tint)" : "transparent",
-          color: "var(--ai-accent)",
-          fontWeight: isActive ? "1000" : "600",
-          cursor: "pointer",
-          transition: "all 0.2s",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-        },
-        textContent: btn.label,
-      });
-
-      (button as HTMLElement).setAttribute("data-status", String(btn.value));
-
-      button.addEventListener("mouseenter", () => {
-        (button as HTMLElement).style.fontWeight = "700";
-      });
-      button.addEventListener("mouseleave", () => {
-        (button as HTMLElement).style.fontWeight = isActive ? "1000" : "600";
-      });
-
-      button.addEventListener("click", () => {
-        this.filterTasks(btn.value as TaskStatus | "all");
-      });
-
-      statusRow.appendChild(button);
-    });
-
-    // 搜索框放在第一行
-    const searchInput = this.createElement("input", {
-      styles: {
-        flex: "1",
-        minWidth: "220px",
-        padding: "8px 12px",
-        border: "1px solid var(--ai-input-border)",
-        borderRadius: "4px",
-        fontSize: "12px",
-        backgroundColor: "var(--ai-input-bg)",
-        color: "var(--ai-input-text)",
-      },
+      className: "ai-task-status-bar",
       attributes: {
-        placeholder: getString("task-queue-search-placeholder"),
+        role: "tablist",
+        "aria-label": getString("task-queue-heading"),
       },
-    }) as HTMLInputElement;
-    searchInput.value = this.searchQuery;
-    searchInput.addEventListener("input", () => {
-      this.searchQuery = searchInput.value.trim();
-      this.renderTaskList();
-    });
-    statusRow.appendChild(searchInput);
-
-    const clearCompletedBtn = this.createElement("button", {
-      styles: {
-        padding: "8px 16px",
-        border: "1px solid var(--ai-border)",
-        borderRadius: "4px",
-        backgroundColor: "transparent",
-        color: "var(--ai-text-muted)",
-        cursor: "pointer",
-        transition: "all 0.2s",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-      },
-      textContent: getString("task-queue-clear-completed"),
     });
 
-    clearCompletedBtn.addEventListener("click", async () => {
-      await this.clearCompletedTasks();
-    });
+    this.statusPills.clear();
 
-    statusRow.appendChild(clearCompletedBtn);
-
-    // 任务类型筛选按钮放在第二行；再次点击当前类型会取消筛选，回到全部类型
-    const typeButtons = [
-      {
-        label: getString("task-queue-type-summary"),
-        value: "summary" as TaskType,
-      },
-      {
-        label: getString("task-queue-type-deep-read"),
-        value: "deepRead" as TaskType,
-      },
-    ];
-
-    const applyTypeButtonState = () => {
-      typeRow.querySelectorAll(".type-filter-btn").forEach((b: Element) => {
-        const el = b as HTMLElement;
-        const val = el.getAttribute("data-type");
-        const active = val === this.filterTaskType;
-        el.style.border = active ? "2px solid #9c27b0" : "1px solid #9e9e9e";
-        el.style.backgroundColor = active ? "#f3e5f5" : "transparent";
-        el.style.color = active ? "#9c27b0" : "#666";
-        el.style.fontWeight = active ? "700" : "500";
-      });
+    const labels: Record<TaskStatus | "all", string> = {
+      all: getString("task-queue-filter-all"),
+      [TaskStatus.PROCESSING]: getString("task-queue-status-processing"),
+      [TaskStatus.PENDING]: getString("task-queue-status-pending"),
+      [TaskStatus.COMPLETED]: getString("task-queue-status-completed"),
+      [TaskStatus.FAILED]: getString("task-queue-status-failed"),
+      [TaskStatus.PRIORITY]: getString("task-queue-status-priority"),
+      [TaskStatus.BLOCKED]: getString("task-queue-status-blocked"),
+      [TaskStatus.SKIPPED]: getString("task-queue-status-skipped"),
     };
 
-    typeButtons.forEach((btn) => {
-      const isActive = btn.value === this.filterTaskType;
+    for (const status of ALL_STATUS_FILTERS) {
       const button = this.createElement("button", {
-        className: `type-filter-btn ${isActive ? "active" : ""}`,
-        styles: {
-          padding: "8px 16px",
-          border: isActive ? "2px solid #9c27b0" : "1px solid #9e9e9e",
-          borderRadius: "4px",
-          backgroundColor: isActive ? "#f3e5f5" : "transparent",
-          color: isActive ? "#9c27b0" : "#666",
-          fontWeight: isActive ? "700" : "500",
-          cursor: "pointer",
-          transition: "all 0.2s",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
+        className: `ai-status-pill filter-btn${status === this.filterStatus ? " is-active active" : ""}`,
+        attributes: {
+          type: "button",
+          role: "tab",
+          "data-status": String(status),
+          "aria-selected": status === this.filterStatus ? "true" : "false",
         },
-        textContent: btn.label,
       });
 
-      (button as HTMLElement).setAttribute("data-type", String(btn.value));
+      const dot = this.createElement("span", {
+        className: `ai-status-dot ai-status-dot--${status}`,
+        attributes: { "aria-hidden": "true" },
+      });
+
+      const labelEl = this.createElement("span", {
+        textContent: labels[status],
+      });
+
+      const countEl = this.createElement("span", {
+        className: "ai-status-pill__count stat-value",
+        textContent: "0",
+      });
+
+      button.appendChild(dot);
+      button.appendChild(labelEl);
+      button.appendChild(countEl);
+
+      if (OPTIONAL_STATUS_FILTERS.includes(status as TaskStatus)) {
+        button.hidden = status !== this.filterStatus;
+      }
 
       button.addEventListener("click", () => {
-        this.filterTaskType =
-          this.filterTaskType === btn.value ? "all" : btn.value;
-        applyTypeButtonState();
-        this.renderTaskList();
+        this.filterTasks(status);
       });
 
-      typeRow.appendChild(button);
-    });
+      this.statusPills.set(status, { button, countEl });
+      bar.appendChild(button);
+    }
 
-    filterBar.appendChild(statusRow);
-    filterBar.appendChild(typeRow);
-    this.templateFilterRow = this.createElement("div", {
-      styles: {
-        display: "flex",
-        gap: "8px",
-        alignItems: "center",
-        flexWrap: "wrap",
-      },
-    });
-    filterBar.appendChild(this.templateFilterRow);
-    this.renderTemplateFilterButtons();
-
-    return filterBar;
+    // Keep core icon reference clean in case doc is used later
+    void doc;
+    return bar;
   }
 
-  private renderTemplateFilterButtons(): void {
-    if (!this.templateFilterRow) return;
-    this.templateFilterRow.innerHTML = "";
+  private createToolbar(doc: Document): HTMLElement {
+    const toolbar = this.createElement("div", {
+      className: "ai-task-toolbar",
+    });
 
-    const options = new Map<string, string>();
+    this.searchInputHandle = createSearchInput({
+      value: this.searchQuery,
+      placeholder: getString("task-queue-search-placeholder"),
+      doc,
+      onInput: (val) => {
+        this.searchQuery = val.trim();
+        this.renderTaskList();
+      },
+    });
+
+    this.templateSelectWrap = this.createElement("div", {
+      styles: { minWidth: "0", width: "100%" },
+    });
+
+    toolbar.appendChild(this.searchInputHandle.container);
+    toolbar.appendChild(this.templateSelectWrap);
+
+    return toolbar;
+  }
+
+  private buildTemplateFilterOptions(): Array<{
+    value: string;
+    label: string;
+  }> {
+    const templateMap = new Map<string, string>();
     try {
       for (const tpl of TemplateStore.listTemplates()) {
-        options.set(tpl.id, tpl.name || tpl.id);
+        templateMap.set(tpl.id, tpl.name || tpl.id);
       }
     } catch {
       // Ignore in headless test envs
     }
+
+    let hasLegacySummary = false;
+    let hasLegacyDeepRead = false;
+
     for (const task of this.tasks) {
-      if (task.templateId && !options.has(task.templateId)) {
-        options.set(task.templateId, task.templateName || task.templateId);
+      if (task.templateId) {
+        if (!templateMap.has(task.templateId)) {
+          templateMap.set(
+            task.templateId,
+            task.templateName || task.templateId,
+          );
+        }
+      } else if (task.taskType === "deepRead") {
+        hasLegacyDeepRead = true;
+      } else if (!task.taskType || task.taskType === "summary") {
+        hasLegacySummary = true;
       }
     }
-    if (options.size === 0) return;
 
-    const label = this.createElement("span", {
-      styles: {
-        fontSize: "12px",
-        color: "var(--ai-text-muted)",
-        fontWeight: "600",
-      },
-      textContent: getString("task-queue-template-filter-label"),
-    });
-    this.templateFilterRow.appendChild(label);
-
-    const entries: Array<{ id: string; name: string }> = [
-      { id: "all", name: getString("task-queue-filter-all") },
-      ...Array.from(options.entries()).map(([id, name]) => ({ id, name })),
+    const options: Array<{ value: string; label: string }> = [
+      { value: "all", label: getString("task-queue-template-filter-all") },
+      ...Array.from(templateMap.entries()).map(([id, name]) => ({
+        value: id,
+        label: name,
+      })),
     ];
 
-    for (const entry of entries) {
-      const active = this.filterTemplateId === entry.id;
-      const btn = this.createElement("button", {
-        className: `template-filter-btn ${active ? "active" : ""}`,
-        styles: {
-          padding: "4px 10px",
-          fontSize: "12px",
-          border: active ? "1.5px solid #00897b" : "1px solid var(--ai-border)",
-          borderRadius: "999px",
-          backgroundColor: active ? "rgba(0, 137, 123, 0.14)" : "transparent",
-          color: active ? "#00897b" : "var(--ai-text-muted)",
-          fontWeight: active ? "700" : "500",
-          cursor: "pointer",
-        },
-        textContent: entry.name,
+    if (hasLegacySummary) {
+      options.push({
+        value: LEGACY_SUMMARY_FILTER,
+        label: getString("task-queue-type-summary-label"),
       });
-      btn.addEventListener("click", () => {
-        this.filterTemplateId =
-          this.filterTemplateId === entry.id && entry.id !== "all"
-            ? "all"
-            : entry.id;
-        this.renderTemplateFilterButtons();
-        this.renderTaskList();
-      });
-      this.templateFilterRow.appendChild(btn);
     }
+    if (hasLegacyDeepRead) {
+      options.push({
+        value: LEGACY_DEEP_READ_FILTER,
+        label: getString("task-queue-type-deep-read-label"),
+      });
+    }
+
+    return options;
   }
 
-  /**
-   * 渲染任务列表
-   *
-   * @private
-   */
-  private renderTaskList(): void {
-    if (!this.taskListContainer) return;
+  private syncTemplateFilterSelect(): void {
+    if (!this.templateSelectWrap) return;
 
-    this.taskListContainer.innerHTML = "";
-
-    // 筛选任务
-    let filteredTasks = this.tasks;
-    if (this.filterStatus !== "all") {
-      filteredTasks = this.tasks.filter(
-        (task) => task.status === this.filterStatus,
-      );
+    const options = this.buildTemplateFilterOptions();
+    if (
+      this.filterTemplateId !== "all" &&
+      !options.some((opt) => opt.value === this.filterTemplateId)
+    ) {
+      this.filterTemplateId = "all";
     }
 
-    // 任务类型筛选
+    const optionsKey = options
+      .map((opt) => `${opt.value}\u0000${opt.label}`)
+      .join("\u0001");
+
+    if (
+      optionsKey === this.lastTemplateOptionsKey &&
+      this.templateSelect &&
+      this.templateSelect.parentNode === this.templateSelectWrap &&
+      this.templateSelect.isConnected
+    ) {
+      if (this.templateSelect.getValue() !== this.filterTemplateId) {
+        this.templateSelect.setValue(this.filterTemplateId);
+      }
+      return;
+    }
+
+    this.lastTemplateOptionsKey = optionsKey;
+    this.templateSelectWrap.replaceChildren();
+    this.templateSelect = createSelect(
+      "task-queue-template-filter",
+      options,
+      this.filterTemplateId,
+      (val) => {
+        this.filterTemplateId = val || "all";
+        this.renderTaskList();
+      },
+      this.getDoc(),
+    );
+    this.templateSelectWrap.appendChild(this.templateSelect);
+  }
+
+  private hasActiveFilters(): boolean {
+    return (
+      this.filterStatus !== "all" ||
+      this.filterTaskType !== "all" ||
+      this.filterTemplateId !== "all" ||
+      this.searchQuery.length > 0
+    );
+  }
+
+  public resetFilters(): void {
+    this.filterStatus = "all";
+    this.filterTaskType = "all";
+    this.filterTemplateId = "all";
+    this.searchQuery = "";
+    this.searchInputHandle?.setValue("");
+    this.templateSelect?.setValue("all");
+    this.updateStats();
+    this.renderTaskList();
+  }
+
+  private getFilteredSortedTasks(): TaskItem[] {
+    let filtered = this.tasks;
+
+    if (this.filterStatus !== "all") {
+      filtered = filtered.filter((task) => task.status === this.filterStatus);
+    }
+
     if (this.filterTaskType !== "all") {
-      filteredTasks = filteredTasks.filter((task) => {
-        const taskType = task.taskType || "summary"; // 默认为 summary
+      filtered = filtered.filter((task) => {
+        const taskType = task.taskType || "summary";
         return taskType === this.filterTaskType;
       });
     }
 
-    // 模板筛选
-    if (this.filterTemplateId !== "all") {
-      filteredTasks = filteredTasks.filter(
+    if (this.filterTemplateId === LEGACY_SUMMARY_FILTER) {
+      filtered = filtered.filter(
+        (task) =>
+          !task.templateId && (!task.taskType || task.taskType === "summary"),
+      );
+    } else if (this.filterTemplateId === LEGACY_DEEP_READ_FILTER) {
+      filtered = filtered.filter(
+        (task) => !task.templateId && task.taskType === "deepRead",
+      );
+    } else if (this.filterTemplateId !== "all") {
+      filtered = filtered.filter(
         (task) => task.templateId === this.filterTemplateId,
       );
     }
 
-    // 文本搜索
     if (this.searchQuery) {
       const q = this.searchQuery.toLowerCase();
-      filteredTasks = filteredTasks.filter(
+      filtered = filtered.filter(
         (t) =>
           (t.title || "").toLowerCase().includes(q) ||
           (t.templateName || "").toLowerCase().includes(q) ||
@@ -588,46 +508,129 @@ export class TaskQueueView extends BaseView {
       );
     }
 
-    // 排序任务
-    filteredTasks.sort((a, b) => {
-      const statusOrder: Record<TaskStatus, number> = {
-        [TaskStatus.PRIORITY]: 0,
-        [TaskStatus.PROCESSING]: 1,
-        [TaskStatus.PENDING]: 2,
-        [TaskStatus.FAILED]: 3,
-        [TaskStatus.BLOCKED]: 4,
-        [TaskStatus.SKIPPED]: 5,
-        [TaskStatus.COMPLETED]: 6,
-      };
-
-      const orderA = statusOrder[a.status];
-      const orderB = statusOrder[b.status];
-
+    return [...filtered].sort((a, b) => {
+      const orderA = STATUS_SORT_ORDER[a.status];
+      const orderB = STATUS_SORT_ORDER[b.status];
       if (orderA !== orderB) {
         return orderA - orderB;
       }
-
       return b.createdAt.getTime() - a.createdAt.getTime();
     });
+  }
 
-    // 渲染任务项
+  /**
+   * 增量局部更新任务列表（不清空 innerHTML，保护滚动位置、悬停态与错误文本选区）
+   */
+  private renderTaskList(): void {
+    const container = this.taskListContainer;
+    if (!container) return;
+
+    const filteredTasks = this.getFilteredSortedTasks();
+
     if (filteredTasks.length === 0) {
-      const emptyMsg = this.createElement("div", {
-        styles: {
-          textAlign: "center",
-          padding: "40px",
-          color: "#9e9e9e",
-          fontSize: "14px",
-        },
-        textContent: getString("task-queue-empty"),
-      });
-      this.taskListContainer!.appendChild(emptyMsg);
-    } else {
-      filteredTasks.forEach((task) => {
-        const taskElement = this.createTaskElement(task);
-        this.taskListContainer!.appendChild(taskElement);
-      });
+      // 移除所有现有卡片
+      for (const refs of this.taskCardMap.values()) {
+        if (refs.root.parentNode === container) {
+          container.removeChild(refs.root);
+        }
+      }
+      this.taskCardMap.clear();
+      this.renderEmptyState(container);
+      return;
     }
+
+    // 有数据时移除空态
+    if (this.emptyStateEl && this.emptyStateEl.parentNode === container) {
+      container.removeChild(this.emptyStateEl);
+    }
+    this.lastEmptyMode = "none";
+
+    const nextIds = new Set(filteredTasks.map((t) => t.id));
+
+    // 移除已不在筛选结果中的卡片
+    for (const [id, refs] of this.taskCardMap.entries()) {
+      if (!nextIds.has(id)) {
+        if (refs.root.parentNode === container) {
+          container.removeChild(refs.root);
+        }
+        this.taskCardMap.delete(id);
+      }
+    }
+
+    // 增量更新 / 新建并按最小移动调整顺序
+    for (let i = 0; i < filteredTasks.length; i++) {
+      const task = filteredTasks[i];
+      let refs = this.taskCardMap.get(task.id);
+      if (refs) {
+        this.updateTaskCard(refs, task);
+      } else {
+        refs = this.createTaskCard(task);
+        this.taskCardMap.set(task.id, refs);
+      }
+
+      const currentChild = container.children[i];
+      if (currentChild !== refs.root) {
+        container.insertBefore(refs.root, currentChild || null);
+      }
+    }
+  }
+
+  private renderEmptyState(container: HTMLElement): void {
+    const mode: "empty" | "filtered" = this.hasActiveFilters()
+      ? "filtered"
+      : "empty";
+    if (
+      this.emptyStateEl &&
+      this.lastEmptyMode === mode &&
+      this.emptyStateEl.parentNode === container
+    ) {
+      return;
+    }
+
+    const doc = this.getDoc();
+    const wrap = this.createElement("div", {
+      className: "ai-empty-state",
+    });
+
+    const iconWrap = this.createElement("div", {
+      className: "ai-empty-state__icon",
+      attributes: { "aria-hidden": "true" },
+    });
+    iconWrap.appendChild(
+      createIcon(mode === "filtered" ? "filter" : "tasks", {
+        size: 20,
+        doc,
+      }),
+    );
+
+    const title = this.createElement("p", {
+      className: "ai-empty-state__title",
+      textContent: getString(
+        mode === "filtered" ? "task-queue-empty-filtered" : "task-queue-empty",
+      ),
+    });
+
+    wrap.appendChild(iconWrap);
+    wrap.appendChild(title);
+
+    if (mode === "filtered") {
+      const resetBtn = createButton({
+        label: getString("task-queue-reset-filters"),
+        icon: "rotate-ccw",
+        variant: "secondary",
+        size: "sm",
+        doc,
+        onClick: () => this.resetFilters(),
+      });
+      wrap.appendChild(resetBtn);
+    }
+
+    if (this.emptyStateEl && this.emptyStateEl.parentNode === container) {
+      container.removeChild(this.emptyStateEl);
+    }
+    this.emptyStateEl = wrap;
+    this.lastEmptyMode = mode;
+    container.appendChild(wrap);
   }
 
   private getTaskStageLabel(task: TaskItem): string {
@@ -660,18 +663,34 @@ export class TaskQueueView extends BaseView {
     return getString("task-queue-status-failed");
   }
 
-  private getTaskStageColor(task: TaskItem): string {
-    if (task.status === TaskStatus.FAILED) return "#f44336";
-    if (task.status === TaskStatus.BLOCKED) return "#f59e0b";
-    if (task.status === TaskStatus.SKIPPED) return "#607d8b";
-    if (task.status === TaskStatus.COMPLETED) return "#4caf50";
-    if (task.status === TaskStatus.PRIORITY) return "#ff9800";
-    const stage = task.stage || "";
-    if (stage.startsWith("mineru")) return "#8b5cf6";
-    if (stage.startsWith("llm")) return "#0ea5e9";
-    if (stage.startsWith("deepread")) return "#3f51b5";
-    if (stage === "saving-note") return "#10b981";
-    return "#2196f3";
+  private getStatusPillClass(status: TaskStatus): string {
+    switch (status) {
+      case TaskStatus.COMPLETED:
+        return "ai-pill ai-pill--success";
+      case TaskStatus.FAILED:
+        return "ai-pill ai-pill--error";
+      case TaskStatus.PROCESSING:
+        return "ai-pill ai-pill--info";
+      case TaskStatus.PRIORITY:
+      case TaskStatus.BLOCKED:
+        return "ai-pill ai-pill--warn";
+      default:
+        return "ai-pill";
+    }
+  }
+
+  private getTaskTypeBadgeText(task: TaskItem): string {
+    if (task.taskType === "template") {
+      return (
+        task.templateName ||
+        task.templateId ||
+        getString("task-queue-type-template")
+      );
+    }
+    if (task.taskType === "deepRead") {
+      return getString("task-queue-type-deep-read-label");
+    }
+    return getString("task-queue-type-summary-label");
   }
 
   private buildTaskStageTooltip(task: TaskItem): string {
@@ -701,562 +720,644 @@ export class TaskQueueView extends BaseView {
     return lines.filter(Boolean).join("\n");
   }
 
-  private createTaskStageBadge(task: TaskItem): HTMLElement | null {
-    const label = this.getTaskStageLabel(task);
-    if (!label) return null;
-    const color = this.getTaskStageColor(task);
-    const badge = this.createElement("span", {
-      styles: {
-        fontSize: "11px",
-        padding: "2px 8px",
-        borderRadius: "10px",
-        backgroundColor: color + "1f",
-        color,
-        maxWidth: "240px",
-        whiteSpace: "nowrap",
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        border: "1px solid " + color + "55",
-      },
-      textContent: label,
-    });
-    badge.title = this.buildTaskStageTooltip(task);
-    return badge;
-  }
-
-  private createTaskProgressBar(task: TaskItem): HTMLElement | null {
-    if (
-      task.status !== TaskStatus.PROCESSING &&
-      task.status !== TaskStatus.FAILED
-    ) {
-      return null;
-    }
-    const progress = Math.max(0, Math.min(100, Math.round(task.progress || 0)));
-    const color =
-      task.status === TaskStatus.FAILED
-        ? "#f44336"
-        : this.getTaskStageColor(task);
-    const label =
-      task.status === TaskStatus.FAILED
-        ? getString("task-queue-progress-failed-at", { args: { progress } })
-        : `${progress}%`;
-    const wrapper = this.createElement("div", {
-      styles: { marginBottom: "10px" },
-    });
-    const row = this.createElement("div", {
-      styles: {
-        display: "flex",
-        width: "100%",
-        justifyContent: "space-between",
-        alignItems: "center",
-        fontSize: "11px",
-        color: "var(--ai-text-muted)",
-        marginBottom: "4px",
-      },
-      children: [
-        this.createElement("span", {
-          textContent: this.getTaskStageLabel(task),
-        }),
-        this.createElement("span", { textContent: label }),
-      ],
-    });
-    const track = this.createElement("div", {
-      styles: {
-        height: "6px",
-        backgroundColor: color + "22",
-        borderRadius: "999px",
-        overflow: "hidden",
-      },
-      children: [
-        this.createElement("div", {
-          styles: {
-            height: "100%",
-            width: progress + "%",
-            backgroundColor: color,
-            transition: "width 0.3s",
-          },
-        }),
-      ],
-    });
-    wrapper.title = this.buildTaskStageTooltip(task);
-    wrapper.appendChild(row);
-    wrapper.appendChild(track);
-    return wrapper;
-  }
-
   private sanitizeTaskElementId(taskId: string): string {
     return taskId.replace(/[^a-zA-Z0-9_-]/g, "-");
   }
 
-  /**
-   * 创建任务元素
-   *
-   * @private
-   */
-  private createTaskElement(task: TaskItem): HTMLElement {
-    const statusColors: Record<TaskStatus, string> = {
-      [TaskStatus.PENDING]: "#9e9e9e",
-      [TaskStatus.PROCESSING]: "#2196f3",
-      [TaskStatus.COMPLETED]: "#4caf50",
-      [TaskStatus.SKIPPED]: "#607d8b",
-      [TaskStatus.BLOCKED]: "#f59e0b",
-      [TaskStatus.FAILED]: "#f44336",
-      [TaskStatus.PRIORITY]: "#ff9800",
-    };
+  private async locateTaskItem(itemId: number, title: string): Promise<void> {
+    try {
+      const zoteroPane = Zotero.getActiveZoteroPane();
+      await zoteroPane?.selectItem(itemId);
+      Zotero.getMainWindow()?.focus?.();
+      ztoolkit.log(`[zotero-aiuto] 定位到文献: ${title} (ID: ${itemId})`);
+    } catch (error) {
+      ztoolkit.log(`[zotero-aiuto] 定位文献失败:`, error);
+    }
+  }
 
-    const statusLabels: Record<TaskStatus, string> = {
-      [TaskStatus.PENDING]: getString("task-queue-status-badge-pending"),
-      [TaskStatus.PROCESSING]: getString("task-queue-status-badge-processing"),
-      [TaskStatus.COMPLETED]: getString("task-queue-status-badge-completed"),
-      [TaskStatus.SKIPPED]: getString("task-queue-status-badge-skipped"),
-      [TaskStatus.BLOCKED]: getString("task-queue-status-badge-blocked"),
-      [TaskStatus.FAILED]: getString("task-queue-status-badge-failed"),
-      [TaskStatus.PRIORITY]: getString("task-queue-status-badge-priority"),
-    };
+  private createTaskCard(task: TaskItem): TaskCardRefs {
+    const doc = this.getDoc();
 
-    // 使用 card 标题作为唯一标题，移除重复显示；内容区域留空（后续信息在下方独立元素）
-    const taskItem = createCard("generic", task.title, undefined, {
-      accentColor: statusColors[task.status],
-      classes: ["task-item"],
-    });
-    taskItem.id = `zotero-aiuto-task-${this.sanitizeTaskElementId(task.id)}`;
-    taskItem.dataset.taskId = task.id;
-    taskItem.dataset.itemId = String(task.itemId);
-    taskItem.style.marginBottom = "10px";
-    taskItem.style.cursor = "pointer";
-    taskItem.title = getString("task-queue-locate-tooltip"); // Tooltip hint
-
-    // 双击定位到 Zotero 文献列表中的对应条目
-    taskItem.addEventListener("dblclick", async () => {
-      try {
-        const zoteroPane = Zotero.getActiveZoteroPane();
-        await zoteroPane?.selectItem(task.itemId);
-        ztoolkit.log(
-          `[zotero-aiuto] 定位到文献: ${task.title} (ID: ${task.itemId})`,
-        );
-      } catch (error) {
-        ztoolkit.log(`[zotero-aiuto] 定位文献失败:`, error);
-      }
-    });
-
-    // 右侧标签区：上方展示任务类型，下方展示状态/当前阶段。
-    const taskHeader = this.createElement("div", {
-      styles: {
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "flex-start",
-        alignItems: "flex-end",
-        gap: "8px",
-        minWidth: "120px",
-        maxWidth: "220px",
-        flexShrink: "0",
-        marginLeft: "auto",
+    const root = this.createElement("article", {
+      id: `zotero-aiuto-task-${this.sanitizeTaskElementId(task.id)}`,
+      className: "ai-task-card task-item",
+      attributes: {
+        "data-task-id": task.id,
+        "data-item-id": String(task.itemId),
       },
     });
 
-    // 状态标签：终态显示任务状态；处理中显示当前执行阶段。
-    const statusText =
+    root.addEventListener("dblclick", () => {
+      const current = refs.task;
+      void this.locateTaskItem(current.itemId, current.title);
+    });
+
+    // 第一行：语义圆点 + 标题 + 右侧徽标组
+    const header = this.createElement("div", {
+      className: "ai-task-card__header",
+    });
+
+    const titleWrap = this.createElement("div", {
+      className: "ai-task-card__title-wrap",
+    });
+
+    const statusDot = this.createElement("span", {
+      className: `ai-status-dot ai-status-dot--${task.status}`,
+      attributes: { "aria-hidden": "true" },
+    });
+
+    const titleEl = this.createElement("h3", {
+      className: "ai-task-card__title",
+      textContent: task.title,
+    });
+    titleEl.title = `${task.title}\n${getString("task-queue-locate-tooltip")}`;
+
+    titleWrap.appendChild(statusDot);
+    titleWrap.appendChild(titleEl);
+
+    const badges = this.createElement("div", {
+      className: "ai-task-card__badges",
+    });
+
+    const pipelineBadge = this.createElement("span", {
+      className: "ai-task-badge ai-task-badge--pipeline",
+    });
+    const typeBadge = this.createElement("span", {
+      className: "ai-task-badge ai-task-badge--template",
+    });
+    const statusBadge = this.createElement("span", {
+      className: this.getStatusPillClass(task.status),
+    });
+
+    badges.appendChild(pipelineBadge);
+    badges.appendChild(typeBadge);
+    badges.appendChild(statusBadge);
+    header.appendChild(titleWrap);
+    header.appendChild(badges);
+
+    // 进度条区域
+    const progressWrap = this.createElement("div", {
+      className: "ai-task-card__progress",
+    });
+    const progressRow = this.createElement("div", {
+      className: "ai-task-card__progress-row",
+    });
+    const progressStageEl = this.createElement("span");
+    const progressPctEl = this.createElement("span", {
+      className: "ai-task-card__progress-pct",
+    });
+    progressRow.appendChild(progressStageEl);
+    progressRow.appendChild(progressPctEl);
+
+    const progressTrack = this.createElement("div", {
+      className: "ai-task-card__progress-track",
+    });
+    const progressBar = this.createElement("div", {
+      className: "ai-task-card__progress-bar",
+    });
+    progressTrack.appendChild(progressBar);
+    progressWrap.appendChild(progressRow);
+    progressWrap.appendChild(progressTrack);
+
+    // 补充细节区域（摘要 / 跳过原因 / 阻断依赖 / 运行中阶段）
+    const detailsWrap = this.createElement("div", {
+      className: "ai-task-card__details",
+    });
+    const outputLine = this.createElement("div", {
+      className: "ai-task-card__detail-line ai-task-card__detail-line--success",
+    });
+    const skipLine = this.createElement("div", {
+      className: "ai-task-card__detail-line ai-task-card__detail-line--muted",
+    });
+    const blockedLine = this.createElement("div", {
+      className: "ai-task-card__detail-line ai-task-card__detail-line--warn",
+    });
+    const stageLine = this.createElement("div", {
+      className: "ai-task-card__detail-line",
+    });
+    const detailLine = this.createElement("div", {
+      className: "ai-task-card__detail-line ai-task-card__detail-line--muted",
+    });
+    detailsWrap.appendChild(outputLine);
+    detailsWrap.appendChild(skipLine);
+    detailsWrap.appendChild(blockedLine);
+    detailsWrap.appendChild(stageLine);
+    detailsWrap.appendChild(detailLine);
+
+    // 错误摘要区（可自由选中复制 + 一键复制按钮）
+    const errorWrap = this.createElement("div", {
+      className: "ai-task-card__error",
+    });
+    const errorTextEl = this.createElement("div", {
+      className: "ai-task-card__error-text",
+    });
+    const copyErrorBtn = createButton({
+      label: getString("task-queue-action-copy-error"),
+      icon: "copy",
+      variant: "subtle",
+      size: "sm",
+      doc,
+      onClick: (event) => {
+        event.stopPropagation();
+        const cur = refs.task;
+        void this.copyTextToClipboard(
+          cur.errorDetails || this.buildTaskErrorCopyText(cur),
+        );
+      },
+    });
+    errorWrap.appendChild(errorTextEl);
+    errorWrap.appendChild(copyErrorBtn);
+
+    // 底部：左侧元信息 + 右侧操作按钮
+    const footer = this.createElement("div", {
+      className: "ai-task-card__footer",
+    });
+
+    const metaEl = this.createElement("div", {
+      className: "ai-task-card__meta",
+    });
+
+    const actions = this.createElement("div", {
+      className: "ai-task-card__actions",
+    });
+
+    const locateBtn = createButton({
+      label: getString("task-queue-action-locate"),
+      icon: "locate",
+      variant: "subtle",
+      size: "sm",
+      title: getString("task-queue-action-locate-tooltip"),
+      doc,
+      onClick: (event) => {
+        event.stopPropagation();
+        const cur = refs.task;
+        void this.locateTaskItem(cur.itemId, cur.title);
+      },
+    });
+
+    const prioritizeBtn = createButton({
+      label: getString("task-queue-action-prioritize-label"),
+      icon: "arrow-up",
+      variant: "secondary",
+      size: "sm",
+      doc,
+      onClick: (event) => {
+        event.stopPropagation();
+        void this.prioritizeTask(refs.task.id);
+      },
+    });
+
+    const completeDeepReadBtn = createButton({
+      label: getString("task-queue-action-complete-deep-read-label"),
+      icon: "refresh",
+      variant: "secondary",
+      size: "sm",
+      title: getString("task-queue-complete-deep-read-tooltip"),
+      doc,
+      onClick: (event) => {
+        event.stopPropagation();
+        void this.handleCompleteDeepReadClick(refs);
+      },
+    });
+
+    const retryBtn = createButton({
+      label: getString("task-queue-action-retry-label"),
+      icon: "rotate-ccw",
+      variant: "secondary",
+      size: "sm",
+      doc,
+      onClick: (event) => {
+        event.stopPropagation();
+        void this.retryTask(refs.task.id);
+      },
+    });
+
+    const abortBtn = createButton({
+      label: getString("task-queue-action-abort-label"),
+      icon: "stop",
+      variant: "danger-outline",
+      size: "sm",
+      title: getString("task-queue-abort-tooltip"),
+      doc,
+      onClick: (event) => {
+        event.stopPropagation();
+        void this.handleAbortClick(refs);
+      },
+    });
+
+    const deleteBtn = createButton({
+      label: getString("task-queue-action-delete-label"),
+      icon: "trash",
+      variant: "danger-outline",
+      size: "sm",
+      doc,
+      onClick: (event) => {
+        event.stopPropagation();
+        void this.confirmDeleteTask(refs.task);
+      },
+    });
+
+    actions.appendChild(locateBtn);
+    actions.appendChild(prioritizeBtn);
+    actions.appendChild(completeDeepReadBtn);
+    actions.appendChild(retryBtn);
+    actions.appendChild(abortBtn);
+    actions.appendChild(deleteBtn);
+
+    footer.appendChild(metaEl);
+    footer.appendChild(actions);
+
+    root.appendChild(header);
+    root.appendChild(progressWrap);
+    root.appendChild(detailsWrap);
+    root.appendChild(errorWrap);
+    root.appendChild(footer);
+
+    const refs: TaskCardRefs = {
+      root,
+      task,
+      statusDot,
+      titleEl,
+      pipelineBadge,
+      typeBadge,
+      statusBadge,
+      progressWrap,
+      progressStageEl,
+      progressPctEl,
+      progressBar,
+      detailsWrap,
+      outputLine,
+      skipLine,
+      blockedLine,
+      stageLine,
+      detailLine,
+      errorWrap,
+      errorTextEl,
+      metaEl,
+      prioritizeBtn,
+      completeDeepReadBtn,
+      retryBtn,
+      abortBtn,
+      deleteBtn,
+      lastErrorText: "\u0000",
+      lastMetaKey: "",
+      lastStatus: task.status,
+      lastStageText: "",
+      lastStageTooltip: "",
+      lastProgressPct: -1,
+      lastPipelineKey: "\u0000",
+      lastTypeBadgeText: "",
+      lastDetailsKey: "\u0000",
+      lastAborting: false,
+      lastCheckingDeepRead: false,
+    };
+
+    this.updateTaskCard(refs, task);
+    return refs;
+  }
+
+  private setButtonLabel(button: HTMLButtonElement, text: string): void {
+    const labelSpan = button.querySelector("span");
+    if (labelSpan) {
+      if (labelSpan.textContent !== text) {
+        labelSpan.textContent = text;
+      }
+    } else if (button.textContent !== text) {
+      button.textContent = text;
+    }
+  }
+
+  private updateTaskCard(refs: TaskCardRefs, task: TaskItem): void {
+    refs.task = task;
+
+    if (refs.root.dataset.itemId !== String(task.itemId)) {
+      refs.root.dataset.itemId = String(task.itemId);
+    }
+
+    if (refs.titleEl.textContent !== task.title) {
+      refs.titleEl.textContent = task.title;
+      refs.titleEl.title = `${task.title}\n${getString("task-queue-locate-tooltip")}`;
+    }
+
+    // 状态圆点 & 状态徽标
+    const statusLabels: Record<TaskStatus, string> = {
+      [TaskStatus.PENDING]: getString("task-queue-status-pending"),
+      [TaskStatus.PROCESSING]: getString("task-queue-status-processing"),
+      [TaskStatus.COMPLETED]: getString("task-queue-status-completed"),
+      [TaskStatus.SKIPPED]: getString("task-queue-status-skipped"),
+      [TaskStatus.BLOCKED]: getString("task-queue-status-blocked"),
+      [TaskStatus.FAILED]: getString("task-queue-status-failed"),
+      [TaskStatus.PRIORITY]: getString("task-queue-status-priority"),
+    };
+
+    const nextStageText =
       task.status === TaskStatus.PROCESSING
         ? this.getTaskStageLabel(task)
         : statusLabels[task.status];
-    const taskStatus = this.createElement("span", {
-      className: `ai-pill ${
-        task.status === TaskStatus.COMPLETED
-          ? "ai-pill--success"
-          : task.status === TaskStatus.FAILED
-            ? "ai-pill--error"
-            : task.status === TaskStatus.PROCESSING
-              ? "ai-pill--info"
-              : task.status === TaskStatus.PRIORITY ||
-                  task.status === TaskStatus.BLOCKED
-                ? "ai-pill--warn"
-                : ""
-      }`,
-      styles: {
-        fontSize: "12px",
-        maxWidth: "210px",
-        whiteSpace: "nowrap",
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-      },
-      textContent: statusText,
-    });
-    taskStatus.title = this.buildTaskStageTooltip(task);
+    const nextTooltip = this.buildTaskStageTooltip(task);
 
-    if (task.pipelineRunId) {
-      const orderNum = (task.pipelineOrder ?? 0) + 1;
-      const pipeBadge = this.createElement("span", {
-        styles: {
-          fontSize: "10.5px",
-          padding: "2px 7px",
-          borderRadius: "10px",
-          backgroundColor: "rgba(89, 192, 188, 0.14)",
-          color: "#00897b",
-          border: "1px solid rgba(89, 192, 188, 0.4)",
-          fontWeight: "600",
-          lineHeight: "15px",
-        },
-        textContent: `#${orderNum} / pipeline`,
-      });
-      pipeBadge.title = task.pipelineRunId;
-      taskHeader.appendChild(pipeBadge);
+    if (refs.lastStatus !== task.status) {
+      refs.statusDot.className = `ai-status-dot ai-status-dot--${task.status}`;
+      refs.statusBadge.className = this.getStatusPillClass(task.status);
+      refs.lastStatus = task.status;
     }
 
-    // 任务类型标识
-    const isSummary = !task.taskType || task.taskType === "summary";
-    const isDeepRead = task.taskType === "deepRead";
-    const isTemplate = task.taskType === "template";
-    if (isTemplate) {
-      const typeBadge = this.createElement("span", {
-        styles: {
-          fontSize: "11px",
-          padding: "2px 8px",
-          borderRadius: "10px",
-          backgroundColor: "#00897b",
-          color: "white",
-          fontWeight: "600",
-          lineHeight: "16px",
-        },
-        textContent:
-          task.templateName ||
-          task.templateId ||
-          getString("task-queue-type-template"),
-      });
-      taskHeader.appendChild(typeBadge);
-    } else if (isSummary) {
-      const typeBadge = this.createElement("span", {
-        styles: {
-          fontSize: "11px",
-          padding: "2px 8px",
-          borderRadius: "10px",
-          backgroundColor: "#3f51b5",
-          color: "white",
-          fontWeight: "600",
-          lineHeight: "16px",
-        },
-        textContent: getString("task-queue-type-summary"),
-      });
-      taskHeader.appendChild(typeBadge);
+    if (refs.lastStageText !== nextStageText) {
+      refs.statusBadge.textContent = nextStageText;
+      refs.lastStageText = nextStageText;
     }
-    if (isDeepRead) {
-      const typeBadge = this.createElement("span", {
-        styles: {
-          fontSize: "11px",
-          padding: "2px 8px",
-          borderRadius: "10px",
-          backgroundColor: "#3f51b5",
-          color: "white",
-        },
-        textContent: getString("task-queue-type-deep-read"),
-      });
-      taskHeader.appendChild(typeBadge);
+    if (refs.lastStageTooltip !== nextTooltip) {
+      refs.statusBadge.title = nextTooltip;
+      refs.progressWrap.title = nextTooltip;
+      refs.lastStageTooltip = nextTooltip;
     }
 
-    taskHeader.appendChild(taskStatus);
+    // 管线序号徽标
+    const pipelineKey = task.pipelineRunId
+      ? `${task.pipelineRunId}:${task.pipelineOrder ?? 0}`
+      : "";
+    if (refs.lastPipelineKey !== pipelineKey) {
+      refs.lastPipelineKey = pipelineKey;
+      if (task.pipelineRunId) {
+        const orderNum = (task.pipelineOrder ?? 0) + 1;
+        refs.pipelineBadge.textContent = getString(
+          "task-queue-pipeline-order",
+          {
+            args: { order: orderNum },
+          },
+        );
+        refs.pipelineBadge.title = task.pipelineRunId;
+        refs.pipelineBadge.hidden = false;
+      } else {
+        refs.pipelineBadge.hidden = true;
+      }
+    }
 
-    const safeError = task.error ? this.escapeHtml(task.error) : "";
-    const displayWorkflowStage =
-      task.status === TaskStatus.COMPLETED
-        ? getString("task-queue-status-completed")
-        : task.status === TaskStatus.FAILED
-          ? task.stageLabel ||
-            task.workflowStage ||
-            getString("task-queue-status-failed")
-          : task.workflowStage;
+    // 类型/模板徽标
+    const nextTypeBadgeText = this.getTaskTypeBadgeText(task);
+    if (refs.lastTypeBadgeText !== nextTypeBadgeText) {
+      refs.typeBadge.textContent = nextTypeBadgeText;
+      refs.typeBadge.title = nextTypeBadgeText;
+      refs.lastTypeBadgeText = nextTypeBadgeText;
+    }
+
+    // 进度条（处理中/失败时显示）
+    const showProgress =
+      task.status === TaskStatus.PROCESSING ||
+      task.status === TaskStatus.FAILED;
+    refs.progressWrap.hidden = !showProgress;
+    if (showProgress) {
+      const progress = Math.max(
+        0,
+        Math.min(100, Math.round(task.progress || 0)),
+      );
+      const pctText =
+        task.status === TaskStatus.FAILED
+          ? getString("task-queue-progress-failed-at", { args: { progress } })
+          : `${progress}%`;
+      const stageLabel = this.getTaskStageLabel(task);
+      if (refs.progressStageEl.textContent !== stageLabel) {
+        refs.progressStageEl.textContent = stageLabel;
+      }
+      if (refs.progressPctEl.textContent !== pctText) {
+        refs.progressPctEl.textContent = pctText;
+      }
+      if (refs.lastProgressPct !== progress) {
+        refs.progressBar.style.width = `${progress}%`;
+        refs.lastProgressPct = progress;
+      }
+      const isStagePurple =
+        task.status === TaskStatus.PROCESSING &&
+        Boolean(task.stage && task.stage.startsWith("mineru"));
+      refs.progressBar.className = `ai-task-card__progress-bar${
+        task.status === TaskStatus.FAILED
+          ? " ai-task-card__progress-bar--failed"
+          : isStagePurple
+            ? " ai-task-card__progress-bar--stage"
+            : ""
+      }`;
+    }
+
+    // 中间详情（仅变更时更新，避免扰动 DOM）
     const shouldShowInlineStage =
       task.status !== TaskStatus.COMPLETED && task.status !== TaskStatus.FAILED;
-    const safeWorkflowStage =
-      shouldShowInlineStage && displayWorkflowStage
-        ? this.escapeHtml(displayWorkflowStage)
-        : "";
-    const safeStageDetail =
-      shouldShowInlineStage && task.stageDetail
-        ? this.escapeHtml(task.stageDetail)
-        : "";
-
-    const safeSkipReason =
-      task.status === TaskStatus.SKIPPED && task.skipReason
-        ? this.escapeHtml(task.skipReason)
-        : "";
-    const safeBlockedDeps =
+    const outputSummary =
+      task.status !== TaskStatus.SKIPPED ? task.outputSummary || "" : "";
+    const skipReason =
+      task.status === TaskStatus.SKIPPED ? task.skipReason || "" : "";
+    const blockedDeps =
       task.status === TaskStatus.BLOCKED &&
       Array.isArray(task.blockedByTemplateIds) &&
       task.blockedByTemplateIds.length > 0
-        ? this.escapeHtml(task.blockedByTemplateIds.join(", "))
+        ? task.blockedByTemplateIds.join(", ")
         : "";
-    const safeOutputSummary =
-      task.status !== TaskStatus.SKIPPED && task.outputSummary
-        ? this.escapeHtml(task.outputSummary)
-        : "";
+    const inlineStage = shouldShowInlineStage ? task.workflowStage || "" : "";
+    const inlineDetail = shouldShowInlineStage ? task.stageDetail || "" : "";
 
-    // 任务信息
-    const taskInfo = this.createElement("div", {
-      styles: {
-        fontSize: "12px",
-        color: "var(--ai-text-muted)",
-        marginBottom: "10px",
-      },
-      innerHTML: `
-        ${getString("task-queue-created-at")}: ${task.createdAt.toLocaleString()}
-        ${task.completedAt ? `<br/>${getString("task-queue-completed-at")}: ${task.completedAt.toLocaleString()}` : ""}
-        ${safeOutputSummary ? `<br/><span style="color: #00897b;">${getString("task-queue-output-summary-label")}: ${safeOutputSummary}</span>` : ""}
-        ${safeSkipReason ? `<br/><span style="color: #607d8b;">${getString("task-queue-skip-reason-label")}: ${safeSkipReason}</span>` : ""}
-        ${safeBlockedDeps ? `<br/><span style="color: #d97706;">${getString("task-queue-blocked-by-label")}: ${safeBlockedDeps}</span>` : ""}
-        ${safeError ? `<br/><span style="color: #f44336;">${getString("task-queue-error-label")}: ${safeError}</span>` : ""}
-        ${task.retryCount > 0 ? `<br/>${getString("task-queue-retry-count")}: ${task.retryCount}` : ""}
-        ${safeWorkflowStage ? `<br/><strong style="color: ${this.getTaskStageColor(task)};">${getString("task-queue-stage-label")}: ${safeWorkflowStage}</strong>` : ""}
-        ${safeStageDetail ? `<br/><span title="${safeStageDetail}">${getString("task-queue-detail-label")}: ${safeStageDetail}</span>` : ""}
-      `,
-    });
+    const detailsKey = [
+      outputSummary,
+      skipReason,
+      blockedDeps,
+      inlineStage,
+      inlineDetail,
+    ].join("\u0000");
 
-    // 进度条与百分比
-    const progressBar = this.createTaskProgressBar(task);
+    if (refs.lastDetailsKey !== detailsKey) {
+      refs.lastDetailsKey = detailsKey;
+      const hasAnyDetail = Boolean(
+        outputSummary ||
+        skipReason ||
+        blockedDeps ||
+        inlineStage ||
+        inlineDetail,
+      );
+      refs.detailsWrap.hidden = !hasAnyDetail;
 
-    // 操作按钮
-    const actions = this.createElement("div", {
-      styles: {
-        display: "flex",
-        flexWrap: "wrap",
-        gap: "10px",
-        justifyContent: "flex-start",
-        alignItems: "center",
-        marginTop: "0",
-      },
-    });
-
-    // 详情按钮：定位到主文献列表中的对应条目
-    const detailBtn = this.createElement("button", {
-      styles: {
-        padding: "6px 12px",
-        border: "1px solid var(--ai-accent)",
-        borderRadius: "4px",
-        backgroundColor: "transparent",
-        color: "var(--ai-accent)",
-        cursor: "pointer",
-        fontSize: "12px",
-      },
-      textContent: getString("task-queue-action-details"),
-    });
-    detailBtn.addEventListener("click", async () => {
-      try {
-        const zoteroPane = Zotero.getActiveZoteroPane();
-        await zoteroPane?.selectItem(task.itemId);
-        Zotero.getMainWindow()?.focus?.();
-      } catch (e) {
-        ztoolkit.log("[zotero-aiuto] 定位文献失败:", e);
+      refs.outputLine.hidden = !outputSummary;
+      if (outputSummary) {
+        refs.outputLine.textContent = `${getString("task-queue-output-summary-label")}: ${outputSummary}`;
       }
-    });
-    actions.appendChild(detailBtn);
 
-    const deleteBtn = this.createElement("button", {
-      styles: {
-        padding: "6px 12px",
-        border: "1px solid #f44336",
-        borderRadius: "4px",
-        backgroundColor: "transparent",
-        color: "#f44336",
-        cursor: "pointer",
-        fontSize: "12px",
-      },
-      textContent: getString("task-queue-action-delete"),
-    });
+      refs.skipLine.hidden = !skipReason;
+      if (skipReason) {
+        refs.skipLine.textContent = `${getString("task-queue-skip-reason-label")}: ${skipReason}`;
+      }
 
-    deleteBtn.addEventListener("click", () => {
-      this.deleteTask(task.id);
-    });
+      refs.blockedLine.hidden = !blockedDeps;
+      if (blockedDeps) {
+        refs.blockedLine.textContent = `${getString("task-queue-blocked-by-label")}: ${blockedDeps}`;
+      }
 
-    actions.appendChild(deleteBtn);
+      refs.stageLine.hidden = !inlineStage;
+      if (inlineStage) {
+        refs.stageLine.textContent = `${getString("task-queue-stage-label")}: ${inlineStage}`;
+      }
 
-    if (
+      refs.detailLine.hidden = !inlineDetail;
+      if (inlineDetail) {
+        refs.detailLine.textContent = `${getString("task-queue-detail-label")}: ${inlineDetail}`;
+        refs.detailLine.title = inlineDetail;
+      }
+    }
+
+    // 错误摘要区：仅在错误文本实际变化时写入，保护用户选中复制
+    const nextError = task.error || "";
+    refs.errorWrap.hidden = !nextError;
+    if (refs.lastErrorText !== nextError) {
+      refs.lastErrorText = nextError;
+      refs.errorTextEl.textContent = nextError;
+    }
+
+    // 底部元信息（创建 / 完成 / 重试）
+    const createdStr = task.createdAt?.toLocaleString?.() || "";
+    const completedStr = task.completedAt?.toLocaleString?.() || "";
+    const metaParts: string[] = [];
+    if (createdStr) {
+      metaParts.push(`${getString("task-queue-created-at")}: ${createdStr}`);
+    }
+    if (completedStr) {
+      metaParts.push(
+        `${getString("task-queue-completed-at")}: ${completedStr}`,
+      );
+    }
+    if (task.retryCount > 0) {
+      metaParts.push(
+        `${getString("task-queue-retry-count")}: ${task.retryCount}`,
+      );
+    }
+    const metaKey = metaParts.join("  ·  ");
+    if (refs.lastMetaKey !== metaKey) {
+      refs.lastMetaKey = metaKey;
+      refs.metaEl.textContent = metaKey;
+    }
+
+    // 操作按钮显隐与状态
+    const canAbort =
       ((task.taskType || "summary") === "summary" ||
         task.taskType === "deepRead" ||
         task.taskType === "template") &&
-      task.status === TaskStatus.PROCESSING
-    ) {
-      const abortBtn = this.createElement("button", {
-        styles: {
-          padding: "6px 12px",
-          border: "1px solid #e53935",
-          borderRadius: "4px",
-          backgroundColor: "#fff5f5",
-          color: "#c62828",
-          cursor: "pointer",
-          fontSize: "12px",
-          fontWeight: "600",
-        },
-        textContent: getString("task-queue-action-abort"),
-      }) as HTMLButtonElement;
-      abortBtn.title = getString("task-queue-abort-tooltip");
-
-      abortBtn.addEventListener("click", async (event: Event) => {
-        event.stopPropagation();
-        abortBtn.disabled = true;
-        abortBtn.style.cursor = "wait";
-        abortBtn.textContent = getString("task-queue-action-aborting");
-        await this.abortTask(task.id);
-      });
-
-      actions.appendChild(abortBtn);
-    }
-
-    if (task.status === TaskStatus.FAILED) {
-      const retryBtn = this.createElement("button", {
-        styles: {
-          padding: "6px 12px",
-          border: "1px solid #2196f3",
-          borderRadius: "4px",
-          backgroundColor: "transparent",
-          color: "#2196f3",
-          cursor: "pointer",
-          fontSize: "12px",
-        },
-        textContent: getString("task-queue-action-retry"),
-      });
-
-      retryBtn.addEventListener("click", () => {
-        this.retryTask(task.id);
-      });
-
-      actions.appendChild(retryBtn);
-
-      const copyErrorBtn = this.createElement("button", {
-        styles: {
-          padding: "6px 12px",
-          border: "1px solid #777",
-          borderRadius: "4px",
-          backgroundColor: "transparent",
-          color: "#777",
-          cursor: "pointer",
-          fontSize: "12px",
-        },
-        textContent: getString("task-queue-action-copy-error"),
-      });
-
-      copyErrorBtn.addEventListener("click", () => {
-        void this.copyTextToClipboard(
-          task.errorDetails || this.buildTaskErrorCopyText(task),
-        );
-      });
-
-      actions.appendChild(copyErrorBtn);
-    }
-
-    if (task.taskType === "deepRead" && task.status === TaskStatus.COMPLETED) {
-      const completeDeepReadBtn = this.createElement("button", {
-        styles: {
-          padding: "6px 12px",
-          border: "1px solid #2196f3",
-          borderRadius: "4px",
-          backgroundColor: "transparent",
-          color: "#2196f3",
-          cursor: "pointer",
-          fontSize: "12px",
-        },
-        textContent: getString("task-queue-action-complete-deep-read"),
-      }) as HTMLButtonElement;
-      completeDeepReadBtn.title = getString(
-        "task-queue-complete-deep-read-tooltip",
+      task.status === TaskStatus.PROCESSING;
+    refs.abortBtn.hidden = !canAbort;
+    const isAborting = this.abortingTaskIds.has(task.id);
+    if (canAbort && refs.lastAborting !== isAborting) {
+      refs.lastAborting = isAborting;
+      refs.abortBtn.disabled = isAborting;
+      this.setButtonLabel(
+        refs.abortBtn,
+        getString(
+          isAborting
+            ? "task-queue-action-aborting-label"
+            : "task-queue-action-abort-label",
+        ),
       );
+    }
 
-      completeDeepReadBtn.addEventListener("click", async (event: Event) => {
-        event.stopPropagation();
-        completeDeepReadBtn.disabled = true;
-        completeDeepReadBtn.style.cursor = "wait";
-        completeDeepReadBtn.textContent = getString(
-          "task-queue-action-checking",
-        );
-        try {
-          await this.requeueDeepReadTask(task);
-        } finally {
-          completeDeepReadBtn.disabled = false;
-          completeDeepReadBtn.style.cursor = "pointer";
-          completeDeepReadBtn.textContent = getString(
-            "task-queue-action-complete-deep-read",
-          );
+    refs.retryBtn.hidden = task.status !== TaskStatus.FAILED;
+
+    const canCompleteDeepRead =
+      task.taskType === "deepRead" && task.status === TaskStatus.COMPLETED;
+    refs.completeDeepReadBtn.hidden = !canCompleteDeepRead;
+    const isChecking = this.checkingDeepReadIds.has(task.id);
+    if (canCompleteDeepRead && refs.lastCheckingDeepRead !== isChecking) {
+      refs.lastCheckingDeepRead = isChecking;
+      refs.completeDeepReadBtn.disabled = isChecking;
+      this.setButtonLabel(
+        refs.completeDeepReadBtn,
+        getString(
+          isChecking
+            ? "task-queue-action-checking-label"
+            : "task-queue-action-complete-deep-read-label",
+        ),
+      );
+    }
+
+    const canPrioritize =
+      task.status === TaskStatus.PENDING || task.status === TaskStatus.FAILED;
+    refs.prioritizeBtn.hidden = !canPrioritize;
+  }
+
+  private async handleAbortClick(refs: TaskCardRefs): Promise<void> {
+    const taskId = refs.task.id;
+    this.abortingTaskIds.add(taskId);
+    this.updateTaskCard(refs, refs.task);
+    try {
+      await this.abortTask(taskId);
+    } finally {
+      this.abortingTaskIds.delete(taskId);
+      const latest = this.taskCardMap.get(taskId);
+      if (latest) {
+        this.updateTaskCard(latest, latest.task);
+      }
+    }
+  }
+
+  private async handleCompleteDeepReadClick(refs: TaskCardRefs): Promise<void> {
+    const taskId = refs.task.id;
+    this.checkingDeepReadIds.add(taskId);
+    this.updateTaskCard(refs, refs.task);
+    try {
+      await this.requeueDeepReadTask(refs.task);
+    } finally {
+      this.checkingDeepReadIds.delete(taskId);
+      const latest = this.taskCardMap.get(taskId);
+      if (latest) {
+        this.updateTaskCard(latest, latest.task);
+      }
+    }
+  }
+
+  private async confirmDeleteTask(task: TaskItem): Promise<void> {
+    const confirmed = await openConfirmSheet({
+      title: getString("task-queue-delete-confirm-title"),
+      message: getString("task-queue-delete-confirm-message", {
+        args: { title: task.title },
+      }),
+      confirmLabel: getString("task-queue-action-delete-label"),
+      danger: true,
+      doc: this.getDoc(),
+    });
+    if (!confirmed) return;
+    this.deleteTask(task.id);
+  }
+
+  private async confirmClearCompletedTasks(): Promise<void> {
+    const completedCount = this.tasks.filter(
+      (t) => t.status === TaskStatus.COMPLETED,
+    ).length;
+    if (completedCount === 0) return;
+
+    const confirmed = await openConfirmSheet({
+      title: getString("task-queue-clear-completed-confirm-title"),
+      message: getString("task-queue-clear-completed-confirm-message", {
+        args: { count: completedCount },
+      }),
+      confirmLabel: getString("task-queue-clear-completed-label"),
+      danger: true,
+      doc: this.getDoc(),
+    });
+    if (!confirmed) return;
+    await this.clearCompletedTasks();
+  }
+
+  private async retryAllFailedTasks(): Promise<void> {
+    const failedIds = this.tasks
+      .filter((t) => t.status === TaskStatus.FAILED)
+      .map((t) => t.id);
+    if (failedIds.length === 0) return;
+
+    if (this.retryAllFailedBtn) {
+      this.retryAllFailedBtn.disabled = true;
+    }
+
+    try {
+      if (this.manager) {
+        for (const id of failedIds) {
+          await this.manager.retryTask(id);
         }
-      });
-
-      actions.appendChild(completeDeepReadBtn);
+      }
+    } finally {
+      this.syncFromManager();
     }
-
-    if (
-      task.status === TaskStatus.PENDING ||
-      task.status === TaskStatus.FAILED
-    ) {
-      const priorityBtn = this.createElement("button", {
-        styles: {
-          padding: "6px 12px",
-          border: "1px solid #ff9800",
-          borderRadius: "4px",
-          backgroundColor: "transparent",
-          color: "#ff9800",
-          cursor: "pointer",
-          fontSize: "12px",
-        },
-        textContent: getString("task-queue-action-prioritize"),
-      });
-
-      priorityBtn.addEventListener("click", () => {
-        this.prioritizeTask(task.id);
-      });
-
-      actions.appendChild(priorityBtn);
-    }
-
-    // 组装任务项
-    const body = taskItem.querySelector(".ai-card__body") as HTMLElement | null;
-    if (body) {
-      Object.assign(body.style, {
-        display: "block",
-        width: "100%",
-        boxSizing: "border-box",
-      });
-    }
-    const target = body ?? taskItem;
-    const topRow = this.createElement("div", {
-      styles: {
-        display: "flex",
-        width: "100%",
-        boxSizing: "border-box",
-        justifyContent: "space-between",
-        alignItems: "flex-start",
-        gap: "16px",
-        marginBottom: "4px",
-      },
-    });
-    const leftColumn = this.createElement("div", {
-      styles: {
-        flex: "1",
-        minWidth: "0",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "flex-start",
-      },
-    });
-    const infoActionRow = this.createElement("div", {
-      styles: {
-        display: "flex",
-        alignItems: "flex-start",
-        gap: "14px",
-        width: "100%",
-        flexWrap: "wrap",
-      },
-    });
-    taskInfo.style.marginBottom = "0";
-    taskInfo.style.flexShrink = "0";
-    actions.style.flex = "1";
-    actions.style.minWidth = "220px";
-    infoActionRow.appendChild(taskInfo);
-    infoActionRow.appendChild(actions);
-    leftColumn.appendChild(infoActionRow);
-    topRow.appendChild(leftColumn);
-    topRow.appendChild(taskHeader);
-    target.appendChild(topRow);
-    if (progressBar) {
-      target.appendChild(progressBar);
-    }
-
-    return taskItem;
   }
 
   private buildTaskErrorCopyText(task: TaskItem): string {
@@ -1281,8 +1382,8 @@ export class TaskQueueView extends BaseView {
   }
 
   private async copyTextToClipboard(text: string): Promise<void> {
-    const win = Zotero.getMainWindow();
-    const document = win.document;
+    const document = this.getDoc();
+    const win = document.defaultView || Zotero.getMainWindow();
     const clipboard = win.navigator?.clipboard;
 
     try {
@@ -1334,46 +1435,52 @@ export class TaskQueueView extends BaseView {
       .show();
   }
 
-  private escapeHtml(text: string): string {
-    return text
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
-  }
-
   /**
-   * 更新统计信息
-   *
-   * @private
+   * 更新统计信息与顶栏状态胶囊显隐
    */
   private updateStats(): void {
-    if (!this.statsContainer) return;
-
-    const stats = {
-      total: this.tasks.length,
-      priority: this.tasks.filter((t) => t.status === TaskStatus.PRIORITY)
-        .length,
-      processing: this.tasks.filter((t) => t.status === TaskStatus.PROCESSING)
-        .length,
-      pending: this.tasks.filter((t) => t.status === TaskStatus.PENDING).length,
-      completed: this.tasks.filter((t) => t.status === TaskStatus.COMPLETED)
-        .length,
-      skipped: this.tasks.filter((t) => t.status === TaskStatus.SKIPPED).length,
-      blocked: this.tasks.filter((t) => t.status === TaskStatus.BLOCKED).length,
-      failed: this.tasks.filter((t) => t.status === TaskStatus.FAILED).length,
+    const counts: Record<TaskStatus | "all", number> = {
+      all: this.tasks.length,
+      [TaskStatus.PRIORITY]: 0,
+      [TaskStatus.PROCESSING]: 0,
+      [TaskStatus.PENDING]: 0,
+      [TaskStatus.COMPLETED]: 0,
+      [TaskStatus.SKIPPED]: 0,
+      [TaskStatus.BLOCKED]: 0,
+      [TaskStatus.FAILED]: 0,
     };
 
-    Object.entries(stats).forEach(([key, value]) => {
-      const statCard = this.statsContainer!.querySelector(`#stat-${key}`);
-      if (statCard) {
-        const valueElement = statCard.querySelector(".stat-value");
-        if (valueElement) {
-          valueElement.textContent = value.toString();
-        }
+    for (const task of this.tasks) {
+      counts[task.status] = (counts[task.status] || 0) + 1;
+    }
+
+    for (const status of ALL_STATUS_FILTERS) {
+      const ref = this.statusPills.get(status);
+      if (!ref) continue;
+      const count = counts[status] || 0;
+      const countStr = String(count);
+      if (ref.countEl.textContent !== countStr) {
+        ref.countEl.textContent = countStr;
       }
-    });
+
+      const active = this.filterStatus === status;
+      ref.button.classList.toggle("is-active", active);
+      ref.button.classList.toggle("active", active);
+      ref.button.setAttribute("aria-selected", active ? "true" : "false");
+
+      if (!CORE_STATUS_FILTERS.includes(status)) {
+        ref.button.hidden = count === 0 && !active;
+      } else {
+        ref.button.hidden = false;
+      }
+    }
+
+    if (this.retryAllFailedBtn) {
+      this.retryAllFailedBtn.disabled = counts[TaskStatus.FAILED] === 0;
+    }
+    if (this.clearCompletedBtn) {
+      this.clearCompletedBtn.disabled = counts[TaskStatus.COMPLETED] === 0;
+    }
   }
 
   /**
@@ -1383,28 +1490,7 @@ export class TaskQueueView extends BaseView {
    */
   public filterTasks(status: TaskStatus | "all"): void {
     this.filterStatus = status;
-
-    // 更新按钮样式
-    const filterButtons = this.container?.querySelectorAll(".filter-btn");
-    if (filterButtons) {
-      filterButtons.forEach((btn: Element) => {
-        const el = btn as HTMLElement;
-        const s = el.getAttribute("data-status");
-        const active = String(status) === String(s);
-        if (active) {
-          el.classList.add("active");
-          el.style.backgroundColor = "var(--ai-accent-tint)";
-          el.style.color = "var(--ai-accent)";
-          el.style.fontWeight = "1000";
-        } else {
-          el.classList.remove("active");
-          el.style.backgroundColor = "transparent";
-          el.style.color = "var(--ai-accent)";
-          el.style.fontWeight = "600";
-        }
-      });
-    }
-
+    this.updateStats();
     this.renderTaskList();
   }
 
@@ -1416,6 +1502,7 @@ export class TaskQueueView extends BaseView {
   public addTask(task: TaskItem): void {
     this.tasks.push(task);
     this.updateStats();
+    this.syncTemplateFilterSelect();
     this.renderTaskList();
   }
 
@@ -1443,7 +1530,7 @@ export class TaskQueueView extends BaseView {
    * @param taskId 任务 ID
    */
   public deleteTask(taskId: string): void {
-    this.removeTaskInternal(taskId);
+    void this.removeTaskInternal(taskId);
   }
 
   private async removeTaskInternal(taskId: string): Promise<void> {
@@ -1452,12 +1539,12 @@ export class TaskQueueView extends BaseView {
         await this.manager.removeTask(taskId);
       }
     } finally {
-      // 本地视图同步
       const index = this.tasks.findIndex((t) => t.id === taskId);
       if (index !== -1) {
         this.tasks.splice(index, 1);
       }
       this.updateStats();
+      this.syncTemplateFilterSelect();
       this.renderTaskList();
     }
   }
@@ -1604,6 +1691,7 @@ export class TaskQueueView extends BaseView {
     }
     this.tasks = [];
     this.updateStats();
+    this.syncTemplateFilterSelect();
     this.renderTaskList();
   }
 
@@ -1613,7 +1701,6 @@ export class TaskQueueView extends BaseView {
    * @protected
    */
   protected onMount(): void {
-    // 应用主题
     this.applyTheme();
   }
 
@@ -1624,7 +1711,6 @@ export class TaskQueueView extends BaseView {
    */
   protected onShow(): void {
     this.attachToManager();
-    // 重新应用主题(防止动态内容未应用主题)
     this.applyTheme();
   }
 
@@ -1644,14 +1730,11 @@ export class TaskQueueView extends BaseView {
       this.manager = TaskQueueManager.getInstance();
     }
 
-    // 初始同步
     this.syncFromManager();
 
-    // 取消旧回调
     this.unsubscribeProgress?.();
     this.unsubscribeComplete?.();
 
-    // 注册回调
     this.unsubscribeProgress = this.manager.onProgress(
       (taskId, progress, message, meta) => {
         const currentTask = this.manager?.getTask(taskId);
@@ -1660,21 +1743,39 @@ export class TaskQueueView extends BaseView {
           return;
         }
 
-        const t = this.tasks.find((t) => t.id === taskId);
-        if (t) {
-          t.status = TaskStatus.PROCESSING;
-          t.progress = progress;
-          if (message) {
-            t.workflowStage = meta?.label || message;
-          }
-          if (meta) {
-            t.stage = meta.stage;
-            t.stageLabel = meta.label || message;
-            t.stageDetail = meta.detail;
-            t.stageUpdatedAt = meta.updatedAt
-              ? new Date(meta.updatedAt)
-              : new Date();
-          }
+        const t = this.tasks.find((item) => item.id === taskId);
+        if (!t) {
+          this.scheduleSyncFromManager();
+          return;
+        }
+        const prevStatus = t.status;
+        t.status = TaskStatus.PROCESSING;
+        t.progress = progress;
+        if (message) {
+          t.workflowStage = meta?.label || message;
+        }
+        if (meta) {
+          t.stage = meta.stage;
+          t.stageLabel = meta.label || message;
+          t.stageDetail = meta.detail;
+          t.stageUpdatedAt = meta.updatedAt
+            ? new Date(meta.updatedAt)
+            : new Date();
+        }
+        const refs = this.taskCardMap.get(taskId);
+        if (
+          this.filterStatus !== "all" &&
+          this.filterStatus !== TaskStatus.PROCESSING
+        ) {
+          this.scheduleSyncFromManager();
+        } else if (prevStatus !== TaskStatus.PROCESSING) {
+          this.updateStats();
+          this.renderTaskList();
+        } else if (refs) {
+          // 仅局部更新该卡片，不重排整个列表
+          this.updateTaskCard(refs, t);
+          this.updateStats();
+        } else {
           this.renderTaskList();
         }
       },
@@ -1684,7 +1785,6 @@ export class TaskQueueView extends BaseView {
       this.scheduleSyncFromManager();
     });
 
-    // 兜底定时刷新(5s)
     if (this.refreshTimerId) {
       clearInterval(this.refreshTimerId);
     }
@@ -1735,7 +1835,7 @@ export class TaskQueueView extends BaseView {
       .getAllTasks()
       .map((task) => this.normalizeTerminalTaskForDisplay(task));
     this.updateStats();
-    this.renderTemplateFilterButtons();
+    this.syncTemplateFilterSelect();
     this.renderTaskList();
   }
 
@@ -1747,7 +1847,22 @@ export class TaskQueueView extends BaseView {
       this.refreshTimerId = null;
     }
     this.unsubscribeProgress?.();
+    this.unsubscribeProgress = undefined;
     this.unsubscribeComplete?.();
+    this.unsubscribeComplete = undefined;
+    this.taskCardMap?.clear();
+    this.statusPills?.clear();
+    this.abortingTaskIds?.clear();
+    this.checkingDeepReadIds?.clear();
+    this.lastTemplateOptionsKey = "";
+    this.templateSelect = null;
+    this.templateSelectWrap = null;
+    this.taskListContainer = null;
+    this.emptyStateEl = null;
+    this.lastEmptyMode = "none";
+    this.retryAllFailedBtn = null;
+    this.clearCompletedBtn = null;
+    this.searchInputHandle = null;
     super.onDestroy();
   }
 }

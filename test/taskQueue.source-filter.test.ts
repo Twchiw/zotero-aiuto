@@ -195,6 +195,7 @@ describe("Task source filtering (#418)", function () {
       scanTarget: target,
       activeScanId: 1,
       taskQueueManager: manager,
+      isVisible: true,
       isEnqueuing: false,
       selectedCountElement: null,
       treeRoot: selectedItems.map((item) => ({

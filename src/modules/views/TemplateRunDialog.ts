@@ -11,9 +11,14 @@ import { TaskQueueManager } from "../taskQueue";
 import { TemplateStore } from "../templates/templateStore";
 import type { ProcessingTemplate } from "../templates/types";
 import { MainWindow } from "./MainWindow";
-import { createNotice, createStyledButton } from "./ui/components";
-
-const HTML_NS = "http://www.w3.org/1999/xhtml";
+import {
+  createButton,
+  createNotice,
+  createToggleSwitch,
+  openModalSheet,
+} from "./ui/components";
+import { createIcon } from "./ui/icons";
+import { createHtmlElement } from "./ui/theme";
 
 export interface TemplateRunDialogOptions {
   items: Zotero.Item[];
@@ -60,284 +65,278 @@ export function openTemplateRunDialog(options: TemplateRunDialogOptions): void {
   }));
 
   const doc = Zotero.getMainWindow().document;
-  const overlay = doc.createElementNS(HTML_NS, "div") as HTMLElement;
-  Object.assign(overlay.style, {
-    position: "fixed",
-    inset: "0",
-    background: "rgba(0, 0, 0, 0.42)",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    zIndex: "2147483647",
+  const body = createHtmlElement(doc, "div", { className: "ai-run-dialog" });
+
+  const notice = createNotice(
+    getString("template-run-dialog-desc"),
+    "info",
+    doc,
+  );
+  body.appendChild(notice);
+
+  // Toolbar: selected count badge + Select All / Deselect All
+  const selectedBadge = createHtmlElement(doc, "span", {
+    className: "ai-run-dialog__badge",
+  });
+  const selectAllBtn = createButton({
+    label: getString("template-run-dialog-select-all"),
+    variant: "subtle",
+    size: "sm",
+    doc,
+    onClick: () => {
+      rows.forEach((row) => {
+        row.selected = true;
+      });
+      syncAllRowStates();
+    },
+  });
+  const deselectAllBtn = createButton({
+    label: getString("template-run-dialog-deselect-all"),
+    variant: "subtle",
+    size: "sm",
+    doc,
+    onClick: () => {
+      rows.forEach((row) => {
+        row.selected = false;
+      });
+      syncAllRowStates();
+    },
+  });
+  const toolbar = createHtmlElement(doc, "div", {
+    className: "ai-run-dialog__toolbar",
+    children: [
+      selectedBadge,
+      createHtmlElement(doc, "div", {
+        className: "ai-run-dialog__toolbar-actions",
+        children: [selectAllBtn, deselectAllBtn],
+      }),
+    ],
+  });
+  body.appendChild(toolbar);
+
+  const listWrap = createHtmlElement(doc, "div", {
+    className: "ai-run-dialog__list",
+  });
+  body.appendChild(listWrap);
+
+  const forceToggle = createToggleSwitch({
+    checked: false,
+    doc,
+  });
+  const forceRow = createHtmlElement(doc, "div", {
+    className: "ai-run-dialog__force",
+    children: [
+      createHtmlElement(doc, "span", {
+        className: "ai-run-dialog__force-label",
+        children: [
+          createIcon("alert-triangle", { size: 15, doc }),
+          createHtmlElement(doc, "span", {
+            textContent: getString("template-run-dialog-force-overwrite"),
+          }),
+        ],
+      }),
+      forceToggle,
+    ],
+  });
+  body.appendChild(forceRow);
+
+  const cancelBtn = createButton({
+    label: getString("dialog-button-cancel"),
+    variant: "secondary",
+    size: "md",
+    doc,
+  });
+  const confirmBtn = createButton({
+    label: getString("template-run-dialog-confirm"),
+    variant: "primary",
+    size: "md",
+    icon: "play",
+    doc,
   });
 
-  const panel = doc.createElementNS(HTML_NS, "div") as HTMLElement;
-  Object.assign(panel.style, {
-    width: "560px",
-    maxWidth: "92vw",
-    maxHeight: "84vh",
-    display: "flex",
-    flexDirection: "column",
-    borderRadius: "10px",
-    background: "var(--ai-surface, #fff)",
-    color: "var(--ai-text, #222)",
-    boxShadow: "0 16px 42px rgba(0, 0, 0, 0.28)",
-    border: "1px solid var(--ai-border, rgba(128,128,128,0.24))",
-    padding: "20px",
-    gap: "12px",
-    boxSizing: "border-box",
-  });
-  overlay.appendChild(panel);
+  // In-place DOM refs keyed by template ID to avoid losing scroll position or focus
+  const rowRefs = new Map<
+    string,
+    {
+      el: HTMLElement;
+      orderBadge: HTMLElement;
+      checkbox: HTMLInputElement;
+      upBtn: HTMLButtonElement;
+      downBtn: HTMLButtonElement;
+    }
+  >();
 
-  const heading = doc.createElementNS(HTML_NS, "div") as HTMLElement;
-  heading.textContent = getString("template-run-dialog-title", {
-    args: { count: items.length },
-  });
-  Object.assign(heading.style, {
-    fontSize: "17px",
-    fontWeight: "700",
-    color: "var(--ai-text, #222)",
-    borderBottom: "2px solid #59c0bc",
-    paddingBottom: "8px",
-  });
-  panel.appendChild(heading);
-
-  const notice = createNotice(getString("template-run-dialog-desc"), "info");
-  notice.style.marginBottom = "0";
-  notice.style.fontSize = "12.5px";
-  panel.appendChild(notice);
-
-  const listWrap = doc.createElementNS(HTML_NS, "div") as HTMLElement;
-  Object.assign(listWrap.style, {
-    flex: "1",
-    minHeight: "140px",
-    maxHeight: "360px",
-    overflowY: "auto",
-    display: "flex",
-    flexDirection: "column",
-    gap: "8px",
-    paddingRight: "2px",
-  });
-  panel.appendChild(listWrap);
-
-  const makeOrderBtn = (
-    label: string,
-    title: string,
-    disabled: boolean,
-    onClick: () => void,
-  ): HTMLButtonElement => {
-    const btn = doc.createElementNS(HTML_NS, "button") as HTMLButtonElement;
-    btn.type = "button";
-    btn.textContent = label;
-    btn.title = title;
-    btn.disabled = disabled;
-    Object.assign(btn.style, {
-      width: "28px",
-      height: "28px",
-      border: "1px solid #59c0bc",
-      borderRadius: "4px",
-      background: disabled ? "rgba(128,128,128,0.08)" : "transparent",
-      color: disabled ? "var(--ai-text-muted, #888)" : "#59c0bc",
-      cursor: disabled ? "default" : "pointer",
-      fontSize: "13px",
-      lineHeight: "1",
-      padding: "0",
-    });
-    btn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      if (!disabled) onClick();
-    });
-    return btn;
-  };
-
-  let confirmBtn: HTMLButtonElement | null = null;
-  const updateConfirmState = () => {
-    if (!confirmBtn) return;
+  const updateToolbarAndConfirm = () => {
     const selectedCount = rows.filter((row) => row.selected).length;
+    const total = rows.length;
+    selectedBadge.textContent = getString(
+      "template-run-dialog-selected-count",
+      {
+        args: { count: selectedCount, total },
+      },
+    );
+    selectAllBtn.disabled = total === 0 || selectedCount === total;
+    deselectAllBtn.disabled = total === 0 || selectedCount === 0;
     confirmBtn.disabled = selectedCount === 0;
-    confirmBtn.style.opacity = selectedCount === 0 ? "0.5" : "1";
-    confirmBtn.style.cursor = selectedCount === 0 ? "not-allowed" : "pointer";
   };
 
-  const renderRows = () => {
-    listWrap.innerHTML = "";
+  const syncAllRowStates = () => {
+    const scrollTop = listWrap.scrollTop;
     rows.forEach((row, index) => {
-      const rowEl = doc.createElementNS(HTML_NS, "div") as HTMLElement;
-      Object.assign(rowEl.style, {
-        display: "grid",
-        gridTemplateColumns: "auto auto 1fr auto",
-        gap: "10px",
-        alignItems: "center",
-        padding: "9px 12px",
-        borderRadius: "6px",
-        border: row.selected
-          ? "1px solid rgba(89, 192, 188, 0.72)"
-          : "1px solid var(--ai-border, rgba(128,128,128,0.22))",
-        background: row.selected
-          ? "rgba(89, 192, 188, 0.08)"
-          : "var(--ai-bg, transparent)",
-      });
+      const ref = rowRefs.get(row.template.id);
+      if (!ref) return;
+      ref.el.classList.toggle("is-selected", row.selected);
+      ref.orderBadge.textContent = `#${index + 1}`;
+      ref.checkbox.checked = row.selected;
+      ref.upBtn.disabled = index === 0;
+      ref.downBtn.disabled = index === rows.length - 1;
+      listWrap.appendChild(ref.el);
+    });
+    listWrap.scrollTop = scrollTop;
+    updateToolbarAndConfirm();
+  };
 
-      const orderBadge = doc.createElementNS(HTML_NS, "span") as HTMLElement;
-      orderBadge.textContent = `#${index + 1}`;
-      Object.assign(orderBadge.style, {
-        fontSize: "11px",
-        fontWeight: "700",
-        color: "#59c0bc",
-        minWidth: "24px",
-      });
+  const buildRows = () => {
+    listWrap.textContent = "";
+    rowRefs.clear();
 
-      const checkbox = doc.createElementNS(
-        HTML_NS,
-        "input",
-      ) as HTMLInputElement;
-      checkbox.type = "checkbox";
-      checkbox.checked = row.selected;
-      Object.assign(checkbox.style, {
-        width: "16px",
-        height: "16px",
-        cursor: "pointer",
-      });
-      checkbox.addEventListener("change", () => {
-        row.selected = checkbox.checked;
-        renderRows();
-        updateConfirmState();
-      });
-
-      const meta = doc.createElementNS(HTML_NS, "div") as HTMLElement;
-      Object.assign(meta.style, { minWidth: "0" });
-
-      const nameRow = doc.createElementNS(HTML_NS, "div") as HTMLElement;
-      nameRow.textContent = row.template.name;
-      Object.assign(nameRow.style, {
-        fontSize: "13.5px",
-        fontWeight: "600",
-        color: "var(--ai-text, #222)",
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap",
-      });
-      if (!row.template.enabled) {
-        const disabledTag = doc.createElementNS(HTML_NS, "span") as HTMLElement;
-        disabledTag.textContent = ` (${getString("template-run-dialog-disabled-tag")})`;
-        Object.assign(disabledTag.style, {
-          fontSize: "11.5px",
-          fontWeight: "400",
-          color: "var(--ai-text-muted, #888)",
-        });
-        nameRow.appendChild(disabledTag);
-      }
-      meta.appendChild(nameRow);
-
-      if (row.template.description) {
-        const desc = doc.createElementNS(HTML_NS, "div") as HTMLElement;
-        desc.textContent = row.template.description;
-        Object.assign(desc.style, {
-          fontSize: "11.5px",
-          color: "var(--ai-text-muted, #666)",
-          marginTop: "2px",
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-        });
-        meta.appendChild(desc);
-      }
-
-      const controls = doc.createElementNS(HTML_NS, "div") as HTMLElement;
-      Object.assign(controls.style, { display: "flex", gap: "6px" });
-      controls.appendChild(
-        makeOrderBtn("↑", getString("template-move-up"), index === 0, () => {
-          [rows[index - 1], rows[index]] = [rows[index], rows[index - 1]];
-          renderRows();
+    if (rows.length === 0) {
+      listWrap.appendChild(
+        createHtmlElement(doc, "div", {
+          className: "ai-run-dialog__empty",
+          textContent: getString("template-run-dialog-empty"),
         }),
       );
-      controls.appendChild(
-        makeOrderBtn(
-          "↓",
-          getString("template-move-down"),
-          index === rows.length - 1,
-          () => {
-            [rows[index], rows[index + 1]] = [rows[index + 1], rows[index]];
-            renderRows();
-          },
-        ),
+      updateToolbarAndConfirm();
+      return;
+    }
+
+    rows.forEach((row) => {
+      const orderBadge = createHtmlElement(doc, "span", {
+        className: "ai-run-dialog__order",
+      });
+
+      const checkbox = createHtmlElement(doc, "input", {
+        className: "ai-run-dialog__checkbox",
+        attributes: { type: "checkbox" },
+      });
+      checkbox.checked = row.selected;
+      checkbox.addEventListener("change", () => {
+        row.selected = checkbox.checked;
+        const ref = rowRefs.get(row.template.id);
+        ref?.el.classList.toggle("is-selected", row.selected);
+        updateToolbarAndConfirm();
+      });
+
+      const titleChildren: Array<Node> = [
+        createHtmlElement(doc, "span", {
+          className: "ai-run-dialog__name",
+          textContent: row.template.name,
+        }),
+      ];
+
+      if (!row.template.enabled) {
+        titleChildren.push(
+          createHtmlElement(doc, "span", {
+            className: "ai-run-dialog__badge ai-run-dialog__badge--muted",
+            textContent: getString("template-run-dialog-disabled-tag"),
+          }),
+        );
+      }
+
+      titleChildren.push(
+        createHtmlElement(doc, "span", {
+          className: "ai-run-dialog__badge ai-run-dialog__badge--steps",
+          textContent: getString("template-run-dialog-step-count", {
+            args: { count: row.template.steps.length },
+          }),
+        }),
       );
 
-      rowEl.appendChild(orderBadge);
-      rowEl.appendChild(checkbox);
-      rowEl.appendChild(meta);
-      rowEl.appendChild(controls);
-      listWrap.appendChild(rowEl);
+      const meta = createHtmlElement(doc, "div", {
+        className: "ai-run-dialog__meta",
+        children: [
+          createHtmlElement(doc, "div", {
+            className: "ai-run-dialog__title-row",
+            children: titleChildren,
+          }),
+          row.template.description
+            ? createHtmlElement(doc, "div", {
+                className: "ai-run-dialog__desc",
+                textContent: row.template.description,
+              })
+            : null,
+        ],
+      });
+
+      const upBtn = createButton({
+        icon: "arrow-up",
+        iconOnly: true,
+        variant: "secondary",
+        size: "sm",
+        label: getString("template-move-up"),
+        doc,
+        onClick: (ev) => {
+          ev.stopPropagation();
+          const idx = rows.indexOf(row);
+          if (idx <= 0) return;
+          [rows[idx - 1], rows[idx]] = [rows[idx], rows[idx - 1]];
+          syncAllRowStates();
+        },
+      });
+      const downBtn = createButton({
+        icon: "arrow-down",
+        iconOnly: true,
+        variant: "secondary",
+        size: "sm",
+        label: getString("template-move-down"),
+        doc,
+        onClick: (ev) => {
+          ev.stopPropagation();
+          const idx = rows.indexOf(row);
+          if (idx < 0 || idx >= rows.length - 1) return;
+          [rows[idx], rows[idx + 1]] = [rows[idx + 1], rows[idx]];
+          syncAllRowStates();
+        },
+      });
+
+      const controls = createHtmlElement(doc, "div", {
+        className: "ai-run-dialog__controls",
+        children: [upBtn, downBtn],
+      });
+
+      const rowEl = createHtmlElement(doc, "div", {
+        className: "ai-run-dialog__row",
+        children: [orderBadge, checkbox, meta, controls],
+      });
+
+      rowRefs.set(row.template.id, {
+        el: rowEl,
+        orderBadge,
+        checkbox,
+        upBtn,
+        downBtn,
+      });
     });
+
+    syncAllRowStates();
   };
 
-  renderRows();
+  buildRows();
 
-  const forceLabel = doc.createElementNS(HTML_NS, "label") as HTMLLabelElement;
-  Object.assign(forceLabel.style, {
-    display: "flex",
-    alignItems: "center",
-    gap: "8px",
-    fontSize: "13px",
-    cursor: "pointer",
-    padding: "8px 10px",
-    borderRadius: "6px",
-    background: "rgba(255, 152, 0, 0.08)",
-    border: "1px solid rgba(255, 152, 0, 0.3)",
-  });
-  const forceCheckbox = doc.createElementNS(
-    HTML_NS,
-    "input",
-  ) as HTMLInputElement;
-  forceCheckbox.type = "checkbox";
-  Object.assign(forceCheckbox.style, {
-    width: "16px",
-    height: "16px",
-    cursor: "pointer",
-  });
-  const forceText = doc.createElementNS(HTML_NS, "span") as HTMLElement;
-  forceText.textContent = getString("template-run-dialog-force-overwrite");
-  forceLabel.appendChild(forceCheckbox);
-  forceLabel.appendChild(forceText);
-  panel.appendChild(forceLabel);
-
-  const actions = doc.createElementNS(HTML_NS, "div") as HTMLElement;
-  Object.assign(actions.style, {
-    display: "flex",
-    justifyContent: "flex-end",
-    gap: "10px",
-    borderTop: "1px solid var(--ai-border, rgba(128,128,128,0.2))",
-    paddingTop: "12px",
-  });
-
-  const cancelBtn = createStyledButton(
-    getString("dialog-button-cancel"),
-    "#8a8f98",
-    "small",
-  );
-  confirmBtn = createStyledButton(
-    getString("template-run-dialog-confirm"),
-    "#59c0bc",
-    "small",
-  );
-  actions.appendChild(cancelBtn);
-  actions.appendChild(confirmBtn);
-  panel.appendChild(actions);
-
-  const close = () => overlay.remove();
-  cancelBtn.addEventListener("click", close);
-  overlay.addEventListener("click", (event) => {
-    if (event.target === overlay) close();
-  });
-
-  confirmBtn.addEventListener("click", () => {
+  let submitted = false;
+  let isClosed = false;
+  const submit = () => {
+    if (submitted || isClosed) return;
     const selectedEntries = rows
       .filter((row) => row.selected)
       .map((row) => ({ templateId: row.template.id }));
     if (selectedEntries.length === 0) return;
 
-    const forceOverwrite = forceCheckbox.checked;
-    close();
+    submitted = true;
+    const forceOverwrite = forceToggle.getChecked();
+    sheet.close();
+
     void (async () => {
       try {
         const manager = TaskQueueManager.getInstance();
@@ -384,9 +383,44 @@ export function openTemplateRunDialog(options: TemplateRunDialogOptions): void {
           .show();
       }
     })();
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (isClosed || submitted) return;
+    if (event.key !== "Enter" || event.isComposing) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "BUTTON" ||
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA")
+    ) {
+      return;
+    }
+    if (!confirmBtn.disabled) {
+      event.preventDefault();
+      submit();
+    }
+  };
+
+  const sheet = openModalSheet({
+    title: getString("template-run-dialog-title", {
+      args: { count: items.length },
+    }),
+    body,
+    footer: [cancelBtn, confirmBtn],
+    width: "580px",
+    doc,
+    onClose: () => {
+      isClosed = true;
+      doc.removeEventListener("keydown", onKeyDown, true);
+    },
   });
 
-  updateConfirmState();
-  const host = doc.body || doc.documentElement;
-  host?.appendChild(overlay);
+  doc.addEventListener("keydown", onKeyDown, true);
+  cancelBtn.addEventListener("click", () => sheet.close());
+  confirmBtn.addEventListener("click", submit);
 }

@@ -1,13 +1,33 @@
 /**
- * 关于页面
- *
- * @file AboutPage.ts
- * @author AI Butler Team
+ * 关于页面（macOS Sequoia 设计系统）
  */
 
-import { version, config, repository, author } from "../../../../package.json";
-import { createCard } from "../ui/components";
+import { author, config, repository, version } from "../../../../package.json";
 import { getString } from "../../../utils/locale";
+import { createInsetGroup, createSettingRow } from "../ui/components";
+import { createIcon, type IconName } from "../ui/icons";
+import { createHtmlElement } from "../ui/theme";
+
+function openExternalUrl(url: string, win?: Window | null): void {
+  try {
+    if (
+      typeof Zotero !== "undefined" &&
+      typeof Zotero.launchURL === "function"
+    ) {
+      Zotero.launchURL(url);
+      return;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const targetWin =
+      win || (typeof Zotero !== "undefined" ? Zotero.getMainWindow() : null);
+    targetWin?.open?.(url, "_blank", "noopener,noreferrer");
+  } catch {
+    // Ignore if unavailable in headless test
+  }
+}
 
 export class AboutPage {
   private container: HTMLElement;
@@ -17,182 +37,267 @@ export class AboutPage {
   }
 
   public render(): void {
-    this.container.innerHTML = "";
+    const doc = this.container.ownerDocument || Zotero.getMainWindow().document;
+    const win = doc.defaultView;
+    this.container.textContent = "";
 
-    const doc = Zotero.getMainWindow().document;
+    const appVersion = version || "1.0.0";
+    const repoUrl =
+      repository?.url?.replace(/^git\+/, "").replace(/\.git$/, "") ||
+      "https://github.com/Twchiw/zotero-aiuto";
 
-    // 标题
-    const title = doc.createElement("h2");
-    title.textContent = getString("settings-about-title");
-    Object.assign(title.style, {
-      color: "#59c0bc",
-      marginBottom: "20px",
-      fontSize: "20px",
-      borderBottom: "2px solid #59c0bc",
-      paddingBottom: "10px",
-    });
-    this.container.appendChild(title);
-
-    const aboutContent = doc.createElement("div");
-    Object.assign(aboutContent.style, {
-      padding: "0",
-      maxWidth: "800px",
-      display: "flex",
-      flexDirection: "column",
-      gap: "16px",
-    });
-
-    // 项目简介 - 从 README 获取
-    const introContent = doc.createElement("div");
-    introContent.innerHTML = `
-      <blockquote style="margin: 0 0 15px 0; padding: 0; font-style: italic; color: #666; border-left: none;">
-        <p style="margin: 5px 0; font-size: 15px;">${getString("settings-about-quote-line-1")}</p>
-        <p style="margin: 5px 0; font-size: 15px;">${getString("settings-about-quote-line-2")}</p>
-      </blockquote>
-      <p style="font-size: 14px; color: #666; line-height: 1.8; margin-bottom: 10px;">
-        ${getString("settings-about-intro-line-1")}
-      </p>
-      <p style="font-size: 14px; color: #666; line-height: 1.8; margin-bottom: 10px;">
-        ${getString("settings-about-intro-line-2")}
-      </p>
-      <p style="font-size: 14px; color: #666; line-height: 1.8; margin-bottom: 10px;">
-        ${getString("settings-about-intro-line-3-prefix")} <strong style="color: #59c0bc;">${config.addonName}</strong> ${getString("settings-about-intro-line-3-suffix")}
-      </p>
-      <p style="font-size: 14px; color: #666; line-height: 1.8;">
-        ${getString("settings-about-intro-line-4")}
-      </p>
-      <p style="font-size: 14px; color: #666; line-height: 1.8;">
-        ${getString("settings-about-intro-line-5")}
-      </p>
-      <p style="font-size: 14px; color: #666; line-height: 1.8;">
-        ${getString("settings-about-intro-line-6")}
-      </p>
-    `;
-    const introSection = createCard("generic", "", introContent, {
-      accentColor: "#59c0bc",
-    });
-    aboutContent.appendChild(introSection);
-
-    // 核心功能
-    const featuresSection = createCard(
-      "generic",
-      getString("settings-about-features-title"),
-    );
-    const featuresBody = featuresSection.querySelector(
-      ".ai-card__body",
-    ) as HTMLElement;
-
-    const featuresList = doc.createElement("ol");
-    Object.assign(featuresList.style, {
-      fontSize: "14px",
-      color: "var(--ai-text-muted)",
-      lineHeight: "1.8",
-      paddingLeft: "20px",
+    const header = createHtmlElement(doc, "header", {
+      className: "ai-page__header",
+      children: [
+        createHtmlElement(doc, "div", {
+          className: "ai-page__header-main",
+          children: [
+            createHtmlElement(doc, "h2", {
+              className: "ai-page__title",
+              textContent: getString("settings-about-clean-title"),
+            }),
+            createHtmlElement(doc, "p", {
+              className: "ai-page__subtitle",
+              textContent: getString("settings-about-subtitle"),
+            }),
+          ],
+        }),
+      ],
     });
 
-    const features = [
+    const body = createHtmlElement(doc, "div", {
+      className: "ai-page__body",
+    });
+
+    // 1. 顶部 App 身份卡
+    const hero = createHtmlElement(doc, "section", {
+      className: "ai-about-hero",
+      children: [
+        createHtmlElement(doc, "img", {
+          className: "ai-about-hero__logo",
+          attributes: {
+            src: `chrome://${config.addonRef}/content/icons/logo.png`,
+            alt: config.addonName,
+          },
+        }),
+        createHtmlElement(doc, "div", {
+          className: "ai-about-hero__title-row",
+          children: [
+            createHtmlElement(doc, "h3", {
+              className: "ai-about-hero__name",
+              textContent: config.addonName,
+            }),
+            createHtmlElement(doc, "span", {
+              className: "ai-pill ai-pill--info",
+              textContent: getString("settings-about-version-pill", {
+                args: { version: appVersion },
+              }),
+            }),
+          ],
+        }),
+        createHtmlElement(doc, "p", {
+          className: "ai-about-hero__slogan",
+          children: [
+            createIcon("sparkles", { size: 14, doc }),
+            createHtmlElement(doc, "span", {
+              textContent: getString("settings-about-slogan"),
+            }),
+          ],
+        }),
+      ],
+    });
+    body.appendChild(hero);
+
+    // 2. 项目简介
+    const introGroup = createInsetGroup({
+      title: getString("settings-about-intro-title"),
+      doc,
+    });
+    const introContent = createHtmlElement(doc, "div", {
+      className: "ai-about-intro",
+      children: [
+        createHtmlElement(doc, "blockquote", {
+          className: "ai-about-intro__quote",
+          children: [
+            createHtmlElement(doc, "p", {
+              textContent: getString("settings-about-quote-line-1"),
+            }),
+            createHtmlElement(doc, "p", {
+              textContent: getString("settings-about-quote-line-2"),
+            }),
+          ],
+        }),
+        createHtmlElement(doc, "p", {
+          textContent: getString("settings-about-intro-line-1"),
+        }),
+        createHtmlElement(doc, "p", {
+          textContent: getString("settings-about-intro-line-2"),
+        }),
+        createHtmlElement(doc, "p", {
+          children: [
+            createHtmlElement(doc, "span", {
+              textContent: `${getString("settings-about-intro-line-3-prefix")} `,
+            }),
+            createHtmlElement(doc, "strong", {
+              textContent: config.addonName,
+            }),
+            createHtmlElement(doc, "span", {
+              textContent: ` ${getString("settings-about-intro-line-3-suffix")}`,
+            }),
+          ],
+        }),
+        createHtmlElement(doc, "p", {
+          textContent: getString("settings-about-intro-line-4"),
+        }),
+        createHtmlElement(doc, "p", {
+          textContent: getString("settings-about-intro-line-5"),
+        }),
+        createHtmlElement(doc, "p", {
+          textContent: getString("settings-about-intro-line-6"),
+        }),
+      ],
+    });
+    introGroup.card.appendChild(introContent);
+    body.appendChild(introGroup.root);
+
+    // 3. 核心功能 2x2 网格
+    const featuresSection = createHtmlElement(doc, "section", {
+      className: "ai-group",
+      children: [
+        createHtmlElement(doc, "div", {
+          className: "ai-group__header",
+          children: [
+            createHtmlElement(doc, "h3", {
+              className: "ai-group__title",
+              textContent: getString("settings-about-features-title"),
+            }),
+          ],
+        }),
+      ],
+    });
+
+    const features: Array<{ icon: IconName; title: string; desc: string }> = [
       {
+        icon: "autoscan",
         title: getString("settings-about-feature-auto-scan-title"),
         desc: getString("settings-about-feature-auto-scan-desc"),
       },
       {
+        icon: "file-text",
         title: getString("settings-about-feature-deep-analysis-title"),
         desc: getString("settings-about-feature-deep-analysis-desc"),
       },
       {
+        icon: "layers",
         title: getString("settings-about-feature-context-menu-title"),
         desc: getString("settings-about-feature-context-menu-desc"),
       },
       {
+        icon: "sparkles",
         title: getString("settings-about-feature-lossless-reading-title"),
         desc: getString("settings-about-feature-lossless-reading-desc"),
       },
     ];
 
-    features.forEach((f) => {
-      const li = doc.createElement("li");
-      Object.assign(li.style, {
-        marginBottom: "10px",
-      });
-      li.innerHTML = `<strong>${f.title}</strong>: ${f.desc}`;
-      featuresList.appendChild(li);
+    const grid = createHtmlElement(doc, "div", {
+      className: "ai-about-features-grid",
+    });
+    for (const feature of features) {
+      grid.appendChild(
+        createHtmlElement(doc, "article", {
+          className: "ai-about-feature-card",
+          children: [
+            createHtmlElement(doc, "div", {
+              className: "ai-about-feature-card__icon",
+              children: [createIcon(feature.icon, { size: 17, doc })],
+            }),
+            createHtmlElement(doc, "h4", {
+              className: "ai-about-feature-card__title",
+              textContent: feature.title,
+            }),
+            createHtmlElement(doc, "p", {
+              className: "ai-about-feature-card__desc",
+              textContent: feature.desc,
+            }),
+          ],
+        }),
+      );
+    }
+    featuresSection.appendChild(grid);
+    body.appendChild(featuresSection);
+
+    // 4. 项目信息
+    const infoGroup = createInsetGroup({
+      title: getString("settings-about-info-title"),
+      doc,
     });
 
-    featuresBody.appendChild(featuresList);
-
-    aboutContent.appendChild(featuresSection);
-
-    // Slogan 单独作为一行 Callout，略微悬浮效果
-    const sloganWrapper = doc.createElement("div");
-    Object.assign(sloganWrapper.style, {
-      display: "flex",
-      justifyContent: "center",
-      marginTop: "4px",
-    });
-
-    const slogan = doc.createElement("div");
-    Object.assign(slogan.style, {
-      display: "inline-flex",
-      alignItems: "center",
-      gap: "8px",
-      fontSize: "13px",
-      color: "var(--ai-text-muted)",
-      padding: "8px 14px",
-      borderRadius: "999px",
-      background:
-        "linear-gradient(135deg, rgba(89,192,188,0.14), rgba(89,192,188,0.02))",
-      border: "1px solid rgba(89,192,188,0.25)",
-      boxShadow: "0 4px 12px rgba(0,0,0,0.24)",
-      backdropFilter: "blur(12px)",
-      maxWidth: "420px",
-      whiteSpace: "nowrap",
-    });
-
-    const sloganIcon = doc.createElement("span");
-    sloganIcon.textContent = "✨";
-    sloganIcon.style.color = "#59c0bc";
-
-    const sloganText = doc.createElement("span");
-    sloganText.textContent = getString("settings-about-slogan");
-
-    slogan.appendChild(sloganIcon);
-    slogan.appendChild(sloganText);
-    sloganWrapper.appendChild(slogan);
-
-    aboutContent.appendChild(sloganWrapper);
-
-    // 项目信息
-    const repoUrl =
-      repository?.url?.replace(/^git\+/, "").replace(/\.git$/, "") ||
-      "https://github.com/Twchiw/zotero-aiuto";
-
-    const infoBody = doc.createElement("div");
-    infoBody.innerHTML = `
-      <p style="font-size: 14px; color: var(--ai-text-muted); margin: 8px 0;">
-        <strong>${getString("settings-about-info-name")}:</strong> ${config.addonName}
-      </p>
-      <p style="font-size: 14px; color: var(--ai-text-muted); margin: 8px 0;">
-        <strong>${getString("settings-about-info-version")}:</strong> ${version || "1.0.0"}
-      </p>
-      <p style="font-size: 14px; color: var(--ai-text-muted); margin: 8px 0;">
-        <strong>${getString("settings-about-info-author")}:</strong> ${author}
-      </p>
-      <p style="font-size: 14px; color: var(--ai-text-muted); margin: 8px 0;">
-        <strong>GitHub:</strong> <a href="${repoUrl}" target="_blank" style="color: #59c0bc; text-decoration: none;">${repoUrl}</a>
-      </p>
-      <p style="font-size: 14px; color: var(--ai-text-muted); margin: 8px 0;">
-        <strong>${getString("settings-about-info-feedback")}:</strong> <a href="${repoUrl}/issues" target="_blank" style="color: #59c0bc; text-decoration: none;">${repoUrl}/issues</a>
-      </p>
-    `;
-
-    const infoSection = createCard(
-      "generic",
-      getString("settings-about-info-title"),
-      infoBody,
+    infoGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-about-info-name"),
+        control: createHtmlElement(doc, "span", {
+          className: "ai-about-info-value",
+          textContent: config.addonName,
+        }),
+        doc,
+      }),
     );
-    aboutContent.appendChild(infoSection);
+    infoGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-about-info-version"),
+        control: createHtmlElement(doc, "span", {
+          className: "ai-about-info-value",
+          textContent: appVersion,
+        }),
+        doc,
+      }),
+    );
+    infoGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-about-info-author"),
+        control: createHtmlElement(doc, "span", {
+          className: "ai-about-info-value",
+          textContent: author,
+        }),
+        doc,
+      }),
+    );
 
-    // 致谢
-    this.container.appendChild(aboutContent);
+    const makeExternalLinkButton = (url: string) => {
+      const btn = createHtmlElement(doc, "button", {
+        className: "ai-about-link-btn",
+        title: getString("settings-about-open-link-title"),
+        attributes: { type: "button" },
+        children: [
+          createHtmlElement(doc, "span", { textContent: url }),
+          createIcon("external-link", { size: 13, doc }),
+        ],
+      });
+      btn.addEventListener("click", () => openExternalUrl(url, win));
+      return btn;
+    };
+
+    infoGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-about-github-label"),
+        control: makeExternalLinkButton(repoUrl),
+        doc,
+      }),
+    );
+    infoGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-about-info-feedback"),
+        control: makeExternalLinkButton(`${repoUrl}/issues`),
+        doc,
+      }),
+    );
+
+    body.appendChild(infoGroup.root);
+
+    const page = createHtmlElement(doc, "div", {
+      className: "ai-page ai-settings-page",
+      children: [header, body],
+    });
+    this.container.appendChild(page);
   }
 }

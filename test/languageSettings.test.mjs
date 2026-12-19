@@ -19,19 +19,59 @@ function settingsFixture(initialPrefs) {
   function createElement(tag) {
     const attrs = new Map();
     const children = [];
+    const classes = new Set();
     const element = Object.assign(new EventTarget(), {
       tag,
       style: { setProperty() {} },
       childNodes: children,
+      className: "",
+      classList: {
+        add: (...names) => names.forEach((n) => classes.add(n)),
+        remove: (...names) => names.forEach((n) => classes.delete(n)),
+        toggle: (name, force) => {
+          const on = force === undefined ? !classes.has(name) : Boolean(force);
+          if (on) classes.add(name);
+          else classes.delete(name);
+          return on;
+        },
+        contains: (name) => classes.has(name),
+      },
       appendChild(child) {
         children.push(child);
         return child;
+      },
+      append(...nodes) {
+        nodes.forEach((n) => children.push(n));
+      },
+      remove() {},
+      focus() {},
+      click() {
+        this.dispatchEvent(new Event("click"));
       },
       setAttribute(name, value) {
         attrs.set(name, String(value));
       },
       getAttribute(name) {
         return attrs.get(name) ?? null;
+      },
+      querySelector(selector) {
+        const find = (node) => {
+          for (const child of node.childNodes || []) {
+            if (selector === "span" && child.tag === "span") {
+              return child;
+            }
+            if (
+              selector.startsWith(".") &&
+              (child.className || "").split(/\s+/).includes(selector.slice(1))
+            ) {
+              return child;
+            }
+            const nested = find(child);
+            if (nested) return nested;
+          }
+          return null;
+        };
+        return find(element);
       },
       querySelectorAll(selector) {
         if (selector === "div") {
@@ -43,11 +83,16 @@ function settingsFixture(initialPrefs) {
     elements.push(element);
     return element;
   }
+  const head = createElement("head");
   const document = {
+    head,
     body: createElement("body"),
+    documentElement: createElement("html"),
     createElement,
     createElementNS: (_, tag) => createElement(tag),
+    getElementById: () => null,
     addEventListener() {},
+    removeEventListener() {},
   };
   const globals = {
     Zotero: {
@@ -109,20 +154,38 @@ function settingsFixture(initialPrefs) {
       this.tasks.length = 0;
     },
   };
+  const theme = load("modules/views/ui/theme", {
+    "../../../../package.json": {
+      config: { addonRef: "zotero-aiuto" },
+    },
+  });
+  const icons = load("modules/views/ui/icons", {
+    "./theme": theme,
+  });
+  const rawComponents = load("modules/views/ui/components", {
+    "../../../utils/locale": locale,
+    "./icons": icons,
+    "./theme": theme,
+  });
+  const components = {
+    ...rawComponents,
+    openConfirmSheet: async () => true,
+  };
   const imports = {
     "../../taskQueue": { TaskQueueManager: { getInstance: () => queue } },
     "../../../utils/prefs": preferences,
     "../../../utils/prompts": prompts,
     "../../../utils/locale": locale,
+    "../../../utils/modelDefaults.json": {},
     "../../../utils/outputLanguage": load("utils/outputLanguage", {
       "./prefs": preferences,
     }),
     "../../../utils/promptLanguageSelect": load("utils/promptLanguageSelect", {
       "./prompts": prompts,
     }),
-    "../ui/components": load("modules/views/ui/components", {
-      "../../../utils/locale": locale,
-    }),
+    "../ui/components": components,
+    "../ui/icons": icons,
+    "../ui/theme": theme,
   };
   const { GeneralDataSettingsPage } = load(
     "modules/views/settings/GeneralDataSettingsPage",
@@ -158,7 +221,7 @@ function settingsFixture(initialPrefs) {
     },
     importJSON(text) {
       importText = text;
-      dataPage.importSettings();
+      dataPage.applyImportedJson(importText);
     },
   };
 }

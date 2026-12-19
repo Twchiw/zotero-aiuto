@@ -1,20 +1,19 @@
 /**
  * ================================================================
- * 库扫描视图
+ * 库扫描视图（macOS Sequoia 风格重构）
  * ================================================================
  *
  * 本模块提供一个嵌入式视图,用于扫描整个 Zotero 库,
- * 显示所有未分析的文献,并允许用户通过树形结构选择要分析的条目
+ * 显示所有待分析的文献,并允许用户通过树形结构选择要分析的条目
  *
  * 主要职责:
  * 1. 扫描所有收藏夹和条目
- * 2. 检测哪些条目缺少 AI 笔记
- * 3. 以树形结构展示扫描结果(支持多级目录)
- * 4. 提供父子联动的复选框选择逻辑
+ * 2. 支持自动模板链与自定义有序模板组合模式
+ * 3. 以轻量可搜索树形结构展示扫描结果（严格分离展开与勾选）
+ * 4. 完整支持三态复选框（checked / indeterminate / unchecked）与懒渲染
  * 5. 将用户选择的条目批量加入队列
  *
  * @module LibraryScannerView
- * @author AI-Butler Team
  */
 
 import { BaseView } from "./BaseView";
@@ -24,6 +23,16 @@ import { TaskQueueManager } from "../taskQueue";
 import { TemplateStore } from "../templates/templateStore";
 import type { ProcessingTemplate } from "../templates/types";
 import { MainWindow } from "./MainWindow";
+import {
+  createButton,
+  createSearchInput,
+  createSegmentedControl,
+  createToggleSwitch,
+  type SearchInputHandle,
+  type SegmentedControlHandle,
+  type ToggleSwitchElement,
+} from "./ui/components";
+import { createIcon } from "./ui/icons";
 import { getString } from "../../utils/locale";
 
 export function getLibraryScannerTargetLabel(target: AiNoteKind): string {
@@ -51,13 +60,14 @@ interface TreeNode {
   collection?: Zotero.Collection;
   children: TreeNode[];
   checked: boolean;
+  indeterminate?: boolean;
   parentNode?: TreeNode;
-  expanded: boolean; // 是否展开
-  element?: HTMLElement; // DOM 元素引用
-  childrenContainer?: HTMLElement; // 子节点容器引用
-  checkboxElement?: HTMLInputElement; // 复选框元素引用
-  expandIconElement?: HTMLElement; // 展开/折叠图标引用
-  // 是否已将子节点渲染到 DOM (用于大数据量的懒渲染)
+  expanded: boolean;
+  element?: HTMLElement;
+  childrenContainer?: HTMLElement;
+  checkboxElement?: HTMLInputElement;
+  expandButtonElement?: HTMLButtonElement;
+  iconElement?: HTMLElement;
   childrenRendered?: boolean;
 }
 
@@ -77,7 +87,18 @@ export class LibraryScannerView extends BaseView {
   private selectedCount: number = 0;
   private treeContainer: HTMLElement | null = null;
   private selectedCountElement: HTMLElement | null = null;
-  private configPanelElement: HTMLElement | null = null;
+  private footerModeElement: HTMLElement | null = null;
+  private headingElement: HTMLElement | null = null;
+  private rescanButton: HTMLButtonElement | null = null;
+  private modeControl: SegmentedControlHandle<ScannerRunMode> | null = null;
+  private searchInputHandle: SearchInputHandle | null = null;
+  private expandAllButton: HTMLButtonElement | null = null;
+  private selectAllCheckbox: HTMLInputElement | null = null;
+  private selectAllLabelEl: HTMLElement | null = null;
+  private forceOverwriteToggle: ToggleSwitchElement | null = null;
+  private templateListElement: HTMLElement | null = null;
+  private searchMetaElement: HTMLElement | null = null;
+  private searchQuery: string = "";
   private taskQueueManager: TaskQueueManager;
   private activeScanId: number = 0;
   private scanTarget: AiNoteKind = "summary";
@@ -86,6 +107,7 @@ export class LibraryScannerView extends BaseView {
   private forceOverwrite = false;
   private preselectedCollectionId: number | null = null;
   private isEnqueuing = false;
+  private isScanning = false;
   private readonly scannerInfoId = "scanner-info";
   private readonly scannerConfirmButtonId = "scanner-confirm-btn";
 
@@ -152,329 +174,354 @@ export class LibraryScannerView extends BaseView {
    * 渲染视图内容
    */
   protected renderContent(): HTMLElement {
+    const doc = this.getDoc();
+
     const container = this.createElement("div", {
       id: "zotero-aiuto-scanner-view",
-      styles: {
-        display: "flex",
-        flexDirection: "column",
-        width: "100%",
-        height: "100%",
-        overflow: "hidden",
-        fontFamily: "system-ui, -apple-system, sans-serif",
-      },
+      className: "ai-page ai-scanner-page",
     });
 
-    // 头部信息区域
+    // 统一 macOS 页头
     const header = this.createElement("div", {
-      styles: {
-        padding: "20px",
-        background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-        color: "white",
-        flexShrink: "0",
-      },
-      children: [
-        this.createElement("h2", {
-          styles: {
-            margin: "0 0 10px 0",
-            fontSize: "18px",
-          },
-          textContent: getString("library-scanner-heading", {
-            args: { target: this.getScanTargetLabel() },
-          }),
-        }),
-        this.createElement("p", {
-          id: this.scannerInfoId,
-          styles: {
-            margin: "0",
-            fontSize: "14px",
-            opacity: "0.9",
-          },
-          textContent: getString("library-scanner-scanning"),
-        }),
-      ],
+      className: "ai-page__header ai-scanner-header",
     });
 
-    // 运行模式与模板组合配置区
-    this.configPanelElement = this.createElement("div", {
-      id: "scanner-config-panel",
-      styles: {
-        padding: "12px 16px",
-        background: "var(--ai-surface, #fff)",
-        borderBottom: "1px solid var(--ai-border, #ddd)",
-        flexShrink: "0",
-        display: "flex",
-        flexDirection: "column",
-        gap: "10px",
+    const headerMain = this.createElement("div", {
+      className: "ai-page__header-main",
+    });
+
+    this.headingElement = this.createElement("h2", {
+      className: "ai-page__title",
+      textContent: getString("library-scanner-clean-heading", {
+        args: { target: this.getScanTargetLabel() },
+      }),
+    });
+
+    const infoEl = this.createElement("p", {
+      id: this.scannerInfoId,
+      className: "ai-page__subtitle",
+      textContent: getString("library-scanner-scanning"),
+    });
+
+    headerMain.appendChild(this.headingElement);
+    headerMain.appendChild(infoEl);
+
+    const headerActions = this.createElement("div", {
+      className: "ai-page__actions",
+    });
+
+    this.rescanButton = createButton({
+      label: getString("library-scanner-rescan"),
+      icon: "refresh",
+      variant: "secondary",
+      size: "sm",
+      doc,
+      onClick: () => {
+        void this.runScan();
       },
     });
-    this.renderConfigPanel();
+    headerActions.appendChild(this.rescanButton);
 
-    // 树形结构容器
+    header.appendChild(headerMain);
+    header.appendChild(headerActions);
+
+    // 配置与树工具栏
+    const toolbar = this.createToolbar(doc);
+
+    // 树形结构滚动容器
     this.treeContainer = this.createElement("div", {
       id: "tree-container",
-      styles: {
-        flex: "1",
-        minHeight: "0",
-        overflow: "auto",
-        padding: "15px",
-        background: "var(--ai-bg, #f9f9f9)",
-      },
+      className: "ai-scanner-tree-scroll",
     });
 
-    // 底部操作栏
-    const footer = this.createElement("div", {
-      styles: {
-        padding: "15px",
-        borderTop: "1px solid #ddd",
-        background: "#fff",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        flexShrink: "0",
-      },
-    });
-
-    // 选择计数
-    this.selectedCountElement = this.createElement("div", {
-      styles: {
-        fontSize: "14px",
-        color: "#666",
-      },
-    });
-    this.renderSelectedCountText(0);
-
-    // 按钮容器
-    const buttonContainer = this.createElement("div", {
-      styles: {
-        display: "flex",
-        gap: "10px",
-      },
-    });
-
-    // 取消按钮
-    const cancelButton = this.createElement("button", {
-      styles: {
-        padding: "8px 20px",
-        border: "1px solid #ddd",
-        borderRadius: "4px",
-        background: "#fff",
-        cursor: "pointer",
-        fontSize: "14px",
-      },
-      textContent: getString("common-back"),
-    }) as HTMLButtonElement;
-
-    cancelButton.addEventListener("click", () => {
-      MainWindow.getInstance().switchTab("tasks");
-    });
-
-    // 确认按钮
-    const confirmButton = this.createElement("button", {
-      id: this.scannerConfirmButtonId,
-      styles: {
-        padding: "8px 20px",
-        border: "none",
-        borderRadius: "4px",
-        background: "#667eea",
-        color: "white",
-        cursor: "pointer",
-        fontSize: "14px",
-        fontWeight: "600",
-      },
-      textContent: getString("library-scanner-add-to-queue"),
-    }) as HTMLButtonElement;
-
-    confirmButton.addEventListener("click", () => {
-      void this.handleConfirm();
-    });
-
-    buttonContainer.appendChild(cancelButton);
-    buttonContainer.appendChild(confirmButton);
-
-    footer.appendChild(this.selectedCountElement);
-    footer.appendChild(buttonContainer);
+    // 毛玻璃固定底栏
+    const footer = this.createFooter(doc);
 
     container.appendChild(header);
-    if (this.configPanelElement) {
-      container.appendChild(this.configPanelElement);
-    }
+    container.appendChild(toolbar);
     container.appendChild(this.treeContainer);
     container.appendChild(footer);
 
     return container;
   }
 
-  private renderConfigPanel(): void {
-    if (!this.configPanelElement) return;
-    this.ensureCustomTemplateDrafts();
-    this.configPanelElement.innerHTML = "";
+  private createToolbar(doc: Document): HTMLElement {
+    const toolbar = this.createElement("div", {
+      id: "scanner-config-panel",
+      className: "ai-scanner-toolbar",
+    });
 
-    const modeRow = this.createElement("div", {
-      styles: {
-        display: "flex",
-        alignItems: "center",
-        flexWrap: "wrap",
-        gap: "10px",
+    const row = this.createElement("div", {
+      className: "ai-scanner-toolbar__row",
+    });
+
+    this.modeControl = createSegmentedControl<ScannerRunMode>({
+      options: [
+        { value: "auto", label: getString("library-scanner-mode-auto") },
+        { value: "custom", label: getString("library-scanner-mode-custom") },
+      ],
+      value: this.runMode,
+      ariaLabel: getString("library-scanner-mode-auto"),
+      doc,
+      onChange: (mode) => {
+        if (this.runMode === mode) return;
+        this.runMode = mode;
+        this.syncConfigPanel();
+        this.updateHeadingAndSummary();
       },
     });
 
-    const makeModeBtn = (mode: ScannerRunMode, label: string) => {
-      const active = this.runMode === mode;
-      const btn = this.createElement("button", {
-        styles: {
-          padding: "6px 14px",
-          borderRadius: "6px",
-          border: active
-            ? "1.5px solid #59c0bc"
-            : "1px solid var(--ai-border, #ccc)",
-          background: active ? "rgba(89, 192, 188, 0.14)" : "transparent",
-          color: active ? "#00897b" : "var(--ai-text, #444)",
-          fontWeight: active ? "700" : "500",
-          fontSize: "13px",
-          cursor: "pointer",
-        },
-        textContent: label,
-      });
-      btn.addEventListener("click", () => {
-        if (this.runMode === mode) return;
-        this.runMode = mode;
-        this.renderConfigPanel();
-        this.updateUI();
-      });
-      return btn;
-    };
-
-    modeRow.appendChild(
-      makeModeBtn("auto", getString("library-scanner-mode-auto")),
-    );
-    modeRow.appendChild(
-      makeModeBtn("custom", getString("library-scanner-mode-custom")),
+    this.searchInputHandle = createSearchInput({
+      value: this.searchQuery,
+      placeholder: getString("library-scanner-search-placeholder"),
+      doc,
+      onInput: (value) => {
+        this.searchQuery = value.trim();
+        if (this.isScanning) return;
+        this.renderTreeView();
+      },
+    });
+    this.searchInputHandle.container.classList.add(
+      "ai-scanner-toolbar__search",
     );
 
-    if (this.runMode === "custom") {
-      const forceLabel = this.createElement("label", {
-        styles: {
-          marginLeft: "auto",
-          display: "flex",
-          alignItems: "center",
-          gap: "6px",
-          fontSize: "12.5px",
-          cursor: "pointer",
-          color: "var(--ai-text, #333)",
-        },
+    const controls = this.createElement("div", {
+      className: "ai-scanner-toolbar__controls",
+    });
+
+    this.expandAllButton = createButton({
+      label: getString("library-scanner-expand-all"),
+      icon: "chevron-down",
+      variant: "secondary",
+      size: "sm",
+      doc,
+      onClick: () => {
+        this.toggleExpandAll();
+      },
+    });
+
+    const selectAllWrap = this.createElement("label", {
+      className: "ai-scanner-select-all",
+    });
+    this.selectAllCheckbox = this.createCheckboxElement();
+    this.selectAllCheckbox.addEventListener("change", () => {
+      if (!this.selectAllCheckbox) return;
+      this.toggleAllNodes(this.selectAllCheckbox.checked);
+      this.updateSelectedCount();
+    });
+    this.selectAllLabelEl = this.createElement("span", {
+      textContent: getString("library-scanner-select-all-btn"),
+    });
+    selectAllWrap.appendChild(this.selectAllCheckbox);
+    selectAllWrap.appendChild(this.selectAllLabelEl);
+
+    this.forceOverwriteToggle = createToggleSwitch({
+      id: "scanner-force-overwrite",
+      checked: this.forceOverwrite,
+      label: getString("template-run-dialog-force-overwrite"),
+      doc,
+      onChange: (checked) => {
+        this.forceOverwrite = checked;
+      },
+    });
+
+    controls.appendChild(this.expandAllButton);
+    controls.appendChild(selectAllWrap);
+    controls.appendChild(this.forceOverwriteToggle);
+
+    row.appendChild(this.modeControl.element);
+    row.appendChild(this.searchInputHandle.container);
+    row.appendChild(controls);
+
+    this.searchMetaElement = this.createElement("div", {
+      className: "ai-scanner-search-meta",
+    });
+    this.searchMetaElement.hidden = true;
+
+    this.templateListElement = this.createElement("div", {
+      className: "ai-scanner-templates",
+    });
+
+    toolbar.appendChild(row);
+    toolbar.appendChild(this.searchMetaElement);
+    toolbar.appendChild(this.templateListElement);
+
+    this.syncConfigPanel();
+    return toolbar;
+  }
+
+  private createFooter(doc: Document): HTMLElement {
+    const footer = this.createElement("div", {
+      className: "ai-scanner-footer",
+    });
+
+    const info = this.createElement("div", {
+      className: "ai-scanner-footer__info",
+    });
+
+    this.selectedCountElement = this.createElement("div", {
+      className: "ai-scanner-footer__count",
+    });
+    this.renderSelectedCountText(0);
+
+    this.footerModeElement = this.createElement("span", {
+      className: "ai-scanner-footer__mode",
+      textContent: getString("library-scanner-summary-mode", {
+        args: { mode: this.getScanTargetLabel() },
+      }),
+    });
+
+    info.appendChild(this.selectedCountElement);
+    info.appendChild(this.footerModeElement);
+
+    const buttonContainer = this.createElement("div", {
+      className: "ai-scanner-footer__actions",
+    });
+
+    const cancelButton = createButton({
+      label: getString("common-back"),
+      variant: "secondary",
+      size: "md",
+      doc,
+      onClick: () => {
+        MainWindow.getInstance().switchTab("tasks");
+      },
+    });
+
+    const confirmButton = createButton({
+      id: this.scannerConfirmButtonId,
+      label: getString("library-scanner-add-to-queue"),
+      icon: "plus",
+      variant: "primary",
+      size: "md",
+      disabled: true,
+      doc,
+      onClick: () => {
+        void this.handleConfirm();
+      },
+    });
+
+    buttonContainer.appendChild(cancelButton);
+    buttonContainer.appendChild(confirmButton);
+
+    footer.appendChild(info);
+    footer.appendChild(buttonContainer);
+
+    return footer;
+  }
+
+  /**
+   * 仅局部同步模式/模板组合配置区，不重建整个视图
+   */
+  private syncConfigPanel(): void {
+    this.ensureCustomTemplateDrafts();
+    this.modeControl?.setValue(this.runMode);
+
+    if (this.forceOverwriteToggle) {
+      this.forceOverwriteToggle.hidden = this.runMode !== "custom";
+      this.forceOverwriteToggle.setChecked(this.forceOverwrite, false);
+    }
+
+    if (!this.templateListElement) return;
+
+    if (this.runMode !== "custom") {
+      this.templateListElement.hidden = true;
+      this.templateListElement.replaceChildren();
+      return;
+    }
+
+    this.templateListElement.hidden = false;
+    this.renderCustomTemplateList();
+  }
+
+  private renderCustomTemplateList(): void {
+    if (!this.templateListElement) return;
+    const doc = this.getDoc();
+    this.templateListElement.replaceChildren();
+
+    this.customTemplateDrafts.forEach((draft, idx) => {
+      const row = this.createElement("div", {
+        className: "ai-scanner-template-row",
       });
-      const forceCb = this.createCheckbox({
-        styles: { width: "15px", height: "15px", cursor: "pointer" },
-      });
-      forceCb.checked = this.forceOverwrite;
-      forceCb.addEventListener("change", () => {
-        this.forceOverwrite = forceCb.checked;
-      });
-      forceLabel.appendChild(forceCb);
-      forceLabel.appendChild(
-        this.createElement("span", {
-          textContent: getString("template-run-dialog-force-overwrite"),
+
+      const order = this.createElement("span", {
+        className: "ai-scanner-template-row__order",
+        textContent: getString("library-scanner-order-badge", {
+          args: { order: idx + 1 },
         }),
+      });
+
+      const cb = this.createCheckboxElement(
+        "ai-scanner-template-row__checkbox",
       );
-      modeRow.appendChild(forceLabel);
-    }
+      cb.checked = draft.selected;
+      cb.addEventListener("change", () => {
+        draft.selected = cb.checked;
+        this.updateHeadingAndSummary();
+      });
 
-    this.configPanelElement.appendChild(modeRow);
+      const name = this.createElement("span", {
+        className: "ai-scanner-template-row__name",
+        textContent: draft.template.name,
+      });
+      name.title = draft.template.name;
+      name.addEventListener("click", () => {
+        cb.checked = !cb.checked;
+        draft.selected = cb.checked;
+        this.updateHeadingAndSummary();
+      });
 
-    if (this.runMode === "custom") {
-      const list = this.createElement("div", {
-        styles: {
-          display: "flex",
-          flexDirection: "column",
-          gap: "6px",
-          maxHeight: "140px",
-          overflowY: "auto",
-          padding: "8px",
-          border: "1px solid var(--ai-border, #ddd)",
-          borderRadius: "6px",
-          background: "var(--ai-bg, #fafafa)",
+      const controls = this.createElement("div", {
+        className: "ai-scanner-template-row__actions",
+      });
+
+      const upBtn = createButton({
+        label: getString("library-scanner-move-up"),
+        icon: "arrow-up",
+        iconOnly: true,
+        variant: "subtle",
+        size: "sm",
+        disabled: idx === 0,
+        doc,
+        onClick: () => {
+          if (idx === 0) return;
+          [this.customTemplateDrafts[idx - 1], this.customTemplateDrafts[idx]] =
+            [
+              this.customTemplateDrafts[idx],
+              this.customTemplateDrafts[idx - 1],
+            ];
+          this.renderCustomTemplateList();
         },
       });
-      this.customTemplateDrafts.forEach((draft, idx) => {
-        const row = this.createElement("div", {
-          styles: {
-            display: "grid",
-            gridTemplateColumns: "auto auto 1fr auto",
-            gap: "8px",
-            alignItems: "center",
-            fontSize: "12.5px",
-          },
-        });
-        const order = this.createElement("span", {
-          styles: { color: "#59c0bc", fontWeight: "700", minWidth: "22px" },
-          textContent: `#${idx + 1}`,
-        });
-        const cb = this.createCheckbox({
-          styles: { width: "15px", height: "15px", cursor: "pointer" },
-        });
-        cb.checked = draft.selected;
-        cb.addEventListener("change", () => {
-          draft.selected = cb.checked;
-        });
-        const name = this.createElement("span", {
-          textContent: draft.template.name,
-        });
-        const controls = this.createElement("div", {
-          styles: { display: "flex", gap: "4px" },
-        });
-        const mkArrow = (txt: string, disabled: boolean, fn: () => void) => {
-          const b = this.createElement("button", {
-            styles: {
-              width: "22px",
-              height: "22px",
-              border: "1px solid #59c0bc",
-              borderRadius: "3px",
-              background: "transparent",
-              color: disabled ? "#aaa" : "#59c0bc",
-              cursor: disabled ? "default" : "pointer",
-              padding: "0",
-              fontSize: "11px",
-            },
-            textContent: txt,
-          }) as HTMLButtonElement;
-          b.disabled = disabled;
-          b.addEventListener("click", () => {
-            if (!disabled) fn();
-          });
-          return b;
-        };
-        controls.appendChild(
-          mkArrow("↑", idx === 0, () => {
+
+      const downBtn = createButton({
+        label: getString("library-scanner-move-down"),
+        icon: "arrow-down",
+        iconOnly: true,
+        variant: "subtle",
+        size: "sm",
+        disabled: idx === this.customTemplateDrafts.length - 1,
+        doc,
+        onClick: () => {
+          if (idx >= this.customTemplateDrafts.length - 1) return;
+          [this.customTemplateDrafts[idx], this.customTemplateDrafts[idx + 1]] =
             [
-              this.customTemplateDrafts[idx - 1],
-              this.customTemplateDrafts[idx],
-            ] = [
-              this.customTemplateDrafts[idx],
-              this.customTemplateDrafts[idx - 1],
-            ];
-            this.renderConfigPanel();
-          }),
-        );
-        controls.appendChild(
-          mkArrow("↓", idx === this.customTemplateDrafts.length - 1, () => {
-            [
-              this.customTemplateDrafts[idx],
-              this.customTemplateDrafts[idx + 1],
-            ] = [
               this.customTemplateDrafts[idx + 1],
               this.customTemplateDrafts[idx],
             ];
-            this.renderConfigPanel();
-          }),
-        );
-        row.appendChild(order);
-        row.appendChild(cb);
-        row.appendChild(name);
-        row.appendChild(controls);
-        list.appendChild(row);
+          this.renderCustomTemplateList();
+        },
       });
-      this.configPanelElement.appendChild(list);
-    }
+
+      controls.appendChild(upBtn);
+      controls.appendChild(downBtn);
+
+      row.appendChild(order);
+      row.appendChild(cb);
+      row.appendChild(name);
+      row.appendChild(controls);
+      this.templateListElement!.appendChild(row);
+    });
   }
 
   /**
@@ -482,8 +529,45 @@ export class LibraryScannerView extends BaseView {
    */
   public async show(): Promise<void> {
     super.show();
+    await this.runScan();
+  }
 
+  protected onHide(): void {
+    if (this.isScanning) {
+      this.activeScanId++;
+      this.isScanning = false;
+      if (this.rescanButton) {
+        this.rescanButton.disabled = false;
+      }
+    }
+  }
+
+  protected onDestroy(): void {
+    this.activeScanId++;
+    this.isScanning = false;
+    this.isEnqueuing = false;
+    this.treeRoot = [];
+    this.totalUnprocessed = 0;
+    this.selectedCount = 0;
+    this.treeContainer = null;
+    this.selectedCountElement = null;
+    this.footerModeElement = null;
+    this.headingElement = null;
+    this.rescanButton = null;
+    this.modeControl = null;
+    this.searchInputHandle = null;
+    this.searchMetaElement = null;
+    this.expandAllButton = null;
+    this.selectAllCheckbox = null;
+    this.selectAllLabelEl = null;
+    this.forceOverwriteToggle = null;
+    this.templateListElement = null;
+    super.onDestroy();
+  }
+
+  private async runScan(): Promise<void> {
     const scanId = ++this.activeScanId;
+    this.isScanning = true;
     this.prepareScanUI();
 
     try {
@@ -497,17 +581,24 @@ export class LibraryScannerView extends BaseView {
 
       if (this.preselectedCollectionId) {
         this.applyPreselectedCollection(this.preselectedCollectionId);
+        this.preselectedCollectionId = null;
       }
 
       this.log(
         `[LibraryScanner] 扫描完成 scanId=${scanId}, unprocessed=${this.totalUnprocessed}, elapsedMs=${Date.now() - startedAt}`,
       );
-      this.renderConfigPanel();
+      this.isScanning = false;
+      this.syncConfigPanel();
       this.updateUI();
     } catch (error) {
       if (!this.isCurrentScan(scanId)) return;
+      this.isScanning = false;
       this.log(`[LibraryScanner] 扫描失败 scanId=${scanId}`, error);
       this.showScanError(error);
+    } finally {
+      if (this.isCurrentScan(scanId) && this.rescanButton) {
+        this.rescanButton.disabled = false;
+      }
     }
   }
 
@@ -519,6 +610,9 @@ export class LibraryScannerView extends BaseView {
           node.collection?.id === collectionId
         ) {
           this.updateCheckedStateRecursive(node, true);
+          if (node.parentNode) {
+            this.updateParentCheckState(node.parentNode);
+          }
           node.expanded = true;
           let parent = node.parentNode;
           while (parent) {
@@ -543,7 +637,6 @@ export class LibraryScannerView extends BaseView {
     this.treeRoot = [];
     this.totalUnprocessed = 0;
 
-    // 获取所有库
     const libraries = Zotero.Libraries.getAll().filter(
       (library) => library.libraryType !== "feed",
     );
@@ -572,10 +665,10 @@ export class LibraryScannerView extends BaseView {
           name: libraryLabel,
           children: [],
           checked: false,
-          expanded: false, // 默认收起
+          indeterminate: false,
+          expanded: true,
         };
 
-        // 扫描库中的所有收藏夹
         const collections = Zotero.Collections.getByLibrary(libraryID);
         const itemIDs = await this.getLibraryTopLevelItemIDs(libraryID);
         this.log(
@@ -592,7 +685,6 @@ export class LibraryScannerView extends BaseView {
         this.totalUnprocessed += unprocessedItems.size;
 
         for (const collection of collections) {
-          // 只处理顶层收藏夹
           if (!collection.parentID) {
             const node = this.buildCollectionNode(collection, unprocessedItems);
             if (node) {
@@ -602,7 +694,6 @@ export class LibraryScannerView extends BaseView {
           }
         }
 
-        // 扫描库中未归类的条目
         const unfiledItems = this.getUnfiledItems(unprocessedItems);
         if (unfiledItems.length > 0) {
           const unfiledNode: TreeNode = {
@@ -611,7 +702,8 @@ export class LibraryScannerView extends BaseView {
             name: getString("library-scanner-unfiled-items"),
             children: [],
             checked: false,
-            expanded: false, // 默认收起
+            indeterminate: false,
+            expanded: false,
             parentNode: libraryNode,
           };
 
@@ -667,10 +759,10 @@ export class LibraryScannerView extends BaseView {
       collection,
       children: [],
       checked: false,
-      expanded: false, // 默认收起
+      indeterminate: false,
+      expanded: false,
     };
 
-    // 递归处理子收藏夹
     const childCollections = this.getChildCollections(collection);
     for (const child of childCollections) {
       const childNode = this.buildCollectionNode(
@@ -684,7 +776,6 @@ export class LibraryScannerView extends BaseView {
       }
     }
 
-    // 处理收藏夹中的条目
     const itemIDs = this.getCollectionChildItemIDs(collection);
     for (const itemID of itemIDs) {
       const unprocessedItem = unprocessedItems.get(itemID);
@@ -697,7 +788,6 @@ export class LibraryScannerView extends BaseView {
       }
     }
 
-    // 如果这个收藏夹没有未处理的子项,返回 null
     if (node.children.length === 0) {
       return null;
     }
@@ -709,7 +799,6 @@ export class LibraryScannerView extends BaseView {
    * 构建条目节点
    */
   private buildItemNode(item: Zotero.Item): TreeNode | null {
-    // 跳过笔记、附件
     if (!this.shouldScanItem(item)) {
       return null;
     }
@@ -721,7 +810,8 @@ export class LibraryScannerView extends BaseView {
       item,
       children: [],
       checked: false,
-      expanded: false, // 条目无子项,但为了一致性也加上
+      indeterminate: false,
+      expanded: false,
     };
   }
 
@@ -937,7 +1027,7 @@ export class LibraryScannerView extends BaseView {
         return this.toSafeDOMText(displayTitle, fallback);
       }
     } catch {
-      // Fall back to the raw title field or item id below.
+      // Fall back to raw title field or item id below.
     }
 
     try {
@@ -1025,28 +1115,93 @@ export class LibraryScannerView extends BaseView {
     return safe.trim() ? safe : fallback;
   }
 
+  private updateHeadingAndSummary(): void {
+    const targetLabel = this.getScanTargetLabel();
+    if (this.headingElement) {
+      this.headingElement.textContent = getString(
+        "library-scanner-clean-heading",
+        {
+          args: { target: targetLabel },
+        },
+      );
+    }
+    if (this.footerModeElement) {
+      this.footerModeElement.textContent = getString(
+        "library-scanner-summary-mode",
+        {
+          args: { mode: targetLabel },
+        },
+      );
+    }
+    if (!this.isScanning) {
+      this.updateHeaderInfo();
+    }
+  }
+
+  private updateHeaderInfo(): void {
+    const infoElement = this.getScannerInfoElement();
+    if (!infoElement) return;
+
+    const targetLabel = this.getScanTargetLabel();
+    if (this.totalUnprocessed === 0) {
+      infoElement.textContent = getString("library-scanner-all-have-target", {
+        args: { target: targetLabel },
+      });
+    } else {
+      const strong = this.createElement("strong", {
+        textContent: String(this.totalUnprocessed),
+      });
+      const doc = infoElement.ownerDocument || Zotero.getMainWindow().document;
+      infoElement.replaceChildren(
+        doc.createTextNode(`${getString("library-scanner-found-prefix")} `),
+        strong,
+        doc.createTextNode(
+          getString("library-scanner-found-suffix", {
+            args: { target: targetLabel },
+          }),
+        ),
+      );
+    }
+  }
+
   private prepareScanUI(): void {
     this.treeRoot = [];
     this.totalUnprocessed = 0;
     this.selectedCount = 0;
-    const title = this.container?.querySelector("h2");
-    if (title) {
-      title.textContent = getString("library-scanner-heading", {
-        args: { target: this.getScanTargetLabel() },
-      });
+    if (this.rescanButton) {
+      this.rescanButton.disabled = true;
     }
+    this.updateHeadingAndSummary();
     this.setInfo(
       getString("library-scanner-scanning-target", {
         args: { target: this.getScanTargetLabel() },
       }),
     );
+
     if (this.treeContainer) {
-      this.treeContainer.innerHTML = "";
+      const loading = this.createElement("div", {
+        className: "ai-scanner-loading",
+      });
+      const spinner = this.createElement("span", {
+        className: "ai-spinner",
+        attributes: { "aria-hidden": "true" },
+      });
+      const text = this.createElement("span", {
+        textContent: getString("library-scanner-scanning"),
+      });
+      loading.appendChild(spinner);
+      loading.appendChild(text);
+      this.treeContainer.replaceChildren(loading);
+    }
+
+    if (this.searchMetaElement) {
+      this.searchMetaElement.hidden = true;
     }
     this.updateSelectedCount();
   }
 
   private showScanError(error: unknown): void {
+    const doc = this.getDoc();
     const message = error instanceof Error ? error.message : String(error);
     const errorDetails = this.formatErrorDetails(error);
     this.setInfo(
@@ -1054,71 +1209,66 @@ export class LibraryScannerView extends BaseView {
     );
 
     if (this.treeContainer) {
-      this.treeContainer.innerHTML = "";
-      const copyButton = this.createElement("button", {
-        styles: {
-          padding: "7px 14px",
-          border: "1px solid #b00020",
-          borderRadius: "4px",
-          backgroundColor: "#fff",
-          color: "#b00020",
-          cursor: "pointer",
-          fontSize: "13px",
-          fontWeight: "600",
-          alignSelf: "flex-start",
-        },
-        textContent: getString("library-scanner-copy-error-details"),
-      }) as HTMLButtonElement;
-
-      copyButton.addEventListener("click", () => {
-        void this.copyErrorDetails(errorDetails, copyButton);
+      const card = this.createElement("div", {
+        className: "ai-scanner-error",
+        attributes: { role: "alert" },
       });
 
-      const errorMessage = this.createElement("div", {
-        styles: {
-          display: "flex",
-          flexDirection: "column",
-          gap: "12px",
-          padding: "24px",
-          color: "#b00020",
-          fontSize: "14px",
-          lineHeight: "1.6",
-          backgroundColor: "#fff",
-          border: "1px solid rgba(176, 0, 32, 0.25)",
-          borderRadius: "6px",
-        },
-        children: [
-          this.createElement("strong", {
-            styles: {
-              fontSize: "15px",
-            },
-            textContent: getString("library-scanner-error-title"),
-          }),
-          this.createElement("div", {
-            textContent: this.toSafeDOMText(message, "Unknown error"),
-          }),
-          copyButton,
-          this.createElement("pre", {
-            styles: {
-              margin: "0",
-              padding: "12px",
-              maxHeight: "360px",
-              overflow: "auto",
-              whiteSpace: "pre-wrap",
-              wordBreak: "break-word",
-              userSelect: "text",
-              backgroundColor: "#fff5f6",
-              border: "1px solid rgba(176, 0, 32, 0.18)",
-              borderRadius: "4px",
-              color: "#4a1018",
-              fontSize: "12px",
-              lineHeight: "1.5",
-            },
-            textContent: this.toSafeDOMText(errorDetails),
-          }),
-        ],
+      const header = this.createElement("div", {
+        className: "ai-scanner-error__header",
       });
-      this.treeContainer.appendChild(errorMessage);
+      header.appendChild(createIcon("alert-circle", { size: 17, doc }));
+      header.appendChild(
+        this.createElement("span", {
+          textContent: getString("library-scanner-error-title"),
+        }),
+      );
+
+      const msgEl = this.createElement("div", {
+        className: "ai-scanner-error__message",
+        textContent: this.toSafeDOMText(message, "Unknown error"),
+      });
+
+      const actions = this.createElement("div", {
+        className: "ai-scanner-error__actions",
+      });
+
+      const copyButton = createButton({
+        label: getString("library-scanner-copy-error-details"),
+        icon: "copy",
+        variant: "secondary",
+        size: "sm",
+        doc,
+        onClick: () => {
+          void this.copyErrorDetails(errorDetails, copyButton);
+        },
+      });
+
+      const retryButton = createButton({
+        label: getString("library-scanner-retry-scan"),
+        icon: "refresh",
+        variant: "primary",
+        size: "sm",
+        doc,
+        onClick: () => {
+          void this.runScan();
+        },
+      });
+
+      actions.appendChild(copyButton);
+      actions.appendChild(retryButton);
+
+      const pre = this.createElement("pre", {
+        className: "ai-scanner-error__details",
+        textContent: this.toSafeDOMText(errorDetails),
+      });
+
+      card.appendChild(header);
+      card.appendChild(msgEl);
+      card.appendChild(actions);
+      card.appendChild(pre);
+
+      this.treeContainer.replaceChildren(card);
     }
 
     this.updateSelectedCount();
@@ -1186,57 +1336,65 @@ export class LibraryScannerView extends BaseView {
     text: string,
     button?: HTMLButtonElement,
   ): Promise<void> {
-    const doc =
-      this.container?.ownerDocument || Zotero.getMainWindow().document;
+    const doc = this.getDoc();
     const win = doc.defaultView || Zotero.getMainWindow();
     const clipboard = win.navigator?.clipboard;
 
     try {
-      if (clipboard?.writeText) {
-        await clipboard.writeText(text);
-      } else {
-        throw new Error("clipboard api unavailable");
-      }
+      Zotero.Utilities.Internal.copyTextToClipboard(text);
     } catch {
       try {
-        const host = doc.body || doc.documentElement;
-        if (!host) {
-          throw new Error("document host unavailable");
+        if (clipboard?.writeText) {
+          await clipboard.writeText(text);
+        } else {
+          throw new Error("clipboard api unavailable");
         }
-
-        const textarea = doc.createElement("textarea");
-        textarea.value = text;
-        Object.assign(textarea.style, {
-          position: "fixed",
-          left: "-9999px",
-          top: "0",
-        });
-        host.appendChild(textarea);
-        textarea.focus();
-        textarea.select();
-        doc.execCommand("copy");
-        textarea.remove();
       } catch {
-        new ztoolkit.ProgressWindow("zotero-aiuto", { closeTime: 2200 })
-          .createLine({
-            text: getString("library-scanner-copy-failed"),
-            type: "fail",
-          })
-          .show();
-        return;
+        try {
+          const host = doc.body || doc.documentElement;
+          if (!host) {
+            throw new Error("document host unavailable");
+          }
+
+          const textarea = doc.createElementNS(
+            "http://www.w3.org/1999/xhtml",
+            "textarea",
+          ) as HTMLTextAreaElement;
+          textarea.value = text;
+          Object.assign(textarea.style, {
+            position: "fixed",
+            left: "-9999px",
+            top: "0",
+          });
+          host.appendChild(textarea);
+          textarea.focus();
+          textarea.select();
+          const ok = doc.execCommand("copy");
+          textarea.remove();
+          if (!ok) {
+            throw new Error(getString("library-scanner-copy-failed"));
+          }
+        } catch {
+          new ztoolkit.ProgressWindow("zotero-aiuto", { closeTime: 2200 })
+            .createLine({
+              text: getString("library-scanner-copy-failed"),
+              type: "fail",
+            })
+            .show();
+          return;
+        }
       }
     }
 
     if (button) {
+      const labelEl = button.querySelector("span") || button;
       const previousText =
-        button.textContent || getString("library-scanner-copy-error-details");
-      button.textContent = getString("library-scanner-copied");
+        labelEl.textContent || getString("library-scanner-copy-error-details");
+      labelEl.textContent = getString("library-scanner-copied");
       button.disabled = true;
-      button.style.cursor = "default";
       void Zotero.Promise.delay(1500).then(() => {
-        button.textContent = previousText;
+        labelEl.textContent = previousText;
         button.disabled = false;
-        button.style.cursor = "pointer";
       });
     }
 
@@ -1271,33 +1429,26 @@ export class LibraryScannerView extends BaseView {
     );
   }
 
-  private createCheckbox(options: {
-    styles?: Partial<CSSStyleDeclaration>;
-  }): HTMLInputElement {
-    const doc =
-      this.container?.ownerDocument || Zotero.getMainWindow().document;
+  private createCheckboxElement(className?: string): HTMLInputElement {
+    const doc = this.getDoc();
     const checkbox = doc.createElementNS(
       "http://www.w3.org/1999/xhtml",
       "input",
     ) as HTMLInputElement;
     checkbox.type = "checkbox";
-
-    if (options.styles) {
-      Object.assign(checkbox.style, options.styles);
+    if (className) {
+      checkbox.className = className;
     }
-
     return checkbox;
   }
 
   private getScannerInfoElement(): HTMLElement | null {
-    const doc =
-      this.container?.ownerDocument || Zotero.getMainWindow().document;
+    const doc = this.getDoc();
     return doc.getElementById(this.scannerInfoId) as HTMLElement | null;
   }
 
   private getConfirmButton(): HTMLButtonElement | null {
-    const doc =
-      this.container?.ownerDocument || Zotero.getMainWindow().document;
+    const doc = this.getDoc();
     return doc.getElementById(
       this.scannerConfirmButtonId,
     ) as HTMLButtonElement | null;
@@ -1359,464 +1510,352 @@ export class LibraryScannerView extends BaseView {
    * 更新 UI
    */
   private updateUI(): void {
-    // 更新头部信息
-    const infoElement = this.getScannerInfoElement();
-    if (infoElement) {
-      if (this.totalUnprocessed === 0) {
-        infoElement.textContent = getString("library-scanner-all-have-target", {
-          args: { target: this.getScanTargetLabel() },
-        });
-      } else {
-        const strong = this.createElement("strong", {
-          textContent: String(this.totalUnprocessed),
-        });
-        const doc =
-          infoElement.ownerDocument || Zotero.getMainWindow().document;
-        infoElement.replaceChildren(
-          doc.createTextNode(`${getString("library-scanner-found-prefix")} `),
-          strong,
-          doc.createTextNode(
-            getString("library-scanner-found-suffix", {
-              args: { target: this.getScanTargetLabel() },
-            }),
-          ),
-        );
-      }
-    }
-
-    // 更新树形结构
-    if (this.treeContainer) {
-      this.treeContainer.innerHTML = "";
-      if (this.totalUnprocessed === 0) {
-        const emptyMessage = this.createElement("div", {
-          styles: {
-            textAlign: "center",
-            padding: "40px",
-            color: "#999",
-            fontSize: "16px",
-          },
-          textContent: getString("library-scanner-empty-message", {
-            args: { target: this.getScanTargetLabel() },
-          }),
-        });
-        emptyMessage.style.whiteSpace = "pre-line";
-        this.treeContainer.appendChild(emptyMessage);
-      } else {
-        // 创建全选根节点
-        const selectAllNode = this.createSelectAllNode();
-        this.treeContainer.appendChild(selectAllNode);
-
-        // 渲染树形结构
-        this.renderTree(this.treeContainer, this.treeRoot);
-      }
-    }
-
-    // 更新选择计数
+    this.updateHeadingAndSummary();
+    this.renderTreeView();
     this.updateSelectedCount();
   }
 
-  /**
-   * 创建全选节点
-   */
-  private createSelectAllNode(): HTMLElement {
+  private resetNodeDomRefs(node: TreeNode): void {
+    node.element = undefined;
+    node.childrenContainer = undefined;
+    node.checkboxElement = undefined;
+    node.expandButtonElement = undefined;
+    node.iconElement = undefined;
+    node.childrenRendered = false;
+    for (const child of node.children) {
+      this.resetNodeDomRefs(child);
+    }
+  }
+
+  private renderTreeView(): void {
+    if (!this.treeContainer) return;
+    const doc = this.getDoc();
+
+    for (const node of this.treeRoot) {
+      this.resetNodeDomRefs(node);
+    }
+
+    if (this.totalUnprocessed === 0) {
+      if (this.searchMetaElement) {
+        this.searchMetaElement.hidden = true;
+      }
+      const emptyIcon = this.createElement("div", {
+        className: "ai-empty-state__icon",
+        attributes: { "aria-hidden": "true" },
+      });
+      emptyIcon.appendChild(createIcon("check-circle", { size: 22, doc }));
+      const empty = this.createElement("div", {
+        className: "ai-empty-state",
+        children: [
+          emptyIcon,
+          this.createElement("p", {
+            className: "ai-empty-state__desc",
+            textContent: getString("library-scanner-empty-message", {
+              args: { target: this.getScanTargetLabel() },
+            }),
+          }),
+        ],
+      });
+      this.treeContainer.replaceChildren(empty);
+      this.syncExpandAllButton();
+      return;
+    }
+
+    const query = this.searchQuery.toLowerCase();
+    const isSearching = query.length > 0;
+    const visibleIds = new Set<string>();
+    const matchItemIds = new Set<number>();
+
+    if (isSearching) {
+      const evaluate = (node: TreeNode, ancestorMatched: boolean): boolean => {
+        const selfMatch = node.name.toLowerCase().includes(query);
+        const effectiveAncestor = ancestorMatched || selfMatch;
+        let childMatch = false;
+        for (const child of node.children) {
+          if (evaluate(child, effectiveAncestor)) {
+            childMatch = true;
+          }
+        }
+        const visible = ancestorMatched || selfMatch || childMatch;
+        if (visible) {
+          visibleIds.add(node.id);
+          if (node.type === "item" && node.item) {
+            matchItemIds.add(node.item.id);
+          }
+        }
+        return visible;
+      };
+      for (const root of this.treeRoot) {
+        evaluate(root, false);
+      }
+
+      if (this.searchMetaElement) {
+        this.searchMetaElement.hidden = false;
+        this.searchMetaElement.textContent = getString(
+          "library-scanner-search-matches",
+          { args: { count: matchItemIds.size } },
+        );
+      }
+
+      if (visibleIds.size === 0) {
+        const searchIcon = this.createElement("div", {
+          className: "ai-empty-state__icon",
+          attributes: { "aria-hidden": "true" },
+        });
+        searchIcon.appendChild(createIcon("search", { size: 20, doc }));
+        const empty = this.createElement("div", {
+          className: "ai-empty-state",
+          children: [
+            searchIcon,
+            this.createElement("p", {
+              className: "ai-empty-state__title",
+              textContent: getString("library-scanner-search-empty"),
+            }),
+          ],
+        });
+        this.treeContainer.replaceChildren(empty);
+        this.syncExpandAllButton();
+        return;
+      }
+    } else if (this.searchMetaElement) {
+      this.searchMetaElement.hidden = true;
+    }
+
+    const treeWrap = this.createElement("div", {
+      className: "ai-scanner-tree",
+      attributes: { role: "tree" },
+    });
+
+    for (const root of this.treeRoot) {
+      if (isSearching && !visibleIds.has(root.id)) continue;
+      treeWrap.appendChild(
+        this.createTreeNode(
+          root,
+          0,
+          isSearching ? visibleIds : null,
+          isSearching,
+        ),
+      );
+    }
+
+    this.treeContainer.replaceChildren(treeWrap);
+    this.syncExpandAllButton();
+  }
+
+  private createTreeNode(
+    node: TreeNode,
+    level: number,
+    visibleIds: Set<string> | null,
+    isSearching: boolean,
+  ): HTMLElement {
+    const doc = this.getDoc();
+    const isCollection = node.type === "collection";
+    const visibleChildren = visibleIds
+      ? node.children.filter((c) => visibleIds.has(c.id))
+      : node.children;
+    const hasChildren = visibleChildren.length > 0;
+    const expanded = isSearching ? hasChildren : node.expanded;
+
     const wrapper = this.createElement("div", {
-      styles: {
-        marginBottom: "15px",
-        paddingBottom: "15px",
-        borderBottom: "2px solid #667eea",
-      },
+      className: "ai-tree-node",
+      attributes: { role: "treeitem" },
     });
+    node.element = wrapper;
 
-    const content = this.createElement("div", {
-      styles: {
-        display: "flex",
-        alignItems: "center",
-        padding: "12px 15px",
-        background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-        borderRadius: "6px",
-        cursor: "pointer",
-        transition: "all 0.2s",
-      },
+    const row = this.createElement("div", {
+      className: `ai-tree-row ${isCollection ? "ai-tree-row--collection" : "ai-tree-row--item"}`,
     });
+    row.style.setProperty("--ai-tree-level", String(level));
 
-    // 复选框
-    const checkbox = this.createCheckbox({
-      styles: {
-        marginRight: "12px",
-        cursor: "pointer",
-        width: "18px",
-        height: "18px",
-      },
+    // 展开箭头（仅合集且有子节点）
+    if (isCollection && hasChildren) {
+      const expandBtn = this.createElement("button", {
+        className: `ai-tree-row__chevron${expanded ? " is-expanded" : ""}`,
+        attributes: {
+          type: "button",
+          "aria-label": getString("library-scanner-toggle-collection"),
+          "aria-expanded": expanded ? "true" : "false",
+        },
+      });
+      expandBtn.appendChild(createIcon("chevron-right", { size: 13, doc }));
+      node.expandButtonElement = expandBtn;
+
+      expandBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.toggleCollectionExpand(node, level, visibleIds, isSearching);
+      });
+      row.appendChild(expandBtn);
+    } else {
+      row.appendChild(
+        this.createElement("span", {
+          className: "ai-tree-row__spacer",
+          attributes: { "aria-hidden": "true" },
+        }),
+      );
+    }
+
+    // 三态复选框
+    const checkbox = this.createCheckboxElement("ai-tree-row__checkbox");
+    checkbox.checked = node.checked;
+    checkbox.indeterminate = Boolean(node.indeterminate);
+    node.checkboxElement = checkbox;
+
+    checkbox.addEventListener("click", (e) => {
+      e.stopPropagation();
     });
-
-    checkbox.addEventListener("change", () => {
-      this.toggleAllNodes(checkbox.checked);
+    checkbox.addEventListener("change", (e) => {
+      e.stopPropagation();
+      // 点击合集复选框仅更新数据模型和已渲染 DOM，绝不强制展开未展开子合集
+      this.toggleNodeSelection(node, checkbox.checked);
       this.updateSelectedCount();
     });
+    row.appendChild(checkbox);
 
-    // 标签
+    // 线性 SVG 图标
+    const iconWrap = this.createElement("span", {
+      className: "ai-tree-row__icon",
+      attributes: { "aria-hidden": "true" },
+    });
+    iconWrap.appendChild(
+      createIcon(
+        isCollection ? (expanded ? "folder-open" : "folder") : "file-text",
+        { size: 15, doc },
+      ),
+    );
+    node.iconElement = iconWrap;
+    row.appendChild(iconWrap);
+
+    // 名称
     const label = this.createElement("span", {
-      styles: {
-        flex: "1",
-        fontSize: "16px",
-        fontWeight: "600",
-        color: "#fff",
-      },
-      textContent: getString("library-scanner-select-all-label", {
-        args: {
-          count: this.totalUnprocessed,
-          target: this.getScanTargetLabel(),
-        },
-      }),
+      className: "ai-tree-row__label",
+      textContent: this.toSafeDOMText(node.name),
     });
+    label.title = this.toSafeDOMText(node.name);
+    row.appendChild(label);
 
-    content.appendChild(checkbox);
-    content.appendChild(label);
+    // 合集子项数量胶囊
+    if (isCollection && hasChildren) {
+      row.appendChild(
+        this.createElement("span", {
+          className: "ai-tree-row__count",
+          textContent: String(visibleChildren.length),
+        }),
+      );
+    }
 
-    // 悬停效果
-    content.addEventListener("mouseenter", () => {
-      content.style.transform = "translateY(-2px)";
-      content.style.boxShadow = "0 4px 12px rgba(102, 126, 234, 0.4)";
-    });
-    content.addEventListener("mouseleave", () => {
-      content.style.transform = "translateY(0)";
-      content.style.boxShadow = "none";
-    });
-
-    // 点击内容也触发复选框
-    content.addEventListener("click", (e) => {
-      if (e.target !== checkbox) {
+    // 严格分离点击与勾选：
+    // - 点击合集行（非复选框）：仅展开/折叠，绝不改变勾选状态
+    // - 点击条目行（非复选框）：切换该条目勾选状态
+    row.addEventListener("click", (e) => {
+      if (e.target === checkbox) return;
+      if (isCollection) {
+        if (hasChildren) {
+          this.toggleCollectionExpand(node, level, visibleIds, isSearching);
+        }
+      } else {
         checkbox.checked = !checkbox.checked;
-        // 直接调用而非依赖 dispatchEvent，确保在 XUL 环境下正常工作
-        this.toggleAllNodes(checkbox.checked);
+        this.toggleNodeSelection(node, checkbox.checked);
         this.updateSelectedCount();
       }
     });
 
-    wrapper.appendChild(content);
+    wrapper.appendChild(row);
+
+    // 懒渲染子节点容器
+    if (hasChildren) {
+      const childrenContainer = this.createElement("div", {
+        className: `ai-tree-children${expanded ? " is-expanded" : ""}`,
+        attributes: { role: "group" },
+      });
+      node.childrenContainer = childrenContainer;
+      wrapper.appendChild(childrenContainer);
+
+      if (expanded) {
+        this.renderChildren(node, level + 1, visibleIds, isSearching);
+      }
+    }
+
     return wrapper;
   }
 
-  /**
-   * 切换所有节点
-   */
-  private toggleAllNodes(checked: boolean): void {
-    // 第一阶段：更新所有节点的数据模型
-    for (const node of this.treeRoot) {
-      this.updateCheckedStateRecursive(node, checked);
-    }
-
-    // 第二阶段：更新 UI（展开节点、渲染子节点、更新复选框）
-    for (const node of this.treeRoot) {
-      this.updateNodeUIRecursive(node, checked);
-    }
-  }
-
-  /**
-   * 递归更新节点的 checked 状态（仅更新数据模型）
-   */
-  private updateCheckedStateRecursive(node: TreeNode, checked: boolean): void {
-    node.checked = checked;
-    for (const child of node.children) {
-      this.updateCheckedStateRecursive(child, checked);
-    }
-  }
-
-  /**
-   * 递归更新节点的 UI（复选框状态、展开状态）
-   */
-  private updateNodeUIRecursive(node: TreeNode, checked: boolean): void {
-    // 更新已渲染节点的复选框 UI
-    if (node.checkboxElement) {
-      node.checkboxElement.checked = checked;
-    }
-
-    // 如果选中且是收藏夹，展开节点
-    if (checked && node.type === "collection" && node.children.length > 0) {
-      node.expanded = true;
-      this.updateNodeVisibility(node);
-    }
-
-    // 递归处理子节点
-    for (const child of node.children) {
-      this.updateNodeUIRecursive(child, checked);
-    }
-  }
-
-  /**
-   * 递归切换节点及其所有子节点（用于单个节点的切换）
-   */
-  private toggleNodeRecursive(node: TreeNode, checked: boolean): void {
-    node.checked = checked;
-
-    // 更新复选框 UI
-    if (node.checkboxElement) {
-      node.checkboxElement.checked = checked;
-    }
-
-    // 先递归处理所有子节点的 checked 状态（确保数据模型正确）
-    for (const child of node.children) {
-      this.toggleNodeRecursive(child, checked);
-    }
-
-    // 最后展开节点（此时子节点的 checked 状态已正确设置）
-    if (checked && node.type === "collection" && node.children.length > 0) {
-      node.expanded = true;
-      this.updateNodeVisibility(node);
-    }
-  }
-
-  /**
-   * 渲染树形结构
-   */
-  private renderTree(
-    container: HTMLElement,
-    nodes: TreeNode[],
-    level: number = 0,
+  private toggleCollectionExpand(
+    node: TreeNode,
+    level: number,
+    visibleIds: Set<string> | null,
+    isSearching: boolean,
   ): void {
-    for (const node of nodes) {
-      const nodeElement = this.createTreeNode(node, level);
-      container.appendChild(nodeElement);
+    if (isSearching && node.childrenContainer) {
+      const nowExpanded =
+        !node.childrenContainer.classList.contains("is-expanded");
+      node.childrenContainer.classList.toggle("is-expanded", nowExpanded);
+      node.expandButtonElement?.classList.toggle("is-expanded", nowExpanded);
+      node.expandButtonElement?.setAttribute(
+        "aria-expanded",
+        nowExpanded ? "true" : "false",
+      );
+      this.syncCollectionIcon(node, nowExpanded);
+      if (nowExpanded) {
+        this.renderChildren(node, level + 1, visibleIds, isSearching);
+      }
+      return;
     }
+
+    node.expanded = !node.expanded;
+    this.updateNodeExpandVisual(node, level);
+    this.syncExpandAllButton();
   }
 
-  /**
-   * 创建树节点元素
-   */
-  private createTreeNode(node: TreeNode, level: number): HTMLElement {
-    const nodeWrapper = this.createElement("div", {
-      styles: {
-        position: "relative",
-      },
-    });
-
-    // 保存 DOM 引用
-    node.element = nodeWrapper;
-
-    const nodeContent = this.createElement("div", {
-      styles: {
-        display: "flex",
-        alignItems: "center",
-        padding: "8px 10px",
-        paddingLeft: `${level * 24 + 10}px`, // 根据层级缩进
-        background: "#fff",
-        borderRadius: "4px",
-        border: "1px solid #e0e0e0",
-        cursor: "pointer",
-        transition: "all 0.2s",
-        position: "relative",
-      },
-    });
-
-    // 绘制树形线条
-    if (level > 0) {
-      const treeLines = this.createElement("div", {
-        styles: {
-          position: "absolute",
-          left: `${(level - 1) * 24 + 10}px`,
-          top: "0",
-          bottom: "0",
-          width: "24px",
-          pointerEvents: "none",
-        },
-      });
-
-      // 横线
-      const horizontalLine = this.createElement("div", {
-        styles: {
-          position: "absolute",
-          left: "0",
-          top: "50%",
-          width: "12px",
-          height: "1px",
-          background: "#ccc",
-        },
-      });
-
-      // 竖线
-      const verticalLine = this.createElement("div", {
-        styles: {
-          position: "absolute",
-          left: "0",
-          top: "0",
-          bottom: "50%",
-          width: "1px",
-          background: "#ccc",
-        },
-      });
-
-      treeLines.appendChild(horizontalLine);
-      treeLines.appendChild(verticalLine);
-      nodeContent.appendChild(treeLines);
-    }
-
-    // 展开/折叠图标 (仅对有子节点的集合显示)
-    let expandIcon: HTMLElement | null = null;
-    if (node.type === "collection" && node.children.length > 0) {
-      expandIcon = this.createElement("span", {
-        styles: {
-          marginRight: "8px",
-          fontSize: "12px",
-          color: "#666",
-          cursor: "pointer",
-          userSelect: "none",
-          width: "16px",
-          textAlign: "center",
-        },
-        textContent: node.expanded ? "▼" : "▶",
-      });
-      node.expandIconElement = expandIcon;
-
-      expandIcon.addEventListener("click", (e) => {
-        e.stopPropagation();
-        node.expanded = !node.expanded;
-        expandIcon!.textContent = node.expanded ? "▼" : "▶";
-        this.updateNodeVisibility(node);
-        if (node.expanded) {
-          this.renderChildren(node, level + 1);
-        }
-      });
-    }
-
-    // 复选框
-    const checkbox = this.createCheckbox({
-      styles: {
-        marginRight: "10px",
-        cursor: "pointer",
-      },
-    });
-
-    checkbox.checked = node.checked;
-    node.checkboxElement = checkbox; // 保存引用
-
-    checkbox.addEventListener("change", (e) => {
-      e.stopPropagation();
-      this.toggleNode(node, checkbox.checked);
-      this.updateSelectedCount();
-    });
-
-    // 图标和名称
-    // 使用 textContent 而非 innerHTML，避免论文标题中的特殊字符（如 <, >, &）导致 XML 解析错误
-    const icon = node.type === "collection" ? "📁" : "📄";
-    const label = this.createElement("span", {
-      styles: {
-        flex: "1",
-        fontSize: "14px",
-      },
-      textContent: this.toSafeDOMText(`${icon} ${node.name}`, icon),
-    });
-
-    // 子项数量
-    if (node.type === "collection" && node.children.length > 0) {
-      const count = this.createElement("span", {
-        styles: {
-          fontSize: "12px",
-          color: "#999",
-          marginLeft: "10px",
-        },
-        textContent: `(${node.children.length})`,
-      });
-      label.appendChild(count);
-    }
-
-    if (expandIcon) {
-      nodeContent.appendChild(expandIcon);
-    }
-    nodeContent.appendChild(checkbox);
-    nodeContent.appendChild(label);
-
-    // 悬停效果
-    nodeContent.addEventListener("mouseenter", () => {
-      nodeContent.style.background = "#f5f5f5";
-      nodeContent.style.borderColor = "#667eea";
-    });
-    nodeContent.addEventListener("mouseleave", () => {
-      nodeContent.style.background = "#fff";
-      nodeContent.style.borderColor = "#e0e0e0";
-    });
-
-    // 点击节点行展开/折叠或选中
-    nodeContent.addEventListener("click", (e) => {
-      // 如果点击的不是复选框或展开图标
-      if (e.target !== checkbox && e.target !== expandIcon) {
-        // 切换选中状态（对所有节点类型都生效）
-        checkbox.checked = !checkbox.checked;
-        this.toggleNode(node, checkbox.checked);
-        this.updateSelectedCount();
-
-        // 有子节点的集合: 同时切换展开状态
-        if (node.type === "collection" && node.children.length > 0) {
-          node.expanded = !node.expanded;
-          if (expandIcon) {
-            expandIcon.textContent = node.expanded ? "▼" : "▶";
-          }
-          this.updateNodeVisibility(node);
-          if (node.expanded) {
-            this.renderChildren(node, level + 1);
-          }
-        }
-      }
-    });
-
-    nodeWrapper.appendChild(nodeContent);
-
-    // 懒渲染: 初次不生成所有子节点 DOM, 仅创建占位容器, 展开时再渲染
-    if (node.children.length > 0) {
-      // 当子节点数量超过阈值时，限制高度并添加滚动
-      const needsScroll = node.children.length > 20;
-      const childrenContainer = this.createElement("div", {
-        styles: {
-          display: node.expanded ? "block" : "none",
-          marginTop: "2px",
-          ...(needsScroll && {
-            maxHeight: "400px",
-            overflowY: "auto",
-            border: "1px solid #e0e0e0",
-            borderRadius: "4px",
-            backgroundColor: "#fafafa",
-            padding: "4px",
-          }),
-        },
-      });
-      node.childrenContainer = childrenContainer;
-      nodeWrapper.appendChild(childrenContainer);
-      if (node.expanded) {
-        this.renderChildren(node, level + 1);
-      }
-    }
-
-    return nodeWrapper;
+  private syncCollectionIcon(node: TreeNode, expanded: boolean): void {
+    if (!node.iconElement || node.type !== "collection") return;
+    const doc = this.getDoc();
+    node.iconElement.replaceChildren(
+      createIcon(expanded ? "folder-open" : "folder", { size: 15, doc }),
+    );
   }
 
-  /**
-   * 更新节点子元素的可见性
-   */
-  private updateNodeVisibility(node: TreeNode): void {
+  private updateNodeExpandVisual(node: TreeNode, level?: number): void {
+    if (node.expandButtonElement) {
+      node.expandButtonElement.classList.toggle("is-expanded", node.expanded);
+      node.expandButtonElement.setAttribute(
+        "aria-expanded",
+        node.expanded ? "true" : "false",
+      );
+    }
+    this.syncCollectionIcon(node, node.expanded);
     if (node.childrenContainer) {
-      node.childrenContainer.style.display = node.expanded ? "block" : "none";
+      node.childrenContainer.classList.toggle("is-expanded", node.expanded);
       if (node.expanded) {
-        this.renderChildren(node, this.getNodeDepth(node));
+        this.renderChildren(
+          node,
+          level !== undefined ? level + 1 : this.getNodeDepth(node),
+          null,
+          false,
+        );
       }
     }
   }
 
-  /**
-   * 懒渲染子节点列表
-   */
-  private renderChildren(node: TreeNode, level: number): void {
+  private renderChildren(
+    node: TreeNode,
+    level: number,
+    visibleIds: Set<string> | null,
+    isSearching: boolean,
+  ): void {
     if (!node.childrenContainer || node.childrenRendered) return;
-    const frag = Zotero.getMainWindow().document.createDocumentFragment();
-    for (const child of node.children) {
-      const el = this.createTreeNode(child, level);
-      frag.appendChild(el);
+    const doc = this.getDoc();
+    const frag = doc.createDocumentFragment();
+    const children = visibleIds
+      ? node.children.filter((c) => visibleIds.has(c.id))
+      : node.children;
+    for (const child of children) {
+      frag.appendChild(
+        this.createTreeNode(child, level, visibleIds, isSearching),
+      );
     }
     node.childrenContainer.appendChild(frag);
     node.childrenRendered = true;
   }
 
-  /**
-   * 计算节点深度 (用于懒渲染时子节点缩进)
-   */
   private getNodeDepth(node: TreeNode): number {
     let depth = 0;
     let current = node.parentNode;
@@ -1824,57 +1863,112 @@ export class LibraryScannerView extends BaseView {
       depth++;
       current = current.parentNode;
     }
-    return depth + 1; // 子节点深度 = 父节点深度 + 1
+    return depth + 1;
+  }
+
+  private areAllCollectionsExpanded(): boolean {
+    let hasCollection = false;
+    let allExpanded = true;
+    const visit = (nodes: TreeNode[]) => {
+      for (const node of nodes) {
+        if (node.type === "collection" && node.children.length > 0) {
+          hasCollection = true;
+          if (!node.expanded) {
+            allExpanded = false;
+            return;
+          }
+          visit(node.children);
+        }
+      }
+    };
+    visit(this.treeRoot);
+    return hasCollection && allExpanded;
+  }
+
+  private syncExpandAllButton(): void {
+    if (!this.expandAllButton) return;
+    const allExpanded = this.areAllCollectionsExpanded();
+    const labelSpan = this.expandAllButton.querySelector("span");
+    const nextLabel = getString(
+      allExpanded
+        ? "library-scanner-collapse-all"
+        : "library-scanner-expand-all",
+    );
+    if (labelSpan) {
+      labelSpan.textContent = nextLabel;
+    }
+    this.expandAllButton.disabled =
+      this.totalUnprocessed === 0 || this.searchQuery.length > 0;
+  }
+
+  private toggleExpandAll(): void {
+    if (this.totalUnprocessed === 0 || this.searchQuery.length > 0) return;
+    const targetExpanded = !this.areAllCollectionsExpanded();
+    const visit = (nodes: TreeNode[]) => {
+      for (const node of nodes) {
+        if (node.type === "collection" && node.children.length > 0) {
+          node.expanded = targetExpanded;
+          this.updateNodeExpandVisual(node);
+          visit(node.children);
+        }
+      }
+    };
+    visit(this.treeRoot);
+    this.syncExpandAllButton();
   }
 
   /**
-   * 切换节点选中状态(递归)
+   * 批量切换所有节点的选中状态（只更新数据模型与已渲染 DOM，不强制展开大树）
    */
-  private toggleNode(node: TreeNode, checked: boolean): void {
-    node.checked = checked;
+  private toggleAllNodes(checked: boolean): void {
+    for (const node of this.treeRoot) {
+      this.updateCheckedStateRecursive(node, checked);
+    }
+  }
 
-    // 更新复选框 UI
+  /**
+   * 递归更新节点的 checked / indeterminate 数据模型并同步已渲染的 checkbox DOM
+   */
+  private updateCheckedStateRecursive(node: TreeNode, checked: boolean): void {
+    node.checked = checked;
+    node.indeterminate = false;
     if (node.checkboxElement) {
       node.checkboxElement.checked = checked;
+      node.checkboxElement.indeterminate = false;
     }
-
-    // 如果被选中且有子节点,展开该节点
-    if (checked && node.type === "collection" && node.children.length > 0) {
-      node.expanded = true;
-      this.updateNodeVisibility(node);
-      // 更新展开图标
-      if (node.expandIconElement) {
-        node.expandIconElement.textContent = "▼";
-      }
-      // 展开时进行懒渲染
-      this.renderChildren(node, this.getNodeDepth(node));
-    }
-
-    // 递归处理所有子节点
     for (const child of node.children) {
-      this.toggleNode(child, checked);
+      this.updateCheckedStateRecursive(child, checked);
     }
+  }
 
-    // 更新父节点状态
+  /**
+   * 切换节点选中状态（向下递归数据与已渲染 DOM，向上精确计算三态）
+   */
+  private toggleNodeSelection(node: TreeNode, checked: boolean): void {
+    this.updateCheckedStateRecursive(node, checked);
     if (node.parentNode) {
       this.updateParentCheckState(node.parentNode);
     }
   }
 
   /**
-   * 更新父节点的选中状态
+   * 精确向上同步父节点三态：全选 / 半选 / 未选
    */
   private updateParentCheckState(node: TreeNode): void {
-    const allChecked = node.children.every((child) => child.checked);
-    const someChecked = node.children.some(
-      (child) => child.checked || this.hasCheckedChildren(child),
+    if (node.children.length === 0) return;
+    const allChecked = node.children.every(
+      (child) => child.checked && !child.indeterminate,
+    );
+    const anySelected = node.children.some(
+      (child) => child.checked || Boolean(child.indeterminate),
     );
 
-    node.checked = allChecked || someChecked;
+    node.checked = allChecked;
+    node.indeterminate = anySelected && !allChecked;
 
-    // 更新复选框 UI
     if (node.checkboxElement) {
       node.checkboxElement.checked = node.checked;
+      node.checkboxElement.indeterminate = node.indeterminate;
     }
 
     if (node.parentNode) {
@@ -1883,28 +1977,34 @@ export class LibraryScannerView extends BaseView {
   }
 
   /**
-   * 检查节点是否有选中的子节点
-   */
-  private hasCheckedChildren(node: TreeNode): boolean {
-    if (node.checked) return true;
-    return node.children.some((child) => this.hasCheckedChildren(child));
-  }
-
-  /**
-   * 更新选择计数
+   * 更新选择计数、顶栏全选三态与加入队列按钮状态
    */
   private updateSelectedCount(): void {
     this.selectedCount = this.countSelectedItems(this.treeRoot);
     this.renderSelectedCountText(this.selectedCount);
 
-    // 更新按钮状态
+    // 同步顶栏全选复选框三态
+    if (this.selectAllCheckbox) {
+      const hasItems = this.totalUnprocessed > 0;
+      const allSelected =
+        hasItems && this.selectedCount >= this.totalUnprocessed;
+      const someSelected = this.selectedCount > 0 && !allSelected;
+      this.selectAllCheckbox.disabled = !hasItems;
+      this.selectAllCheckbox.checked = allSelected;
+      this.selectAllCheckbox.indeterminate = someSelected;
+      if (this.selectAllLabelEl) {
+        this.selectAllLabelEl.textContent = getString(
+          allSelected
+            ? "library-scanner-deselect-all-btn"
+            : "library-scanner-select-all-btn",
+        );
+      }
+    }
+
+    // 更新确认按钮状态
     const confirmButton = this.getConfirmButton();
     if (confirmButton) {
       confirmButton.disabled = this.isEnqueuing || this.selectedCount === 0;
-      confirmButton.style.opacity = confirmButton.disabled ? "0.5" : "1";
-      confirmButton.style.cursor = confirmButton.disabled
-        ? "not-allowed"
-        : "pointer";
     }
   }
 
@@ -1979,7 +2079,9 @@ export class LibraryScannerView extends BaseView {
             type: "success",
           })
           .show();
-        MainWindow.getInstance().switchTab("tasks");
+        if (this.isVisible) {
+          MainWindow.getInstance().switchTab("tasks");
+        }
         return;
       }
 
@@ -2016,7 +2118,9 @@ export class LibraryScannerView extends BaseView {
             type: "success",
           })
           .show();
-        MainWindow.getInstance().switchTab("tasks");
+        if (this.isVisible) {
+          MainWindow.getInstance().switchTab("tasks");
+        }
         return;
       }
 
@@ -2043,7 +2147,7 @@ export class LibraryScannerView extends BaseView {
 
       const progressWin = new ztoolkit.ProgressWindow(getString("app-name"));
       progressWin.createLine({
-        text: getString("library-scanner-queue-added", {
+        text: getString("library-scanner-queue-added-clean", {
           args: { count: taskIds.length, target: targetLabel },
         }),
         type: "success",
@@ -2059,12 +2163,14 @@ export class LibraryScannerView extends BaseView {
       }
       progressWin.show();
 
-      MainWindow.getInstance().switchTab("tasks");
+      if (this.isVisible) {
+        MainWindow.getInstance().switchTab("tasks");
+      }
     } catch (error) {
       this.log("[LibraryScanner] 批量添加任务失败", error);
       new ztoolkit.ProgressWindow(getString("app-name"))
         .createLine({
-          text: getString("library-scanner-queue-failed", {
+          text: getString("library-scanner-queue-failed-clean", {
             args: {
               error: error instanceof Error ? error.message : String(error),
             },

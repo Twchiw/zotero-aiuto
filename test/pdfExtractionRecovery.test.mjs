@@ -904,7 +904,13 @@ function clipboardHost(nativeCopy, browserCopy) {
   const { TaskQueueView } = loadSource(
     "modules/views/TaskQueueView.ts",
     {
-      "./BaseView": { BaseView: class {} },
+      "./BaseView": {
+        BaseView: class {
+          getDoc() {
+            return win.document;
+          }
+        },
+      },
       "../../utils/locale": locale,
     },
     {

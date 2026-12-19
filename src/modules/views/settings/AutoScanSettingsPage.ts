@@ -1,9 +1,9 @@
 /**
- * 自动扫描与编排设置页
+ * 自动扫描与编排设置页（macOS Sequoia 设计系统）
  *
- * - 自动扫描总开关（变更后立即调用 AutoScanManager.getInstance().reload()）
- * - 监听合集白名单 / 排除合集黑名单（基于 listLibraryCollections 层级路径）
- * - 全局有序自动模板清单（勾选启用、上下排序、配置严格前置依赖 dependsOnTemplateIds）
+ * - 自动扫描总开关（变更后立即保存并重载 AutoScanManager）
+ * - 监听合集白名单 / 排除合集黑名单（实时搜索、已选计数、清空、互斥冲突提示）
+ * - 全局有序自动模板清单（开关、上下排序、前置依赖芯片选择、失效依赖显式提示）
  */
 
 import { getString } from "../../../utils/locale";
@@ -18,14 +18,27 @@ import {
   listLibraryCollections,
   type CollectionNode,
 } from "../../zoteroItemTaxonomy";
-import { createCard, createNotice, createStyledButton } from "../ui/components";
-
-const HTML_NS = "http://www.w3.org/1999/xhtml";
+import {
+  createButton,
+  createInsetGroup,
+  createSaveIndicator,
+  createSearchInput,
+  createSettingRow,
+  createToggleSwitch,
+  type SaveIndicatorHandle,
+} from "../ui/components";
+import { createIcon } from "../ui/icons";
+import { createHtmlElement } from "../ui/theme";
 
 interface DraftAutoRunRow {
   template: ProcessingTemplate;
   enabled: boolean;
   dependsOnTemplateIds: string[];
+}
+
+interface DroppedDepsNotice {
+  templateName: string;
+  depNames: string[];
 }
 
 function getAllCollections(): CollectionNode[] {
@@ -38,30 +51,23 @@ function getAllCollections(): CollectionNode[] {
 
 export class AutoScanSettingsPage {
   private container: HTMLElement;
-  private readonly doc: Document;
   private includeIds = new Set<number>();
   private excludeIds = new Set<number>();
+  private includeSearch = "";
+  private excludeSearch = "";
   private rows: DraftAutoRunRow[] = [];
   private autoScanEnabled = false;
   private collections: CollectionNode[] = [];
+  private droppedNotice: DroppedDepsNotice | null = null;
+  private droppedNoticeEl: HTMLElement | null = null;
+  private saveIndicator: SaveIndicatorHandle | null = null;
 
   constructor(container: HTMLElement) {
     this.container = container;
-    this.doc = container.ownerDocument || Zotero.getMainWindow().document;
   }
 
-  private el<K extends keyof HTMLElementTagNameMap>(
-    tag: K,
-    styles?: Partial<CSSStyleDeclaration>,
-    text?: string,
-  ): HTMLElementTagNameMap[K] {
-    const node = this.doc.createElementNS(
-      HTML_NS,
-      tag,
-    ) as HTMLElementTagNameMap[K];
-    if (styles) Object.assign(node.style, styles);
-    if (text !== undefined) node.textContent = text;
-    return node;
+  private getDoc(): Document {
+    return this.container.ownerDocument || Zotero.getMainWindow().document;
   }
 
   private loadState(): void {
@@ -69,6 +75,7 @@ export class AutoScanSettingsPage {
     this.collections = getAllCollections();
     this.includeIds = new Set(TemplateStore.getAutoScanIncludeCollections());
     this.excludeIds = new Set(TemplateStore.getAutoScanExcludeCollections());
+    this.droppedNotice = null;
 
     const templates = TemplateStore.listTemplates();
     const byId = new Map(templates.map((t) => [t.id, t]));
@@ -97,13 +104,38 @@ export class AutoScanSettingsPage {
     this.rows = ordered;
   }
 
-  private saveOrder(): void {
+  private reloadManager(): void {
+    try {
+      AutoScanManager.getInstance().reload();
+    } catch {
+      // Best effort in tests
+    }
+  }
+
+  private saveOrder(movedTemplateName?: string): void {
     const entries: AutoRunTemplateEntry[] = [];
     const earlierIds = new Set<string>();
+    const nameById = new Map(
+      this.rows.map((row) => [row.template.id, row.template.name]),
+    );
+    const droppedNotices: DroppedDepsNotice[] = [];
+
     for (const row of this.rows) {
-      const validDeps = row.dependsOnTemplateIds.filter((id) =>
-        earlierIds.has(id),
-      );
+      const validDeps: string[] = [];
+      const droppedNames: string[] = [];
+      for (const id of row.dependsOnTemplateIds) {
+        if (earlierIds.has(id)) {
+          validDeps.push(id);
+        } else {
+          droppedNames.push(nameById.get(id) || id);
+        }
+      }
+      if (droppedNames.length > 0) {
+        droppedNotices.push({
+          templateName: row.template.name,
+          depNames: droppedNames,
+        });
+      }
       row.dependsOnTemplateIds = validDeps;
       entries.push({
         templateId: row.template.id,
@@ -112,145 +144,207 @@ export class AutoScanSettingsPage {
       });
       earlierIds.add(row.template.id);
     }
+
+    if (droppedNotices.length > 0) {
+      const primary =
+        droppedNotices.find((n) => n.templateName === movedTemplateName) ||
+        droppedNotices[0];
+      this.droppedNotice = primary;
+    }
+
     TemplateStore.saveAutoRunTemplateOrder(entries);
+    this.reloadManager();
+    this.saveIndicator?.showSaved();
   }
 
   private saveFilters(): void {
     TemplateStore.saveAutoScanIncludeCollections(Array.from(this.includeIds));
     TemplateStore.saveAutoScanExcludeCollections(Array.from(this.excludeIds));
+    this.reloadManager();
+    this.saveIndicator?.showSaved();
   }
 
-  private showToast(text: string): void {
-    new ztoolkit.ProgressWindow(getString("settings-autoscan-title"), {
-      closeOnClick: true,
-      closeTime: 2200,
-    })
-      .createLine({ text, type: "success" })
-      .show();
-  }
-
-  private createCheckboxRow(
-    label: string,
-    checked: boolean,
-    onChange: (checked: boolean) => void,
-    desc?: string,
-  ): HTMLElement {
-    const wrap = this.el("label", {
-      display: "flex",
-      alignItems: "flex-start",
-      gap: "8px",
-      cursor: "pointer",
-      fontSize: "13px",
-      color: "var(--ai-text)",
-    });
-    const cb = this.el("input") as HTMLInputElement;
-    cb.type = "checkbox";
-    cb.checked = checked;
-    Object.assign(cb.style, {
-      marginTop: "2px",
-      width: "16px",
-      height: "16px",
-      cursor: "pointer",
-      flexShrink: "0",
-    });
-    cb.addEventListener("change", () => onChange(cb.checked));
-    const textWrap = this.el("div");
-    textWrap.appendChild(this.el("div", { fontWeight: "500" }, label));
-    if (desc) {
-      textWrap.appendChild(
-        this.el(
-          "div",
-          {
-            fontSize: "12px",
-            color: "var(--ai-text-muted)",
-            marginTop: "2px",
-          },
-          desc,
-        ),
-      );
-    }
-    wrap.appendChild(cb);
-    wrap.appendChild(textWrap);
-    return wrap;
-  }
-
-  private createOrderBtn(
-    text: string,
-    title: string,
-    disabled: boolean,
-    onClick: () => void,
-  ): HTMLButtonElement {
-    const btn = this.el("button", {
-      width: "28px",
-      height: "28px",
-      border: "1px solid #59c0bc",
-      borderRadius: "4px",
-      background: disabled ? "rgba(128,128,128,0.08)" : "transparent",
-      color: disabled ? "var(--ai-text-muted)" : "#59c0bc",
-      cursor: disabled ? "default" : "pointer",
-      fontSize: "13px",
-      lineHeight: "1",
-      padding: "0",
-    }) as HTMLButtonElement;
-    btn.type = "button";
-    btn.textContent = text;
-    btn.title = title;
-    btn.disabled = disabled;
-    btn.addEventListener("click", () => {
-      if (!disabled) onClick();
-    });
-    return btn;
-  }
-
-  private renderCollectionPicker(
-    selected: Set<number>,
-    onToggle: (id: number, checked: boolean) => void,
-    emptyHint: string,
-  ): HTMLElement {
-    const wrap = this.el("div", {
-      display: "flex",
-      flexDirection: "column",
-      gap: "6px",
-      maxHeight: "190px",
-      overflowY: "auto",
-      border: "1px solid var(--ai-border)",
-      borderRadius: "6px",
-      padding: "10px",
-      background: "var(--ai-bg)",
-    });
-
-    if (this.collections.length === 0) {
-      wrap.appendChild(
-        this.el(
-          "div",
-          { fontSize: "12px", color: "var(--ai-text-muted)" },
-          getString("settings-templates-no-collections"),
-        ),
-      );
-      return wrap;
-    }
-
-    wrap.appendChild(
-      this.el(
-        "div",
-        {
-          fontSize: "11.5px",
-          color: "var(--ai-text-muted)",
-          marginBottom: "4px",
-        },
-        emptyHint,
-      ),
-    );
-
+  private getConflictNames(): string[] {
+    const names: string[] = [];
     for (const node of this.collections) {
-      wrap.appendChild(
-        this.createCheckboxRow(node.path, selected.has(node.id), (checked) => {
-          onToggle(node.id, checked);
-        }),
-      );
+      if (this.includeIds.has(node.id) && this.excludeIds.has(node.id)) {
+        names.push(node.path);
+      }
     }
+    return names;
+  }
 
-    return wrap;
+  private buildNotice(
+    doc: Document,
+    text: string,
+    type: "warn" | "info" = "warn",
+  ): HTMLElement {
+    return createHtmlElement(doc, "div", {
+      className: `ai-notice ai-notice--${type}`,
+      attributes: { role: "status" },
+      styles: { marginBottom: "0" },
+      children: [
+        createHtmlElement(doc, "span", {
+          className: "ai-notice__icon",
+          attributes: { "aria-hidden": "true" },
+          children: [
+            createIcon(type === "warn" ? "alert-triangle" : "about", {
+              size: 15,
+              doc,
+            }),
+          ],
+        }),
+        createHtmlElement(doc, "div", {
+          className: "ai-notice__body",
+          textContent: text,
+        }),
+      ],
+    });
+  }
+
+  private renderCollectionColumn(options: {
+    doc: Document;
+    role: "include" | "exclude";
+    title: string;
+    hint: string;
+    selected: Set<number>;
+    otherSet: Set<number>;
+    searchValue: string;
+    onSearchChange: (val: string) => void;
+    onToggle: (id: number, checked: boolean) => void;
+    onClear: () => void;
+  }): HTMLElement {
+    const { doc, selected, otherSet } = options;
+    const col = createHtmlElement(doc, "div", {
+      className: "ai-autoscan-col",
+    });
+
+    const countBadge = createHtmlElement(doc, "span", {
+      className: "ai-pill ai-pill--info",
+      textContent: getString("settings-autoscan-selected-count", {
+        args: { count: selected.size },
+      }),
+    });
+
+    const clearBtn = createButton({
+      label: getString("settings-autoscan-clear-selection"),
+      variant: "subtle",
+      size: "sm",
+      disabled: selected.size === 0,
+      doc,
+      onClick: () => {
+        if (selected.size === 0) return;
+        options.onClear();
+      },
+    });
+
+    const header = createHtmlElement(doc, "div", {
+      className: "ai-autoscan-col__header",
+      children: [
+        createHtmlElement(doc, "div", {
+          className: "ai-autoscan-col__title-wrap",
+          children: [
+            createHtmlElement(doc, "span", {
+              className: "ai-autoscan-col__title",
+              textContent: options.title,
+            }),
+            countBadge,
+          ],
+        }),
+        clearBtn,
+      ],
+    });
+
+    const hintEl = createHtmlElement(doc, "div", {
+      className: "ai-autoscan-col__hint",
+      textContent: options.hint,
+    });
+
+    const listEl = createHtmlElement(doc, "div", {
+      className: "ai-autoscan-col__list",
+      attributes: { "data-list-role": options.role },
+    });
+
+    const renderListItems = (query: string) => {
+      listEl.textContent = "";
+      if (this.collections.length === 0) {
+        listEl.appendChild(
+          createHtmlElement(doc, "div", {
+            className: "ai-endpoint-models__empty",
+            textContent: getString("settings-templates-no-collections"),
+          }),
+        );
+        return;
+      }
+
+      const q = query.trim().toLowerCase();
+      const filtered = q
+        ? this.collections.filter((node) => node.path.toLowerCase().includes(q))
+        : this.collections;
+
+      if (filtered.length === 0) {
+        listEl.appendChild(
+          createHtmlElement(doc, "div", {
+            className: "ai-endpoint-models__empty",
+            textContent: getString(
+              "settings-autoscan-collections-empty-search",
+            ),
+          }),
+        );
+        return;
+      }
+
+      for (const node of filtered) {
+        const isChecked = selected.has(node.id);
+        const isConflict = isChecked && otherSet.has(node.id);
+        const row = createHtmlElement(doc, "label", {
+          className: `ai-autoscan-check-item${isConflict ? " is-conflict" : ""}`,
+        });
+
+        const cb = createHtmlElement(doc, "input", {
+          attributes: { type: "checkbox" },
+        });
+        cb.checked = isChecked;
+        cb.addEventListener("change", () => {
+          options.onToggle(node.id, cb.checked);
+        });
+
+        const textEl = createHtmlElement(doc, "span", {
+          className: "ai-autoscan-check-item__label",
+          textContent: node.path,
+          title: node.path,
+        });
+
+        row.append(cb, textEl);
+
+        if (isConflict) {
+          row.appendChild(
+            createHtmlElement(doc, "span", {
+              className: "ai-pill ai-pill--warn",
+              textContent: getString("settings-autoscan-conflict-badge"),
+            }),
+          );
+        }
+
+        listEl.appendChild(row);
+      }
+    };
+
+    const search = createSearchInput({
+      value: options.searchValue,
+      placeholder: getString(
+        "settings-autoscan-search-collections-placeholder",
+      ),
+      doc,
+      onInput: (val) => {
+        options.onSearchChange(val);
+        renderListItems(val);
+      },
+    });
+
+    renderListItems(options.searchValue);
+    col.append(header, hintEl, search.container, listEl);
+    return col;
   }
 
   public render(): void {
@@ -259,284 +353,377 @@ export class AutoScanSettingsPage {
   }
 
   private renderView(): void {
-    this.container.innerHTML = "";
+    const doc = this.getDoc();
+    const prevIncludeList = this.container.querySelector(
+      '[data-list-role="include"]',
+    ) as HTMLElement | null;
+    const prevExcludeList = this.container.querySelector(
+      '[data-list-role="exclude"]',
+    ) as HTMLElement | null;
+    const savedIncludeScroll = prevIncludeList ? prevIncludeList.scrollTop : 0;
+    const savedExcludeScroll = prevExcludeList ? prevExcludeList.scrollTop : 0;
+    this.droppedNoticeEl = null;
+    this.container.textContent = "";
 
-    const wrapper = this.el("div", {
-      display: "flex",
-      flexDirection: "column",
-      gap: "16px",
-      maxWidth: "860px",
+    const saveIndicator = createSaveIndicator(doc);
+    this.saveIndicator = saveIndicator;
+
+    const header = createHtmlElement(doc, "header", {
+      className: "ai-page__header",
+      children: [
+        createHtmlElement(doc, "div", {
+          className: "ai-page__header-main",
+          children: [
+            createHtmlElement(doc, "h2", {
+              className: "ai-page__title",
+              textContent: getString("settings-autoscan-title"),
+            }),
+            createHtmlElement(doc, "p", {
+              className: "ai-page__subtitle",
+              textContent: getString("settings-autoscan-description"),
+            }),
+          ],
+        }),
+        createHtmlElement(doc, "div", {
+          className: "ai-page__actions",
+          children: [saveIndicator.element],
+        }),
+      ],
     });
 
-    wrapper.appendChild(
-      this.el(
-        "h2",
-        {
-          color: "#59c0bc",
-          margin: "0 0 4px 0",
-          fontSize: "20px",
-          borderBottom: "2px solid #59c0bc",
-          paddingBottom: "10px",
-        },
-        getString("settings-autoscan-title"),
-      ),
-    );
+    const body = createHtmlElement(doc, "div", {
+      className: "ai-page__body",
+    });
 
-    wrapper.appendChild(
-      createNotice(getString("settings-autoscan-description"), "info"),
-    );
-
-    // 1. 总开关
-    const masterBody = this.createCheckboxRow(
-      getString("settings-ui-auto-scan"),
-      this.autoScanEnabled,
-      (checked) => {
+    // 1. 自动扫描总开关
+    const masterGroup = createInsetGroup({
+      title: getString("settings-autoscan-section-master"),
+      doc,
+    });
+    const masterToggle = createToggleSwitch({
+      id: "setting-autoScan",
+      checked: this.autoScanEnabled,
+      doc,
+      onChange: (checked) => {
         this.autoScanEnabled = checked;
         setPref("autoScan", checked);
-        AutoScanManager.getInstance().reload();
-        this.showToast(getString("settings-autoscan-saved"));
+        this.reloadManager();
+        this.saveIndicator?.showSaved();
       },
-      getString("settings-ui-auto-scan-help"),
+    });
+    masterGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-ui-auto-scan"),
+        description: getString("settings-ui-auto-scan-help"),
+        control: masterToggle,
+        doc,
+      }),
     );
-    wrapper.appendChild(
-      createCard(
-        "generic",
-        getString("settings-autoscan-section-master"),
-        masterBody,
-      ),
-    );
+    body.appendChild(masterGroup.root);
 
-    // 2. 合集白名单 / 黑名单
-    const filtersBody = this.el("div", {
-      display: "grid",
-      gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
-      gap: "14px",
+    // 2. 合集过滤规则（白名单 / 黑名单）
+    const filterGroup = createInsetGroup({
+      title: getString("settings-autoscan-section-collections"),
+      doc,
     });
 
-    const includeCol = this.el("div", {
-      display: "flex",
-      flexDirection: "column",
-      gap: "6px",
+    const conflictNames = this.getConflictNames();
+    if (conflictNames.length > 0) {
+      const noticeWrap = createHtmlElement(doc, "div", {
+        styles: { padding: "12px 16px 0" },
+        children: [
+          this.buildNotice(
+            doc,
+            getString("settings-autoscan-conflict-warning", {
+              args: { names: conflictNames.join("、") },
+            }),
+            "warn",
+          ),
+        ],
+      });
+      filterGroup.card.appendChild(noticeWrap);
+    }
+
+    const grid = createHtmlElement(doc, "div", {
+      className: "ai-autoscan-grid",
     });
-    includeCol.appendChild(
-      this.el(
-        "div",
-        { fontSize: "13px", fontWeight: "600", color: "var(--ai-text)" },
-        getString("settings-autoscan-include-collections"),
-      ),
-    );
-    includeCol.appendChild(
-      this.renderCollectionPicker(
-        this.includeIds,
-        (id, checked) => {
+    grid.appendChild(
+      this.renderCollectionColumn({
+        doc,
+        role: "include",
+        title: getString("settings-autoscan-include-collections"),
+        hint: getString("settings-autoscan-include-hint"),
+        selected: this.includeIds,
+        otherSet: this.excludeIds,
+        searchValue: this.includeSearch,
+        onSearchChange: (val) => {
+          this.includeSearch = val;
+        },
+        onToggle: (id, checked) => {
           if (checked) this.includeIds.add(id);
           else this.includeIds.delete(id);
           this.saveFilters();
+          this.renderView();
+          this.saveIndicator?.showSaved();
         },
-        getString("settings-autoscan-include-hint"),
-      ),
+        onClear: () => {
+          this.includeIds.clear();
+          this.saveFilters();
+          this.renderView();
+          this.saveIndicator?.showSaved();
+        },
+      }),
     );
-
-    const excludeCol = this.el("div", {
-      display: "flex",
-      flexDirection: "column",
-      gap: "6px",
-    });
-    excludeCol.appendChild(
-      this.el(
-        "div",
-        { fontSize: "13px", fontWeight: "600", color: "var(--ai-text)" },
-        getString("settings-autoscan-exclude-collections"),
-      ),
-    );
-    excludeCol.appendChild(
-      this.renderCollectionPicker(
-        this.excludeIds,
-        (id, checked) => {
+    grid.appendChild(
+      this.renderCollectionColumn({
+        doc,
+        role: "exclude",
+        title: getString("settings-autoscan-exclude-collections"),
+        hint: getString("settings-autoscan-exclude-hint"),
+        selected: this.excludeIds,
+        otherSet: this.includeIds,
+        searchValue: this.excludeSearch,
+        onSearchChange: (val) => {
+          this.excludeSearch = val;
+        },
+        onToggle: (id, checked) => {
           if (checked) this.excludeIds.add(id);
           else this.excludeIds.delete(id);
           this.saveFilters();
+          this.renderView();
+          this.saveIndicator?.showSaved();
         },
-        getString("settings-autoscan-exclude-hint"),
-      ),
+        onClear: () => {
+          this.excludeIds.clear();
+          this.saveFilters();
+          this.renderView();
+          this.saveIndicator?.showSaved();
+        },
+      }),
     );
+    filterGroup.card.appendChild(grid);
+    body.appendChild(filterGroup.root);
 
-    filtersBody.appendChild(includeCol);
-    filtersBody.appendChild(excludeCol);
-    wrapper.appendChild(
-      createCard(
-        "generic",
-        getString("settings-autoscan-section-collections"),
-        filtersBody,
-      ),
-    );
-
-    // 3. 全局有序自动模板清单
-    const orderBody = this.el("div", {
-      display: "flex",
-      flexDirection: "column",
-      gap: "10px",
+    // 3. 全局有序自动模板清单与前置依赖
+    const orderGroup = createInsetGroup({
+      title: getString("settings-autoscan-section-order"),
+      description: getString("settings-autoscan-order-desc"),
+      doc,
     });
-    orderBody.appendChild(
-      this.el(
-        "div",
-        { fontSize: "12.5px", color: "var(--ai-text-muted)" },
-        getString("settings-autoscan-order-desc"),
-      ),
-    );
 
-    this.rows.forEach((row, index) => {
-      const card = this.el("div", {
-        border: row.enabled
-          ? "1px solid rgba(89,192,188,0.65)"
-          : "1px solid var(--ai-border)",
-        borderRadius: "6px",
-        padding: "10px 12px",
-        background: row.enabled ? "rgba(89,192,188,0.06)" : "var(--ai-bg)",
-        display: "flex",
-        flexDirection: "column",
-        gap: "8px",
-      });
-
-      const topRow = this.el("div", {
-        display: "grid",
-        gridTemplateColumns: "auto 1fr auto",
-        gap: "10px",
-        alignItems: "center",
-      });
-
-      const badge = this.el(
-        "span",
-        {
-          fontSize: "11px",
-          fontWeight: "700",
-          color: "#59c0bc",
-          minWidth: "24px",
-        },
-        `#${index + 1}`,
-      );
-
-      const labelWrap = this.el("div");
-      const titleSuffix = row.template.enabled
-        ? ""
-        : ` (${getString("template-run-dialog-disabled-tag")})`;
-      labelWrap.appendChild(
-        this.createCheckboxRow(
-          `${row.template.name}${titleSuffix}`,
-          row.enabled,
-          (checked) => {
-            row.enabled = checked;
-            this.saveOrder();
-            this.renderView();
-          },
-          row.template.inputs.attachmentFulltext
-            ? getString("settings-autoscan-requires-attachment")
-            : getString("settings-autoscan-metadata-only"),
-        ),
-      );
-
-      const controls = this.el("div", { display: "flex", gap: "6px" });
-      controls.appendChild(
-        this.createOrderBtn(
-          "↑",
-          getString("template-move-up"),
-          index === 0,
-          () => {
-            [this.rows[index - 1], this.rows[index]] = [
-              this.rows[index],
-              this.rows[index - 1],
-            ];
-            this.saveOrder();
-            this.renderView();
-          },
-        ),
-      );
-      controls.appendChild(
-        this.createOrderBtn(
-          "↓",
-          getString("template-move-down"),
-          index === this.rows.length - 1,
-          () => {
-            [this.rows[index], this.rows[index + 1]] = [
-              this.rows[index + 1],
-              this.rows[index],
-            ];
-            this.saveOrder();
-            this.renderView();
-          },
-        ),
-      );
-
-      topRow.appendChild(badge);
-      topRow.appendChild(labelWrap);
-      topRow.appendChild(controls);
-      card.appendChild(topRow);
-
-      // 仅展示排在其前面的模板作为可选严格前置依赖
-      if (index > 0) {
-        const depWrap = this.el("div", {
-          paddingLeft: "34px",
-          display: "flex",
-          flexDirection: "column",
-          gap: "4px",
-        });
-        depWrap.appendChild(
-          this.el(
-            "div",
-            { fontSize: "11.5px", color: "var(--ai-text-muted)" },
-            getString("settings-autoscan-depends-label"),
-          ),
-        );
-        const depRow = this.el("div", {
-          display: "flex",
-          flexWrap: "wrap",
-          gap: "12px",
-        });
-        for (const earlier of this.rows.slice(0, index)) {
-          const depId = earlier.template.id;
-          depRow.appendChild(
-            this.createCheckboxRow(
-              earlier.template.name,
-              row.dependsOnTemplateIds.includes(depId),
-              (checked) => {
-                const next = new Set(row.dependsOnTemplateIds);
-                if (checked) next.add(depId);
-                else next.delete(depId);
-                row.dependsOnTemplateIds = Array.from(next);
-                this.saveOrder();
+    if (this.droppedNotice) {
+      const noticeWrap = createHtmlElement(doc, "div", {
+        styles: { padding: "12px 16px 0" },
+        children: [
+          this.buildNotice(
+            doc,
+            getString("settings-autoscan-deps-dropped-notice", {
+              args: {
+                template: this.droppedNotice.templateName,
+                deps: this.droppedNotice.depNames.join("、"),
               },
-            ),
-          );
+            }),
+            "warn",
+          ),
+        ],
+      });
+      this.droppedNoticeEl = noticeWrap;
+      orderGroup.card.appendChild(noticeWrap);
+    }
+
+    if (this.rows.length === 0) {
+      orderGroup.card.appendChild(
+        createHtmlElement(doc, "div", {
+          className: "ai-endpoint-models__empty",
+          textContent: getString("settings-autoscan-empty-templates"),
+        }),
+      );
+    } else {
+      const orderList = createHtmlElement(doc, "div", {
+        className: "ai-autoscan-order-list",
+      });
+
+      this.rows.forEach((row, index) => {
+        const rowEl = createHtmlElement(doc, "div", {
+          className: `ai-autoscan-order-row${row.enabled ? " is-enabled" : ""}`,
+        });
+
+        const badge = createHtmlElement(doc, "span", {
+          className: "ai-autoscan-order-badge",
+          textContent: `#${index + 1}`,
+        });
+
+        const toggle = createToggleSwitch({
+          checked: row.enabled,
+          doc,
+          onChange: (checked) => {
+            row.enabled = checked;
+            this.droppedNotice = null;
+            this.saveOrder();
+            this.renderView();
+            this.saveIndicator?.showSaved();
+          },
+        });
+        toggle.input.setAttribute("aria-label", row.template.name);
+
+        const titleSuffix = row.template.enabled
+          ? ""
+          : ` (${getString("template-run-dialog-disabled-tag")})`;
+        const info = createHtmlElement(doc, "div", {
+          className: "ai-autoscan-order-row__info",
+          children: [
+            createHtmlElement(doc, "div", {
+              className: "ai-autoscan-order-row__name",
+              textContent: `${row.template.name}${titleSuffix}`,
+              title: row.template.name,
+            }),
+            createHtmlElement(doc, "div", {
+              className: "ai-autoscan-order-row__desc",
+              textContent: row.template.inputs.attachmentFulltext
+                ? getString("settings-autoscan-requires-attachment")
+                : getString("settings-autoscan-metadata-only"),
+            }),
+          ],
+        });
+
+        const left = createHtmlElement(doc, "div", {
+          className: "ai-autoscan-order-row__left",
+          children: [badge, toggle, info],
+        });
+
+        const moveActions = createHtmlElement(doc, "div", {
+          className: "ai-autoscan-order-row__actions",
+          children: [
+            createButton({
+              icon: "arrow-up",
+              iconOnly: true,
+              variant: "subtle",
+              size: "sm",
+              label: getString("template-move-up"),
+              disabled: index === 0,
+              doc,
+              onClick: () => {
+                if (index <= 0) return;
+                this.droppedNotice = null;
+                [this.rows[index - 1], this.rows[index]] = [
+                  this.rows[index],
+                  this.rows[index - 1],
+                ];
+                this.saveOrder(row.template.name);
+                this.renderView();
+                this.saveIndicator?.showSaved();
+              },
+            }),
+            createButton({
+              icon: "arrow-down",
+              iconOnly: true,
+              variant: "subtle",
+              size: "sm",
+              label: getString("template-move-down"),
+              disabled: index === this.rows.length - 1,
+              doc,
+              onClick: () => {
+                if (index >= this.rows.length - 1) return;
+                this.droppedNotice = null;
+                [this.rows[index], this.rows[index + 1]] = [
+                  this.rows[index + 1],
+                  this.rows[index],
+                ];
+                this.saveOrder(row.template.name);
+                this.renderView();
+                this.saveIndicator?.showSaved();
+              },
+            }),
+          ],
+        });
+
+        const mainRow = createHtmlElement(doc, "div", {
+          className: "ai-autoscan-order-row__main",
+          children: [left, moveActions],
+        });
+        rowEl.appendChild(mainRow);
+
+        if (index > 0) {
+          const depWrap = createHtmlElement(doc, "div", {
+            className: "ai-autoscan-deps",
+            children: [
+              createHtmlElement(doc, "span", {
+                className: "ai-autoscan-deps__label",
+                textContent: `${getString("settings-autoscan-depends-short")}:`,
+                title: getString("settings-autoscan-depends-label"),
+              }),
+            ],
+          });
+
+          for (const earlier of this.rows.slice(0, index)) {
+            const depId = earlier.template.id;
+            const active = row.dependsOnTemplateIds.includes(depId);
+            const chip = createHtmlElement(doc, "button", {
+              className: `ai-dep-chip${active ? " is-active" : ""}`,
+              attributes: {
+                type: "button",
+                "aria-pressed": active ? "true" : "false",
+              },
+              children: [
+                active
+                  ? createIcon("check", { size: 11, strokeWidth: 2, doc })
+                  : null,
+                createHtmlElement(doc, "span", {
+                  textContent: earlier.template.name,
+                }),
+              ],
+            });
+            chip.addEventListener("click", () => {
+              const next = new Set(row.dependsOnTemplateIds);
+              if (next.has(depId)) next.delete(depId);
+              else next.add(depId);
+              row.dependsOnTemplateIds = Array.from(next);
+              const isNowActive = next.has(depId);
+              chip.classList.toggle("is-active", isNowActive);
+              chip.setAttribute("aria-pressed", isNowActive ? "true" : "false");
+              chip.textContent = "";
+              if (isNowActive) {
+                chip.appendChild(
+                  createIcon("check", { size: 11, strokeWidth: 2, doc }),
+                );
+              }
+              chip.appendChild(
+                createHtmlElement(doc, "span", {
+                  textContent: earlier.template.name,
+                }),
+              );
+              this.droppedNotice = null;
+              this.droppedNoticeEl?.remove();
+              this.droppedNoticeEl = null;
+              this.saveOrder();
+            });
+            depWrap.appendChild(chip);
+          }
+
+          rowEl.appendChild(depWrap);
         }
-        depWrap.appendChild(depRow);
-        card.appendChild(depWrap);
-      }
 
-      orderBody.appendChild(card);
+        orderList.appendChild(rowEl);
+      });
+
+      orderGroup.card.appendChild(orderList);
+    }
+
+    body.appendChild(orderGroup.root);
+
+    const page = createHtmlElement(doc, "div", {
+      className: "ai-page ai-settings-page",
+      children: [header, body],
     });
+    this.container.appendChild(page);
 
-    const saveBtn = createStyledButton(
-      getString("settings-autoscan-save-btn"),
-      "#4caf50",
-      "small",
-    );
-    saveBtn.style.alignSelf = "flex-start";
-    saveBtn.addEventListener("click", () => {
-      this.saveFilters();
-      this.saveOrder();
-      AutoScanManager.getInstance().reload();
-      this.showToast(getString("settings-autoscan-saved"));
-    });
-    orderBody.appendChild(saveBtn);
-
-    wrapper.appendChild(
-      createCard(
-        "generic",
-        getString("settings-autoscan-section-order"),
-        orderBody,
-      ),
-    );
-
-    this.container.appendChild(wrapper);
+    const nextIncludeList = this.container.querySelector(
+      '[data-list-role="include"]',
+    ) as HTMLElement | null;
+    const nextExcludeList = this.container.querySelector(
+      '[data-list-role="exclude"]',
+    ) as HTMLElement | null;
+    if (nextIncludeList) nextIncludeList.scrollTop = savedIncludeScroll;
+    if (nextExcludeList) nextExcludeList.scrollTop = savedExcludeScroll;
   }
 }

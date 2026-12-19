@@ -1,33 +1,42 @@
 /**
  * ================================================================
- * 主窗口容器
+ * 主窗口容器（macOS Sequoia 单层左侧 Sidebar 导航版）
  * ================================================================
  *
- * 精简后的 3 视图结构：
- * - TaskQueueView (tasks): 任务队列管理（默认入口）
- * - SettingsView (settings): 设置与提示词管理
- * - LibraryScannerView (scanner): 手动批量扫描
+ * 导航分组：
+ * - 工作区: tasks（任务队列，含实时徽标）、scanner（批量扫描）
+ * - 配置: settings:modelPlatform / api / templates / autoScan / generalData / about
  *
  * @module MainWindow
  */
 
-import { config } from "../../../package.json";
 import { TaskQueueView } from "./TaskQueueView";
-import { SettingsView } from "./SettingsView";
+import { SettingsView, type SettingCategory } from "./SettingsView";
 import { LibraryScannerView } from "./LibraryScannerView";
 import { BaseView } from "./BaseView";
 import type { AiNoteKind } from "../aiNoteService";
+import { TaskQueueManager } from "../taskQueue";
 import { getString } from "../../utils/locale";
 import {
-  createMainWindowScaffold,
-  type MainTabDescriptor,
-  type MainWindowScaffoldRefs,
+  createUnifiedWindowScaffold,
+  type SidebarSectionDescriptor,
+  type UnifiedWindowScaffoldRefs,
 } from "./layout/windowScaffold";
+import {
+  applyThemeToElement,
+  ensureThemeStyles,
+  THEME_COMPACT_CLASS,
+} from "./ui/theme";
 
 /**
- * 标签页类型
+ * 顶层视图类型（保持向后兼容）
  */
 export type TabType = "tasks" | "settings" | "scanner";
+
+/**
+ * 统一左侧 Sidebar 路由键
+ */
+export type NavRoute = "tasks" | "scanner" | `settings:${SettingCategory}`;
 
 type OpenDialogWindow = Window & {
   openDialog?: (
@@ -44,38 +53,69 @@ type AdaptiveDialogSize = {
   compact: boolean;
 };
 
+function parseRoute(route: NavRoute): {
+  tab: TabType;
+  category?: SettingCategory;
+} {
+  if (route.startsWith("settings:")) {
+    return {
+      tab: "settings",
+      category: route.slice("settings:".length) as SettingCategory,
+    };
+  }
+  return { tab: route as TabType };
+}
+
 /**
- * 主窗口类
- *
- * 管理插件的主界面,提供多标签页视图切换
+ * 主窗口单例控制器
  */
 export class MainWindow {
-  /** 单例实例 */
   private static _instance: MainWindow | null = null;
-  /** 对话框实例 */
   private dialog: any = null;
 
-  /** 窗口是否打开 */
   private isOpen: boolean = false;
-  /** 是否正在打开窗口（防抖并发 open）*/
   private isOpening: boolean = false;
 
-  /** UI 初始化重试次数（用于等待异步渲染完成）*/
   private initAttempts = 0;
-  /** UI 初始化最大重试次数 */
   private readonly maxInitAttempts = 60;
 
-  /** UI 是否已成功初始化 */
   private uiInitialized: boolean = false;
-  /** 是否正在执行初始化，避免并发重复渲染 */
   private uiInitializing: boolean = false;
-  /** 小屏/低分辨率下使用更紧凑的主窗口布局 */
   private useCompactLayout: boolean = false;
 
-  /** 当前激活的标签页 */
   private activeTab: TabType = "tasks";
+  private activeSettingsCategory: SettingCategory = "modelPlatform";
+  private isNavigating: boolean = false;
 
   private navigationListeners = new Set<() => void>();
+
+  private viewContainer: HTMLElement | null = null;
+  private scaffold: UnifiedWindowScaffoldRefs<NavRoute> | null = null;
+
+  private resizeCleanup: (() => void) | null = null;
+  private queueUnsubscribers: Array<() => void> = [];
+
+  private views: Map<TabType, BaseView> = new Map();
+  private taskQueueView: TaskQueueView;
+  private settingsView: SettingsView;
+  private libraryScannerView: LibraryScannerView;
+
+  private constructor() {
+    this.taskQueueView = new TaskQueueView();
+    this.settingsView = new SettingsView();
+    this.libraryScannerView = new LibraryScannerView();
+
+    this.views.set("tasks", this.taskQueueView);
+    this.views.set("settings", this.settingsView);
+    this.views.set("scanner", this.libraryScannerView);
+  }
+
+  public static getInstance(): MainWindow {
+    if (!MainWindow._instance) {
+      MainWindow._instance = new MainWindow();
+    }
+    return MainWindow._instance;
+  }
 
   public onNavigationChange(listener: () => void): () => void {
     this.navigationListeners.add(listener);
@@ -92,57 +132,19 @@ export class MainWindow {
     }
   }
 
-  /** 视图容器 */
-  private viewContainer: HTMLElement | null = null;
-
-  /** 标签页按钮容器 */
-  private tabBar: HTMLElement | null = null;
-
-  /** 固定式主窗口脚手架 */
-  private scaffold: MainWindowScaffoldRefs<TabType> | null = null;
-
-  /** 所有视图实例 */
-  private views: Map<TabType, BaseView> = new Map();
-
-  /** 任务队列视图 */
-  private taskQueueView: TaskQueueView;
-
-  /** 设置视图 */
-  private settingsView: SettingsView;
-
-  /** 库扫描视图 */
-  private libraryScannerView: LibraryScannerView;
-
-  /**
-   * 构造函数
-   */
-  private constructor() {
-    this.taskQueueView = new TaskQueueView();
-    this.settingsView = new SettingsView();
-    this.libraryScannerView = new LibraryScannerView();
-
-    this.views.set("tasks", this.taskQueueView);
-    this.views.set("settings", this.settingsView);
-    this.views.set("scanner", this.libraryScannerView);
-  }
-
-  /** 获取主窗口单例 */
-  public static getInstance(): MainWindow {
-    if (!MainWindow._instance) {
-      MainWindow._instance = new MainWindow();
+  private getCurrentRoute(): NavRoute {
+    if (this.activeTab === "settings") {
+      return `settings:${this.activeSettingsCategory}`;
     }
-    return MainWindow._instance;
+    return this.activeTab;
   }
 
   /**
    * 打开主窗口
-   *
-   * @param initialTab 初始显示的标签页,默认为 tasks
-   * @param options 可选参数（例如打开 scanner 时预选合集）
    */
   public async open(
     initialTab: TabType = "tasks",
-    options?: { collectionId?: number },
+    options?: { collectionId?: number; settingsCategory?: SettingCategory },
   ): Promise<void> {
     if (options?.collectionId && options.collectionId > 0) {
       this.libraryScannerView.setPreselectedCollectionId(options.collectionId);
@@ -150,6 +152,10 @@ export class MainWindow {
 
     if (this.isOpening) {
       this.activeTab = initialTab;
+      if (options?.settingsCategory) {
+        this.activeSettingsCategory = options.settingsCategory;
+        this.settingsView.setCategory(options.settingsCategory);
+      }
       return;
     }
 
@@ -157,7 +163,11 @@ export class MainWindow {
       if (!this.isDialogActive()) {
         this.onUnload();
       } else {
-        this.switchTab(initialTab, Boolean(options?.collectionId));
+        if (options?.settingsCategory && initialTab === "settings") {
+          void this.navigateToSettings(options.settingsCategory);
+        } else {
+          this.switchTab(initialTab, Boolean(options?.collectionId));
+        }
         try {
           this.dialog?.window?.focus?.();
         } catch (e) {
@@ -165,6 +175,11 @@ export class MainWindow {
         }
         return;
       }
+    }
+
+    if (options?.settingsCategory) {
+      this.activeSettingsCategory = options.settingsCategory;
+      this.settingsView.setCategory(options.settingsCategory);
     }
 
     this.isOpening = true;
@@ -214,11 +229,7 @@ export class MainWindow {
       this.isOpen = true;
 
       await Zotero.Promise.delay(150);
-      if (
-        this.isDialogActive() &&
-        !this.uiInitialized &&
-        (!this.tabBar || !this.viewContainer)
-      ) {
+      if (this.isDialogActive() && !this.uiInitialized && !this.viewContainer) {
         this.initAttempts = 0;
         this.initializeUI();
       }
@@ -230,9 +241,6 @@ export class MainWindow {
     }
   }
 
-  /**
-   * 为当前 Dialog 实例绑定 openDialog，避免 toolkit 取出方法后脱离 Window 调用。
-   */
   private createToolkitDialog(row: number, column: number): any {
     const opener = this.getOpenDialogHost();
     const dialog = new ztoolkit.Dialog(row, column) as any;
@@ -271,21 +279,21 @@ export class MainWindow {
     const { width: screenWidth, height: screenHeight } =
       this.getAvailableScreenSize();
     const lowResolution = screenWidth <= 1440 || screenHeight <= 900;
-    const targetWidth = 1100;
-    const targetHeight = 800;
+    const targetWidth = 1140;
+    const targetHeight = 820;
     const horizontalMargin = lowResolution ? 96 : 160;
     const verticalMargin = lowResolution ? 128 : 160;
     const width = this.clampDialogDimension(
       screenWidth,
       targetWidth,
       horizontalMargin,
-      640,
+      680,
     );
     const height = this.clampDialogDimension(
       screenHeight,
       targetHeight,
       verticalMargin,
-      460,
+      480,
     );
 
     return {
@@ -335,44 +343,13 @@ export class MainWindow {
 
   private applyRootThemeClass(): void {
     try {
-      const root = this.dialog?.window.document.getElementById(
+      const win = this.dialog?.window as Window | undefined;
+      const root = win?.document.getElementById(
         "zotero-aiuto-main-window",
-      );
-      if (root && !root.classList.contains("zotero-aiuto-root")) {
-        root.classList.add("zotero-aiuto-root");
-      }
-
-      let isDark = false;
-      try {
-        isDark = Services.prefs.getBoolPref("zotero.theme.dark", false);
-      } catch {
-        // Ignored
-      }
-      if (!isDark) {
-        try {
-          isDark = Services.prefs.getBoolPref("ui.systemUsesDarkTheme", false);
-        } catch {
-          // Ignored
-        }
-      }
-
-      const win = Zotero.getMainWindow();
-      if (!isDark && win && typeof win.matchMedia === "function") {
-        try {
-          const mq = win.matchMedia("(prefers-color-scheme: dark)");
-          if (mq) {
-            isDark = mq.matches;
-          }
-        } catch {
-          // Ignored
-        }
-      }
-
-      if (root) {
-        root.classList.toggle("zotero-aiuto-compact", this.useCompactLayout);
-        if (isDark) root.classList.add("zotero-aiuto-dark");
-        else root.classList.remove("zotero-aiuto-dark");
-      }
+      ) as HTMLElement | null;
+      if (!root) return;
+      applyThemeToElement(root, win);
+      root.classList.toggle(THEME_COMPACT_CLASS, this.useCompactLayout);
     } catch (e) {
       ztoolkit.log("[zotero-aiuto] 初始化主题类失败", e);
     }
@@ -406,11 +383,27 @@ export class MainWindow {
     }
   }
 
+  private teardownListeners(): void {
+    if (this.resizeCleanup) {
+      this.resizeCleanup();
+      this.resizeCleanup = null;
+    }
+    for (const unsub of this.queueUnsubscribers) {
+      try {
+        unsub();
+      } catch {
+        // Ignore unsubscribe error
+      }
+    }
+    this.queueUnsubscribers = [];
+  }
+
   private resetUIState(): void {
+    this.teardownListeners();
+    this.isNavigating = false;
     this.uiInitialized = false;
     this.uiInitializing = false;
     this.initAttempts = 0;
-    this.tabBar = null;
     this.viewContainer = null;
     this.scaffold = null;
 
@@ -419,9 +412,63 @@ export class MainWindow {
     });
   }
 
-  /**
-   * 初始化 UI
-   */
+  private buildSidebarSections(): Array<SidebarSectionDescriptor<NavRoute>> {
+    return [
+      {
+        id: "workspace",
+        label: getString("sidebar-section-workspace"),
+        items: [
+          {
+            id: "tasks",
+            label: getString("main-window-tab-tasks"),
+            icon: "tasks",
+          },
+          {
+            id: "scanner",
+            label: getString("main-window-tab-scanner"),
+            icon: "scanner",
+          },
+        ],
+      },
+      {
+        id: "settings",
+        label: getString("sidebar-section-settings"),
+        items: [
+          {
+            id: "settings:modelPlatform",
+            label: getString("sidebar-nav-model-platform"),
+            icon: "models",
+          },
+          {
+            id: "settings:api",
+            label: getString("sidebar-nav-api"),
+            icon: "api",
+          },
+          {
+            id: "settings:templates",
+            label: getString("settings-nav-templates"),
+            icon: "templates",
+          },
+          {
+            id: "settings:autoScan",
+            label: getString("settings-nav-autoscan"),
+            icon: "autoscan",
+          },
+          {
+            id: "settings:generalData",
+            label: getString("settings-nav-general-data"),
+            icon: "general",
+          },
+          {
+            id: "settings:about",
+            label: getString("sidebar-nav-about"),
+            icon: "about",
+          },
+        ],
+      },
+    ];
+  }
+
   private initializeUI(): void {
     if (this.uiInitialized || this.uiInitializing) return;
     this.uiInitializing = true;
@@ -432,7 +479,8 @@ export class MainWindow {
       return;
     }
 
-    const doc = dialog.window.document;
+    const win = dialog.window as Window;
+    const doc = win.document;
     const tryInit = () => {
       if (this.dialog !== dialog || !this.isDialogHandleActive(dialog)) {
         this.uiInitializing = false;
@@ -455,32 +503,28 @@ export class MainWindow {
         return;
       }
 
-      host.classList.add("zotero-aiuto-root");
-      host.classList.toggle("zotero-aiuto-compact", this.useCompactLayout);
+      applyThemeToElement(host, win);
+      host.classList.toggle(THEME_COMPACT_CLASS, this.useCompactLayout);
 
       this.injectStyles();
 
-      const tabs: Array<MainTabDescriptor<TabType>> = [
-        { id: "tasks", label: getString("main-window-tab-tasks"), icon: "📋" },
-        {
-          id: "scanner",
-          label: getString("main-window-tab-scanner"),
-          icon: "🔍",
+      this.scaffold = createUnifiedWindowScaffold(
+        host,
+        this.buildSidebarSections(),
+        (route) => {
+          void this.navigateToRoute(route);
         },
         {
-          id: "settings",
-          label: getString("main-window-tab-settings"),
-          icon: "⚙️",
+          brandLabel: getString("main-window-title"),
+          brandIcon: "sparkles",
         },
-      ];
-      this.scaffold = createMainWindowScaffold(host, tabs, (tabId) => {
-        this.switchTab(tabId);
-      });
-      this.tabBar = this.scaffold.topNav;
+      );
       this.viewContainer = this.scaffold.viewPort;
 
       this.renderViews();
-      this.switchTab(this.activeTab, true);
+      this.commitRoute(this.getCurrentRoute(), true);
+      this.bindResizeObserver(win, host);
+      this.bindTaskQueueBadge();
 
       this.uiInitialized = true;
       this.uiInitializing = false;
@@ -491,12 +535,47 @@ export class MainWindow {
     tryInit();
   }
 
-  /**
-   * 注入样式
-   */
+  private bindResizeObserver(win: Window, host: HTMLElement): void {
+    if (this.resizeCleanup) {
+      this.resizeCleanup();
+    }
+    const updateCompact = () => {
+      const compact = win.innerWidth < 900 || win.innerHeight < 700;
+      this.useCompactLayout = compact;
+      host.classList.toggle(THEME_COMPACT_CLASS, compact);
+    };
+    win.addEventListener("resize", updateCompact);
+    this.resizeCleanup = () => win.removeEventListener("resize", updateCompact);
+  }
+
+  private bindTaskQueueBadge(): void {
+    try {
+      const manager = TaskQueueManager.getInstance();
+      const refreshBadge = () => {
+        if (!this.scaffold) return;
+        try {
+          const stats = manager.getStats();
+          const activeCount = stats.pending + stats.priority + stats.processing;
+          this.scaffold.setBadge("tasks", activeCount);
+        } catch {
+          // Ignore badge refresh errors during teardown
+        }
+      };
+
+      refreshBadge();
+      this.queueUnsubscribers.push(
+        manager.onProgress(refreshBadge),
+        manager.onComplete(refreshBadge),
+        manager.onRemoved(refreshBadge),
+      );
+    } catch (error) {
+      ztoolkit.log("[zotero-aiuto] 订阅任务队列徽标失败:", error);
+    }
+  }
+
   private injectStyles(): void {
     if (!this.isDialogActive()) return;
-    const doc = this.dialog.window.document;
+    const doc = this.dialog.window.document as Document;
     const documentElement = doc.documentElement as HTMLElement | null;
     if (documentElement) {
       documentElement.style.height = "100%";
@@ -505,67 +584,115 @@ export class MainWindow {
       doc.body.style.height = "100%";
       doc.body.style.margin = "0";
     }
-    let head = doc.head;
-    if (!head && documentElement) {
-      head = doc.createElement("head");
-      documentElement.insertBefore(
-        head,
-        doc.body || documentElement.firstChild,
-      );
-    }
-    if (!head) return;
-
-    const baseLink = doc.createElement("link");
-    baseLink.rel = "stylesheet";
-    baseLink.href = `chrome://${config.addonRef}/content/outputWindow.css`;
-    head.appendChild(baseLink);
-    if (!doc.getElementById("zotero-aiuto-theme-css")) {
-      const themeLink = doc.createElement("link");
-      themeLink.id = "zotero-aiuto-theme-css";
-      themeLink.rel = "stylesheet";
-      themeLink.href = `chrome://${config.addonRef}/content/zotero-aiuto-theme.css`;
-      head.appendChild(themeLink);
-    }
+    ensureThemeStyles(doc, { includeBaseStyles: true });
   }
 
-  /**
-   * 渲染所有视图
-   */
   private renderViews(): void {
     if (!this.viewContainer) return;
 
+    const hostDoc = this.viewContainer.ownerDocument || undefined;
     this.views.forEach((view) => {
-      const viewElement = view.render();
-      viewElement.style.position = "absolute";
-      viewElement.style.inset = "0";
-      viewElement.style.width = "100%";
-      viewElement.style.height = "100%";
-      viewElement.style.minHeight = "0";
+      const viewElement = view.render(hostDoc);
+      viewElement.classList.add("ai-view-pane");
       viewElement.style.display = "none";
       this.viewContainer!.appendChild(viewElement);
     });
   }
 
+  private async canLeaveActiveView(): Promise<boolean> {
+    const currentView = this.views.get(this.activeTab);
+    if (!currentView) return true;
+    return await currentView.canLeave();
+  }
+
   /**
-   * 切换标签页
+   * 异步导航到指定 Sidebar 路由（带未保存草稿 canLeave 守卫）
+   */
+  public async navigateToRoute(
+    route: NavRoute,
+    force: boolean = false,
+  ): Promise<void> {
+    if (this.isNavigating) return;
+    if (!force && route === this.getCurrentRoute()) return;
+
+    this.isNavigating = true;
+    try {
+      if (!force && route !== this.getCurrentRoute()) {
+        const allowed = await this.canLeaveActiveView();
+        if (!allowed) return;
+      }
+      this.commitRoute(route, force);
+    } finally {
+      this.isNavigating = false;
+    }
+  }
+
+  private commitRoute(route: NavRoute, force: boolean = false): void {
+    const { tab, category } = parseRoute(route);
+    const prevTab = this.activeTab;
+
+    if (prevTab !== tab) {
+      this.views.get(prevTab)?.hide();
+    }
+
+    this.activeTab = tab;
+    if (category) {
+      this.activeSettingsCategory = category;
+      this.settingsView.setCategory(category, force);
+    }
+
+    this.scaffold?.setActive(this.getCurrentRoute());
+
+    const nextView = this.views.get(tab);
+    if (nextView) {
+      nextView.show();
+    }
+
+    if (this.uiInitialized) {
+      this.notifyNavigationChange();
+    }
+  }
+
+  /**
+   * 切换顶层标签页（保持同步向后兼容；若当前视图重写了 canLeave 则走异步守卫）
    */
   public switchTab(tabId: TabType, force: boolean = false): void {
-    if (this.activeTab === tabId && !force) return;
+    const targetRoute: NavRoute =
+      tabId === "settings" ? `settings:${this.activeSettingsCategory}` : tabId;
+
+    if (!force && targetRoute === this.getCurrentRoute()) {
+      return;
+    }
 
     const currentView = this.views.get(this.activeTab);
-    if (currentView && this.activeTab !== tabId) {
-      currentView.hide();
+    const hasCustomGuard =
+      !force &&
+      currentView &&
+      currentView.canLeave !== BaseView.prototype.canLeave;
+
+    if (hasCustomGuard) {
+      void this.navigateToRoute(targetRoute, force);
+      return;
     }
 
-    this.activeTab = tabId;
-    this.scaffold?.setMainNavVisible(true);
-    this.updateTabButtons();
+    this.commitRoute(targetRoute, force);
+  }
 
-    const newView = this.views.get(tabId);
-    if (newView) {
-      newView.show();
-    }
-    if (this.uiInitialized) this.notifyNavigationChange();
+  /**
+   * 导航到指定设置分类
+   */
+  public async navigateToSettings(
+    category: SettingCategory,
+    force: boolean = false,
+  ): Promise<void> {
+    await this.navigateToRoute(`settings:${category}`, force);
+  }
+
+  /**
+   * 打开主窗口并直达指定设置分类
+   */
+  public async openSettingsCategory(category: SettingCategory): Promise<void> {
+    await this.open("settings", { settingsCategory: category });
   }
 
   public openLibraryScanner(target: AiNoteKind): void {
@@ -577,10 +704,6 @@ export class MainWindow {
     collectionId: number,
   ): Promise<void> {
     await this.open("scanner", { collectionId });
-  }
-
-  private updateTabButtons(): void {
-    this.scaffold?.setActiveTab(this.activeTab);
   }
 
   public close(): void {
@@ -605,6 +728,10 @@ export class MainWindow {
 
   public getTaskQueueView(): TaskQueueView {
     return this.taskQueueView;
+  }
+
+  public getSettingsView(): SettingsView {
+    return this.settingsView;
   }
 
   public getLibraryScannerView(): LibraryScannerView {

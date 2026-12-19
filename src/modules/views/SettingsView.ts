@@ -1,5 +1,5 @@
 /**
- * 设置视图（6 页重组版）
+ * 设置视图（单栏内容容器，由 MainWindow 统一左侧 Sidebar 驱动分类切换）
  *
  * 1. modelPlatform: 模型与端点
  * 2. api: 全局与解析
@@ -12,83 +12,126 @@
  */
 
 import { BaseView } from "./BaseView";
-import { getString } from "../../utils/locale";
 import { ModelPlatformSettingsPage } from "./settings/ModelPlatformSettingsPage";
 import { ApiSettingsPage } from "./settings/ApiSettingsPage";
 import { TemplatesSettingsPage } from "./settings/TemplatesSettingsPage";
 import { AutoScanSettingsPage } from "./settings/AutoScanSettingsPage";
 import { GeneralDataSettingsPage } from "./settings/GeneralDataSettingsPage";
 import { AboutPage } from "./settings/AboutPage";
-import {
-  createSettingsScaffold,
-  type SettingsNavDescriptor,
-  type SettingsScaffoldRefs,
-} from "./layout/windowScaffold";
 
-type SettingCategory =
+export type SettingCategory =
   "modelPlatform" | "api" | "templates" | "autoScan" | "generalData" | "about";
+
+interface SettingsPageLike {
+  render?: () => void;
+  flushPendingSave?: () => void;
+  isDirty?: () => boolean;
+  canLeave?: () => Promise<boolean> | boolean;
+}
 
 export class SettingsView extends BaseView {
   private settingsContainer: HTMLElement | null = null;
   private currentCategory: SettingCategory = "modelPlatform";
-  private pages: Map<SettingCategory, any> = new Map();
-  private scaffold: SettingsScaffoldRefs<SettingCategory> | null = null;
+  private pages: Map<SettingCategory, SettingsPageLike> = new Map();
+  private renderedCategory: SettingCategory | null = null;
+  private isLeavingCategory = false;
 
   constructor() {
     super("settings-view");
   }
 
   protected renderContent(): HTMLElement {
-    return this.createElement("div", {
-      styles: {
-        width: "100%",
-        height: "100%",
-        minHeight: "0",
-        overflow: "hidden",
-        position: "relative",
-        backgroundColor: "var(--ai-bg)",
-      },
+    const content = this.createElement("div", {
+      id: "settings-content",
+      className: "ai-settings-single-pane",
     });
+    this.settingsContainer = content;
+    return content;
   }
 
-  private ensureScaffold(): void {
-    if (this.scaffold || !this.container) {
+  public getCategory(): SettingCategory {
+    return this.currentCategory;
+  }
+
+  public override async canLeave(): Promise<boolean> {
+    const page = this.pages.get(this.currentCategory);
+    if (page && typeof page.canLeave === "function") {
+      return await page.canLeave();
+    }
+    return true;
+  }
+
+  /**
+   * 切换设置分类（由 MainWindow 统一 Sidebar 或外部调用，内置未保存离开守卫）
+   */
+  public setCategory(category: SettingCategory, force: boolean = false): void {
+    const changed = category !== this.currentCategory;
+    if (!changed) {
+      if (this.isVisible && (force || this.renderedCategory !== category)) {
+        this.renderSettings(category);
+        if (this.settingsContainer) {
+          this.settingsContainer.scrollTop = 0;
+        }
+      }
       return;
     }
 
-    const categories: Array<SettingsNavDescriptor<SettingCategory>> = [
-      { id: "modelPlatform", label: getString("settings-nav-model-platform") },
-      { id: "api", label: getString("settings-nav-api") },
-      { id: "templates", label: getString("settings-nav-templates") },
-      { id: "autoScan", label: getString("settings-nav-autoscan") },
-      { id: "generalData", label: getString("settings-nav-general-data") },
-      { id: "about", label: getString("settings-nav-about") },
-    ];
-    this.scaffold = createSettingsScaffold(
-      this.container,
-      categories,
-      (category) => {
-        this.switchCategory(category);
-      },
-    );
-    this.settingsContainer = this.scaffold.settingsContent;
-    this.scaffold.setActiveCategory(this.currentCategory);
-  }
+    const currentPage = this.pages.get(this.currentCategory);
+    const needsGuard =
+      !force &&
+      Boolean(currentPage) &&
+      typeof currentPage?.canLeave === "function" &&
+      (typeof currentPage.isDirty !== "function" || currentPage.isDirty());
 
-  private switchCategory(category: SettingCategory): void {
-    if (category === this.currentCategory) {
+    if (needsGuard && currentPage?.canLeave) {
+      if (this.isLeavingCategory) {
+        return;
+      }
+      this.isLeavingCategory = true;
+      void Promise.resolve(currentPage.canLeave())
+        .then((allowed) => {
+          if (!allowed) return;
+          this.applyCategoryChange(category, force);
+        })
+        .finally(() => {
+          this.isLeavingCategory = false;
+        });
       return;
     }
 
-    this.currentCategory = category;
-    this.scaffold?.setActiveCategory(category);
-    this.renderSettings(category);
-    this.scaffold?.scrollSettingsTop();
+    this.applyCategoryChange(category, force);
+  }
+
+  private flushAllPendingSaves(): void {
+    for (const page of this.pages.values()) {
+      page.flushPendingSave?.();
+    }
+  }
+
+  private applyCategoryChange(
+    category: SettingCategory,
+    force: boolean = false,
+  ): void {
+    const changed = category !== this.currentCategory;
+    if (changed) {
+      this.flushAllPendingSaves();
+      this.currentCategory = category;
+    }
+
+    if (
+      this.isVisible &&
+      (changed || force || this.renderedCategory !== category)
+    ) {
+      this.renderSettings(category);
+      if (this.settingsContainer) {
+        this.settingsContainer.scrollTop = 0;
+      }
+    }
   }
 
   private renderSettings(category: SettingCategory): void {
     if (!this.settingsContainer) return;
-    this.pages.get("api")?.flushPendingSave();
+    this.flushAllPendingSaves();
     this.settingsContainer.innerHTML = "";
 
     let page = this.pages.get(category);
@@ -120,6 +163,7 @@ export class SettingsView extends BaseView {
 
     if (page && typeof page.render === "function") {
       page.render();
+      this.renderedCategory = category;
     }
   }
 
@@ -130,15 +174,15 @@ export class SettingsView extends BaseView {
   protected onShow(): void {
     super.onShow();
     ztoolkit.log(`[SettingsView] 视图显示 - 当前分类: ${this.currentCategory}`);
-    this.ensureScaffold();
     this.renderSettings(this.currentCategory);
     this.applyTheme();
   }
 
   protected onDestroy(): void {
-    this.pages.get("api")?.flushPendingSave();
+    this.flushAllPendingSaves();
+    this.isLeavingCategory = false;
     this.pages.clear();
-    this.scaffold = null;
+    this.renderedCategory = null;
     this.settingsContainer = null;
     super.onDestroy();
   }

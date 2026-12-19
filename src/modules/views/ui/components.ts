@@ -1,208 +1,242 @@
 /**
- * 通用 UI 组件工具
+ * 通用 UI 组件库（macOS Sequoia 设计系统）
  *
- * @file components.ts
- * @author AI Butler Team
+ * - 完整向后兼容既有导出函数（createStyledButton、createFormGroup、createInput、
+ *   createTextarea、createSelect、createCheckbox、createSlider、createSectionTitle、
+ *   createNotice、createCard、ButtonSize、CardType）。
+ * - 新增标准现代组件（createButton、createToggleSwitch、createSegmentedControl、
+ *   createInsetGroup、createSettingRow、createSearchInput、createSaveIndicator、
+ *   createDisclosure、openModalSheet、openConfirmSheet）。
  */
 
-/**
- * 检测是否为暗色模式
- */
 import { getString } from "../../../utils/locale";
+import { createIcon, type IconName } from "./icons";
+import {
+  applyThemeToElement,
+  createHtmlElement,
+  ensureThemeStyles,
+  HTML_NS,
+  THEME_DARK_CLASS,
+  THEME_ROOT_CLASS,
+} from "./theme";
 
-// Native input behavior must survive creation in Zotero 6's XML chrome document.
-const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml";
+const SELECT_PORTAL_ID = "zotero-aiuto-select-portal";
+const SELECT_MENU_MAX_HEIGHT = 240;
+const SELECT_MENU_GAP = 5;
+const modalStacks = new WeakMap<Document, Array<() => void>>();
 
-function isDarkMode(): boolean {
-  try {
-    return (
-      Services.prefs.getBoolPref("zotero.theme.dark", false) ||
-      Services.prefs.getBoolPref("ui.systemUsesDarkTheme", false)
-    );
-  } catch (e) {
-    return false;
+function getModalStack(doc: Document): Array<() => void> {
+  let stack = modalStacks.get(doc);
+  if (!stack) {
+    stack = [];
+    modalStacks.set(doc, stack);
   }
+  return stack;
+}
+
+function getOrCreateSelectPortal(
+  doc: Document,
+  anchorEl: HTMLElement,
+): HTMLElement | null {
+  const body = doc.body;
+  if (!body) return null;
+
+  let portal = doc.getElementById(SELECT_PORTAL_ID) as HTMLElement | null;
+  if (!portal) {
+    portal = createHtmlElement(doc, "div", {
+      id: SELECT_PORTAL_ID,
+      className: `ai-select-portal ${THEME_ROOT_CLASS}`,
+    });
+    body.appendChild(portal);
+  } else if (portal.parentNode !== body) {
+    body.appendChild(portal);
+  }
+
+  const scopedRoot = anchorEl.closest?.(
+    `.${THEME_ROOT_CLASS}`,
+  ) as HTMLElement | null;
+  if (scopedRoot) {
+    portal.classList.toggle(
+      THEME_DARK_CLASS,
+      scopedRoot.classList.contains(THEME_DARK_CLASS),
+    );
+  } else {
+    applyThemeToElement(portal, doc.defaultView || undefined);
+  }
+
+  return portal;
+}
+
+function getDefaultDoc(doc?: Document): Document {
+  return doc || Zotero.getMainWindow().document;
 }
 
 /**
- * 按钮尺寸配置
+ * 按钮尺寸配置（向后兼容）
  */
 export type ButtonSize = "small" | "medium" | "large";
 
+export type ButtonVariant =
+  "primary" | "secondary" | "subtle" | "danger" | "danger-outline";
+
+export interface ButtonOptions {
+  label?: string;
+  variant?: ButtonVariant;
+  size?: "sm" | "md" | "lg";
+  icon?: IconName;
+  iconOnly?: boolean;
+  title?: string;
+  disabled?: boolean;
+  type?: "button" | "submit" | "reset";
+  className?: string;
+  id?: string;
+  doc?: Document;
+  onClick?: (event: MouseEvent) => void;
+}
+
 /**
- * 创建带悬停效果的按钮
- *
- * @param text 按钮文本（可包含 HTML，如 emoji）
- * @param color 按钮颜色
- * @param size 按钮尺寸：small(8px 16px)/medium(10px 20px)/large(15px)
- * @returns 按钮元素
+ * 创建现代 macOS 风格按钮
  */
-export function createStyledButton(
-  text: string,
-  color: string,
-  size: ButtonSize = "medium",
-): HTMLButtonElement {
-  const doc = Zotero.getMainWindow().document;
-  const button = doc.createElementNS(
-    HTML_NAMESPACE,
-    "button",
-  ) as HTMLButtonElement;
+export function createButton(options: ButtonOptions): HTMLButtonElement {
+  const doc = getDefaultDoc(options.doc);
+  const variant = options.variant || "secondary";
+  const size = options.size || "md";
 
-  // 尺寸映射
-  const sizeMap = {
-    small: { padding: "8px 16px", fontSize: "12px" },
-    medium: { padding: "10px 20px", fontSize: "14px" },
-    large: { padding: "15px", fontSize: "14px" },
-  };
-  const sizeStyle = sizeMap[size];
-  const maxFontSize = parseInt(sizeStyle.fontSize, 10) || 14;
-  const minFontSize = size === "small" ? 10 : 11;
-
-  // 初始样式
-  const baseStyle = {
-    padding: sizeStyle.padding,
-    border: `2px solid ${color}`,
-    borderRadius: "6px",
-    fontSize: sizeStyle.fontSize,
-    fontWeight: "600",
-    cursor: "pointer",
-    transition: "all 0.2s ease",
-    outline: "none",
-    // 文字垂直居中
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: "10px",
-    whiteSpace: "nowrap",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    lineHeight: "1.1",
-    minWidth: "0",
-  };
-
-  // 设置初始状态 - 白色背景，文字显示颜色
-  Object.assign(button.style, {
-    ...baseStyle,
-    backgroundColor: "#ffffff",
-    color: color,
-  });
-
-  // 支持 HTML（如 emoji + 文本）
-  button.innerHTML = text;
-
-  // 根据按钮宽度自动缩小字体，避免文字溢出/换行
-  const fitText = () => {
-    if (!button.isConnected) return;
-
-    // 如果按钮不可见或宽度为0，跳过计算
-    if (button.clientWidth === 0) return;
-
-    let font = maxFontSize;
-    button.style.fontSize = `${font}px`;
-
-    // 核心修复：只有当内容真正溢出容器时才缩小字体
-    while (font > minFontSize && button.scrollWidth > button.clientWidth) {
-      font -= 1;
-      button.style.fontSize = `${font}px`;
-    }
-  };
-
-  // 初次渲染后拟合
-  setTimeout(fitText, 0);
-
-  // 尺寸变化时重算
-  if (typeof ResizeObserver !== "undefined") {
-    const observer = new ResizeObserver(() => fitText());
-    observer.observe(button);
-    button.addEventListener("DOMNodeRemoved", () => observer.disconnect(), {
-      once: true,
-    });
-  } else {
-    const win = doc.defaultView;
-    if (win) {
-      win.addEventListener("resize", fitText);
-      button.addEventListener(
-        "DOMNodeRemoved",
-        () => win.removeEventListener("resize", fitText),
-        { once: true },
-      );
-    }
+  const classes = ["ai-btn", `ai-btn--${variant}`, `ai-btn--${size}`];
+  if (options.iconOnly) {
+    classes.push("ai-btn--icon");
+  }
+  if (options.className) {
+    classes.push(options.className);
   }
 
-  // 悬停效果：背景变色，文字变白
-  button.addEventListener("mouseenter", () => {
-    button.style.backgroundColor = color;
-    // 使用 important 避免被宿主样式覆盖导致文字不可见
-    button.style.setProperty("color", "#000000", "important");
-    button.style.transform = "translateY(-1px)";
-    button.style.boxShadow = `0 2px 8px ${color}40`;
+  const button = createHtmlElement(doc, "button", {
+    id: options.id,
+    className: classes.join(" "),
+    title: options.title || (options.iconOnly ? options.label : undefined),
+    attributes: {
+      type: options.type || "button",
+    },
   });
 
-  button.addEventListener("mouseleave", () => {
-    // 检测暗色模式
-    let isDark = false;
-    try {
-      isDark =
-        Services.prefs.getBoolPref("zotero.theme.dark", false) ||
-        Services.prefs.getBoolPref("ui.systemUsesDarkTheme", false);
-    } catch (e) {
-      // 使用默认值
-    }
+  if (options.iconOnly && options.label) {
+    button.setAttribute("aria-label", options.label);
+  }
 
-    button.style.backgroundColor = isDark ? "#2b2b2b" : "#ffffff";
-    button.style.setProperty("color", color, "important");
-    button.style.transform = "translateY(0)";
-    button.style.boxShadow = "none";
-  });
+  if (options.icon) {
+    button.appendChild(
+      createIcon(options.icon, {
+        size: size === "sm" ? 14 : 15,
+        doc,
+      }),
+    );
+  }
 
-  // 点击效果
-  button.addEventListener("mousedown", () => {
-    button.style.transform = "translateY(0)";
-  });
+  if (!options.iconOnly && options.label) {
+    const labelEl = createHtmlElement(doc, "span", {
+      textContent: options.label,
+    });
+    button.appendChild(labelEl);
+  }
 
-  button.addEventListener("mouseup", () => {
-    button.style.transform = "translateY(-1px)";
-    fitText();
-  });
+  if (options.disabled) {
+    button.disabled = true;
+  }
+
+  if (options.onClick) {
+    button.addEventListener("click", options.onClick);
+  }
 
   return button;
 }
 
 /**
- * 创建表单组
- *
- * @param label 标签文本
- * @param input 输入元素
- * @param description 描述文本
- * @returns 表单组元素
+ * 将旧版十六进制/颜色名映射到语义按钮变体
+ */
+function inferButtonVariant(color: string): ButtonVariant {
+  const normalized = (color || "").trim().toLowerCase();
+  if (
+    normalized === "#f44336" ||
+    normalized === "#e53935" ||
+    normalized === "#dc2626" ||
+    normalized === "#ef4444" ||
+    normalized === "#d32f2f" ||
+    normalized === "#ff3b30" ||
+    normalized === "#ff453a" ||
+    normalized === "#ff5722" ||
+    normalized === "#c62828" ||
+    normalized === "red"
+  ) {
+    return "danger";
+  }
+  if (
+    normalized === "#9e9e9e" ||
+    normalized === "#757575" ||
+    normalized === "#666" ||
+    normalized === "#666666" ||
+    normalized === "#6b7280" ||
+    normalized === "#999" ||
+    normalized === "#999999" ||
+    normalized === "#607d8b" ||
+    normalized === "#4b5563" ||
+    normalized === "gray" ||
+    normalized === "grey"
+  ) {
+    return "secondary";
+  }
+  return "primary";
+}
+
+/**
+ * 创建带悬停效果的按钮（向后兼容接口，底层切换为 macOS .ai-btn）
+ */
+export function createStyledButton(
+  text: string,
+  color: string,
+  size: ButtonSize = "medium",
+  targetDoc?: Document,
+): HTMLButtonElement {
+  const doc = getDefaultDoc(targetDoc);
+  const sizeClass =
+    size === "small"
+      ? "ai-btn--sm"
+      : size === "large"
+        ? "ai-btn--lg"
+        : "ai-btn--md";
+  const variant = inferButtonVariant(color);
+
+  const button = createHtmlElement(doc, "button", {
+    className: `ai-btn ai-btn--${variant} ${sizeClass}`,
+    attributes: { type: "button" },
+  });
+
+  if (/<[a-z][\s\S]*>/i.test(text)) {
+    button.innerHTML = text;
+  } else {
+    button.textContent = text;
+  }
+
+  return button;
+}
+
+/**
+ * 创建表单组（向后兼容）
  */
 export function createFormGroup(
   label: string,
   input: HTMLElement,
   description?: string,
+  targetDoc?: Document,
 ): HTMLElement {
-  const doc = Zotero.getMainWindow().document;
-  const group = doc.createElementNS(
-    HTML_NAMESPACE,
-    "div",
-  ) as HTMLElementTagNameMap["div"];
-
-  Object.assign(group.style, {
-    marginBottom: "24px",
+  const doc = getDefaultDoc(targetDoc || input.ownerDocument || undefined);
+  const group = createHtmlElement(doc, "div", {
+    className: "ai-form-group",
   });
 
   if (label.trim()) {
-    const labelElement = doc.createElementNS(
-      HTML_NAMESPACE,
-      "label",
-    ) as HTMLElementTagNameMap["label"];
-    labelElement.textContent = label;
-    Object.assign(labelElement.style, {
-      display: "block",
-      marginBottom: "8px",
-      fontSize: "14px",
-      fontWeight: "600",
-      color: "var(--ai-text)",
+    const labelElement = createHtmlElement(doc, "label", {
+      className: "ai-form-group__label",
+      textContent: label,
     });
     group.appendChild(labelElement);
   }
@@ -210,17 +244,9 @@ export function createFormGroup(
   group.appendChild(input);
 
   if (description) {
-    const desc = doc.createElementNS(
-      HTML_NAMESPACE,
-      "div",
-    ) as HTMLElementTagNameMap["div"];
-    desc.className = "form-description";
-    desc.textContent = description;
-    Object.assign(desc.style, {
-      marginTop: "6px",
-      fontSize: "12px",
-      color: "var(--ai-text-muted)",
-      lineHeight: "1.4",
+    const desc = createHtmlElement(doc, "div", {
+      className: "ai-form-group__desc form-description",
+      textContent: description,
     });
     group.appendChild(desc);
   }
@@ -229,374 +255,572 @@ export function createFormGroup(
 }
 
 /**
- * 创建输入框
+ * 创建输入框（向后兼容）
  */
 export function createInput(
   id: string,
   type: string,
   value: string,
   placeholder?: string,
+  targetDoc?: Document,
 ): HTMLInputElement {
-  const doc = Zotero.getMainWindow().document;
-  const input = doc.createElementNS(
-    HTML_NAMESPACE,
-    "input",
-  ) as HTMLInputElement;
-  input.type = type;
-  input.id = `setting-${id}`;
+  const doc = getDefaultDoc(targetDoc);
+  const input = createHtmlElement(doc, "input", {
+    id: `setting-${id}`,
+    className: "ai-input",
+    attributes: { type },
+  });
   input.value = value || "";
-  if (placeholder) input.placeholder = placeholder;
-
-  const currentIsDark = isDarkMode();
-  Object.assign(input.style, {
-    width: "100%",
-    padding: "10px 12px",
-    fontSize: "14px",
-    border: currentIsDark ? "1px solid #444" : "1px solid #ddd",
-    borderRadius: "4px",
-    backgroundColor: currentIsDark ? "#2a2a2a" : "#fff",
-    color: currentIsDark ? "#e0e0e0" : "#333",
-    boxSizing: "border-box",
-    transition: "border-color 0.2s",
-    textAlign: "left",
-  });
-
-  input.addEventListener("focus", () => {
-    input.style.borderColor = "#59c0bc";
-    input.style.outline = "none";
-    input.style.boxShadow = "0 0 0 3px rgba(89, 192, 188, 0.1)";
-  });
-
-  input.addEventListener("blur", () => {
-    const isDark = isDarkMode();
-    input.style.borderColor = isDark ? "#444" : "#ddd";
-    input.style.boxShadow = "none";
-  });
-
+  if (placeholder) {
+    input.placeholder = placeholder;
+  }
   return input;
 }
 
 /**
- * 创建多行文本框
+ * 创建多行文本框（向后兼容）
  */
 export function createTextarea(
   id: string,
   value: string,
   rows: number = 12,
   placeholder?: string,
+  targetDoc?: Document,
 ): HTMLTextAreaElement {
-  const doc = Zotero.getMainWindow().document;
-  const textarea = doc.createElementNS(
-    HTML_NAMESPACE,
-    "textarea",
-  ) as HTMLTextAreaElement;
-  textarea.id = `setting-${id}`;
+  const doc = getDefaultDoc(targetDoc);
+  const textarea = createHtmlElement(doc, "textarea", {
+    id: `setting-${id}`,
+    className: "ai-textarea",
+  });
   textarea.value = value || "";
   textarea.rows = rows;
-  if (placeholder) textarea.placeholder = placeholder;
-
-  const currentIsDark = isDarkMode();
-  Object.assign(textarea.style, {
-    width: "100%",
-    padding: "10px 12px",
-    fontSize: "14px",
-    border: currentIsDark ? "1px solid #444" : "1px solid #ddd",
-    borderRadius: "4px",
-    backgroundColor: currentIsDark ? "#2a2a2a" : "#fff",
-    color: currentIsDark ? "#e0e0e0" : "#333",
-    boxSizing: "border-box",
-    fontFamily: "Consolas, Menlo, monospace",
-    lineHeight: "1.5",
-    resize: "vertical",
-  });
-
-  textarea.addEventListener("focus", () => {
-    textarea.style.borderColor = "#59c0bc";
-    textarea.style.outline = "none";
-    textarea.style.boxShadow = "0 0 0 3px rgba(89, 192, 188, 0.1)";
-  });
-
-  textarea.addEventListener("blur", () => {
-    const isDark = isDarkMode();
-    textarea.style.borderColor = isDark ? "#444" : "#ddd";
-    textarea.style.boxShadow = "none";
-  });
-
+  if (placeholder) {
+    textarea.placeholder = placeholder;
+  }
   return textarea;
 }
 
+export interface SelectOption {
+  value: string;
+  label: string;
+}
+
+export type CustomSelectElement = HTMLElement & {
+  getValue: () => string;
+  setValue: (newValue: string) => void;
+};
+
 /**
- * 创建自定义下拉选择框 (适配 Zotero 环境)
- *
- * 由于原生 <select> 在 Zotero XUL 中有兼容问题，
- * 这里使用纯 HTML/CSS/JS 实现一个自定义下拉框
+ * 创建自定义下拉选择框（适配 Zotero 环境，支持键盘导航、ARIA 与自动清理外部监听）
  */
 export function createSelect(
   id: string,
-  options: Array<{ value: string; label: string }>,
+  options: SelectOption[],
   value: string,
   onChange?: (newValue: string) => void,
-): HTMLElement {
-  const doc = Zotero.getMainWindow().document;
-  const currentIsDark = isDarkMode();
+  targetDoc?: Document,
+): CustomSelectElement {
+  const doc = getDefaultDoc(targetDoc);
 
-  // 容器
-  const container = doc.createElementNS(
-    HTML_NAMESPACE,
-    "div",
-  ) as HTMLElementTagNameMap["div"];
-  container.id = `setting-${id}`;
-  container.setAttribute("data-value", value);
-  Object.assign(container.style, {
-    position: "relative",
-    width: "100%",
-    userSelect: "none",
-  });
+  const container = createHtmlElement(doc, "div", {
+    id: `setting-${id}`,
+    className: "ai-select",
+    attributes: {
+      "data-value": value,
+    },
+  }) as unknown as CustomSelectElement;
 
-  // 当前选中项显示框
-  const display = doc.createElementNS(
-    HTML_NAMESPACE,
-    "div",
-  ) as HTMLElementTagNameMap["div"];
+  const menuId = `setting-${id}-listbox`;
   const currentOption =
     options.find((opt) => opt.value === value) || options[0];
-  display.textContent = currentOption ? currentOption.label : "";
-  display.className = "custom-select-display";
-  Object.assign(display.style, {
-    width: "100%",
-    padding: "10px 30px 10px 12px",
-    fontSize: "14px",
-    border: "1px solid var(--ai-input-border)",
-    borderRadius: "4px",
-    backgroundColor: "var(--ai-input-bg)",
-    color: "var(--ai-input-text)",
-    cursor: "pointer",
-    boxSizing: "border-box",
-    position: "relative",
-    transition: "border-color 0.2s",
+
+  const trigger = createHtmlElement(doc, "button", {
+    className: "ai-select__trigger custom-select-display",
+    attributes: {
+      type: "button",
+      role: "combobox",
+      "aria-haspopup": "listbox",
+      "aria-expanded": "false",
+      "aria-controls": menuId,
+    },
   });
 
-  // 下拉箭头
-  const arrow = doc.createElementNS(
-    HTML_NAMESPACE,
-    "span",
-  ) as HTMLElementTagNameMap["span"];
-  arrow.textContent = "▼";
-  Object.assign(arrow.style, {
-    position: "absolute",
-    right: "10px",
-    top: "50%",
-    transform: "translateY(-50%)",
-    fontSize: "10px",
-    color: "var(--ai-text-muted)",
-    pointerEvents: "none",
-  });
-  display.appendChild(arrow);
-
-  // 下拉选项容器
-  const dropdown = doc.createElementNS(
-    HTML_NAMESPACE,
-    "div",
-  ) as HTMLElementTagNameMap["div"];
-  dropdown.className = "custom-select-dropdown";
-  Object.assign(dropdown.style, {
-    position: "absolute",
-    top: "100%",
-    left: "0",
-    right: "0",
-    marginTop: "4px",
-    backgroundColor: "var(--ai-surface)",
-    border: "1px solid var(--ai-border)",
-    borderRadius: "4px",
-    boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
-    maxHeight: "240px",
-    overflowY: "auto",
-    zIndex: "1000",
-    display: "none",
+  const valueLabel = createHtmlElement(doc, "span", {
+    className: "ai-select__value",
+    textContent: currentOption ? currentOption.label : "",
   });
 
-  // 创建选项
-  options.forEach((opt) => {
-    const item = doc.createElementNS(
-      HTML_NAMESPACE,
-      "div",
-    ) as HTMLElementTagNameMap["div"];
-    item.textContent = opt.label;
-    item.setAttribute("data-value", opt.value);
+  const chevron = createHtmlElement(doc, "span", {
+    className: "ai-select__chevron",
+    attributes: { "aria-hidden": "true" },
+    children: [createIcon("chevron-down", { size: 14, doc })],
+  });
 
-    const isSelected = opt.value === value;
-    Object.assign(item.style, {
-      padding: "10px 12px",
-      cursor: "pointer",
-      fontSize: "14px",
-      transition: "background-color 0.15s",
-      backgroundColor: isSelected
-        ? "var(--ai-accent-tint)"
-        : "var(--ai-surface)",
-      color: "var(--ai-text)",
+  trigger.append(valueLabel, chevron);
+
+  const menu = createHtmlElement(doc, "div", {
+    id: menuId,
+    className: "ai-select__menu custom-select-dropdown",
+    attributes: { role: "listbox" },
+  });
+
+  let isOpen = false;
+  let isFloating = false;
+  let highlightedIndex = Math.max(
+    0,
+    options.findIndex((o) => o.value === value),
+  );
+  let activeListenDoc: Document | null = null;
+  let activeListenWin: Window | null = null;
+  const optionElements: HTMLElement[] = [];
+
+  const updateSelectedVisual = (selectedValue: string) => {
+    optionElements.forEach((el) => {
+      const elValue = el.getAttribute("data-value");
+      const selected = elValue === selectedValue;
+      el.classList.toggle("is-selected", selected);
+      el.setAttribute("aria-selected", selected ? "true" : "false");
     });
+  };
 
-    // 悬停效果
-    item.addEventListener("mouseenter", () => {
-      if (
-        item.getAttribute("data-value") !== container.getAttribute("data-value")
-      ) {
-        item.style.backgroundColor = "var(--ai-hover)";
+  const updateHighlight = (index: number) => {
+    if (optionElements.length === 0) return;
+    highlightedIndex =
+      ((index % optionElements.length) + optionElements.length) %
+      optionElements.length;
+    optionElements.forEach((el, i) => {
+      el.classList.toggle("is-highlighted", i === highlightedIndex);
+    });
+    const activeEl = optionElements[highlightedIndex];
+    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+      activeEl.scrollIntoView({ block: "nearest" });
+    }
+  };
+
+  const positionFloatingMenu = (listenDoc: Document): boolean => {
+    const rect =
+      typeof trigger.getBoundingClientRect === "function"
+        ? trigger.getBoundingClientRect()
+        : null;
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      return false;
+    }
+
+    const win = listenDoc.defaultView || Zotero.getMainWindow();
+    const viewportHeight =
+      win?.innerHeight || listenDoc.documentElement?.clientHeight || 0;
+    const viewportWidth =
+      win?.innerWidth || listenDoc.documentElement?.clientWidth || 0;
+
+    if (viewportHeight > 0 && (rect.bottom < 0 || rect.top > viewportHeight)) {
+      return false;
+    }
+
+    const width = Math.max(rect.width, 140);
+    let left = rect.left;
+    if (viewportWidth > 0 && left + width > viewportWidth - 8) {
+      left = Math.max(8, viewportWidth - width - 8);
+    }
+    if (left < 8) {
+      left = 8;
+    }
+
+    const spaceBelow =
+      viewportHeight > 0
+        ? viewportHeight - rect.bottom - SELECT_MENU_GAP - 8
+        : SELECT_MENU_MAX_HEIGHT;
+    const spaceAbove = rect.top - SELECT_MENU_GAP - 8;
+    const shouldFlip =
+      spaceBelow < SELECT_MENU_MAX_HEIGHT && spaceAbove > spaceBelow;
+
+    menu.classList.toggle("is-flipped", shouldFlip);
+    menu.style.width = `${Math.round(width)}px`;
+    menu.style.left = `${Math.round(left)}px`;
+
+    if (shouldFlip) {
+      const maxH = Math.max(80, Math.min(SELECT_MENU_MAX_HEIGHT, spaceAbove));
+      menu.style.maxHeight = `${Math.round(maxH)}px`;
+      menu.style.top = "auto";
+      menu.style.bottom = `${Math.round((viewportHeight || rect.top) - rect.top + SELECT_MENU_GAP)}px`;
+    } else {
+      const maxH =
+        viewportHeight > 0
+          ? Math.max(80, Math.min(SELECT_MENU_MAX_HEIGHT, spaceBelow))
+          : SELECT_MENU_MAX_HEIGHT;
+      menu.style.maxHeight = `${Math.round(maxH)}px`;
+      menu.style.bottom = "auto";
+      menu.style.top = `${Math.round(rect.bottom + SELECT_MENU_GAP)}px`;
+    }
+
+    return true;
+  };
+
+  const restoreMenuInline = () => {
+    if (!isFloating) return;
+    isFloating = false;
+    menu.classList.remove("is-floating", "is-flipped");
+    menu.style.top = "";
+    menu.style.bottom = "";
+    menu.style.left = "";
+    menu.style.width = "";
+    menu.style.maxHeight = "";
+    if (menu.parentNode !== container) {
+      container.appendChild(menu);
+    }
+  };
+
+  const handleOutsideClick = (e: Event) => {
+    if (!container.isConnected) {
+      closeMenu();
+      return;
+    }
+    const target = e.target as Node | null;
+    if (target && (container.contains(target) || menu.contains(target))) {
+      return;
+    }
+    closeMenu();
+  };
+
+  const handleViewportScroll = (e: Event) => {
+    if (!isOpen || !isFloating) return;
+    if (!container.isConnected) {
+      closeMenu();
+      return;
+    }
+    const target = e.target as Node | null;
+    if (target && (target === menu || menu.contains(target))) {
+      return;
+    }
+    const listenDoc = activeListenDoc || container.ownerDocument || doc;
+    if (!positionFloatingMenu(listenDoc)) {
+      closeMenu();
+    }
+  };
+
+  const handleViewportResize = () => {
+    if (!isOpen || !isFloating) return;
+    if (!container.isConnected) {
+      closeMenu();
+      return;
+    }
+    const listenDoc = activeListenDoc || container.ownerDocument || doc;
+    if (!positionFloatingMenu(listenDoc)) {
+      closeMenu();
+    }
+  };
+
+  const detachOutsideListener = () => {
+    if (activeListenDoc) {
+      activeListenDoc.removeEventListener(
+        "mousedown",
+        handleOutsideClick,
+        true,
+      );
+      activeListenDoc.removeEventListener("scroll", handleViewportScroll, true);
+      activeListenDoc = null;
+    }
+    if (activeListenWin) {
+      activeListenWin.removeEventListener("resize", handleViewportResize);
+      activeListenWin = null;
+    }
+  };
+
+  const openMenu = () => {
+    if (
+      isOpen ||
+      container.classList.contains("is-disabled") ||
+      (trigger as HTMLButtonElement).disabled
+    ) {
+      return;
+    }
+    isOpen = true;
+    container.classList.add("is-open");
+    trigger.setAttribute("aria-expanded", "true");
+    const curValue = container.getAttribute("data-value") || "";
+    const curIdx = options.findIndex((o) => o.value === curValue);
+    updateHighlight(curIdx >= 0 ? curIdx : 0);
+
+    const listenDoc = container.ownerDocument || doc;
+    const listenWin = listenDoc.defaultView || null;
+
+    const portal = getOrCreateSelectPortal(listenDoc, container);
+    if (portal && positionFloatingMenu(listenDoc)) {
+      isFloating = true;
+      menu.classList.add("is-floating");
+      portal.appendChild(menu);
+    }
+
+    detachOutsideListener();
+    listenDoc.addEventListener("mousedown", handleOutsideClick, true);
+    activeListenDoc = listenDoc;
+    if (isFloating) {
+      listenDoc.addEventListener("scroll", handleViewportScroll, true);
+      if (listenWin && typeof listenWin.addEventListener === "function") {
+        listenWin.addEventListener("resize", handleViewportResize);
+        activeListenWin = listenWin;
       }
-    });
-    item.addEventListener("mouseleave", () => {
-      if (
-        item.getAttribute("data-value") !== container.getAttribute("data-value")
-      ) {
-        item.style.backgroundColor = "var(--ai-surface)";
-      }
-    });
+    }
+  };
 
-    // 点击选择
-    item.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const newValue = item.getAttribute("data-value")!;
+  const closeMenu = () => {
+    if (!isOpen) {
+      detachOutsideListener();
+      restoreMenuInline();
+      return;
+    }
+    isOpen = false;
+    container.classList.remove("is-open");
+    trigger.setAttribute("aria-expanded", "false");
+    optionElements.forEach((el) => el.classList.remove("is-highlighted"));
+    detachOutsideListener();
+    restoreMenuInline();
+  };
 
-      // 更新容器的当前值
-      container.setAttribute("data-value", newValue);
+  const commitValue = (newValue: string, emit: boolean) => {
+    const opt = options.find((o) => o.value === newValue);
+    if (!opt) return;
 
-      // 更新显示文本
-      display.childNodes[0].textContent = opt.label;
+    container.setAttribute("data-value", newValue);
+    valueLabel.textContent = opt.label;
+    updateSelectedVisual(newValue);
 
-      // 更新所有选项的背景色
-      dropdown.querySelectorAll("div").forEach((el: Element) => {
-        const elValue = el.getAttribute("data-value");
-        (el as HTMLElement).style.backgroundColor =
-          elValue === newValue ? "var(--ai-accent-tint)" : "var(--ai-surface)";
-      });
-
-      // 关闭下拉框
-      dropdown.style.display = "none";
-      arrow.textContent = "▼";
-
-      // 触发回调
+    if (emit) {
       if (onChange) {
         onChange(newValue);
       }
-
-      // 触发 change 事件（用于兼容原有代码）
-      const event = new CustomEvent("change", { detail: { value: newValue } });
+      const event = new CustomEvent("change", {
+        detail: { value: newValue },
+        bubbles: true,
+      });
       container.dispatchEvent(event);
+    }
+  };
+
+  options.forEach((opt, index) => {
+    const isSelected = opt.value === value;
+    const item = createHtmlElement(doc, "div", {
+      className: `ai-select__option${isSelected ? " is-selected" : ""}`,
+      attributes: {
+        role: "option",
+        "data-value": opt.value,
+        "aria-selected": isSelected ? "true" : "false",
+      },
     });
 
-    dropdown.appendChild(item);
+    const textSpan = createHtmlElement(doc, "span", {
+      textContent: opt.label,
+    });
+    const checkSpan = createHtmlElement(doc, "span", {
+      className: "ai-select__option-check",
+      attributes: { "aria-hidden": "true" },
+      children: [createIcon("check", { size: 13, strokeWidth: 2, doc })],
+    });
+    item.append(textSpan, checkSpan);
+
+    item.addEventListener("mouseenter", () => {
+      updateHighlight(index);
+    });
+
+    item.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeMenu();
+      commitValue(opt.value, true);
+      if (trigger.isConnected) {
+        trigger.focus();
+      }
+    });
+
+    optionElements.push(item);
+    menu.appendChild(item);
   });
 
-  // 点击显示框切换下拉框
-  display.addEventListener("click", (e) => {
+  trigger.addEventListener("click", (e) => {
     e.stopPropagation();
-    const isOpen = dropdown.style.display === "block";
-
     if (isOpen) {
-      dropdown.style.display = "none";
-      arrow.textContent = "▼";
+      closeMenu();
     } else {
-      dropdown.style.display = "block";
-      arrow.textContent = "▲";
+      openMenu();
     }
   });
 
-  // 点击外部关闭下拉框
-  doc.addEventListener(
-    "click",
-    () => {
-      dropdown.style.display = "none";
-      arrow.textContent = "▼";
-    },
-    { capture: true },
-  );
-
-  // 聚焦样式
-  display.addEventListener("mouseenter", () => {
-    display.style.borderColor = "#59c0bc";
-  });
-  display.addEventListener("mouseleave", () => {
-    if (dropdown.style.display !== "block") {
-      display.style.borderColor = "#ddd";
+  trigger.addEventListener("keydown", (e: KeyboardEvent) => {
+    switch (e.key) {
+      case "ArrowDown":
+        e.preventDefault();
+        if (!isOpen) {
+          openMenu();
+        } else {
+          updateHighlight(highlightedIndex + 1);
+        }
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        if (!isOpen) {
+          openMenu();
+        } else {
+          updateHighlight(highlightedIndex - 1);
+        }
+        break;
+      case "Home":
+        if (isOpen) {
+          e.preventDefault();
+          updateHighlight(0);
+        }
+        break;
+      case "End":
+        if (isOpen) {
+          e.preventDefault();
+          updateHighlight(options.length - 1);
+        }
+        break;
+      case "Enter":
+      case " ":
+        e.preventDefault();
+        if (!isOpen) {
+          openMenu();
+        } else {
+          const picked = options[highlightedIndex];
+          closeMenu();
+          if (picked) {
+            commitValue(picked.value, true);
+          }
+        }
+        break;
+      case "Escape":
+        if (isOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeMenu();
+        }
+        break;
+      case "Tab":
+        if (isOpen) {
+          closeMenu();
+        }
+        break;
     }
   });
 
-  container.appendChild(display);
-  container.appendChild(dropdown);
+  container.append(trigger, menu);
 
-  // 添加辅助方法到容器
-  (container as any).getValue = () => container.getAttribute("data-value");
-  (container as any).setValue = (newValue: string) => {
-    const opt = options.find((o) => o.value === newValue);
-    if (opt) {
-      container.setAttribute("data-value", newValue);
-      display.childNodes[0].textContent = opt.label;
-      dropdown.querySelectorAll("div").forEach((el: Element) => {
-        const elValue = el.getAttribute("data-value");
-        (el as HTMLElement).style.backgroundColor =
-          elValue === newValue ? "var(--ai-accent-tint)" : "var(--ai-surface)";
-      });
-    }
+  container.getValue = () => container.getAttribute("data-value") || "";
+  container.setValue = (newValue: string) => {
+    commitValue(newValue, false);
   };
 
   return container;
 }
 
+export interface ToggleSwitchOptions {
+  id?: string;
+  checked: boolean;
+  label?: string;
+  disabled?: boolean;
+  doc?: Document;
+  onChange?: (checked: boolean) => void;
+}
+
+export type ToggleSwitchElement = HTMLElement & {
+  input: HTMLInputElement;
+  getChecked: () => boolean;
+  setChecked: (checked: boolean, emit?: boolean) => void;
+};
+
 /**
- * 创建复选框
+ * 创建 macOS 风格 Toggle Switch（保留原生 input[type="checkbox"] 以支持键盘和表单）
  */
-export function createCheckbox(id: string, checked: boolean): HTMLElement {
-  const doc = Zotero.getMainWindow().document;
-  const container = doc.createElementNS(
-    HTML_NAMESPACE,
-    "div",
-  ) as HTMLElementTagNameMap["div"];
-  Object.assign(container.style, {
-    display: "flex",
-    alignItems: "center",
-    gap: "12px",
+export function createToggleSwitch(
+  options: ToggleSwitchOptions,
+): ToggleSwitchElement {
+  const doc = getDefaultDoc(options.doc);
+  const wrapper = createHtmlElement(doc, "label", {
+    className: "ai-toggle",
+  }) as unknown as ToggleSwitchElement;
+
+  const input = createHtmlElement(doc, "input", {
+    id: options.id,
+    className: "ai-toggle__input",
+    attributes: { type: "checkbox" },
+  });
+  input.checked = Boolean(options.checked);
+  if (options.disabled) {
+    input.disabled = true;
+  }
+
+  const track = createHtmlElement(doc, "span", {
+    className: "ai-toggle__track",
+    attributes: { "aria-hidden": "true" },
+    children: [
+      createHtmlElement(doc, "span", { className: "ai-toggle__thumb" }),
+    ],
   });
 
-  const checkbox = doc.createElementNS(
-    HTML_NAMESPACE,
-    "input",
-  ) as HTMLInputElement;
-  checkbox.type = "checkbox";
-  checkbox.id = `setting-${id}`;
-  checkbox.checked = checked;
+  wrapper.append(input, track);
 
-  Object.assign(checkbox.style, {
-    width: "20px",
-    height: "20px",
-    cursor: "pointer",
+  if (typeof options.label === "string") {
+    wrapper.appendChild(
+      createHtmlElement(doc, "span", {
+        className: "ai-toggle__label",
+        textContent: options.label,
+      }),
+    );
+  }
+
+  input.addEventListener("change", () => {
+    if (options.onChange) {
+      options.onChange(input.checked);
+    }
   });
 
-  const label = doc.createElementNS(
-    HTML_NAMESPACE,
-    "span",
-  ) as HTMLElementTagNameMap["span"];
-  label.textContent = checked
-    ? getString("endpoint-enabled")
-    : getString("endpoint-disabled");
-  Object.assign(label.style, {
-    fontSize: "14px",
-    color: "var(--ai-text-muted)",
-  });
+  wrapper.input = input;
+  wrapper.getChecked = () => input.checked;
+  wrapper.setChecked = (nextChecked: boolean, emit: boolean = false) => {
+    input.checked = Boolean(nextChecked);
+    if (emit) {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  };
 
-  checkbox.addEventListener("change", () => {
-    label.textContent = checkbox.checked
-      ? getString("endpoint-enabled")
-      : getString("endpoint-disabled");
-  });
-
-  container.appendChild(checkbox);
-  container.appendChild(label);
-
-  return container;
+  return wrapper;
 }
 
 /**
- * 创建滑块 + 数值显示
+ * 创建复选框（向后兼容：保留 #setting-${id} 原生 checkbox，视觉渲染为 ToggleSwitch）
+ */
+export function createCheckbox(
+  id: string,
+  checked: boolean,
+  targetDoc?: Document,
+): HTMLElement {
+  const doc = getDefaultDoc(targetDoc);
+  const labelText = () =>
+    toggle.input.checked
+      ? getString("endpoint-enabled")
+      : getString("endpoint-disabled");
+
+  const toggle = createToggleSwitch({
+    id: `setting-${id}`,
+    checked,
+    label: checked
+      ? getString("endpoint-enabled")
+      : getString("endpoint-disabled"),
+    doc,
+  });
+
+  const labelEl = toggle.querySelector(
+    ".ai-toggle__label",
+  ) as HTMLElement | null;
+  toggle.input.addEventListener("change", () => {
+    if (labelEl) {
+      labelEl.textContent = labelText();
+    }
+  });
+
+  return toggle;
+}
+
+/**
+ * 创建滑块 + 数值显示（向后兼容）
  */
 export function createSlider(
   id: string,
@@ -604,154 +828,133 @@ export function createSlider(
   max: number,
   step: number,
   value: number,
+  targetDoc?: Document,
 ): HTMLElement {
-  const doc = Zotero.getMainWindow().document;
-  const container = doc.createElementNS(
-    HTML_NAMESPACE,
-    "div",
-  ) as HTMLElementTagNameMap["div"];
-  Object.assign(container.style, {
-    display: "flex",
-    alignItems: "center",
-    gap: "12px",
+  const doc = getDefaultDoc(targetDoc);
+  const container = createHtmlElement(doc, "div", {
+    className: "ai-slider",
   });
 
-  const slider = doc.createElementNS(
-    HTML_NAMESPACE,
-    "input",
-  ) as HTMLInputElement;
-  slider.type = "range";
-  slider.id = `setting-${id}`;
-  slider.min = min.toString();
-  slider.max = max.toString();
-  slider.step = step.toString();
+  const slider = createHtmlElement(doc, "input", {
+    id: `setting-${id}`,
+    className: "ai-slider__input",
+    attributes: {
+      type: "range",
+      min: min.toString(),
+      max: max.toString(),
+      step: step.toString(),
+    },
+  });
   slider.value = value.toString();
 
-  Object.assign(slider.style, {
-    flex: "1",
-    height: "6px",
-    borderRadius: "3px",
-    outline: "none",
-  });
-
-  const valueDisplay = doc.createElementNS(
-    HTML_NAMESPACE,
-    "span",
-  ) as HTMLElementTagNameMap["span"];
-  valueDisplay.textContent = value.toFixed(2);
-  Object.assign(valueDisplay.style, {
-    minWidth: "50px",
-    textAlign: "right",
-    fontSize: "14px",
-    fontWeight: "600",
-    color: "#59c0bc",
+  const valueDisplay = createHtmlElement(doc, "span", {
+    className: "ai-slider__value",
+    textContent: value.toFixed(2),
   });
 
   slider.addEventListener("input", () => {
     valueDisplay.textContent = parseFloat(slider.value).toFixed(2);
   });
 
-  container.appendChild(slider);
-  container.appendChild(valueDisplay);
+  container.append(slider, valueDisplay);
   return container;
 }
 
-/** 创建分节标题 */
-export function createSectionTitle(text: string): HTMLElement {
-  const el = Zotero.getMainWindow().document.createElementNS(
-    HTML_NAMESPACE,
-    "h3",
-  ) as HTMLElementTagNameMap["h3"];
-  el.textContent = text;
-  Object.assign(el.style, {
-    marginTop: "12px",
-    marginBottom: "12px",
-    color: "var(--ai-text)",
+/** 创建分节标题（向后兼容） */
+export function createSectionTitle(
+  text: string,
+  targetDoc?: Document,
+): HTMLElement {
+  const doc = getDefaultDoc(targetDoc);
+  return createHtmlElement(doc, "h3", {
+    className: "ai-group__title",
+    textContent: text,
+    styles: {
+      marginTop: "12px",
+      marginBottom: "8px",
+    },
   });
-  return el;
 }
 
-/** 信息条 */
+/** 信息条（向后兼容，支持暗黑模式） */
 export function createNotice(
   html: string,
-  type: "info" | "warn" | "error" = "info",
+  type: "info" | "warn" | "error" | "success" = "info",
+  targetDoc?: Document,
 ): HTMLElement {
-  const el = Zotero.getMainWindow().document.createElementNS(
-    HTML_NAMESPACE,
-    "div",
-  ) as HTMLElementTagNameMap["div"];
-  const palette = {
-    info: { bg: "#e3f2fd", bd: "#2196f3", fg: "#1565c0" },
-    warn: { bg: "#fff8e1", bd: "#ff9800", fg: "#ef6c00" },
-    error: { bg: "#ffebee", bd: "#f44336", fg: "#c62828" },
-  } as const;
-  const p = palette[type];
-  Object.assign(el.style, {
-    padding: "12px 16px",
-    backgroundColor: p.bg,
-    border: `1px solid ${p.bd}`,
-    borderRadius: "6px",
-    marginBottom: "16px",
-    fontSize: "14px",
-    color: p.fg,
+  const doc = getDefaultDoc(targetDoc);
+  const iconName: IconName =
+    type === "error"
+      ? "alert-circle"
+      : type === "warn"
+        ? "alert-triangle"
+        : type === "success"
+          ? "check-circle"
+          : "about";
+
+  const body = createHtmlElement(doc, "div", {
+    className: "ai-notice__body",
   });
-  el.innerHTML = html;
-  return el;
+  body.innerHTML = html;
+
+  const iconWrap = createHtmlElement(doc, "span", {
+    className: "ai-notice__icon",
+    attributes: { "aria-hidden": "true" },
+    children: [createIcon(iconName, { size: 15, doc })],
+  });
+
+  return createHtmlElement(doc, "div", {
+    className: `ai-notice ai-notice--${type}`,
+    attributes: { role: type === "error" ? "alert" : "status" },
+    children: [iconWrap, body],
+  });
 }
 
 /** 卡片类型 */
 export type CardType = "stat" | "activity" | "generic";
 
 interface CardOptions {
-  accentColor?: string; // 统计卡片左侧或主色（可选）
-  icon?: string; // 右上角或背景图标
-  value?: string; // 主数值（stat）
-  extra?: HTMLElement | string; // 右侧附加内容（如按钮/徽标）
-  classes?: string[]; // 额外类名
+  accentColor?: string;
+  icon?: string;
+  value?: string;
+  extra?: HTMLElement | string;
+  classes?: string[];
 }
 
 /**
- * 创建统一卡片组件
- * 根据类型与传入参数自动渲染结构, 使用全局主题变量.
+ * 创建统一卡片组件（向后兼容）
  */
 export function createCard(
   type: CardType,
   title: string,
   content?: string | HTMLElement,
   opts: CardOptions = {},
+  targetDoc?: Document,
 ): HTMLElement {
-  const doc = Zotero.getMainWindow().document;
-  const card = doc.createElementNS(
-    HTML_NAMESPACE,
-    "div",
-  ) as HTMLElementTagNameMap["div"];
-  card.className = "ai-card ai-card--" + type;
-  if (opts.classes) card.classList.add(...opts.classes);
+  const doc = getDefaultDoc(targetDoc);
+  const card = createHtmlElement(doc, "div", {
+    className: `ai-card ai-card--${type}`,
+  });
+  if (opts.classes) {
+    card.classList.add(...opts.classes);
+  }
   if (opts.accentColor) {
     card.style.setProperty("--ai-card-accent", opts.accentColor);
     card.classList.add("ai-card--accented");
   }
 
-  // Header
-  const header = doc.createElementNS(
-    HTML_NAMESPACE,
-    "div",
-  ) as HTMLElementTagNameMap["div"];
-  header.className = "ai-card__header";
-  const titleEl = doc.createElementNS(
-    HTML_NAMESPACE,
-    "div",
-  ) as HTMLElementTagNameMap["div"];
-  titleEl.className = "ai-card__title";
-  titleEl.textContent = title;
+  const header = createHtmlElement(doc, "div", {
+    className: "ai-card__header",
+  });
+  const titleEl = createHtmlElement(doc, "div", {
+    className: "ai-card__title",
+    textContent: title,
+  });
   header.appendChild(titleEl);
 
   if (opts.extra) {
     if (typeof opts.extra === "string") {
-      const wrap = doc.createElementNS(
-        HTML_NAMESPACE,
-        "div",
-      ) as HTMLElementTagNameMap["div"];
+      const wrap = createHtmlElement(doc, "div");
       wrap.innerHTML = opts.extra;
       header.appendChild(wrap);
     } else {
@@ -759,53 +962,745 @@ export function createCard(
     }
   }
 
-  // Body
-  const body = doc.createElementNS(
-    HTML_NAMESPACE,
-    "div",
-  ) as HTMLElementTagNameMap["div"];
-  body.className = "ai-card__body";
+  const body = createHtmlElement(doc, "div", {
+    className: "ai-card__body",
+  });
 
   if (type === "stat") {
-    const valueEl = doc.createElementNS(
-      HTML_NAMESPACE,
-      "div",
-    ) as HTMLElementTagNameMap["div"];
-    // 兼容旧选择器 .stat-value，避免现有视图更新逻辑失效
-    valueEl.className = "ai-card__value stat-value";
-    valueEl.textContent = opts.value || "-";
+    const valueEl = createHtmlElement(doc, "div", {
+      className: "ai-card__value stat-value",
+      textContent: opts.value || "-",
+    });
     body.appendChild(valueEl);
   } else if (content) {
     if (typeof content === "string") {
-      const c = doc.createElementNS(
-        HTML_NAMESPACE,
-        "div",
-      ) as HTMLElementTagNameMap["div"];
-      c.textContent = content;
-      body.appendChild(c);
+      body.appendChild(createHtmlElement(doc, "div", { textContent: content }));
     } else {
       body.appendChild(content);
     }
   }
 
   if (opts.icon) {
-    const iconEl = doc.createElementNS(
-      HTML_NAMESPACE,
-      "div",
-    ) as HTMLElementTagNameMap["div"];
-    iconEl.className = "ai-card__icon";
-    iconEl.textContent = opts.icon;
-    body.appendChild(iconEl);
+    body.appendChild(
+      createHtmlElement(doc, "div", {
+        className: "ai-card__icon",
+        textContent: opts.icon,
+      }),
+    );
   }
 
-  card.appendChild(header);
-  card.appendChild(body);
+  card.append(header, body);
 
-  // 便捷访问更新数值的方法
-  (card as any).setValue = (val: string) => {
+  (card as HTMLElement & { setValue?: (val: string) => void }).setValue = (
+    val: string,
+  ) => {
     const v = card.querySelector(".ai-card__value");
     if (v) v.textContent = val;
   };
 
   return card;
+}
+
+/* =====================================================================
+ * 现代 macOS Sequoia 扩展组件
+ * ===================================================================== */
+
+export interface SegmentedOption<T extends string> {
+  value: T;
+  label: string;
+  icon?: IconName;
+  title?: string;
+}
+
+export interface SegmentedControlOptions<T extends string> {
+  options: Array<SegmentedOption<T>>;
+  value: T;
+  onChange: (value: T) => void;
+  ariaLabel?: string;
+  doc?: Document;
+}
+
+export interface SegmentedControlHandle<T extends string> {
+  element: HTMLElement;
+  setValue: (value: T) => void;
+}
+
+/**
+ * 创建分段控件（Segmented Control）
+ */
+export function createSegmentedControl<T extends string>(
+  options: SegmentedControlOptions<T>,
+): SegmentedControlHandle<T> {
+  const doc = getDefaultDoc(options.doc);
+  const root = createHtmlElement(doc, "div", {
+    className: "ai-segmented",
+    attributes: {
+      role: "tablist",
+      ...(options.ariaLabel ? { "aria-label": options.ariaLabel } : {}),
+    },
+  });
+
+  const buttons = new Map<T, HTMLButtonElement>();
+  let current = options.value;
+
+  const sync = () => {
+    buttons.forEach((btn, val) => {
+      const active = val === current;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+  };
+
+  for (const opt of options.options) {
+    const btn = createHtmlElement(doc, "button", {
+      className: "ai-segmented__item",
+      title: opt.title,
+      attributes: {
+        type: "button",
+        role: "tab",
+      },
+    });
+    if (opt.icon) {
+      btn.appendChild(createIcon(opt.icon, { size: 13, doc }));
+    }
+    btn.appendChild(createHtmlElement(doc, "span", { textContent: opt.label }));
+    btn.addEventListener("click", () => {
+      if (current === opt.value) return;
+      current = opt.value;
+      sync();
+      options.onChange(opt.value);
+    });
+    buttons.set(opt.value, btn);
+    root.appendChild(btn);
+  }
+
+  sync();
+
+  return {
+    element: root,
+    setValue(nextValue: T) {
+      current = nextValue;
+      sync();
+    },
+  };
+}
+
+export interface InsetGroupOptions {
+  title?: string;
+  description?: string;
+  danger?: boolean;
+  headerAction?: HTMLElement;
+  doc?: Document;
+}
+
+export interface InsetGroupHandle {
+  root: HTMLElement;
+  card: HTMLElement;
+  appendRow: (row: HTMLElement) => void;
+}
+
+/**
+ * 创建 macOS 系统设置风格的分组卡片（Inset Grouped List）
+ */
+export function createInsetGroup(
+  options: InsetGroupOptions = {},
+): InsetGroupHandle {
+  const doc = getDefaultDoc(options.doc);
+  const root = createHtmlElement(doc, "section", {
+    className: options.danger ? "ai-group ai-group--danger" : "ai-group",
+  });
+
+  if (options.title || options.headerAction) {
+    const header = createHtmlElement(doc, "div", {
+      className: "ai-group__header",
+    });
+    if (options.title) {
+      header.appendChild(
+        createHtmlElement(doc, "h3", {
+          className: "ai-group__title",
+          textContent: options.title,
+        }),
+      );
+    }
+    if (options.headerAction) {
+      header.appendChild(options.headerAction);
+    }
+    root.appendChild(header);
+  }
+
+  const card = createHtmlElement(doc, "div", {
+    className: "ai-group__card",
+  });
+  root.appendChild(card);
+
+  if (options.description) {
+    root.appendChild(
+      createHtmlElement(doc, "p", {
+        className: "ai-group__desc",
+        textContent: options.description,
+      }),
+    );
+  }
+
+  return {
+    root,
+    card,
+    appendRow(row: HTMLElement) {
+      card.appendChild(row);
+    },
+  };
+}
+
+export interface SettingRowOptions {
+  label: string;
+  description?: string;
+  control: HTMLElement;
+  stacked?: boolean;
+  doc?: Document;
+}
+
+/**
+ * 创建单条设置行
+ */
+export function createSettingRow(options: SettingRowOptions): HTMLElement {
+  const doc = getDefaultDoc(options.doc);
+  const row = createHtmlElement(doc, "div", {
+    className: options.stacked
+      ? "ai-setting-row ai-setting-row--stacked"
+      : "ai-setting-row",
+  });
+
+  const info = createHtmlElement(doc, "div", {
+    className: "ai-setting-row__info",
+    children: [
+      createHtmlElement(doc, "div", {
+        className: "ai-setting-row__label",
+        textContent: options.label,
+      }),
+      options.description
+        ? createHtmlElement(doc, "div", {
+            className: "ai-setting-row__desc",
+            textContent: options.description,
+          })
+        : null,
+    ],
+  });
+
+  const control = createHtmlElement(doc, "div", {
+    className: "ai-setting-row__control",
+    children: [options.control],
+  });
+
+  row.append(info, control);
+  return row;
+}
+
+export interface SearchInputOptions {
+  value?: string;
+  placeholder?: string;
+  onInput?: (value: string) => void;
+  id?: string;
+  doc?: Document;
+}
+
+export interface SearchInputHandle {
+  container: HTMLElement;
+  input: HTMLInputElement;
+  setValue: (value: string) => void;
+}
+
+/**
+ * 创建带搜索图标与一键清除按钮的搜索框
+ */
+export function createSearchInput(
+  options: SearchInputOptions,
+): SearchInputHandle {
+  const doc = getDefaultDoc(options.doc);
+  const container = createHtmlElement(doc, "div", {
+    className: "ai-search",
+  });
+
+  const iconWrap = createHtmlElement(doc, "span", {
+    className: "ai-search__icon",
+    attributes: { "aria-hidden": "true" },
+    children: [createIcon("search", { size: 14, doc })],
+  });
+
+  const input = createHtmlElement(doc, "input", {
+    id: options.id,
+    className: "ai-search__input",
+    attributes: { type: "search" },
+  });
+  input.value = options.value || "";
+  if (options.placeholder) {
+    input.placeholder = options.placeholder;
+  }
+
+  const clearBtn = createHtmlElement(doc, "button", {
+    className: "ai-search__clear",
+    title: getString("ui-search-clear"),
+    attributes: {
+      type: "button",
+      "aria-label": getString("ui-search-clear"),
+    },
+    children: [createIcon("x", { size: 12, strokeWidth: 2, doc })],
+  });
+
+  const syncHasValue = () => {
+    container.classList.toggle("has-value", input.value.length > 0);
+  };
+
+  input.addEventListener("input", () => {
+    syncHasValue();
+    options.onInput?.(input.value);
+  });
+
+  clearBtn.addEventListener("click", () => {
+    input.value = "";
+    syncHasValue();
+    options.onInput?.("");
+    input.focus();
+  });
+
+  container.append(iconWrap, input, clearBtn);
+  syncHasValue();
+
+  return {
+    container,
+    input,
+    setValue(nextValue: string) {
+      input.value = nextValue || "";
+      syncHasValue();
+    },
+  };
+}
+
+export type SaveIndicatorState = "hidden" | "saved" | "unsaved" | "saving";
+
+export interface SaveIndicatorHandle {
+  element: HTMLElement;
+  setState: (state: SaveIndicatorState, customText?: string) => void;
+  showSaved: (autoHideMs?: number) => void;
+}
+
+/**
+ * 创建平滑淡入淡出的保存状态微指示器
+ */
+export function createSaveIndicator(doc?: Document): SaveIndicatorHandle {
+  const targetDoc = getDefaultDoc(doc);
+  const el = createHtmlElement(targetDoc, "span", {
+    className: "ai-save-indicator",
+    attributes: { role: "status", "aria-live": "polite" },
+  });
+
+  let hideTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const setState = (state: SaveIndicatorState, customText?: string) => {
+    if (hideTimer) {
+      clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+
+    el.classList.remove(
+      "is-visible",
+      "ai-save-indicator--saved",
+      "ai-save-indicator--unsaved",
+      "ai-save-indicator--saving",
+    );
+    el.textContent = "";
+
+    if (state === "hidden") {
+      return;
+    }
+
+    const text =
+      customText ||
+      (state === "saved"
+        ? getString("ui-saved-indicator")
+        : state === "unsaved"
+          ? getString("ui-unsaved-indicator")
+          : getString("ui-saving-indicator"));
+
+    const iconName: IconName =
+      state === "saved"
+        ? "check-circle"
+        : state === "unsaved"
+          ? "alert-circle"
+          : "clock";
+
+    el.append(
+      createIcon(iconName, { size: 13, doc: targetDoc }),
+      createHtmlElement(targetDoc, "span", { textContent: text }),
+    );
+    el.classList.add(`ai-save-indicator--${state}`, "is-visible");
+  };
+
+  const showSaved = (autoHideMs: number = 2200) => {
+    setState("saved");
+    if (autoHideMs > 0) {
+      hideTimer = setTimeout(() => {
+        setState("hidden");
+      }, autoHideMs);
+    }
+  };
+
+  return {
+    element: el,
+    setState,
+    showSaved,
+  };
+}
+
+export interface DisclosureOptions {
+  title: string;
+  content: HTMLElement;
+  expanded?: boolean;
+  onToggle?: (expanded: boolean) => void;
+  doc?: Document;
+}
+
+export interface DisclosureHandle {
+  root: HTMLElement;
+  setExpanded: (open: boolean) => void;
+}
+
+/**
+ * 创建可折叠手风琴（Disclosure）
+ */
+export function createDisclosure(options: DisclosureOptions): DisclosureHandle {
+  const doc = getDefaultDoc(options.doc);
+  let expanded = Boolean(options.expanded);
+
+  const root = createHtmlElement(doc, "div", {
+    className: expanded ? "ai-disclosure is-expanded" : "ai-disclosure",
+  });
+
+  const trigger = createHtmlElement(doc, "button", {
+    className: "ai-disclosure__trigger",
+    attributes: {
+      type: "button",
+      "aria-expanded": expanded ? "true" : "false",
+    },
+    children: [
+      createHtmlElement(doc, "span", {
+        className: "ai-disclosure__chevron",
+        attributes: { "aria-hidden": "true" },
+        children: [createIcon("chevron-right", { size: 14, doc })],
+      }),
+      createHtmlElement(doc, "span", {
+        className: "ai-disclosure__title",
+        textContent: options.title,
+      }),
+    ],
+  });
+
+  const body = createHtmlElement(doc, "div", {
+    className: "ai-disclosure__body",
+    children: [options.content],
+  });
+
+  const setExpanded = (open: boolean) => {
+    expanded = Boolean(open);
+    root.classList.toggle("is-expanded", expanded);
+    trigger.setAttribute("aria-expanded", expanded ? "true" : "false");
+  };
+
+  trigger.addEventListener("click", () => {
+    setExpanded(!expanded);
+    options.onToggle?.(expanded);
+  });
+
+  root.append(trigger, body);
+
+  return { root, setExpanded };
+}
+
+export interface ModalSheetOptions {
+  title: string;
+  body: HTMLElement;
+  footer?: HTMLElement | Array<HTMLElement>;
+  width?: string;
+  doc?: Document;
+  closeOnBackdrop?: boolean;
+  closeOnEscape?: boolean;
+  showCloseButton?: boolean;
+  onClose?: () => void;
+}
+
+export interface ModalSheetHandle {
+  backdrop: HTMLElement;
+  panel: HTMLElement;
+  close: () => void;
+}
+
+/**
+ * 打开主题感知的 macOS 模态 Sheet（自动注入样式并应用暗黑类，支持 Esc 与焦点回落）
+ */
+export function openModalSheet(options: ModalSheetOptions): ModalSheetHandle {
+  const doc = getDefaultDoc(options.doc);
+  const win = doc.defaultView || Zotero.getMainWindow();
+  const previousFocus = (doc.activeElement as HTMLElement | null) || null;
+
+  ensureThemeStyles(doc);
+
+  const backdrop = createHtmlElement(doc, "div", {
+    className: "ai-modal-backdrop ai-modal--entering",
+    attributes: {
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-label": options.title,
+    },
+  });
+  applyThemeToElement(backdrop, win);
+
+  const panel = createHtmlElement(doc, "div", {
+    className: "ai-modal",
+    styles: options.width ? { width: options.width } : undefined,
+  });
+
+  const header = createHtmlElement(doc, "div", {
+    className: "ai-modal__header",
+    children: [
+      createHtmlElement(doc, "h2", {
+        className: "ai-modal__title",
+        textContent: options.title,
+      }),
+    ],
+  });
+
+  let closed = false;
+  let closeTimer: ReturnType<typeof setTimeout> | null = null;
+  const stack = getModalStack(doc);
+
+  const detachModal = () => {
+    const idx = stack.lastIndexOf(close);
+    if (idx !== -1) {
+      stack.splice(idx, 1);
+    }
+    doc.removeEventListener("keydown", onKeyDown, true);
+    win?.removeEventListener?.("unload", forceCloseImmediate);
+  };
+
+  const restoreFocus = () => {
+    if (previousFocus && previousFocus.isConnected) {
+      try {
+        previousFocus.focus();
+      } catch {
+        // Ignore focus restore error
+      }
+    }
+  };
+
+  const forceCloseImmediate = () => {
+    if (closed) return;
+    closed = true;
+    detachModal();
+    if (closeTimer !== null) {
+      clearTimeout(closeTimer);
+      closeTimer = null;
+    }
+    if (backdrop.parentNode) {
+      backdrop.parentNode.removeChild(backdrop);
+    }
+    options.onClose?.();
+  };
+
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    detachModal();
+    options.onClose?.();
+    backdrop.classList.remove("ai-modal--entering");
+    backdrop.classList.add("ai-modal--closing");
+
+    const finish = () => {
+      closeTimer = null;
+      if (backdrop.parentNode) {
+        backdrop.parentNode.removeChild(backdrop);
+      }
+      restoreFocus();
+    };
+
+    closeTimer = setTimeout(finish, 180);
+  };
+
+  if (options.showCloseButton !== false) {
+    const closeBtn = createButton({
+      icon: "x",
+      iconOnly: true,
+      variant: "subtle",
+      size: "sm",
+      label: getString("ui-modal-close"),
+      className: "ai-modal__close",
+      doc,
+      onClick: close,
+    });
+    header.appendChild(closeBtn);
+  }
+
+  const body = createHtmlElement(doc, "div", {
+    className: "ai-modal__body",
+    children: [options.body],
+  });
+
+  panel.append(header, body);
+
+  if (options.footer) {
+    const footerEl = createHtmlElement(doc, "div", {
+      className: "ai-modal__footer",
+    });
+    if (Array.isArray(options.footer)) {
+      options.footer.forEach((child) => footerEl.appendChild(child));
+    } else {
+      footerEl.appendChild(options.footer);
+    }
+    panel.appendChild(footerEl);
+  }
+
+  backdrop.appendChild(panel);
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (stack[stack.length - 1] !== close) {
+      return;
+    }
+    if (options.closeOnEscape !== false && e.key === "Escape") {
+      e.preventDefault();
+      e.stopImmediatePropagation?.();
+      e.stopPropagation();
+      close();
+    }
+  };
+
+  if (options.closeOnBackdrop !== false) {
+    backdrop.addEventListener("mousedown", (e) => {
+      if (e.target === backdrop) {
+        close();
+      }
+    });
+  }
+
+  stack.push(close);
+  doc.addEventListener("keydown", onKeyDown, true);
+  win?.addEventListener?.("unload", forceCloseImmediate);
+
+  const mountTarget = doc.body || doc.documentElement;
+  if (mountTarget) {
+    mountTarget.appendChild(backdrop);
+  }
+
+  // Trigger transition on next frame
+  const raf =
+    typeof win?.requestAnimationFrame === "function"
+      ? win.requestAnimationFrame.bind(win)
+      : (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 16);
+  raf(() => {
+    if (!closed) {
+      backdrop.classList.remove("ai-modal--entering");
+    }
+  });
+
+  return {
+    backdrop,
+    panel,
+    close,
+  };
+}
+
+export interface ConfirmSheetOptions {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  countdownSeconds?: number;
+  doc?: Document;
+}
+
+/**
+ * 打开主题感知的确认 Sheet（支持危险操作红色确认与可选倒计时防误触）
+ */
+export function openConfirmSheet(
+  options: ConfirmSheetOptions,
+): Promise<boolean> {
+  const doc = getDefaultDoc(options.doc);
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let countdownTimer: ReturnType<typeof setInterval> | null = null;
+
+    const cleanupTimer = () => {
+      if (countdownTimer) {
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+      }
+    };
+
+    const settle = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      cleanupTimer();
+      handle.close();
+      resolve(value);
+    };
+
+    const body = doc.createElementNS(HTML_NS, "p") as HTMLParagraphElement;
+    body.style.margin = "0";
+    body.style.whiteSpace = "pre-line";
+    body.textContent = options.message;
+
+    const cancelBtn = createButton({
+      label: options.cancelLabel || getString("ui-confirm-cancel"),
+      variant: "secondary",
+      doc,
+      onClick: () => settle(false),
+    });
+
+    const baseConfirmLabel = options.confirmLabel || getString("ui-confirm-ok");
+    let remaining = Math.max(0, Math.floor(options.countdownSeconds || 0));
+
+    const confirmBtn = createButton({
+      label:
+        remaining > 0
+          ? getString("ui-confirm-countdown", {
+              args: { label: baseConfirmLabel, seconds: remaining },
+            })
+          : baseConfirmLabel,
+      variant: options.danger ? "danger" : "primary",
+      disabled: remaining > 0,
+      doc,
+      onClick: () => settle(true),
+    });
+
+    const handle = openModalSheet({
+      title: options.title,
+      body,
+      footer: [cancelBtn, confirmBtn],
+      width: "440px",
+      doc,
+      onClose: () => {
+        if (!settled) {
+          settled = true;
+          cleanupTimer();
+          resolve(false);
+        }
+      },
+    });
+
+    if (remaining > 0) {
+      const labelSpan = confirmBtn.querySelector("span") || confirmBtn;
+      countdownTimer = setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          cleanupTimer();
+          confirmBtn.disabled = false;
+          labelSpan.textContent = baseConfirmLabel;
+        } else {
+          labelSpan.textContent = getString("ui-confirm-countdown", {
+            args: { label: baseConfirmLabel, seconds: remaining },
+          });
+        }
+      }, 1000);
+    } else {
+      cancelBtn.focus();
+    }
+  });
 }

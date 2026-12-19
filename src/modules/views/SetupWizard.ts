@@ -1,101 +1,166 @@
 import LLMClient from "../llmClient";
 import { getString } from "../../utils/locale";
-import { createStyledButton } from "./ui/components";
+import {
+  createButton,
+  createNotice,
+  createSearchInput,
+  openModalSheet,
+} from "./ui/components";
+import { createIcon } from "./ui/icons";
+import { createHtmlElement } from "./ui/theme";
 import {
   setupPresets,
   type SetupPreset,
   type SetupPresetValues,
 } from "../setupPresets";
 
-let selectedSetupPresetId: string = setupPresets[0]?.id || "";
-
-function createElement<K extends keyof HTMLElementTagNameMap>(
-  doc: Document,
-  tag: K,
-  options: {
-    id?: string;
-    className?: string;
-    styles?: Partial<CSSStyleDeclaration>;
-    attributes?: Record<string, string>;
-    innerHTML?: string;
-    textContent?: string;
-    children?: HTMLElement[];
-  } = {},
-): HTMLElementTagNameMap[K] {
-  const element = doc.createElement(tag);
-  if (options.id) element.id = options.id;
-  if (options.className) element.className = options.className;
-  if (options.styles) Object.assign(element.style, options.styles);
-  if (options.attributes) {
-    Object.entries(options.attributes).forEach(([key, value]) => {
-      element.setAttribute(key, value);
-    });
-  }
-  if (options.innerHTML) element.innerHTML = options.innerHTML;
-  if (options.textContent) element.textContent = options.textContent;
-  if (options.children) {
-    options.children.forEach((child) => element.appendChild(child));
-  }
-  return element;
+interface FetchedModel {
+  id: string;
+  name?: string;
+  contextLength?: number;
 }
+
+interface PresetDraft {
+  apiKey: string;
+  model: string;
+  showKey: boolean;
+  fetchedModels: FetchedModel[];
+  modelSearchQuery: string;
+}
+
+type WizardStep = 1 | 2 | 3;
+
+let selectedSetupPresetId: string = setupPresets[0]?.id || "";
 
 export type SetupWizardOptions = {
   onApplied?: () => void;
 };
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function getSelectedSetupPreset(): SetupPreset {
+  return (
+    setupPresets.find((preset) => preset.id === selectedSetupPresetId) ||
+    setupPresets[0]
+  );
+}
+
+function getOrCreateDraft(
+  drafts: Map<string, PresetDraft>,
+  preset: SetupPreset,
+): PresetDraft {
+  let draft = drafts.get(preset.id);
+  if (!draft) {
+    draft = {
+      apiKey: "",
+      model: preset.endpoint.model,
+      showKey: false,
+      fetchedModels: [],
+      modelSearchQuery: "",
+    };
+    drafts.set(preset.id, draft);
+  }
+  return draft;
+}
 
 export function showSetupWizard(
   ownerDocument?: Document,
   options: SetupWizardOptions = {},
 ): void {
   const doc = ownerDocument || Zotero.getMainWindow().document;
-  // Firefox 60 needs explicit edges and width limits instead of inset/min().
-  const overlay = createElement(doc, "div", {
+  const drafts = new Map<string, PresetDraft>();
+
+  const bodyHost = createHtmlElement(doc, "div", {
+    className: "ai-wizard-shell",
+  });
+  const footerHost = createHtmlElement(doc, "div", {
     styles: {
-      position: "fixed",
-      top: "0",
-      right: "0",
-      bottom: "0",
-      left: "0",
-      zIndex: "2147483647",
-      backgroundColor: "rgba(0, 0, 0, 0.45)",
       display: "flex",
       alignItems: "center",
-      justifyContent: "center",
-      padding: "24px",
-      boxSizing: "border-box",
+      justifyContent: "flex-end",
+      gap: "8px",
+      width: "100%",
+      flexWrap: "wrap",
     },
   });
 
-  const modal = createElement(doc, "div", {
-    styles: {
-      width: "760px",
-      maxWidth: "96vw",
-      maxHeight: "88vh",
-      overflow: "auto",
-      backgroundColor: "var(--ai-bg, #fff)",
-      color: "var(--ai-text, #222)",
-      borderRadius: "14px",
-      boxShadow: "0 18px 50px rgba(0,0,0,0.28)",
-      border: "1px solid rgba(89, 192, 188, 0.28)",
+  let isClosed = false;
+  const sheet = openModalSheet({
+    title: getString("setup-wizard-clean-title"),
+    body: bodyHost,
+    footer: footerHost,
+    width: "760px",
+    doc,
+    onClose: () => {
+      isClosed = true;
     },
   });
 
-  overlay.appendChild(modal);
-  const root = doc.body || doc.documentElement;
-  if (!root) return;
-  root.appendChild(overlay);
-
-  const close = () => overlay.remove();
-  overlay.addEventListener("click", (event) => {
-    if (event.target === overlay) close();
-  });
+  const setSheetTitle = (title: string) => {
+    const titleEl = sheet.panel.querySelector(
+      ".ai-modal__title",
+    ) as HTMLElement | null;
+    if (titleEl) {
+      titleEl.textContent = title;
+    }
+    sheet.backdrop.setAttribute("aria-label", title);
+  };
 
   const notifyApplied = () => {
     options.onApplied?.();
     dispatchSetupWizardApplied(doc);
   };
 
-  renderPresetSelectionStep(doc, modal, close, notifyApplied);
+  const showStep1 = () => {
+    renderPresetSelectionStep(
+      doc,
+      bodyHost,
+      footerHost,
+      setSheetTitle,
+      drafts,
+      sheet.close,
+      (preset) => showStep2(preset),
+    );
+  };
+
+  const showStep2 = (preset: SetupPreset) => {
+    renderSetupPresetGuideStep(
+      doc,
+      bodyHost,
+      footerHost,
+      setSheetTitle,
+      preset,
+      getOrCreateDraft(drafts, preset),
+      () => isClosed,
+      showStep1,
+      (values) => showStep3(preset, values),
+    );
+  };
+
+  const showStep3 = (preset: SetupPreset, values: SetupPresetValues) => {
+    renderSetupPresetConfirmStep(
+      doc,
+      bodyHost,
+      footerHost,
+      setSheetTitle,
+      preset,
+      values,
+      () => showStep2(preset),
+      () => {
+        notifyApplied();
+        sheet.close();
+      },
+    );
+  };
+
+  showStep1();
 }
 
 function dispatchSetupWizardApplied(doc: Document): void {
@@ -113,551 +178,613 @@ function dispatchSetupWizardApplied(doc: Document): void {
   });
 }
 
+function createStepper(doc: Document, currentStep: WizardStep): HTMLElement {
+  const steps: Array<{ num: WizardStep; label: string }> = [
+    { num: 1, label: getString("setup-wizard-step-platform") },
+    { num: 2, label: getString("setup-wizard-step-configure") },
+    { num: 3, label: getString("setup-wizard-step-confirm") },
+  ];
+
+  const stepper = createHtmlElement(doc, "nav", {
+    className: "ai-wizard-stepper",
+    attributes: { "aria-label": getString("setup-wizard-clean-title") },
+  });
+
+  steps.forEach((step, index) => {
+    const isDone = step.num < currentStep;
+    const isActive = step.num === currentStep;
+    const stepClasses = ["ai-wizard-step"];
+    if (isActive) stepClasses.push("is-active");
+    if (isDone) stepClasses.push("is-done");
+
+    const indexEl = createHtmlElement(doc, "span", {
+      className: "ai-wizard-step__index",
+      children: isDone
+        ? [createIcon("check", { size: 12, strokeWidth: 2.2, doc })]
+        : [doc.createTextNode(String(step.num))],
+    });
+
+    const labelEl = createHtmlElement(doc, "span", {
+      className: "ai-wizard-step__label",
+      textContent: step.label,
+    });
+
+    const stepEl = createHtmlElement(doc, "div", {
+      className: stepClasses.join(" "),
+      attributes: isActive ? { "aria-current": "step" } : undefined,
+      children: [indexEl, labelEl],
+    });
+
+    stepper.appendChild(stepEl);
+
+    if (index < steps.length - 1) {
+      stepper.appendChild(
+        createHtmlElement(doc, "span", {
+          className: isDone
+            ? "ai-wizard-step__connector is-done"
+            : "ai-wizard-step__connector",
+          attributes: { "aria-hidden": "true" },
+        }),
+      );
+    }
+  });
+
+  return stepper;
+}
+
 function renderPresetSelectionStep(
   doc: Document,
-  modal: HTMLElement,
+  bodyHost: HTMLElement,
+  footerHost: HTMLElement,
+  setTitle: (title: string) => void,
+  drafts: Map<string, PresetDraft>,
   close: () => void,
-  onApplied: () => void,
+  onNext: (preset: SetupPreset) => void,
 ): void {
-  modal.innerHTML = "";
+  setTitle(getString("setup-wizard-clean-title"));
+  bodyHost.textContent = "";
+  footerHost.textContent = "";
+
   const selectedPreset = getSelectedSetupPreset();
-  const nextButton = createStyledButton(
-    getString("setup-wizard-next"),
-    "#00a67e",
-    "medium",
-  );
-  nextButton.addEventListener("click", () =>
-    renderSetupPresetGuideStep(doc, modal, close, selectedPreset, onApplied),
-  );
+  getOrCreateDraft(drafts, selectedPreset);
 
-  const cancelButton = createStyledButton(
-    getString("setup-wizard-cancel"),
-    "#9e9e9e",
-    "medium",
-  );
-  cancelButton.addEventListener("click", close);
-
-  modal.appendChild(
-    createWizardShell(
-      doc,
-      getString("setup-wizard-title"),
-      getString("setup-wizard-subtitle"),
-      setupPresets.map((preset) => {
-        const card = createPresetCard(
-          doc,
-          preset,
-          preset.id === selectedPreset.id,
-        );
-        card.addEventListener("click", () => {
-          selectedSetupPresetId = preset.id;
-          renderPresetSelectionStep(doc, modal, close, onApplied);
-        });
-        return card;
-      }),
-      [cancelButton, nextButton],
-      close,
-    ),
-  );
-}
-
-function renderSetupPresetGuideStep(
-  doc: Document,
-  modal: HTMLElement,
-  close: () => void,
-  preset: SetupPreset,
-  onApplied: () => void,
-): void {
-  modal.innerHTML = "";
-  const keyInput = createElement(doc, "input", {
-    attributes: {
-      type: "password",
-      placeholder: preset.apiKeyPlaceholder,
-      autocomplete: "off",
-    },
-    styles: {
-      width: "100%",
-      boxSizing: "border-box",
-      padding: "12px 14px",
-      border: "1px solid #cfd8dc",
-      borderRadius: "8px",
-      fontSize: "14px",
-      marginTop: "10px",
-    },
-  }) as HTMLInputElement;
-
-  const showKeyRow = createElement(doc, "label", {
-    styles: {
-      display: "flex",
-      alignItems: "center",
-      gap: "8px",
-      marginTop: "10px",
-      fontSize: "13px",
-      color: "var(--ai-text-muted, #666)",
-    },
-  });
-  const showKeyBox = createElement(doc, "input", {
-    attributes: { type: "checkbox" },
-  }) as HTMLInputElement;
-  showKeyBox.addEventListener("change", () => {
-    keyInput.type = showKeyBox.checked ? "text" : "password";
-  });
-  showKeyRow.appendChild(showKeyBox);
-  showKeyRow.appendChild(
-    doc.createTextNode(getString("setup-wizard-show-key")),
-  );
-
-  const modelInput = createElement(doc, "input", {
-    attributes: {
-      type: "text",
-      placeholder: getString("setup-wizard-model-placeholder"),
-    },
-    styles: {
-      flex: "1",
-      minWidth: "0",
-      padding: "10px 12px",
-      border: "1px solid #cfd8dc",
-      borderRadius: "8px",
-      fontSize: "14px",
-    },
-  }) as HTMLInputElement;
-  modelInput.value = preset.endpoint.model;
-  const modelStatus = createElement(doc, "div", {
-    textContent: getString("setup-wizard-model-help"),
-    styles: {
-      marginTop: "6px",
-      fontSize: "12px",
-      color: "var(--ai-text-muted, #666)",
-    },
-  });
-  const modelList = createElement(doc, "div", {
-    styles: {
-      display: "none",
-      marginTop: "8px",
-      border: "1px solid rgba(89, 192, 188, 0.25)",
-      borderRadius: "8px",
-      maxHeight: "180px",
-      overflow: "auto",
-    },
-  });
-  const fetchModelsButton = createStyledButton(
-    getString("setup-wizard-fetch-models"),
-    "#3f51b5",
-    "small",
-  );
-  fetchModelsButton.addEventListener("click", async (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    await fetchSetupPresetModels(
-      doc,
-      preset,
-      keyInput.value.trim(),
-      modelInput,
-      modelStatus,
-      modelList,
-      fetchModelsButton,
-    );
-  });
-  const modelSection = createElement(doc, "div", {
-    styles: { display: "none", marginTop: "16px" },
-    children: [
-      createElement(doc, "div", {
-        textContent: getString("setup-wizard-model-label"),
-        styles: {
-          marginBottom: "8px",
-          fontSize: "14px",
-          fontWeight: "700",
-        },
-      }),
-      createElement(doc, "div", {
-        styles: { display: "flex", gap: "8px", alignItems: "center" },
-        children: [modelInput, fetchModelsButton],
-      }),
-      modelStatus,
-      modelList,
-    ],
-  });
-
-  keyInput.addEventListener("input", () => {
-    modelSection.style.display = keyInput.value.trim() ? "block" : "none";
-  });
-
-  const content = createElement(doc, "div", {
-    children: [
-      createGuideList(doc, preset.guideSteps),
-      keyInput,
-      showKeyRow,
-      modelSection,
-    ],
-  });
-
-  const backButton = createStyledButton(
-    getString("setup-wizard-back"),
-    "#607d8b",
-    "medium",
-  );
-  backButton.addEventListener("click", () =>
-    renderPresetSelectionStep(doc, modal, close, onApplied),
-  );
-  const nextButton = createStyledButton(
-    getString("setup-wizard-next"),
-    "#00a67e",
-    "medium",
-  );
-  nextButton.addEventListener("click", () => {
-    const apiKey = keyInput.value.trim();
-    if (!apiKey) {
-      keyInput.focus();
-      new ztoolkit.ProgressWindow(getString("setup-wizard-progress-title"), {
-        closeTime: 2200,
-      })
-        .createLine({
-          text: getString("setup-wizard-missing-api-key", {
-            args: { provider: preset.name },
-          }),
-          type: "fail",
-        })
-        .show();
-      return;
-    }
-    renderSetupPresetConfirmStep(doc, modal, close, preset, onApplied, {
-      apiKey,
-      model: modelInput.value.trim() || preset.endpoint.model,
-    });
-  });
-
-  modal.appendChild(
-    createWizardShell(
-      doc,
-      preset.guideTitle,
-      preset.guideSubtitle,
-      [content],
-      [backButton, nextButton],
-      close,
-    ),
-  );
-}
-
-function renderSetupPresetConfirmStep(
-  doc: Document,
-  modal: HTMLElement,
-  close: () => void,
-  preset: SetupPreset,
-  onApplied: () => void,
-  values: SetupPresetValues,
-): void {
-  modal.innerHTML = "";
-  const changes = preset.getChanges(values);
-  const list = createElement(doc, "div", {
-    styles: {
-      border: "1px solid rgba(89, 192, 188, 0.25)",
-      borderRadius: "10px",
-      overflow: "hidden",
-    },
-  });
-  list.appendChild(
-    createElement(doc, "div", {
-      styles: {
-        display: "grid",
-        gridTemplateColumns: "1.1fr 1fr 1fr",
-        gap: "10px",
-        padding: "10px 14px",
-        backgroundColor: "rgba(89, 192, 188, 0.08)",
-        borderBottom: "1px solid rgba(89, 192, 188, 0.2)",
-        fontSize: "12px",
-        fontWeight: "700",
-        color: "var(--ai-text-muted, #666)",
-      },
-      children: [
-        createElement(doc, "div", {
-          textContent: getString("setup-wizard-setting-item"),
-        }),
-        createElement(doc, "div", {
-          textContent: getString("setup-wizard-current-setting"),
-        }),
-        createElement(doc, "div", {
-          textContent: getString("setup-wizard-new-setting"),
-        }),
-      ],
+  bodyHost.appendChild(createStepper(doc, 1));
+  bodyHost.appendChild(
+    createHtmlElement(doc, "p", {
+      className: "ai-wizard-subtitle",
+      textContent: getString("setup-wizard-subtitle"),
     }),
   );
 
-  changes.forEach((change) => {
-    const row = createElement(doc, "div", {
-      styles: {
-        display: "grid",
-        gridTemplateColumns: "1.1fr 1fr 1fr",
-        gap: "10px",
-        padding: "12px 14px",
-        borderTop: "1px solid rgba(89, 192, 188, 0.18)",
-        fontSize: "13px",
-        alignItems: "center",
-      },
+  const grid = createHtmlElement(doc, "div", {
+    className: "ai-wizard-preset-grid",
+  });
+  setupPresets.forEach((preset) => {
+    const card = createPresetCard(doc, preset, preset.id === selectedPreset.id);
+    card.addEventListener("click", () => {
+      selectedSetupPresetId = preset.id;
+      renderPresetSelectionStep(
+        doc,
+        bodyHost,
+        footerHost,
+        setTitle,
+        drafts,
+        close,
+        onNext,
+      );
     });
-    row.appendChild(
-      createElement(doc, "strong", { textContent: change.label }),
-    );
-    row.appendChild(createMutedCell(doc, change.before));
-    row.appendChild(createElement(doc, "div", { textContent: change.after }));
-    list.appendChild(row);
+    grid.appendChild(card);
+  });
+  bodyHost.appendChild(grid);
+
+  const cancelBtn = createButton({
+    label: getString("setup-wizard-cancel"),
+    variant: "secondary",
+    doc,
+    onClick: close,
+  });
+  const nextBtn = createButton({
+    label: getString("setup-wizard-next"),
+    variant: "primary",
+    doc,
+    onClick: () => onNext(getSelectedSetupPreset()),
   });
 
-  const warning = createElement(doc, "div", {
-    textContent: getString("setup-wizard-confirm-warning", {
-      args: { provider: preset.name },
-    }),
-    styles: {
-      marginTop: "14px",
-      padding: "12px 14px",
-      backgroundColor: "rgba(255, 152, 0, 0.1)",
-      border: "1px solid rgba(255, 152, 0, 0.25)",
-      borderRadius: "8px",
-      color: "#8a5a00",
-      fontSize: "13px",
-      lineHeight: "1.5",
-    },
-  });
-
-  const backButton = createStyledButton(
-    getString("setup-wizard-back"),
-    "#607d8b",
-    "medium",
-  );
-  backButton.addEventListener("click", () =>
-    renderSetupPresetGuideStep(doc, modal, close, preset, onApplied),
-  );
-  const applyButton = createStyledButton(
-    getString("setup-wizard-apply"),
-    "#00a67e",
-    "medium",
-  );
-  applyButton.addEventListener("click", () => {
-    preset.apply(values);
-    onApplied();
-    new ztoolkit.ProgressWindow(getString("setup-wizard-progress-title"), {
-      closeTime: 3000,
-    })
-      .createLine({ text: preset.successMessage, type: "success" })
-      .show();
-    close();
-  });
-
-  modal.appendChild(
-    createWizardShell(
-      doc,
-      getString("setup-wizard-confirm-title"),
-      getString("setup-wizard-confirm-subtitle", {
-        args: { provider: preset.name },
-      }),
-      [list, warning],
-      [backButton, applyButton],
-      close,
-    ),
-  );
-}
-
-function createWizardShell(
-  doc: Document,
-  title: string,
-  subtitle: string,
-  content: HTMLElement[],
-  actions: HTMLButtonElement[],
-  close: () => void,
-): HTMLElement {
-  const shell = createElement(doc, "div", {
-    styles: {
-      padding: "24px",
-    },
-  });
-  const closeButton = createStyledButton("×", "#9e9e9e", "small");
-  Object.assign(closeButton.style, {
-    width: "34px",
-    height: "34px",
-    padding: "0",
-    fontSize: "20px",
-  });
-  closeButton.addEventListener("click", close);
-
-  const header = createElement(doc, "div", {
-    styles: {
-      position: "relative",
-      display: "flex",
-      justifyContent: "space-between",
-      gap: "16px",
-      alignItems: "flex-start",
-      marginBottom: "18px",
-    },
-    children: [
-      createElement(doc, "div", {
-        children: [
-          createElement(doc, "h2", {
-            textContent: title,
-            styles: {
-              margin: "0 0 8px 0",
-              color: "#00a67e",
-              fontSize: "22px",
-            },
-          }),
-          createElement(doc, "div", {
-            textContent: subtitle,
-            styles: {
-              color: "var(--ai-text-muted, #666)",
-              fontSize: "14px",
-              lineHeight: "1.6",
-            },
-          }),
-        ],
-      }),
-      closeButton,
-    ],
-  });
-
-  const body = createElement(doc, "div", {
-    styles: {
-      position: "relative",
-      display: "flex",
-      flexDirection: "column",
-      gap: "14px",
-    },
-    children: content,
-  });
-
-  const footer = createElement(doc, "div", {
-    styles: {
-      position: "relative",
-      display: "flex",
-      justifyContent: "flex-end",
-      gap: "10px",
-      marginTop: "22px",
-      flexWrap: "wrap",
-    },
-    children: actions,
-  });
-
-  shell.appendChild(header);
-  shell.appendChild(body);
-  shell.appendChild(footer);
-  return shell;
+  footerHost.append(cancelBtn, nextBtn);
 }
 
 function createPresetCard(
   doc: Document,
   preset: SetupPreset,
   selected: boolean,
-): HTMLElement {
-  return createElement(doc, "div", {
-    styles: {
-      padding: "18px",
-      border: `${selected ? 2 : 1}px solid ${selected ? "#00a67e" : "rgba(89, 192, 188, 0.25)"}`,
-      borderRadius: "12px",
-      backgroundColor: selected
-        ? "rgba(0, 166, 126, 0.08)"
-        : "rgba(89, 192, 188, 0.04)",
-      cursor: "pointer",
+): HTMLButtonElement {
+  return createHtmlElement(doc, "button", {
+    className: selected
+      ? "ai-wizard-preset-card is-selected"
+      : "ai-wizard-preset-card",
+    attributes: {
+      type: "button",
+      "aria-pressed": selected ? "true" : "false",
     },
     children: [
-      createElement(doc, "div", {
-        textContent: `${selected ? "✅" : "○"} ${preset.title}`,
-        styles: {
-          fontSize: "18px",
-          fontWeight: "700",
-          marginBottom: "8px",
-        },
+      createHtmlElement(doc, "div", {
+        className: "ai-wizard-preset-card__head",
+        children: [
+          createHtmlElement(doc, "span", {
+            className: "ai-wizard-preset-card__title",
+            textContent: preset.title,
+          }),
+          createHtmlElement(doc, "span", {
+            className: "ai-wizard-preset-card__check",
+            attributes: { "aria-hidden": "true" },
+            children: selected
+              ? [createIcon("check", { size: 12, strokeWidth: 2.4, doc })]
+              : [],
+          }),
+        ],
       }),
-      createElement(doc, "div", {
+      createHtmlElement(doc, "div", {
+        className: "ai-wizard-preset-card__desc",
         textContent: preset.description,
-        styles: {
-          color: "var(--ai-text-muted, #666)",
-          fontSize: "14px",
-          lineHeight: "1.6",
-        },
       }),
     ],
   });
+}
+
+function renderSetupPresetGuideStep(
+  doc: Document,
+  bodyHost: HTMLElement,
+  footerHost: HTMLElement,
+  setTitle: (title: string) => void,
+  preset: SetupPreset,
+  draft: PresetDraft,
+  isWizardClosed: () => boolean,
+  onBack: () => void,
+  onNext: (values: SetupPresetValues) => void,
+): void {
+  setTitle(preset.guideTitle);
+  bodyHost.textContent = "";
+  footerHost.textContent = "";
+
+  bodyHost.appendChild(createStepper(doc, 2));
+  bodyHost.appendChild(
+    createHtmlElement(doc, "p", {
+      className: "ai-wizard-subtitle",
+      textContent: preset.guideSubtitle,
+    }),
+  );
+
+  bodyHost.appendChild(createGuideList(doc, preset.guideSteps));
+
+  // API Key field with eye / eye-off toggle button
+  const keyInput = createHtmlElement(doc, "input", {
+    className: "ai-input",
+    attributes: {
+      type: draft.showKey ? "text" : "password",
+      placeholder: preset.apiKeyPlaceholder,
+      autocomplete: "off",
+    },
+  });
+  keyInput.value = draft.apiKey;
+  keyInput.addEventListener("input", () => {
+    draft.apiKey = keyInput.value;
+  });
+
+  const toggleKeyBtn = createButton({
+    icon: draft.showKey ? "eye-off" : "eye",
+    iconOnly: true,
+    variant: "secondary",
+    label: draft.showKey
+      ? getString("setup-wizard-hide-key-label")
+      : getString("setup-wizard-show-key-label"),
+    doc,
+  });
+  const syncToggleKeyBtn = () => {
+    keyInput.type = draft.showKey ? "text" : "password";
+    const label = draft.showKey
+      ? getString("setup-wizard-hide-key-label")
+      : getString("setup-wizard-show-key-label");
+    toggleKeyBtn.title = label;
+    toggleKeyBtn.setAttribute("aria-label", label);
+    toggleKeyBtn.textContent = "";
+    toggleKeyBtn.appendChild(
+      createIcon(draft.showKey ? "eye-off" : "eye", { size: 15, doc }),
+    );
+  };
+  toggleKeyBtn.addEventListener("click", () => {
+    draft.showKey = !draft.showKey;
+    syncToggleKeyBtn();
+  });
+
+  const keyField = createHtmlElement(doc, "div", {
+    className: "ai-wizard-field",
+    children: [
+      createHtmlElement(doc, "label", {
+        className: "ai-wizard-field__label",
+        textContent: getString("endpoint-api-key-required-label"),
+      }),
+      createHtmlElement(doc, "div", {
+        className: "ai-wizard-key-row",
+        children: [keyInput, toggleKeyBtn],
+      }),
+    ],
+  });
+  bodyHost.appendChild(keyField);
+
+  // Model section (always visible)
+  const modelInput = createHtmlElement(doc, "input", {
+    className: "ai-input",
+    attributes: {
+      type: "text",
+      placeholder: getString("setup-wizard-model-placeholder"),
+    },
+  });
+  modelInput.value = draft.model || preset.endpoint.model;
+
+  const modelStatus = createHtmlElement(doc, "div", {
+    className: "ai-wizard-model-status",
+    textContent: getString("setup-wizard-model-help"),
+  });
+
+  const pickerContainer = createHtmlElement(doc, "div", {
+    className: "ai-wizard-model-picker",
+  });
+  pickerContainer.hidden = draft.fetchedModels.length === 0;
+
+  const pickerCount = createHtmlElement(doc, "span", {
+    className: "ai-wizard-model-picker__count",
+  });
+
+  const modelList = createHtmlElement(doc, "div", {
+    className: "ai-wizard-model-list",
+  });
+
+  const renderFilteredModels = () => {
+    const query = draft.modelSearchQuery.trim().toLowerCase();
+    const filtered = query
+      ? draft.fetchedModels.filter((m) => {
+          const idMatch = m.id.toLowerCase().includes(query);
+          const nameMatch = (m.name || "").toLowerCase().includes(query);
+          return idMatch || nameMatch;
+        })
+      : draft.fetchedModels;
+
+    pickerCount.textContent = getString("setup-wizard-model-count", {
+      args: { count: filtered.length },
+    });
+
+    modelList.textContent = "";
+    if (filtered.length === 0) {
+      modelList.appendChild(
+        createHtmlElement(doc, "div", {
+          className: "ai-wizard-model-empty",
+          textContent: getString("setup-wizard-model-search-empty"),
+        }),
+      );
+      return;
+    }
+
+    const activeModelId = modelInput.value.trim();
+    filtered.forEach((model) => {
+      const isSelected = model.id === activeModelId;
+      const metaParts: string[] = [];
+      if (model.name && model.name !== model.id) metaParts.push(model.name);
+      if (model.contextLength) {
+        metaParts.push(`${model.contextLength.toLocaleString()} ctx`);
+      }
+
+      const optionBtn = createHtmlElement(doc, "button", {
+        className: isSelected
+          ? "ai-wizard-model-option is-selected"
+          : "ai-wizard-model-option",
+        attributes: {
+          type: "button",
+          "aria-pressed": isSelected ? "true" : "false",
+        },
+        children: [
+          createHtmlElement(doc, "span", {
+            className: "ai-wizard-model-option__id",
+            textContent: model.id,
+          }),
+          metaParts.length > 0
+            ? createHtmlElement(doc, "span", {
+                className: "ai-wizard-model-option__meta",
+                textContent: metaParts.join(" · "),
+              })
+            : null,
+        ],
+      });
+      optionBtn.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        modelInput.value = model.id;
+        draft.model = model.id;
+        modelStatus.className = "ai-wizard-model-status is-success";
+        modelStatus.textContent = getString("setup-wizard-model-selected", {
+          args: { model: model.id },
+        });
+        renderFilteredModels();
+      });
+      modelList.appendChild(optionBtn);
+    });
+  };
+
+  const searchHandle = createSearchInput({
+    value: draft.modelSearchQuery,
+    placeholder: getString("setup-wizard-model-search-placeholder"),
+    doc,
+    onInput: (val) => {
+      draft.modelSearchQuery = val;
+      renderFilteredModels();
+    },
+  });
+
+  pickerContainer.append(
+    createHtmlElement(doc, "div", {
+      className: "ai-wizard-model-picker__toolbar",
+      children: [searchHandle.container, pickerCount],
+    }),
+    modelList,
+  );
+
+  modelInput.addEventListener("input", () => {
+    draft.model = modelInput.value;
+    if (draft.fetchedModels.length > 0) {
+      renderFilteredModels();
+    }
+  });
+
+  if (draft.fetchedModels.length > 0) {
+    modelStatus.className = "ai-wizard-model-status is-success";
+    modelStatus.textContent = getString("setup-wizard-models-fetched", {
+      args: { count: draft.fetchedModels.length },
+    });
+    renderFilteredModels();
+  }
+
+  const fetchModelsBtn = createButton({
+    label: getString("setup-wizard-fetch-models"),
+    icon: "refresh",
+    variant: "secondary",
+    doc,
+  });
+  fetchModelsBtn.addEventListener("click", async (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    await fetchSetupPresetModels(
+      preset,
+      keyInput.value.trim(),
+      modelInput,
+      modelStatus,
+      pickerContainer,
+      fetchModelsBtn,
+      draft,
+      renderFilteredModels,
+      isWizardClosed,
+    );
+  });
+
+  const modelField = createHtmlElement(doc, "div", {
+    className: "ai-wizard-field",
+    children: [
+      createHtmlElement(doc, "label", {
+        className: "ai-wizard-field__label",
+        textContent: getString("setup-wizard-model-label"),
+      }),
+      createHtmlElement(doc, "div", {
+        className: "ai-wizard-model-row",
+        children: [modelInput, fetchModelsBtn],
+      }),
+      modelStatus,
+      pickerContainer,
+    ],
+  });
+  bodyHost.appendChild(modelField);
+
+  const backBtn = createButton({
+    label: getString("setup-wizard-back"),
+    variant: "secondary",
+    doc,
+    onClick: () => {
+      draft.apiKey = keyInput.value;
+      draft.model = modelInput.value;
+      onBack();
+    },
+  });
+  const nextBtn = createButton({
+    label: getString("setup-wizard-next"),
+    variant: "primary",
+    doc,
+    onClick: () => {
+      const apiKey = keyInput.value.trim();
+      draft.apiKey = keyInput.value;
+      draft.model = modelInput.value.trim() || preset.endpoint.model;
+      if (!apiKey) {
+        keyInput.focus();
+        modelStatus.className = "ai-wizard-model-status is-error";
+        modelStatus.textContent = getString("setup-wizard-missing-api-key", {
+          args: { provider: preset.name },
+        });
+        new ztoolkit.ProgressWindow(getString("setup-wizard-progress-title"), {
+          closeTime: 2200,
+        })
+          .createLine({
+            text: getString("setup-wizard-missing-api-key", {
+              args: { provider: preset.name },
+            }),
+            type: "fail",
+          })
+          .show();
+        return;
+      }
+      onNext({
+        apiKey,
+        model: draft.model,
+      });
+    },
+  });
+
+  footerHost.append(backBtn, nextBtn);
+}
+
+function renderSetupPresetConfirmStep(
+  doc: Document,
+  bodyHost: HTMLElement,
+  footerHost: HTMLElement,
+  setTitle: (title: string) => void,
+  preset: SetupPreset,
+  values: SetupPresetValues,
+  onBack: () => void,
+  onApplied: () => void,
+): void {
+  setTitle(getString("setup-wizard-confirm-title"));
+  bodyHost.textContent = "";
+  footerHost.textContent = "";
+
+  bodyHost.appendChild(createStepper(doc, 3));
+  bodyHost.appendChild(
+    createHtmlElement(doc, "p", {
+      className: "ai-wizard-subtitle",
+      textContent: getString("setup-wizard-confirm-subtitle", {
+        args: { provider: preset.name },
+      }),
+    }),
+  );
+
+  const changes = preset.getChanges(values);
+  const table = createHtmlElement(doc, "div", {
+    className: "ai-wizard-diff-table",
+    children: [
+      createHtmlElement(doc, "div", {
+        className: "ai-wizard-diff-row ai-wizard-diff-row--head",
+        children: [
+          createHtmlElement(doc, "div", {
+            className: "ai-wizard-diff-cell",
+            textContent: getString("setup-wizard-setting-item"),
+          }),
+          createHtmlElement(doc, "div", {
+            className: "ai-wizard-diff-cell",
+            textContent: getString("setup-wizard-current-setting"),
+          }),
+          createHtmlElement(doc, "div", {
+            className: "ai-wizard-diff-cell",
+            textContent: getString("setup-wizard-new-setting"),
+          }),
+        ],
+      }),
+    ],
+  });
+
+  changes.forEach((change) => {
+    table.appendChild(
+      createHtmlElement(doc, "div", {
+        className: "ai-wizard-diff-row",
+        children: [
+          createHtmlElement(doc, "div", {
+            className: "ai-wizard-diff-cell ai-wizard-diff-cell--label",
+            textContent: change.label,
+          }),
+          createHtmlElement(doc, "div", {
+            className: "ai-wizard-diff-cell ai-wizard-diff-cell--before",
+            textContent: change.before,
+          }),
+          createHtmlElement(doc, "div", {
+            className: "ai-wizard-diff-cell ai-wizard-diff-cell--after",
+            textContent: change.after,
+          }),
+        ],
+      }),
+    );
+  });
+
+  bodyHost.appendChild(table);
+
+  const warningText = getString("setup-wizard-confirm-warning", {
+    args: { provider: preset.name },
+  });
+  const warning = createNotice(escapeHtml(warningText), "warn", doc);
+  bodyHost.appendChild(warning);
+
+  const backBtn = createButton({
+    label: getString("setup-wizard-back"),
+    variant: "secondary",
+    doc,
+    onClick: onBack,
+  });
+  const applyBtn = createButton({
+    label: getString("setup-wizard-apply"),
+    variant: "primary",
+    icon: "check",
+    doc,
+    onClick: () => {
+      preset.apply(values);
+      new ztoolkit.ProgressWindow(getString("setup-wizard-progress-title"), {
+        closeTime: 3000,
+      })
+        .createLine({ text: preset.successMessage, type: "success" })
+        .show();
+      onApplied();
+    },
+  });
+
+  footerHost.append(backBtn, applyBtn);
 }
 
 function createGuideList(
   doc: Document,
   items: Array<{ title: string; detail: string; url?: string }>,
 ): HTMLElement {
-  const list = createElement(doc, "div", {
-    styles: {
-      position: "relative",
-      display: "flex",
-      flexDirection: "column",
-      gap: "10px",
-    },
+  const list = createHtmlElement(doc, "div", {
+    className: "ai-wizard-guide-list",
   });
+
   items.forEach((item, index) => {
-    const row = createElement(doc, "div", {
-      styles: {
-        display: "grid",
-        gridTemplateColumns: "34px minmax(0, 1fr) auto",
-        gap: "12px",
-        alignItems: "center",
-        padding: "12px",
-        border: "1px solid rgba(89, 192, 188, 0.2)",
-        borderRadius: "10px",
-      },
+    const content = createHtmlElement(doc, "div", {
+      className: "ai-wizard-guide-item__content",
+      children: [
+        createHtmlElement(doc, "div", {
+          className: "ai-wizard-guide-item__title",
+          textContent: item.title,
+        }),
+        createHtmlElement(doc, "div", {
+          className: "ai-wizard-guide-item__detail",
+          textContent: item.detail,
+        }),
+      ],
     });
-    row.appendChild(
-      createElement(doc, "div", {
-        textContent: String(index + 1),
-        styles: {
-          width: "30px",
-          height: "30px",
-          borderRadius: "999px",
-          backgroundColor: "#00a67e",
-          color: "#fff",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          fontWeight: "700",
-        },
-      }),
-    );
-    row.appendChild(
-      createElement(doc, "div", {
-        styles: { minWidth: "0" },
-        children: [
-          createElement(doc, "div", {
-            textContent: item.title,
-            styles: { fontWeight: "700", marginBottom: "4px" },
-          }),
-          createElement(doc, "div", {
-            textContent: item.detail,
-            styles: {
-              fontSize: "13px",
-              color: "var(--ai-text-muted, #666)",
-              lineHeight: "1.5",
-            },
-          }),
-        ],
-      }),
-    );
+
+    const row = createHtmlElement(doc, "div", {
+      className: "ai-wizard-guide-item",
+      children: [
+        createHtmlElement(doc, "div", {
+          className: "ai-wizard-guide-item__num",
+          textContent: String(index + 1),
+        }),
+        content,
+      ],
+    });
+
     if (item.url) {
-      const link = createElement(doc, "button", {
-        textContent: getString("setup-wizard-open-link"),
-        styles: {
-          border: "none",
-          background: "transparent",
-          color: "#00a67e",
-          fontWeight: "700",
-          textDecoration: "none",
-          cursor: "pointer",
-          padding: "6px 8px",
+      const linkBtn = createButton({
+        label: getString("setup-wizard-open-link"),
+        icon: "external-link",
+        variant: "subtle",
+        size: "sm",
+        doc,
+        onClick: (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          openExternalUrl(item.url!);
         },
       });
-      link.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        openExternalUrl(item.url!);
-      });
-      row.appendChild(link);
+      row.appendChild(linkBtn);
     } else {
-      row.appendChild(createElement(doc, "span"));
+      row.appendChild(createHtmlElement(doc, "span"));
     }
+
     list.appendChild(row);
   });
+
   return list;
 }
 
@@ -689,30 +816,31 @@ export function openExternalUrl(url: string): void {
 }
 
 async function fetchSetupPresetModels(
-  doc: Document,
   preset: SetupPreset,
   apiKey: string,
   modelInput: HTMLInputElement,
   status: HTMLElement,
-  modelList: HTMLElement,
+  pickerContainer: HTMLElement,
   button: HTMLButtonElement,
+  draft: PresetDraft,
+  renderFilteredModels: () => void,
+  isWizardClosed: () => boolean,
 ): Promise<void> {
   if (!apiKey) {
-    status.style.color = "#b71c1c";
+    status.className = "ai-wizard-model-status is-error";
     status.textContent = getString("setup-wizard-missing-api-key", {
       args: { provider: preset.name },
     });
     return;
   }
 
+  const labelSpan = button.querySelector("span") || button;
   const previousText =
-    button.textContent || getString("setup-wizard-fetch-models");
+    labelSpan.textContent || getString("setup-wizard-fetch-models");
   button.disabled = true;
-  button.textContent = getString("setup-wizard-fetching-models");
-  button.style.opacity = "0.75";
-  status.style.color = "var(--ai-text-muted, #666)";
+  labelSpan.textContent = getString("setup-wizard-fetching-models");
+  status.className = "ai-wizard-model-status";
   status.textContent = getString("setup-wizard-fetching-models-status");
-  modelList.style.display = "none";
 
   try {
     const models = await LLMClient.listModels(preset.endpoint.providerType, {
@@ -721,87 +849,38 @@ async function fetchSetupPresetModels(
       model: modelInput.value.trim() || preset.endpoint.model,
       requestTimeoutMs: 30000,
     });
+    if (isWizardClosed() || !modelInput.isConnected) {
+      return;
+    }
     if (models.length === 0) {
       throw new Error(getString("setup-wizard-no-models"));
     }
 
-    modelList.innerHTML = "";
-    models.forEach((model) => {
-      const item = createElement(doc, "button", {
-        textContent: formatSetupPresetModelLabel(model),
-        styles: {
-          width: "100%",
-          padding: "9px 12px",
-          border: "none",
-          borderBottom: "1px solid rgba(89, 192, 188, 0.12)",
-          background: "transparent",
-          color: "var(--ai-text, #222)",
-          cursor: "pointer",
-          textAlign: "left",
-          fontSize: "13px",
-        },
-      });
-      item.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        modelInput.value = model.id;
-        modelList.style.display = "none";
-        status.style.color = "#2e7d32";
-        status.textContent = getString("setup-wizard-model-selected", {
-          args: { model: model.id },
-        });
-      });
-      modelList.appendChild(item);
-    });
-    modelList.style.display = "block";
-    status.style.color = "#2e7d32";
+    draft.fetchedModels = models;
+    pickerContainer.hidden = false;
+    renderFilteredModels();
+    status.className = "ai-wizard-model-status is-success";
     status.textContent = getString("setup-wizard-models-fetched", {
       args: { count: models.length },
     });
   } catch (error: any) {
+    if (isWizardClosed() || !modelInput.isConnected) {
+      return;
+    }
     const message = error?.message || String(error);
-    status.style.color = "#b71c1c";
+    status.className = "ai-wizard-model-status is-error";
     status.textContent = getString("setup-wizard-fetch-models-failed", {
       args: { message },
     });
     new ztoolkit.ProgressWindow(getString("setup-wizard-model-list-title"), {
       closeTime: 3500,
     })
-      .createLine({ text: `❌ ${message}`, type: "fail" })
+      .createLine({ text: message, type: "fail" })
       .show();
   } finally {
-    button.disabled = false;
-    button.textContent = previousText;
-    button.style.opacity = "1";
+    if (!isWizardClosed() && button.isConnected) {
+      button.disabled = false;
+      labelSpan.textContent = previousText;
+    }
   }
-}
-
-function formatSetupPresetModelLabel(model: {
-  id: string;
-  name?: string;
-  contextLength?: number;
-}): string {
-  const parts = [model.id];
-  if (model.name && model.name !== model.id) parts.push(model.name);
-  if (model.contextLength)
-    parts.push(`${model.contextLength.toLocaleString()} ctx`);
-  return parts.join(" · ");
-}
-
-function createMutedCell(doc: Document, text: string): HTMLElement {
-  return createElement(doc, "div", {
-    textContent: text,
-    styles: {
-      color: "var(--ai-text-muted, #777)",
-      overflow: "hidden",
-      textOverflow: "ellipsis",
-    },
-  });
-}
-
-function getSelectedSetupPreset(): SetupPreset {
-  return (
-    setupPresets.find((preset) => preset.id === selectedSetupPresetId) ||
-    setupPresets[0]
-  );
 }

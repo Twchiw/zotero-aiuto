@@ -1,15 +1,13 @@
 /**
- * 通用与数据设置页
+ * 通用与数据设置页（macOS Sequoia 设计系统）
  *
- * 整合精简原 UiSettingsPage 与 DataSettingsPage，以及原提示词页的全局语言与学科口径：
- * - 输出语言与学科口径（promptLanguage、outputLanguage、outputLanguageDomain）
- * - 笔记 Markdown 样式主题（markdownTheme）与入队后打开任务面板（openTaskPanelOnSummon）
- * - 全量配置导入/导出（纳入 processingTemplates 与自动编排偏好，移除已退役键）
- * - 任务队列统计、清理、空 AI 笔记清理（兼容 AI-Template:* 与旧版 AI 笔记）与恢复默认
+ * - 语言与外观：提示词语言、输出语言预设与自定义输入、学科口径、Markdown 主题、入队打开面板
+ * - 队列统计与配置备份：三联统计卡、现代 ModalSheet 导入/导出（支持文件选择与复制/下载）
+ * - 危险操作区：清空已完成、清理空 AI 笔记、清空所有任务、恢复默认设置（统一 ConfirmSheet）
  */
 
-import modelDefaults from "../../../utils/modelDefaults.json";
 import { getString } from "../../../utils/locale";
+import modelDefaults from "../../../utils/modelDefaults.json";
 import {
   OUTPUT_LANGUAGE_DOMAINS,
   getOutputLanguage,
@@ -38,16 +36,82 @@ import { AutoScanManager } from "../../autoScanManager";
 import { syncTemplateStatusColumns } from "../../libraryStatusColumn";
 import { TaskQueueManager } from "../../taskQueue";
 import {
-  createCard,
-  createCheckbox,
-  createFormGroup,
+  createButton,
   createInput,
-  createNotice,
+  createInsetGroup,
+  createSaveIndicator,
   createSelect,
-  createStyledButton,
+  createSettingRow,
+  createToggleSwitch,
+  openConfirmSheet,
+  openModalSheet,
+  type SaveIndicatorHandle,
 } from "../ui/components";
+import { createIcon } from "../ui/icons";
+import { createHtmlElement } from "../ui/theme";
 
 const DEFAULT_MARKDOWN_THEME = "github";
+
+const EXPORT_PREF_KEYS = [
+  "provider",
+  "llmEndpoints",
+  "llmRoutingStrategy",
+  "openaiApiKey",
+  "openaiApiUrl",
+  "openaiApiModel",
+  "geminiApiUrl",
+  "geminiApiKey",
+  "geminiModel",
+  "temperature",
+  "enableTemperature",
+  "maxTokens",
+  "enableMaxTokens",
+  "topP",
+  "enableTopP",
+  "reasoningEffort",
+  "stream",
+  "enablePromptCacheOptimization",
+  "requestTimeout",
+  "autoContinuationRounds",
+  "promptLanguage",
+  "outputLanguage",
+  "outputLanguageDomain",
+  "summaryPrompt",
+  "customPrompts",
+  "multiRoundPromptTemplates",
+  "multiRoundPromptTemplateId",
+  "processingTemplates",
+  "autoRunTemplateOrder",
+  "autoScanIncludeCollections",
+  "autoScanExcludeCollections",
+  "maxRetries",
+  "batchSize",
+  "batchInterval",
+  "autoScan",
+  "pdfProcessMode",
+  "pdfAttachmentMode",
+  "autoDownloadMissingPdf",
+  "enablePdfSizeLimit",
+  "maxPdfSizeMB",
+  "theme",
+  "markdownTheme",
+  "fontSize",
+  "autoScroll",
+  "windowWidth",
+  "windowHeight",
+  "openTaskPanelOnSummon",
+  "noteStrategy",
+];
+
+const OUTPUT_LANGUAGE_ZH_CN = "\u7b80\u4f53\u4e2d\u6587";
+const OUTPUT_LANGUAGE_JA = "\u65e5\u672c\u8a9e";
+const OUTPUT_LANGUAGE_PRESET_VALUES = new Set([
+  "",
+  OUTPUT_LANGUAGE_ZH_CN,
+  "English",
+  OUTPUT_LANGUAGE_JA,
+]);
+const CUSTOM_PRESET_VALUE = "__custom__";
 
 const OUTPUT_LANGUAGE_DOMAIN_LABEL_IDS: Record<OutputLanguageDomain, string> = {
   general: "settings-output-language-domain-general",
@@ -62,46 +126,88 @@ const OUTPUT_LANGUAGE_DOMAIN_LABEL_IDS: Record<OutputLanguageDomain, string> = {
 
 export class GeneralDataSettingsPage {
   private container: HTMLElement;
+  private saveIndicator: SaveIndicatorHandle | null = null;
+  private outputLangTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingOutputLanguage: string | null = null;
 
   constructor(container: HTMLElement) {
     this.container = container;
   }
 
+  public flushPendingSave(): void {
+    if (!this.outputLangTimer) return;
+    clearTimeout(this.outputLangTimer);
+    this.outputLangTimer = null;
+    const value = this.pendingOutputLanguage;
+    this.pendingOutputLanguage = null;
+    if (value !== null) {
+      setOutputLanguage(value);
+      this.notifySaved();
+    }
+  }
+
+  private cancelPendingSave(): void {
+    if (this.outputLangTimer) {
+      clearTimeout(this.outputLangTimer);
+      this.outputLangTimer = null;
+    }
+    this.pendingOutputLanguage = null;
+  }
+
+  private getDoc(): Document {
+    return this.container?.ownerDocument || Zotero.getMainWindow().document;
+  }
+
+  private notifySaved(): void {
+    this.saveIndicator?.showSaved();
+  }
+
   public render(): void {
-    this.container.innerHTML = "";
-    const doc = Zotero.getMainWindow().document;
+    const doc = this.getDoc();
+    this.cancelPendingSave();
+    this.container.textContent = "";
 
-    const title = doc.createElement("h2");
-    title.textContent = getString("settings-general-data-title");
-    Object.assign(title.style, {
-      color: "#59c0bc",
-      marginBottom: "20px",
-      fontSize: "20px",
-      borderBottom: "2px solid #59c0bc",
-      paddingBottom: "10px",
+    const saveIndicator = createSaveIndicator(doc);
+    this.saveIndicator = saveIndicator;
+
+    const header = createHtmlElement(doc, "header", {
+      className: "ai-page__header",
+      children: [
+        createHtmlElement(doc, "div", {
+          className: "ai-page__header-main",
+          children: [
+            createHtmlElement(doc, "h2", {
+              className: "ai-page__title",
+              textContent: getString("settings-general-data-title"),
+            }),
+            createHtmlElement(doc, "p", {
+              className: "ai-page__subtitle",
+              textContent: getString("settings-general-data-description"),
+            }),
+          ],
+        }),
+        createHtmlElement(doc, "div", {
+          className: "ai-page__actions",
+          children: [saveIndicator.element],
+        }),
+      ],
     });
-    this.container.appendChild(title);
 
-    this.container.appendChild(
-      createNotice(getString("settings-general-data-description"), "info"),
+    const body = createHtmlElement(doc, "div", {
+      className: "ai-page__body",
+    });
+
+    // 1. 语言与外观
+    const prefsGroup = createInsetGroup({
+      title: getString("settings-general-section-preferences"),
+      doc,
+    });
+    this.appendPromptLanguageRow(doc, prefsGroup);
+    this.appendOutputLanguageRows(doc, prefsGroup);
+
+    const currentTheme = String(
+      getPref("markdownTheme") || DEFAULT_MARKDOWN_THEME,
     );
-
-    const section = doc.createElement("div");
-    Object.assign(section.style, {
-      maxWidth: "840px",
-      display: "flex",
-      flexDirection: "column",
-      gap: "18px",
-    });
-
-    // 1. 语言与外观设置
-    const prefsBody = doc.createElement("div");
-    prefsBody.appendChild(this.renderDefaultPromptLanguageSetting());
-    prefsBody.appendChild(this.renderOutputLanguageSetting());
-
-    const currentTheme = (
-      (getPref("markdownTheme") as string) || DEFAULT_MARKDOWN_THEME
-    ).toString();
     const themeSelect = createSelect(
       "markdownTheme",
       [
@@ -114,184 +220,371 @@ export class GeneralDataSettingsPage {
       currentTheme,
       (val) => {
         setPref("markdownTheme", val);
+        this.notifySaved();
         void import("../../themeManager").then(({ themeManager }) => {
           themeManager.setCurrentTheme(val);
           themeManager.clearCache();
         });
       },
     );
-    prefsBody.appendChild(
-      createFormGroup(
-        getString("settings-ui-sidebar-note-theme"),
-        themeSelect,
-        getString("settings-ui-sidebar-note-theme-help"),
-      ),
+    themeSelect.classList.add("ai-settings-control-w-lg");
+    prefsGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-ui-sidebar-note-theme"),
+        description: getString("settings-ui-sidebar-note-theme-help"),
+        control: themeSelect,
+        doc,
+      }),
     );
 
-    const openTaskPanelOnSummon =
-      (getPref("openTaskPanelOnSummon") as boolean) ?? false;
-    const openPanelBox = createCheckbox(
-      "openTaskPanelOnSummon",
-      !!openTaskPanelOnSummon,
+    const openTaskPanelOnSummon = Boolean(
+      getPref("openTaskPanelOnSummon") ?? false,
     );
-    const openPanelCb = openPanelBox.querySelector(
-      "#setting-openTaskPanelOnSummon",
-    ) as HTMLInputElement | null;
-    openPanelCb?.addEventListener("change", () => {
-      setPref("openTaskPanelOnSummon", openPanelCb.checked);
-    });
-    prefsBody.appendChild(
-      createFormGroup(
-        getString("settings-ui-open-task-panel-on-summon"),
-        openPanelBox,
-        getString("settings-ui-open-task-panel-on-summon-help"),
-      ),
-    );
-
-    section.appendChild(
-      createCard(
-        "generic",
-        getString("settings-general-section-preferences"),
-        prefsBody,
-      ),
-    );
-
-    // 2. 任务统计与数据维护
-    const dataBody = doc.createElement("div");
-    const stats = this.getStats();
-    const statsBox = doc.createElement("div");
-    Object.assign(statsBox.style, {
-      display: "grid",
-      gridTemplateColumns: "repeat(3, 1fr)",
-      gap: "12px",
-      marginBottom: "16px",
-    });
-
-    const statConfigs = [
-      {
-        label: getString("settings-data-stat-total"),
-        val: stats.total.toString(),
-        icon: "📊",
-      },
-      {
-        label: getString("settings-data-stat-completed"),
-        val: stats.completed.toString(),
-        icon: "✅",
-      },
-      {
-        label: getString("settings-data-stat-failed"),
-        val: stats.failed.toString(),
-        icon: "⚠️",
-      },
-    ];
-    statConfigs.forEach((s) => {
-      statsBox.appendChild(
-        createCard("stat", s.label, undefined, {
-          value: s.val,
-          icon: s.icon,
-          accentColor: "#59c0bc",
+    prefsGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-ui-open-task-panel-on-summon"),
+        description: getString("settings-ui-open-task-panel-on-summon-help"),
+        control: createToggleSwitch({
+          id: "setting-openTaskPanelOnSummon",
+          checked: openTaskPanelOnSummon,
+          doc,
+          onChange: (checked) => {
+            setPref("openTaskPanelOnSummon", checked);
+            this.notifySaved();
+          },
         }),
-      );
-    });
-    dataBody.appendChild(statsBox);
-
-    const row1 = doc.createElement("div");
-    Object.assign(row1.style, {
-      display: "flex",
-      flexWrap: "wrap",
-      gap: "10px",
-      marginBottom: "12px",
-    });
-    const btnClearDone = createStyledButton(
-      getString("settings-data-clear-completed"),
-      "#9e9e9e",
-      "small",
-    );
-    btnClearDone.addEventListener("click", async () => {
-      await TaskQueueManager.getInstance().clearCompleted();
-      this.render();
-      new ztoolkit.ProgressWindow(getString("settings-data-progress-title"))
-        .createLine({
-          text: getString("settings-data-clear-completed-done"),
-          type: "success",
-        })
-        .show();
-    });
-    const btnClearAll = createStyledButton(
-      getString("settings-data-clear-all"),
-      "#f44336",
-      "small",
-    );
-    btnClearAll.addEventListener("click", async () => {
-      const ok = Services.prompt.confirm(
-        Zotero.getMainWindow() as any,
-        getString("settings-data-clear-all-title"),
-        getString("settings-data-clear-all-confirm"),
-      );
-      if (!ok) return;
-      await TaskQueueManager.getInstance().clearAll();
-      this.render();
-      new ztoolkit.ProgressWindow(getString("settings-data-progress-title"))
-        .createLine({
-          text: getString("settings-data-clear-all-done"),
-          type: "success",
-        })
-        .show();
-    });
-    const btnClearEmpty = createStyledButton(
-      getString("settings-data-clear-empty-all"),
-      "#ff9800",
-      "small",
-    );
-    btnClearEmpty.addEventListener("click", () => this.clearEmptyNotes());
-    row1.appendChild(btnClearDone);
-    row1.appendChild(btnClearAll);
-    row1.appendChild(btnClearEmpty);
-    dataBody.appendChild(row1);
-
-    const row2 = doc.createElement("div");
-    Object.assign(row2.style, {
-      display: "flex",
-      flexWrap: "wrap",
-      gap: "10px",
-    });
-    const btnExport = createStyledButton(
-      getString("settings-data-export-json"),
-      "#2196f3",
-      "small",
-    );
-    btnExport.addEventListener("click", () => this.exportSettings());
-    const btnImport = createStyledButton(
-      getString("settings-data-import-json"),
-      "#673ab7",
-      "small",
-    );
-    btnImport.addEventListener("click", () => this.importSettings());
-    const btnResetAll = createStyledButton(
-      getString("settings-data-reset-all"),
-      "#9e9e9e",
-      "small",
-    );
-    btnResetAll.addEventListener("click", () => this.resetAll());
-    row2.appendChild(btnExport);
-    row2.appendChild(btnImport);
-    row2.appendChild(btnResetAll);
-    dataBody.appendChild(row2);
-
-    section.appendChild(
-      createCard(
-        "generic",
-        getString("settings-general-section-data"),
-        dataBody,
-      ),
+        doc,
+      }),
     );
 
-    this.container.appendChild(section);
+    body.appendChild(prefsGroup.root);
+
+    // 2. 队列统计与配置备份
+    const dataGroup = createInsetGroup({
+      title: getString("settings-general-section-data"),
+      doc,
+    });
+
+    const stats = this.getStats();
+    const statsGrid = createHtmlElement(doc, "div", {
+      className: "ai-stats-grid",
+      children: [
+        this.createStatTile(
+          doc,
+          getString("settings-data-stat-total"),
+          String(stats.total),
+          "layers",
+        ),
+        this.createStatTile(
+          doc,
+          getString("settings-data-stat-completed"),
+          String(stats.completed),
+          "check-circle",
+          "success",
+        ),
+        this.createStatTile(
+          doc,
+          getString("settings-data-stat-failed"),
+          String(stats.failed),
+          "alert-triangle",
+          "danger",
+        ),
+      ],
+    });
+    dataGroup.card.appendChild(statsGrid);
+
+    const backupActions = createHtmlElement(doc, "div", {
+      className: "ai-settings-inline",
+      children: [
+        createButton({
+          label: getString("settings-data-export-clean"),
+          icon: "download",
+          variant: "secondary",
+          size: "sm",
+          doc,
+          onClick: () => this.exportSettings(),
+        }),
+        createButton({
+          label: getString("settings-data-import-clean"),
+          icon: "upload",
+          variant: "primary",
+          size: "sm",
+          doc,
+          onClick: () => this.importSettings(),
+        }),
+      ],
+    });
+    const backupRow = createSettingRow({
+      label: getString("settings-general-backup-title"),
+      description: getString("settings-general-backup-desc"),
+      control: backupActions,
+      doc,
+    });
+    backupRow.style.borderTop = "1px solid var(--ai-separator)";
+    dataGroup.card.appendChild(backupRow);
+
+    body.appendChild(dataGroup.root);
+
+    // 3. 危险操作区
+    const dangerGroup = createInsetGroup({
+      title: getString("settings-general-section-danger"),
+      description: getString("settings-general-section-danger-desc"),
+      danger: true,
+      doc,
+    });
+
+    dangerGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-data-clear-completed-clean"),
+        description: getString("settings-data-clear-completed-desc"),
+        control: createButton({
+          label: getString("settings-data-clear-completed-clean"),
+          icon: "check",
+          variant: "secondary",
+          size: "sm",
+          doc,
+          onClick: () => {
+            void (async () => {
+              await TaskQueueManager.getInstance().clearCompleted();
+              this.render();
+              new ztoolkit.ProgressWindow(
+                getString("settings-data-progress-title"),
+              )
+                .createLine({
+                  text: getString("settings-data-clear-completed-done"),
+                  type: "success",
+                })
+                .show();
+            })();
+          },
+        }),
+        doc,
+      }),
+    );
+
+    dangerGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-data-clear-empty-all"),
+        description: getString("settings-data-clear-empty-desc"),
+        control: createButton({
+          label: getString("settings-data-clear-empty-all"),
+          icon: "trash",
+          variant: "danger-outline",
+          size: "sm",
+          doc,
+          onClick: () => {
+            void this.clearEmptyNotes();
+          },
+        }),
+        doc,
+      }),
+    );
+
+    dangerGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-data-clear-all-clean"),
+        description: getString("settings-data-clear-all-desc"),
+        control: createButton({
+          label: getString("settings-data-clear-all-clean"),
+          icon: "trash",
+          variant: "danger-outline",
+          size: "sm",
+          doc,
+          onClick: () => {
+            void this.clearAllTasks();
+          },
+        }),
+        doc,
+      }),
+    );
+
+    dangerGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-data-reset-all-clean"),
+        description: getString("settings-data-reset-all-desc"),
+        control: createButton({
+          label: getString("settings-data-reset-all-clean"),
+          icon: "rotate-ccw",
+          variant: "danger",
+          size: "sm",
+          doc,
+          onClick: () => {
+            void this.resetAll();
+          },
+        }),
+        doc,
+      }),
+    );
+
+    body.appendChild(dangerGroup.root);
+
+    const page = createHtmlElement(doc, "div", {
+      className: "ai-page ai-settings-page",
+      children: [header, body],
+    });
+    this.container.appendChild(page);
   }
 
-  public renderDefaultPromptLanguageSetting(): HTMLElement {
+  private createStatTile(
+    doc: Document,
+    label: string,
+    value: string,
+    icon: "layers" | "check-circle" | "alert-triangle",
+    tone?: "success" | "danger",
+  ): HTMLElement {
+    return createHtmlElement(doc, "div", {
+      className: tone ? `ai-stat-tile ai-stat-tile--${tone}` : "ai-stat-tile",
+      children: [
+        createHtmlElement(doc, "div", {
+          className: "ai-stat-tile__top",
+          children: [
+            createHtmlElement(doc, "span", { textContent: label }),
+            createIcon(icon, { size: 15, doc }),
+          ],
+        }),
+        createHtmlElement(doc, "div", {
+          className: "ai-stat-tile__value",
+          textContent: value,
+        }),
+      ],
+    });
+  }
+
+  private appendPromptLanguageRow(
+    doc: Document,
+    group: ReturnType<typeof createInsetGroup>,
+  ): void {
+    const select = this.buildPromptLanguageSelect();
+    select.classList.add("ai-settings-control-w-lg");
+    group.appendRow(
+      createSettingRow({
+        label: getString("settings-prompts-language-label"),
+        description: getString("settings-prompts-language-help"),
+        control: select,
+        doc,
+      }),
+    );
+  }
+
+  private appendOutputLanguageRows(
+    doc: Document,
+    group: ReturnType<typeof createInsetGroup>,
+  ): void {
+    const currentValue = getOutputLanguage();
+    const initialPreset = OUTPUT_LANGUAGE_PRESET_VALUES.has(currentValue)
+      ? currentValue
+      : CUSTOM_PRESET_VALUE;
+
+    const customInput = createInput(
+      "outputLanguage",
+      "text",
+      currentValue,
+      getString("settings-output-language-placeholder"),
+    );
+    customInput.classList.add("ai-settings-control-w-lg");
+
+    const customRow = createSettingRow({
+      label: getString("settings-output-language-custom-label"),
+      control: customInput,
+      doc,
+    });
+    customRow.style.display =
+      initialPreset === CUSTOM_PRESET_VALUE ? "" : "none";
+
+    const commitOutputLanguage = (value: string) => {
+      this.cancelPendingSave();
+      setOutputLanguage(value);
+      this.notifySaved();
+    };
+
+    customInput.addEventListener("input", () => {
+      this.pendingOutputLanguage = customInput.value;
+      if (this.outputLangTimer) clearTimeout(this.outputLangTimer);
+      this.outputLangTimer = setTimeout(() => {
+        commitOutputLanguage(this.pendingOutputLanguage ?? customInput.value);
+      }, 500);
+    });
+    customInput.addEventListener("change", () =>
+      commitOutputLanguage(customInput.value),
+    );
+    customInput.addEventListener("blur", () =>
+      commitOutputLanguage(customInput.value),
+    );
+
+    const presetSelect = createSelect(
+      "outputLanguagePreset",
+      [
+        {
+          value: "",
+          label: getString("settings-output-language-preset-follow"),
+        },
+        {
+          value: OUTPUT_LANGUAGE_ZH_CN,
+          label: getString("settings-output-language-preset-zh-cn"),
+        },
+        {
+          value: "English",
+          label: getString("settings-output-language-preset-en"),
+        },
+        {
+          value: OUTPUT_LANGUAGE_JA,
+          label: getString("settings-output-language-preset-ja"),
+        },
+        {
+          value: CUSTOM_PRESET_VALUE,
+          label: getString("settings-output-language-preset-custom"),
+        },
+      ],
+      initialPreset,
+      (val) => {
+        if (val === CUSTOM_PRESET_VALUE) {
+          customRow.style.display = "";
+          customInput.focus();
+          return;
+        }
+        customRow.style.display = "none";
+        customInput.value = val;
+        commitOutputLanguage(val);
+      },
+    );
+    presetSelect.classList.add("ai-settings-control-w-lg");
+
+    group.appendRow(
+      createSettingRow({
+        label: getString("settings-output-language-label"),
+        description: getString("settings-output-language-help"),
+        control: presetSelect,
+        doc,
+      }),
+    );
+    group.appendRow(customRow);
+
+    const domainSelect = createSelect(
+      "outputLanguageDomain",
+      OUTPUT_LANGUAGE_DOMAINS.map((domain) => ({
+        value: domain,
+        label: getString(OUTPUT_LANGUAGE_DOMAIN_LABEL_IDS[domain]),
+      })),
+      getOutputLanguageDomain(),
+      (value) => {
+        setOutputLanguageDomain(value);
+        this.notifySaved();
+      },
+    );
+    domainSelect.classList.add("ai-settings-control-w-lg");
+    group.appendRow(
+      createSettingRow({
+        label: getString("settings-output-language-domain-label"),
+        description: getString("settings-output-language-domain-help"),
+        control: domainSelect,
+        doc,
+      }),
+    );
+  }
+
+  private buildPromptLanguageSelect() {
     const currentSelection = getDefaultPromptLanguagePreference();
-    const select = createSelect(
+    return createSelect(
       "promptLanguage",
       getPromptLanguageOptions((key) => getString(key as any)),
       currentSelection,
@@ -307,60 +600,29 @@ export class GeneralDataSettingsPage {
           setPref("summaryPrompt", getDefaultSummaryPrompt());
           setPref("promptVersion", PROMPT_VERSION);
         }
+        this.notifySaved();
       },
-    );
-
-    return createFormGroup(
-      getString("settings-prompts-language-label"),
-      select,
-      getString("settings-prompts-language-help"),
     );
   }
 
+  /**
+   * 保留给既有调用/测试的辅助渲染方法
+   */
+  public renderDefaultPromptLanguageSetting(): HTMLElement {
+    const doc = this.getDoc();
+    const group = createInsetGroup({ doc });
+    this.appendPromptLanguageRow(doc, group);
+    return group.root;
+  }
+
+  /**
+   * 保留给既有调用/测试的辅助渲染方法
+   */
   public renderOutputLanguageSetting(): HTMLElement {
-    const doc = Zotero.getMainWindow().document;
-    const wrapper = doc.createElement("div");
-
-    const input = createInput(
-      "outputLanguage",
-      "text",
-      getOutputLanguage(),
-      getString("settings-output-language-placeholder"),
-    );
-    const saveOutputLanguage = () => {
-      setOutputLanguage(input.value);
-    };
-    input.addEventListener("change", saveOutputLanguage);
-    input.addEventListener("blur", saveOutputLanguage);
-
-    wrapper.appendChild(
-      createFormGroup(
-        getString("settings-output-language-label"),
-        input,
-        getString("settings-output-language-help"),
-      ),
-    );
-
-    const domainSelect = createSelect(
-      "outputLanguageDomain",
-      OUTPUT_LANGUAGE_DOMAINS.map((domain) => ({
-        value: domain,
-        label: getString(OUTPUT_LANGUAGE_DOMAIN_LABEL_IDS[domain]),
-      })),
-      getOutputLanguageDomain(),
-      (value) => {
-        setOutputLanguageDomain(value);
-      },
-    );
-    wrapper.appendChild(
-      createFormGroup(
-        getString("settings-output-language-domain-label"),
-        domainSelect,
-        getString("settings-output-language-domain-help"),
-      ),
-    );
-
-    return wrapper;
+    const doc = this.getDoc();
+    const group = createInsetGroup({ doc });
+    this.appendOutputLanguageRows(doc, group);
+    return group.root;
   }
 
   private getStats() {
@@ -374,170 +636,310 @@ export class GeneralDataSettingsPage {
     };
   }
 
-  public exportSettings(): void {
-    const keys = [
-      "provider",
-      "llmEndpoints",
-      "llmRoutingStrategy",
-      "openaiApiKey",
-      "openaiApiUrl",
-      "openaiApiModel",
-      "geminiApiUrl",
-      "geminiApiKey",
-      "geminiModel",
-      "temperature",
-      "enableTemperature",
-      "maxTokens",
-      "enableMaxTokens",
-      "topP",
-      "enableTopP",
-      "reasoningEffort",
-      "stream",
-      "enablePromptCacheOptimization",
-      "requestTimeout",
-      "autoContinuationRounds",
-      "promptLanguage",
-      "outputLanguage",
-      "outputLanguageDomain",
-      "summaryPrompt",
-      "customPrompts",
-      "multiRoundPromptTemplates",
-      "multiRoundPromptTemplateId",
-      "processingTemplates",
-      "autoRunTemplateOrder",
-      "autoScanIncludeCollections",
-      "autoScanExcludeCollections",
-      "maxRetries",
-      "batchSize",
-      "batchInterval",
-      "autoScan",
-      "pdfProcessMode",
-      "pdfAttachmentMode",
-      "autoDownloadMissingPdf",
-      "enablePdfSizeLimit",
-      "maxPdfSizeMB",
-      "theme",
-      "markdownTheme",
-      "fontSize",
-      "autoScroll",
-      "windowWidth",
-      "windowHeight",
-      "openTaskPanelOnSummon",
-      "noteStrategy",
-    ];
+  public buildExportJson(): string {
     const data: Record<string, unknown> = {};
-    keys.forEach((k) => {
+    EXPORT_PREF_KEYS.forEach((k) => {
       try {
         data[k] = getPref(k as any);
       } catch {
         return;
       }
     });
-    const json = JSON.stringify(data, null, 2);
+    return JSON.stringify(data, null, 2);
+  }
 
-    const doc = Zotero.getMainWindow().document;
-    const overlay = doc.createElement("div");
-    Object.assign(overlay.style, {
-      position: "fixed",
-      inset: "0",
-      background: "rgba(0,0,0,0.35)",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      zIndex: "9999",
+  public exportSettings(): void {
+    const doc = this.getDoc();
+    const json = this.buildExportJson();
+
+    const body = createHtmlElement(doc, "div", {
+      className: "ai-json-modal-body",
     });
-    const modal = doc.createElement("div");
-    Object.assign(modal.style, {
-      width: "720px",
-      maxWidth: "90vw",
-      background: "var(--ai-surface, #fff)",
-      borderRadius: "8px",
-      padding: "16px",
-      boxShadow: "0 10px 30px rgba(0,0,0,.2)",
+
+    const textarea = createHtmlElement(doc, "textarea", {
+      className: "ai-textarea ai-json-textarea",
+      attributes: { readonly: "true", spellcheck: "false" },
     });
-    const ta = doc.createElement("textarea");
-    Object.assign(ta.style, {
-      width: "100%",
-      height: "360px",
-      fontFamily: "Consolas, monospace",
-      fontSize: "12px",
+    textarea.value = json;
+
+    const statusEl = createHtmlElement(doc, "div", {
+      className: "ai-json-status",
+      attributes: { role: "status" },
     });
-    ta.value = json;
-    const close = createStyledButton(
-      getString("settings-data-close"),
-      "#9e9e9e",
-    );
-    close.addEventListener("click", () => overlay.remove());
-    modal.appendChild(ta);
-    modal.appendChild(close);
-    overlay.appendChild(modal);
-    (doc.body ?? doc.documentElement)!.appendChild(overlay);
+
+    const copyBtn = createButton({
+      label: getString("settings-data-export-copy"),
+      icon: "copy",
+      variant: "secondary",
+      size: "sm",
+      doc,
+      onClick: () => {
+        void this.copyText(doc, json).then((ok) => {
+          statusEl.className = ok
+            ? "ai-json-status ai-json-status--ok"
+            : "ai-json-status ai-json-status--error";
+          statusEl.textContent = ok
+            ? getString("settings-data-export-copied")
+            : getString("endpoint-copy-failed");
+        });
+      },
+    });
+
+    const downloadBtn = createButton({
+      label: getString("settings-data-export-download"),
+      icon: "download",
+      variant: "primary",
+      size: "sm",
+      doc,
+      onClick: () => {
+        this.downloadJsonFile(doc, json, "zotero-aiuto-settings.json");
+        statusEl.className = "ai-json-status ai-json-status--ok";
+        statusEl.textContent = getString("settings-data-export-downloaded");
+      },
+    });
+
+    const toolbar = createHtmlElement(doc, "div", {
+      className: "ai-json-modal-toolbar",
+      children: [downloadBtn, copyBtn],
+    });
+
+    body.append(toolbar, textarea, statusEl);
+
+    const closeBtn = createButton({
+      label: getString("settings-data-close"),
+      variant: "secondary",
+      doc,
+    });
+
+    const handle = openModalSheet({
+      title: getString("settings-data-export-modal-title"),
+      body,
+      footer: [closeBtn],
+      width: "680px",
+      doc,
+    });
+
+    closeBtn.addEventListener("click", () => handle.close());
+  }
+
+  public applyImportedJson(rawJson: string): number {
+    this.cancelPendingSave();
+    const obj = JSON.parse(rawJson);
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+      throw new Error(getString("settings-data-import-object-required"));
+    }
+    const entries = Object.entries(obj as Record<string, unknown>);
+    entries.forEach(([k, v]) => {
+      try {
+        setPref(k as any, v as any);
+      } catch {
+        return;
+      }
+    });
+    TaskQueueManager.getInstance().reloadSettings();
+    try {
+      AutoScanManager.getInstance().reload();
+    } catch {
+      // Best effort in headless test environments
+    }
+    try {
+      syncTemplateStatusColumns();
+    } catch {
+      // Best effort
+    }
+    void import("../../../hooks")
+      .then(({ refreshTemplateContextMenus }) =>
+        refreshTemplateContextMenus?.(),
+      )
+      .catch(() => {});
+    return entries.length;
   }
 
   public importSettings(): void {
-    const win = Zotero.getMainWindow() as any;
-    const text = { value: "" } as any;
-    const ok = Services.prompt.prompt(
-      win,
-      getString("settings-data-import-title"),
-      getString("settings-data-import-prompt"),
-      text,
-      "",
-      { value: false },
-    );
-    if (!ok || !text.value) return;
-    try {
-      const obj = JSON.parse(text.value);
-      Object.entries(obj).forEach(([k, v]) => {
-        try {
-          setPref(k as any, v as any);
-        } catch {
-          return;
+    const doc = this.getDoc();
+    const body = createHtmlElement(doc, "div", {
+      className: "ai-json-modal-body",
+    });
+
+    const fileInput = createHtmlElement(doc, "input", {
+      attributes: {
+        type: "file",
+        accept: ".json,application/json",
+      },
+      styles: { display: "none" },
+    });
+
+    const fileNameLabel = createHtmlElement(doc, "span", {
+      className: "ai-setting-row__desc",
+    });
+
+    const textarea = createHtmlElement(doc, "textarea", {
+      className: "ai-textarea ai-json-textarea",
+      attributes: { spellcheck: "false" },
+    });
+    textarea.placeholder = getString("settings-data-import-paste-placeholder");
+
+    const statusEl = createHtmlElement(doc, "div", {
+      className: "ai-json-status",
+      attributes: { role: "status" },
+    });
+
+    const cancelBtn = createButton({
+      label: getString("ui-confirm-cancel"),
+      variant: "secondary",
+      doc,
+    });
+    const confirmBtn = createButton({
+      label: getString("settings-data-import-confirm"),
+      variant: "primary",
+      disabled: true,
+      doc,
+    });
+
+    const validateJson = (): boolean => {
+      const raw = textarea.value.trim();
+      if (!raw) {
+        statusEl.className = "ai-json-status";
+        statusEl.textContent = getString("settings-data-import-empty");
+        confirmBtn.disabled = true;
+        return false;
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error(getString("settings-data-import-object-required"));
         }
-      });
-      TaskQueueManager.getInstance().reloadSettings();
-      try {
-        AutoScanManager.getInstance().reload();
-      } catch {
-        // Best effort in headless test environments
+        const count = Object.keys(parsed).length;
+        statusEl.className = "ai-json-status ai-json-status--ok";
+        statusEl.textContent = getString("settings-data-import-valid", {
+          args: { count },
+        });
+        confirmBtn.disabled = false;
+        return true;
+      } catch (e: any) {
+        statusEl.className = "ai-json-status ai-json-status--error";
+        statusEl.textContent = getString("settings-data-import-invalid", {
+          args: { message: e?.message || String(e) },
+        });
+        confirmBtn.disabled = true;
+        return false;
       }
+    };
+
+    const chooseFileBtn = createButton({
+      label: getString("settings-data-import-choose-file"),
+      icon: "folder-open",
+      variant: "secondary",
+      size: "sm",
+      doc,
+      onClick: () => fileInput.click(),
+    });
+
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      void file
+        .text()
+        .then((content) => {
+          textarea.value = content;
+          fileNameLabel.textContent = getString(
+            "settings-data-import-file-loaded",
+            {
+              args: { name: file.name },
+            },
+          );
+          validateJson();
+        })
+        .catch((error: any) => {
+          statusEl.className = "ai-json-status ai-json-status--error";
+          statusEl.textContent = getString(
+            "settings-templates-import-file-read-failed",
+            {
+              args: { message: error?.message || String(error) },
+            },
+          );
+        });
+    });
+
+    textarea.addEventListener("input", validateJson);
+
+    const toolbar = createHtmlElement(doc, "div", {
+      className: "ai-json-modal-toolbar",
+      children: [chooseFileBtn, fileInput, fileNameLabel],
+    });
+
+    body.append(toolbar, textarea, statusEl);
+    validateJson();
+
+    const handle = openModalSheet({
+      title: getString("settings-data-import-modal-title"),
+      body,
+      footer: [cancelBtn, confirmBtn],
+      width: "680px",
+      doc,
+    });
+
+    cancelBtn.addEventListener("click", () => handle.close());
+    confirmBtn.addEventListener("click", () => {
+      if (!validateJson()) return;
       try {
-        syncTemplateStatusColumns();
-      } catch {
-        // Best effort
+        this.applyImportedJson(textarea.value.trim());
+        handle.close();
+        new ztoolkit.ProgressWindow(getString("settings-data-import-title"))
+          .createLine({
+            text: getString("settings-data-import-success"),
+            type: "success",
+          })
+          .show();
+        this.render();
+      } catch (e: any) {
+        statusEl.className = "ai-json-status ai-json-status--error";
+        statusEl.textContent = getString("settings-data-import-parse-failed", {
+          args: { message: e?.message || String(e) },
+        });
       }
-      new ztoolkit.ProgressWindow(getString("settings-data-import-title"))
-        .createLine({
-          text: getString("settings-data-import-success"),
-          type: "success",
-        })
-        .show();
-      this.render();
-    } catch (e: any) {
-      new ztoolkit.ProgressWindow(getString("settings-data-import-title"))
-        .createLine({
-          text: getString("settings-data-import-parse-failed", {
-            args: { message: e.message },
-          }),
-          type: "fail",
-        })
-        .show();
-    }
+    });
+  }
+
+  private async clearAllTasks(): Promise<void> {
+    const ok = await openConfirmSheet({
+      title: getString("settings-data-clear-all-title"),
+      message: getString("settings-data-clear-all-confirm"),
+      confirmLabel: getString("settings-data-clear-all-clean"),
+      danger: true,
+      doc: this.getDoc(),
+    });
+    if (!ok) return;
+
+    await TaskQueueManager.getInstance().clearAll();
+    this.render();
+    new ztoolkit.ProgressWindow(getString("settings-data-progress-title"))
+      .createLine({
+        text: getString("settings-data-clear-all-done"),
+        type: "success",
+      })
+      .show();
   }
 
   public async resetAll(): Promise<void> {
-    const ok = Services.prompt.confirm(
-      Zotero.getMainWindow() as any,
-      getString("settings-data-reset-title"),
-      getString("settings-data-reset-confirm"),
-    );
+    const ok = await openConfirmSheet({
+      title: getString("settings-data-reset-title"),
+      message: getString("settings-data-reset-confirm"),
+      confirmLabel: getString("settings-data-reset-all-clean"),
+      danger: true,
+      doc: this.getDoc(),
+    });
     if (!ok) return;
 
+    this.cancelPendingSave();
     setPref("promptLanguage", "auto");
     setPref("outputLanguage", "");
     setPref("outputLanguageDomain", "general");
     setPref("summaryPrompt", getDefaultSummaryPrompt());
     setPref("provider", "openai-compat");
+    setPref("llmEndpoints", "[]");
+    setPref("llmRoutingStrategy", "priority");
+    setPref("maxApiSwitchCount", "3");
     setPref("openaiApiUrl", "https://api.openai.com/v1/responses");
     setPref("openaiApiKey", "");
     setPref("openaiApiModel", modelDefaults.openaiApiModel);
@@ -545,11 +947,28 @@ export class GeneralDataSettingsPage {
     setPref("maxTokens", "81920");
     setPref("topP", "1.0");
     setPref("reasoningEffort", "default");
-    setPref("enableTemperature", false);
-    setPref("enableMaxTokens", false);
-    setPref("enableTopP", false);
+    setPref("enableTemperature", false as any);
+    setPref("enableMaxTokens", false as any);
+    setPref("enableTopP", false as any);
     setPref("stream", true);
+    setPref("enablePromptCacheOptimization", true);
     setPref("autoContinuationRounds", "2");
+    setPref("pdfProcessMode", "base64");
+    setPref("pdfAttachmentMode", "default");
+    setPref("autoDownloadMissingPdf", true);
+    setPref("enablePdfSizeLimit", false);
+    setPref("maxPdfSizeMB", 50);
+    setPref("mineruServiceMode", "official");
+    setPref("mineruCustomApiUrl", "");
+    setPref("mineruCustomApiFormat", "file-parse");
+    setPref("mineruCustomApiKey", "");
+    setPref("mineruApiKey", "");
+    setPref("mineruModelVersion", "vlm");
+    setPref("mineruSaveMarkdown", false);
+    setPref("mineruSaveAsAttachment", true);
+    setPref("mineruSyncExternal", false);
+    setPref("mineruExternalPath", "");
+    setPref("mineruFileNameMode", "citationKey-title");
     setPref("theme", "system");
     setPref("markdownTheme", DEFAULT_MARKDOWN_THEME);
     setPref("fontSize", "14");
@@ -580,6 +999,11 @@ export class GeneralDataSettingsPage {
     } catch {
       // Best effort
     }
+    void import("../../../hooks")
+      .then(({ refreshTemplateContextMenus }) =>
+        refreshTemplateContextMenus?.(),
+      )
+      .catch(() => {});
 
     await TaskQueueManager.getInstance().clearAll();
 
@@ -594,11 +1018,15 @@ export class GeneralDataSettingsPage {
 
   private async clearEmptyNotes(): Promise<void> {
     const label = getString("settings-data-note-kind-all-ai");
-    const ok = Services.prompt.confirm(
-      Zotero.getMainWindow() as any,
-      getString("settings-data-clear-empty-title", { args: { label } }),
-      getString("settings-data-clear-empty-confirm", { args: { label } }),
-    );
+    const ok = await openConfirmSheet({
+      title: getString("settings-data-clear-empty-title", { args: { label } }),
+      message: getString("settings-data-clear-empty-confirm", {
+        args: { label },
+      }),
+      confirmLabel: getString("settings-data-clear-empty-all"),
+      danger: true,
+      doc: this.getDoc(),
+    });
     if (!ok) return;
 
     let deletedCount = 0;
@@ -658,5 +1086,77 @@ export class GeneralDataSettingsPage {
         })
         .show();
     }
+  }
+
+  private async copyText(doc: Document, text: string): Promise<boolean> {
+    try {
+      if (Zotero.Utilities?.Internal?.copyTextToClipboard) {
+        Zotero.Utilities.Internal.copyTextToClipboard(text);
+        return true;
+      }
+    } catch {
+      // Fallback below
+    }
+
+    const win = doc.defaultView as (Window & typeof globalThis) | null;
+    try {
+      if (win?.navigator?.clipboard?.writeText) {
+        await win.navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fallback below
+    }
+
+    try {
+      const host = doc.body || doc.documentElement;
+      if (!host) return false;
+      const temp = createHtmlElement(doc, "textarea", {
+        styles: { position: "fixed", left: "-9999px", top: "0" },
+      });
+      temp.value = text;
+      host.appendChild(temp);
+      temp.select();
+      const copied = doc.execCommand("copy");
+      temp.remove();
+      return copied;
+    } catch {
+      return false;
+    }
+  }
+
+  private downloadJsonFile(
+    doc: Document,
+    json: string,
+    filename: string,
+  ): void {
+    const win = doc.defaultView as (Window & typeof globalThis) | null;
+    const BlobCtor = win?.Blob || globalThis.Blob;
+    const URLApi = win?.URL || globalThis.URL;
+    if (!BlobCtor || !URLApi?.createObjectURL) {
+      return;
+    }
+    const blob = new BlobCtor([json], {
+      type: "application/json;charset=utf-8",
+    });
+    const url = URLApi.createObjectURL(blob);
+    const link = createHtmlElement(doc, "a", {
+      attributes: {
+        href: url,
+        download: filename,
+      },
+      styles: { display: "none" },
+    });
+    const host = doc.body || doc.documentElement;
+    host?.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => {
+      try {
+        URLApi.revokeObjectURL(url);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }, 1000);
   }
 }

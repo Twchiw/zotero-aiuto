@@ -1,3 +1,34 @@
+/**
+ * 窗口脚手架布局模块
+ *
+ * - createUnifiedWindowScaffold: 新一代单层 macOS 毛玻璃左侧 Sidebar + 右侧主画布
+ * - createMainWindowScaffold / createSettingsScaffold: 向后兼容旧导出
+ */
+
+import { createIcon, type IconName } from "../ui/icons";
+import { createHtmlElement } from "../ui/theme";
+
+export type SidebarItemDescriptor<T extends string> = {
+  id: T;
+  label: string;
+  icon: IconName;
+  badge?: number;
+};
+
+export type SidebarSectionDescriptor<T extends string> = {
+  id: string;
+  label: string;
+  items: Array<SidebarItemDescriptor<T>>;
+};
+
+export type UnifiedWindowScaffoldRefs<T extends string> = {
+  root: HTMLElement;
+  sidebar: HTMLElement;
+  viewPort: HTMLElement;
+  setActive: (itemId: T) => void;
+  setBadge: (itemId: T, count: number) => void;
+};
+
 export type MainTabDescriptor<T extends string> = {
   id: T;
   label: string;
@@ -32,34 +63,6 @@ function getDocument(host: HTMLElement): Document {
   return doc;
 }
 
-function createElement<K extends keyof HTMLElementTagNameMap>(
-  doc: Document,
-  tag: K,
-  options: {
-    id?: string;
-    className?: string;
-    textContent?: string;
-    styles?: Partial<CSSStyleDeclaration>;
-  } = {},
-): HTMLElementTagNameMap[K] {
-  const element = doc.createElement(tag);
-
-  if (options.id) {
-    element.id = options.id;
-  }
-  if (options.className) {
-    element.className = options.className;
-  }
-  if (typeof options.textContent === "string") {
-    element.textContent = options.textContent;
-  }
-  if (options.styles) {
-    Object.assign(element.style, options.styles);
-  }
-
-  return element;
-}
-
 function applyHostFrame(host: HTMLElement): void {
   Object.assign(host.style, {
     width: "100%",
@@ -71,7 +74,6 @@ function applyHostFrame(host: HTMLElement): void {
     position: "relative",
     boxSizing: "border-box",
     backgroundColor: "var(--ai-bg)",
-    fontFamily: "system-ui, -apple-system, sans-serif",
   } as Partial<CSSStyleDeclaration>);
 }
 
@@ -82,6 +84,151 @@ function isCompactHost(host: HTMLElement): boolean {
   );
 }
 
+/**
+ * 创建统一单层 macOS 毛玻璃左侧 Sidebar + 右侧主视图画布
+ */
+export function createUnifiedWindowScaffold<T extends string>(
+  host: HTMLElement,
+  sections: Array<SidebarSectionDescriptor<T>>,
+  onSelect: (itemId: T) => void,
+  options?: { brandLabel?: string; brandIcon?: IconName },
+): UnifiedWindowScaffoldRefs<T> {
+  const doc = getDocument(host);
+  applyHostFrame(host);
+  host.innerHTML = "";
+
+  const root = createHtmlElement(doc, "div", {
+    id: "zotero-aiuto-window-scaffold",
+    className: "ai-app-shell",
+  });
+
+  const sidebar = createHtmlElement(doc, "nav", {
+    id: "zotero-aiuto-sidebar",
+    className: "ai-sidebar",
+    attributes: {
+      "aria-label": options?.brandLabel || "Navigation",
+    },
+  });
+
+  if (options?.brandLabel) {
+    const brandMark = createHtmlElement(doc, "div", {
+      className: "ai-sidebar__brand-mark",
+      attributes: { "aria-hidden": "true" },
+      children: [
+        createIcon(options.brandIcon || "sparkles", {
+          size: 14,
+          strokeWidth: 1.8,
+          doc,
+        }),
+      ],
+    });
+    const brandText = createHtmlElement(doc, "div", {
+      className: "ai-sidebar__brand-text",
+      textContent: options.brandLabel,
+    });
+    const brand = createHtmlElement(doc, "div", {
+      className: "ai-sidebar__brand",
+      children: [brandMark, brandText],
+    });
+    sidebar.appendChild(brand);
+  }
+
+  const itemButtons = new Map<T, HTMLButtonElement>();
+  const itemBadges = new Map<T, HTMLElement>();
+
+  const updateBadgeEl = (el: HTMLElement, count: number) => {
+    const safeCount = Number.isFinite(count)
+      ? Math.max(0, Math.floor(count))
+      : 0;
+    if (safeCount > 0) {
+      el.textContent = safeCount > 99 ? "99+" : String(safeCount);
+      el.hidden = false;
+    } else {
+      el.textContent = "";
+      el.hidden = true;
+    }
+  };
+
+  for (const section of sections) {
+    const sectionEl = createHtmlElement(doc, "div", {
+      className: "ai-sidebar__section",
+      attributes: { role: "group", "aria-label": section.label },
+    });
+
+    sectionEl.appendChild(
+      createHtmlElement(doc, "div", {
+        className: "ai-sidebar__section-label",
+        textContent: section.label,
+      }),
+    );
+
+    for (const item of section.items) {
+      const btn = createHtmlElement(doc, "button", {
+        id: `sidebar-item-${item.id.replace(/:/g, "-")}`,
+        className: "ai-sidebar__item",
+        title: item.label,
+        attributes: {
+          type: "button",
+          "data-route": item.id,
+        },
+      });
+
+      const icon = createIcon(item.icon, { size: 16, strokeWidth: 1.5, doc });
+      const label = createHtmlElement(doc, "span", {
+        className: "ai-sidebar__item-label",
+        textContent: item.label,
+      });
+      const badge = createHtmlElement(doc, "span", {
+        className: "ai-sidebar__badge",
+      });
+      updateBadgeEl(badge, item.badge || 0);
+
+      btn.append(icon, label, badge);
+      btn.addEventListener("click", () => onSelect(item.id));
+
+      itemButtons.set(item.id, btn);
+      itemBadges.set(item.id, badge);
+      sectionEl.appendChild(btn);
+    }
+
+    sidebar.appendChild(sectionEl);
+  }
+
+  const viewPort = createHtmlElement(doc, "main", {
+    id: "view-container",
+    className: "ai-main-pane",
+  });
+
+  root.append(sidebar, viewPort);
+  host.appendChild(root);
+
+  return {
+    root,
+    sidebar,
+    viewPort,
+    setActive(itemId: T) {
+      itemButtons.forEach((btn, id) => {
+        const active = id === itemId;
+        btn.classList.toggle("is-active", active);
+        if (active) {
+          btn.setAttribute("aria-current", "page");
+        } else {
+          btn.removeAttribute("aria-current");
+        }
+      });
+    },
+    setBadge(itemId: T, count: number) {
+      const badge = itemBadges.get(itemId);
+      if (badge) {
+        updateBadgeEl(badge, count);
+      }
+    },
+  };
+}
+
+/**
+ * 旧版顶部标签页脚手架（保留以向后兼容现有测试或引用）
+ */
 export function createMainWindowScaffold<T extends string>(
   host: HTMLElement,
   tabs: Array<MainTabDescriptor<T>>,
@@ -93,7 +240,7 @@ export function createMainWindowScaffold<T extends string>(
   applyHostFrame(host);
   host.innerHTML = "";
 
-  const root = createElement(doc, "div", {
+  const root = createHtmlElement(doc, "div", {
     id: "zotero-aiuto-window-scaffold",
     styles: {
       position: "fixed",
@@ -110,11 +257,10 @@ export function createMainWindowScaffold<T extends string>(
       backgroundColor: "var(--ai-bg)",
       boxSizing: "border-box",
       color: "var(--ai-text)",
-      fontFamily: "system-ui, -apple-system, sans-serif",
     },
   });
 
-  const topNav = createElement(doc, "div", {
+  const topNav = createHtmlElement(doc, "div", {
     id: "tab-bar",
     className: "zotero-aiuto-main-tabs",
     styles: {
@@ -127,84 +273,62 @@ export function createMainWindowScaffold<T extends string>(
       gap: "6px",
       boxSizing: "border-box",
       overflow: "hidden",
-      backgroundColor: "var(--ai-surface)",
-      borderBottom: compact
-        ? "1px solid var(--ai-border)"
-        : "2px solid var(--ai-border)",
       zIndex: "20",
     },
   });
 
-  const viewPort = createElement(doc, "div", {
+  const viewPort = createHtmlElement(doc, "div", {
     id: "view-container",
     styles: {
       position: "relative",
       minHeight: "0",
       minWidth: "0",
       overflow: "hidden",
-      backgroundColor: "var(--ai-surface)",
+      backgroundColor: "var(--ai-bg)",
     },
   });
 
   const tabButtons = new Map<T, HTMLElement>();
   for (const tab of tabs) {
-    const button = createElement(doc, "button", {
+    const button = createHtmlElement(doc, "button", {
       id: `tab-${tab.id}`,
       className: `tab-button ${tab.className || ""}`.trim(),
+      title: tab.label,
+      attributes: { type: "button" },
       styles: {
         appearance: "none",
         flex: "1 1 0",
         minWidth: "0",
         minHeight: "34px",
         height: "34px",
-        maxHeight: "34px",
-        margin: "0",
         padding: "0 8px",
         border: "none",
         borderRadius: "7px",
-        boxShadow: "none",
         backgroundColor: "transparent",
-        color: "var(--ai-text-muted)",
-        fontFamily: "inherit",
         fontSize: "13px",
-        lineHeight: "20px",
         fontWeight: "600",
         cursor: "pointer",
-        transition: "background-color 0.15s, color 0.15s",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
         gap: compact ? "4px" : "6px",
-        boxSizing: "border-box",
         whiteSpace: "nowrap",
         overflow: "hidden",
       },
     });
-    button.type = "button";
-    button.title = tab.label;
-    const icon = createElement(doc, "span", {
+    const icon = createHtmlElement(doc, "span", {
       className: "main-tab-icon",
       textContent: tab.icon,
+      attributes: { "aria-hidden": "true" },
     });
-    icon.setAttribute("aria-hidden", "true");
     button.append(
       icon,
-      createElement(doc, "span", {
+      createHtmlElement(doc, "span", {
         className: "main-tab-label",
         textContent: tab.label,
       }),
     );
     button.addEventListener("click", () => onTabClick(tab.id));
-    button.addEventListener("mouseenter", () => {
-      if (!button.classList.contains("active")) {
-        button.style.backgroundColor = "var(--ai-accent-tint)";
-      }
-    });
-    button.addEventListener("mouseleave", () => {
-      if (!button.classList.contains("active")) {
-        button.style.backgroundColor = "transparent";
-      }
-    });
     tabButtons.set(tab.id, button);
     topNav.appendChild(button);
   }
@@ -220,12 +344,6 @@ export function createMainWindowScaffold<T extends string>(
         const active = id === tabId;
         button.classList.toggle("active", active);
         button.setAttribute("aria-current", active ? "page" : "false");
-        button.style.color = active
-          ? "var(--ai-accent)"
-          : "var(--ai-text-muted)";
-        button.style.backgroundColor = active
-          ? "var(--ai-accent-tint)"
-          : "transparent";
       });
     },
     setMainNavVisible(visible) {
@@ -237,6 +355,9 @@ export function createMainWindowScaffold<T extends string>(
   };
 }
 
+/**
+ * 旧版设置页双栏脚手架（保留以向后兼容现有测试或引用）
+ */
 export function createSettingsScaffold<T extends string>(
   host: HTMLElement,
   categories: Array<SettingsNavDescriptor<T>>,
@@ -247,40 +368,33 @@ export function createSettingsScaffold<T extends string>(
   applyHostFrame(host);
   host.innerHTML = "";
 
-  const root = createElement(doc, "div", {
+  const root = createHtmlElement(doc, "div", {
     id: "zotero-aiuto-settings-scaffold",
     styles: {
       position: "absolute",
-      top: "0",
-      right: "0",
-      bottom: "0",
-      left: "0",
+      inset: "0",
       display: "grid",
       gridTemplateColumns: "220px minmax(0, 1fr)",
       minHeight: "0",
       minWidth: "0",
       overflow: "hidden",
       backgroundColor: "var(--ai-bg)",
-      boxSizing: "border-box",
     },
   });
 
-  const settingsSidebar = createElement(doc, "div", {
+  const settingsSidebar = createHtmlElement(doc, "div", {
     id: "settings-sidebar",
     styles: {
       minHeight: "0",
       minWidth: "0",
       overflow: "auto",
       padding: compact ? "12px 0" : "18px 0",
-      borderRight: "1px solid var(--ai-border)",
+      borderRight: "1px solid var(--ai-separator)",
       backgroundColor: "var(--ai-surface-2)",
-      boxShadow: "1px 0 0 rgba(0, 0, 0, 0.02)",
-      boxSizing: "border-box",
-      zIndex: "5",
     },
   });
 
-  const settingsContent = createElement(doc, "div", {
+  const settingsContent = createHtmlElement(doc, "div", {
     id: "settings-content",
     styles: {
       minHeight: "0",
@@ -288,19 +402,18 @@ export function createSettingsScaffold<T extends string>(
       overflowY: "auto",
       overflowX: "auto",
       padding: compact ? "18px 22px 28px" : "24px 28px 36px",
-      backgroundColor: "var(--ai-surface)",
-      boxSizing: "border-box",
+      backgroundColor: "var(--ai-bg)",
       overscrollBehavior: "contain",
-      scrollbarGutter: "stable",
     },
   });
 
   const navButtons = new Map<T, HTMLElement>();
   for (const category of categories) {
-    const button = createElement(doc, "button", {
+    const button = createHtmlElement(doc, "button", {
       id: `settings-nav-${category.id}`,
       className: "settings-nav-button",
       textContent: category.label,
+      attributes: { type: "button" },
       styles: {
         display: "flex",
         alignItems: "center",
@@ -313,25 +426,12 @@ export function createSettingsScaffold<T extends string>(
         backgroundColor: "transparent",
         color: "var(--ai-text-muted)",
         cursor: "pointer",
-        fontSize: "14px",
-        fontWeight: "normal",
+        fontSize: "13px",
         textAlign: "left",
         whiteSpace: "nowrap",
-        boxSizing: "border-box",
-        transition: "all 0.2s",
       },
     });
     button.addEventListener("click", () => onCategoryClick(category.id));
-    button.addEventListener("mouseenter", () => {
-      if (!button.classList.contains("active")) {
-        button.style.backgroundColor = "var(--ai-accent-tint)";
-      }
-    });
-    button.addEventListener("mouseleave", () => {
-      if (!button.classList.contains("active")) {
-        button.style.backgroundColor = "transparent";
-      }
-    });
     navButtons.set(category.id, button);
     settingsSidebar.appendChild(button);
   }

@@ -498,6 +498,7 @@ describe("TaskQueue batch enqueue (#415)", function () {
       })),
       taskQueueManager: manager,
       scanTarget: target,
+      isVisible: true,
       isEnqueuing: false,
       selectedCountElement: null,
       getConfirmButton: () => button,

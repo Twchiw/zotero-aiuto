@@ -666,7 +666,77 @@ test("resetting preferences clears pending work in memory and on the next queue 
   const h = host(t);
   const key = "extensions.zotero.zotero-aiuto.taskQueue";
   h.prefs.set(key, JSON.stringify({ tasks: [queue(h, "pending").task] }));
-  h.globals.Zotero.getMainWindow = () => ({});
+  const makeEl = (tag) => {
+    const classes = new Set();
+    const children = [];
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      style: { setProperty() {} },
+      childNodes: children,
+      className: "",
+      textContent: "",
+      disabled: false,
+      classList: {
+        add: (...names) => names.forEach((n) => classes.add(n)),
+        remove: (...names) => names.forEach((n) => classes.delete(n)),
+        toggle: (n, f) => {
+          const on = f === undefined ? !classes.has(n) : Boolean(f);
+          if (on) classes.add(n);
+          else classes.delete(n);
+          return on;
+        },
+        contains: (n) => classes.has(n),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      appendChild(child) {
+        children.push(child);
+        return child;
+      },
+      append(...nodes) {
+        nodes.forEach((n) => children.push(n));
+      },
+      removeChild(child) {
+        const i = children.indexOf(child);
+        if (i >= 0) children.splice(i, 1);
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      querySelector(sel) {
+        const walk = (node) => {
+          for (const c of node.childNodes || []) {
+            if (sel === "span" && c.tagName === "SPAN") return c;
+            const found = walk(c);
+            if (found) return found;
+          }
+          return null;
+        };
+        return walk(el);
+      },
+      click() {
+        for (const fn of listeners.get("click") || []) fn({});
+      },
+      focus() {},
+    };
+    return el;
+  };
+  const body = makeEl("body");
+  const document = {
+    head: makeEl("head"),
+    body,
+    documentElement: makeEl("html"),
+    createElement: makeEl,
+    createElementNS: (_, tag) => makeEl(tag),
+    getElementById: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  h.globals.Zotero.getMainWindow = () => ({ document });
   h.globals.Services = { prompt: { confirm: () => true } };
   h.globals.ztoolkit.ProgressWindow = class {
     createLine() {
@@ -674,11 +744,29 @@ test("resetting preferences clears pending work in memory and on the next queue 
     }
     show() {}
   };
-  const page = new h.GeneralDataSettingsPage({});
+  const page = new h.GeneralDataSettingsPage({ ownerDocument: document });
   page.render = () => {};
   const manager = h.TaskQueueManager.getInstance();
   assert.equal(manager.tasks.size, 1);
-  await page.resetAll();
+  const resetPromise = page.resetAll();
+  // Confirm the opened macOS ConfirmSheet by clicking its primary/danger button.
+  const findDangerBtn = (node) => {
+    if (
+      node.tagName === "BUTTON" &&
+      String(node.className || "").includes("ai-btn--danger")
+    ) {
+      return node;
+    }
+    for (const c of node.childNodes || []) {
+      const found = findDangerBtn(c);
+      if (found) return found;
+    }
+    return null;
+  };
+  const confirmBtn = findDangerBtn(body);
+  assert.ok(confirmBtn, "expected ConfirmSheet danger button to be mounted");
+  confirmBtn.click();
+  await resetPromise;
   assert.equal(manager.tasks.size, 0);
   manager.refreshFromStorage();
   await manager.saveToStorage();

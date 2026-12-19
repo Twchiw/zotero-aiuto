@@ -31,6 +31,8 @@ import {
 } from "./modules/collectionAiNoteCleaner";
 import { MainWindow } from "./modules/views/MainWindow";
 import { openTemplateRunDialog } from "./modules/views/TemplateRunDialog";
+import { createButton, openModalSheet } from "./modules/views/ui/components";
+import { createHtmlElement } from "./modules/views/ui/theme";
 import { AutoScanManager } from "./modules/autoScanManager";
 import { TemplateStore } from "./modules/templates/templateStore";
 import {
@@ -416,110 +418,6 @@ function showZoteroAiutoToast(
     .show();
 }
 
-function createModalButton(
-  doc: Document,
-  label: string,
-  color: string,
-): HTMLButtonElement {
-  const button = doc.createElement("button");
-  button.type = "button";
-  button.textContent = label;
-  Object.assign(button.style, {
-    minWidth: "92px",
-    border: `1px solid ${color}`,
-    borderRadius: "5px",
-    padding: "7px 12px",
-    background: color,
-    color: "#fff",
-    cursor: "pointer",
-    fontSize: "13px",
-    fontWeight: "600",
-  });
-  return button;
-}
-
-function createModalShell(title: string): {
-  doc: Document;
-  win: Window;
-  overlay: HTMLElement;
-  body: HTMLElement;
-  actions: HTMLElement;
-  close: () => void;
-} {
-  const doc = Zotero.getMainWindow().document;
-  const win = doc.defaultView || Zotero.getMainWindow();
-  const overlay = doc.createElement("div");
-  Object.assign(overlay.style, {
-    position: "fixed",
-    inset: "0",
-    background: "rgba(0, 0, 0, 0.35)",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    zIndex: "2147483647",
-  });
-
-  const panel = doc.createElement("div");
-  Object.assign(panel.style, {
-    width: "600px",
-    maxWidth: "92vw",
-    maxHeight: "88vh",
-    overflow: "auto",
-    borderRadius: "8px",
-    background: "var(--ai-surface, #fff)",
-    color: "var(--ai-text, #222)",
-    boxShadow: "0 14px 40px rgba(0, 0, 0, 0.28)",
-    padding: "20px",
-    border: "1px solid rgba(128, 128, 128, 0.24)",
-  });
-  overlay.appendChild(panel);
-
-  const heading = doc.createElement("div");
-  heading.textContent = title;
-  Object.assign(heading.style, {
-    fontSize: "18px",
-    fontWeight: "700",
-    marginBottom: "14px",
-  });
-  panel.appendChild(heading);
-
-  const body = doc.createElement("div");
-  Object.assign(body.style, {
-    display: "grid",
-    gap: "12px",
-    fontSize: "13px",
-    lineHeight: "1.55",
-  });
-  panel.appendChild(body);
-
-  const actions = doc.createElement("div");
-  Object.assign(actions.style, {
-    display: "flex",
-    justifyContent: "flex-end",
-    flexWrap: "wrap",
-    gap: "10px",
-    marginTop: "18px",
-    paddingTop: "14px",
-    borderTop: "1px solid rgba(128, 128, 128, 0.18)",
-  });
-  panel.appendChild(actions);
-
-  const parent = doc.body || doc.documentElement;
-  if (!parent) {
-    throw new Error(getString("dialog-error-create-confirmation-failed"));
-  }
-  parent.appendChild(overlay);
-
-  return {
-    doc,
-    win,
-    overlay,
-    body,
-    actions,
-    close: () => overlay.remove(),
-  };
-}
-
 function truncateForDialog(value: string, maxLength: number = 42): string {
   return value.length > maxLength
     ? `${value.slice(0, maxLength - 3)}...`
@@ -619,10 +517,10 @@ function showCollectionCleanChoiceDialog(collectionName: string): Promise<{
   action: CollectionAiNoteCleanAction;
 } | null> {
   return new Promise((resolve) => {
-    const { doc, overlay, body, actions, close } = createModalShell(
-      getString("collection-clean-dialog-title"),
-    );
+    const doc = Zotero.getMainWindow().document;
     let settled = false;
+    let sheet: ReturnType<typeof openModalSheet> | null = null;
+
     const finish = (
       value: {
         scope: CollectionAiNoteCleanScope;
@@ -631,149 +529,135 @@ function showCollectionCleanChoiceDialog(collectionName: string): Promise<{
     ) => {
       if (settled) return;
       settled = true;
-      close();
+      sheet?.close();
       resolve(value);
     };
 
-    const message = doc.createElement("div");
-    message.textContent = getString("collection-clean-choice-message", {
-      args: { collection: collectionName },
-    });
-    Object.assign(message.style, {
-      color: "var(--ai-text-muted, #555)",
-      lineHeight: "1.6",
-    });
-    body.appendChild(message);
+    const body = createHtmlElement(doc, "div", { className: "ai-clean-modal" });
+    body.appendChild(
+      createHtmlElement(doc, "p", {
+        className: "ai-clean-modal__message",
+        textContent: getString("collection-clean-choice-message", {
+          args: { collection: collectionName },
+        }),
+      }),
+    );
 
-    const scopeWrap = doc.createElement("div");
-    Object.assign(scopeWrap.style, {
-      display: "grid",
-      gap: "10px",
+    body.appendChild(
+      createHtmlElement(doc, "div", {
+        className: "ai-clean-modal__legend",
+        textContent: getString("collection-clean-scope-legend"),
+      }),
+    );
+
+    const scopeWrap = createHtmlElement(doc, "div", {
+      className: "ai-clean-modal__options",
     });
 
     const options: Array<{
       value: CollectionAiNoteCleanScope;
       label: string;
+      description: string;
       checked: boolean;
     }> = [
       {
         value: "summary",
         label: getString("collection-clean-option-summary-title"),
+        description: getString("collection-clean-option-summary-description"),
         checked: true,
       },
       {
         value: "all",
         label: getString("collection-clean-option-all-title"),
+        description: getString("collection-clean-option-all-description"),
         checked: false,
       },
     ];
+
+    const optionRows: Array<{ labelEl: HTMLElement; input: HTMLInputElement }> =
+      [];
+
+    const updateChoiceLayout = () => {
+      for (const item of optionRows) {
+        item.labelEl.classList.toggle("is-selected", item.input.checked);
+      }
+    };
+
     for (const option of options) {
-      const label = doc.createElement("label");
-      Object.assign(label.style, {
-        display: "grid",
-        gridTemplateColumns: "auto 1fr",
-        gap: "10px",
-        alignItems: "start",
-        padding: "11px 12px",
-        border: option.checked
-          ? "1px solid rgba(89, 192, 188, 0.68)"
-          : "1px solid rgba(128, 128, 128, 0.22)",
-        borderRadius: "7px",
-        background: option.checked
-          ? "rgba(89, 192, 188, 0.1)"
-          : "rgba(128, 128, 128, 0.04)",
-        cursor: "pointer",
+      const input = createHtmlElement(doc, "input", {
+        className: "ai-clean-modal__radio",
+        attributes: {
+          type: "radio",
+          name: "zotero-aiuto-clean-scope",
+          value: option.value,
+        },
       });
-      const input = doc.createElement("input");
-      input.type = "radio";
-      input.name = "zotero-aiuto-clean-scope";
-      input.value = option.value;
       input.checked = option.checked;
-      Object.assign(input.style, {
-        marginTop: "2px",
-      });
-      label.appendChild(input);
 
-      const textWrap = doc.createElement("div");
-      const title = doc.createElement("div");
-      title.textContent = option.label;
-      Object.assign(title.style, {
-        fontWeight: "650",
-        color: "var(--ai-text, #222)",
+      const labelEl = createHtmlElement(doc, "label", {
+        className: option.checked
+          ? "ai-clean-modal__option is-selected"
+          : "ai-clean-modal__option",
+        children: [
+          input,
+          createHtmlElement(doc, "div", {
+            children: [
+              createHtmlElement(doc, "div", {
+                className: "ai-clean-modal__option-title",
+                textContent: option.label,
+              }),
+              createHtmlElement(doc, "div", {
+                className: "ai-clean-modal__option-desc",
+                textContent: option.description,
+              }),
+            ],
+          }),
+        ],
       });
-      const desc = doc.createElement("div");
-      desc.textContent =
-        option.value === "summary"
-          ? getString("collection-clean-option-summary-description")
-          : getString("collection-clean-option-all-description");
-      Object.assign(desc.style, {
-        marginTop: "3px",
-        fontSize: "12px",
-        color: "var(--ai-text-muted, #666)",
-        lineHeight: "1.45",
-      });
-      textWrap.appendChild(title);
-      textWrap.appendChild(desc);
-      label.appendChild(textWrap);
-      scopeWrap.appendChild(label);
 
-      input.addEventListener("change", () => {
-        updateChoiceLayout();
-      });
+      input.addEventListener("change", updateChoiceLayout);
+      optionRows.push({ labelEl, input });
+      scopeWrap.appendChild(labelEl);
     }
     body.appendChild(scopeWrap);
 
-    const cancelBtn = createModalButton(
-      doc,
-      getString("dialog-button-cancel"),
-      "#8a8f98",
-    );
-    const confirmBtn = createModalButton(
-      doc,
-      getString("dialog-button-confirm"),
-      "#d97706",
-    );
-    const regenBtn = createModalButton(
-      doc,
-      getString("collection-clean-button-delete-and-regenerate"),
-      "#c2410c",
-    );
-    actions.appendChild(cancelBtn);
-    actions.appendChild(confirmBtn);
-    actions.appendChild(regenBtn);
-
     const getScope = (): CollectionAiNoteCleanScope => {
-      const selected = body.querySelector(
-        'input[name="zotero-aiuto-clean-scope"]:checked',
-      ) as HTMLInputElement | null;
-      return selected?.value === "all" ? "all" : "summary";
-    };
-    const updateChoiceLayout = () => {
-      const rows = scopeWrap.querySelectorAll("label");
-      rows.forEach((row: Element) => {
-        const input = row.querySelector("input") as HTMLInputElement | null;
-        Object.assign((row as HTMLElement).style, {
-          border:
-            input?.checked === true
-              ? "1px solid rgba(89, 192, 188, 0.68)"
-              : "1px solid rgba(128, 128, 128, 0.22)",
-          background:
-            input?.checked === true
-              ? "rgba(89, 192, 188, 0.1)"
-              : "rgba(128, 128, 128, 0.04)",
-        });
-      });
+      const selected = optionRows.find((item) => item.input.checked);
+      return selected?.input.value === "all" ? "all" : "summary";
     };
 
-    cancelBtn.addEventListener("click", () => finish(null));
-    confirmBtn.addEventListener("click", () =>
-      finish({ scope: getScope(), action: "delete" }),
-    );
-    regenBtn.addEventListener("click", () =>
-      finish({ scope: getScope(), action: "deleteAndRegenerate" }),
-    );
-    overlay.addEventListener("click", (event) => {
-      if (event.target === overlay) finish(null);
+    const cancelBtn = createButton({
+      label: getString("dialog-button-cancel"),
+      variant: "secondary",
+      doc,
+      onClick: () => finish(null),
+    });
+    const confirmBtn = createButton({
+      label: getString("dialog-button-confirm"),
+      variant: "danger-outline",
+      doc,
+      onClick: () => finish({ scope: getScope(), action: "delete" }),
+    });
+    const regenBtn = createButton({
+      label: getString("collection-clean-button-delete-and-regenerate"),
+      variant: "danger",
+      doc,
+      onClick: () =>
+        finish({ scope: getScope(), action: "deleteAndRegenerate" }),
+    });
+
+    sheet = openModalSheet({
+      title: getString("collection-clean-dialog-title"),
+      body,
+      footer: [cancelBtn, confirmBtn, regenBtn],
+      width: "560px",
+      doc,
+      onClose: () => {
+        if (!settled) {
+          settled = true;
+          resolve(null);
+        }
+      },
     });
     updateChoiceLayout();
   });
@@ -786,85 +670,97 @@ function showDelayedConfirmDialog(params: {
   confirmLabel: string;
 }): Promise<boolean> {
   return new Promise((resolve) => {
-    const { doc, win, overlay, body, actions, close } = createModalShell(
-      params.title,
-    );
+    const doc = Zotero.getMainWindow().document;
+    const win = doc.defaultView || Zotero.getMainWindow();
     let settled = false;
     let remaining = 3;
     let timer: number | null = null;
-    const finish = (value: boolean) => {
-      if (settled) return;
-      settled = true;
-      if (timer) {
+    let sheet: ReturnType<typeof openModalSheet> | null = null;
+
+    const cleanupTimer = () => {
+      if (timer !== null) {
         win.clearInterval(timer);
         timer = null;
       }
-      close();
+    };
+
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      cleanupTimer();
+      sheet?.close();
       resolve(value);
     };
 
-    const messageEl = doc.createElement("div");
-    messageEl.textContent = params.message;
-    Object.assign(messageEl.style, {
-      color: "var(--ai-text, #222)",
-      lineHeight: "1.6",
-      fontWeight: "600",
-    });
-    body.appendChild(messageEl);
+    const body = createHtmlElement(doc, "div", { className: "ai-clean-modal" });
+    body.appendChild(
+      createHtmlElement(doc, "p", {
+        className: "ai-clean-modal__message ai-clean-modal__message--strong",
+        textContent: params.message,
+      }),
+    );
 
-    for (const detail of params.details) {
-      const line = doc.createElement("div");
-      line.textContent = detail;
-      Object.assign(line.style, {
-        color: "var(--ai-text-muted, #555)",
-        fontSize: "12.5px",
-        padding: "6px 10px",
-        borderRadius: "5px",
-        background: "rgba(128, 128, 128, 0.08)",
+    if (params.details.length > 0) {
+      const detailsWrap = createHtmlElement(doc, "div", {
+        className: "ai-clean-modal__details",
       });
-      body.appendChild(line);
+      for (const detail of params.details) {
+        detailsWrap.appendChild(
+          createHtmlElement(doc, "div", {
+            className: "ai-clean-modal__detail-row",
+            textContent: detail,
+          }),
+        );
+      }
+      body.appendChild(detailsWrap);
     }
 
-    const cancelBtn = createModalButton(
+    const cancelBtn = createButton({
+      label: getString("dialog-button-cancel"),
+      variant: "secondary",
       doc,
-      getString("dialog-button-cancel"),
-      "#8a8f98",
-    );
-    const confirmBtn = createModalButton(
+      onClick: () => finish(false),
+    });
+    const confirmBtn = createButton({
+      label: getString("ui-confirm-countdown", {
+        args: { label: params.confirmLabel, seconds: remaining },
+      }),
+      variant: "danger",
+      disabled: true,
       doc,
-      `${params.confirmLabel} (${remaining})`,
-      "#c2410c",
-    );
-    confirmBtn.disabled = true;
-    confirmBtn.style.opacity = "0.55";
-    confirmBtn.style.cursor = "not-allowed";
+      onClick: () => {
+        if (!confirmBtn.disabled) finish(true);
+      },
+    });
+    const labelSpan = confirmBtn.querySelector("span") || confirmBtn;
 
-    actions.appendChild(cancelBtn);
-    actions.appendChild(confirmBtn);
+    sheet = openModalSheet({
+      title: params.title,
+      body,
+      footer: [cancelBtn, confirmBtn],
+      width: "560px",
+      doc,
+      onClose: () => {
+        if (!settled) {
+          settled = true;
+          cleanupTimer();
+          resolve(false);
+        }
+      },
+    });
 
     timer = win.setInterval(() => {
       remaining -= 1;
       if (remaining <= 0) {
-        if (timer) {
-          win.clearInterval(timer);
-          timer = null;
-        }
+        cleanupTimer();
         confirmBtn.disabled = false;
-        confirmBtn.style.opacity = "1";
-        confirmBtn.style.cursor = "pointer";
-        confirmBtn.textContent = params.confirmLabel;
+        labelSpan.textContent = params.confirmLabel;
       } else {
-        confirmBtn.textContent = `${params.confirmLabel} (${remaining})`;
+        labelSpan.textContent = getString("ui-confirm-countdown", {
+          args: { label: params.confirmLabel, seconds: remaining },
+        });
       }
     }, 1000);
-
-    cancelBtn.addEventListener("click", () => finish(false));
-    confirmBtn.addEventListener("click", () => {
-      if (!confirmBtn.disabled) finish(true);
-    });
-    overlay.addEventListener("click", (event) => {
-      if (event.target === overlay) finish(false);
-    });
   });
 }
 
