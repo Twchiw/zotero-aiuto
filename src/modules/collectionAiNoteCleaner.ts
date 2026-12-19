@@ -1,36 +1,44 @@
 import {
   classifyZoteroAiutoNote,
+  getTemplateIdsFromNoteTags,
   type ZoteroAiutoNoteType,
   type NoteTag,
 } from "./aiNoteClassifier";
 import { TaskQueueManager, type TaskType } from "./taskQueue";
+import { TemplateStore } from "./templates/templateStore";
 import { getString } from "../utils/locale";
 
 export type CollectionAiNoteCleanScope = "summary" | "all";
 export type CollectionAiNoteCleanAction = "delete" | "deleteAndRegenerate";
 
-export type RegeneratableAiNoteType =
-  "summary" | "deepRead" | "imageSummary" | "mindmap" | "tableFill";
-export type CleanableAiNoteType = RegeneratableAiNoteType | "chat";
+export type RegeneratableAiNoteType = "summary" | "deepRead" | "template";
+export type CleanableAiNoteType =
+  | RegeneratableAiNoteType
+  | "imageSummary"
+  | "mindmap"
+  | "tableFill"
+  | "chat"
+  | "review";
 
 export interface CollectionAiNoteRecord {
   noteId: number;
   itemId: number;
   itemTitle: string;
   type: CleanableAiNoteType;
+  templateIds?: string[];
 }
 
 export interface CollectionAiNoteItemPlan {
   itemId: number;
   itemTitle: string;
   types: CleanableAiNoteType[];
+  templateIds?: string[];
 }
 
 export interface CollectionAiNoteCleanPlan {
   collectionId: number;
   collectionName: string;
   scope: CollectionAiNoteCleanScope;
-  includeChat: boolean;
   scannedItemCount: number;
   notes: CollectionAiNoteRecord[];
   itemPlans: CollectionAiNoteItemPlan[];
@@ -47,83 +55,81 @@ export interface CollectionAiNoteCleanResult {
 const REGENERATABLE_NOTE_TYPES: RegeneratableAiNoteType[] = [
   "summary",
   "deepRead",
+  "template",
+];
+
+// Keep recognizing legacy AI note types and template notes so users can clean them safely.
+const CLEANABLE_NOTE_TYPES: CleanableAiNoteType[] = [
+  "template",
+  "summary",
+  "deepRead",
   "imageSummary",
   "mindmap",
   "tableFill",
-];
-
-const CLEANABLE_NOTE_TYPES: CleanableAiNoteType[] = [
-  ...REGENERATABLE_NOTE_TYPES,
   "chat",
+  "review",
 ];
 
 const EMPTY_COUNTS: Record<CleanableAiNoteType, number> = {
+  template: 0,
   summary: 0,
   deepRead: 0,
   imageSummary: 0,
   mindmap: 0,
   tableFill: 0,
   chat: 0,
+  review: 0,
 };
 
 const EMPTY_REGENERATABLE_COUNTS: Record<RegeneratableAiNoteType, number> = {
   summary: 0,
   deepRead: 0,
-  imageSummary: 0,
-  mindmap: 0,
-  tableFill: 0,
+  template: 0,
 };
 
 const COLLECTION_CLEAN_TYPE_LABEL_KEYS: Record<
   CleanableAiNoteType,
   Parameters<typeof getString>[0]
 > = {
+  template: "collection-clean-type-template",
   summary: "collection-clean-type-summary",
   deepRead: "collection-clean-type-deepRead",
   imageSummary: "collection-clean-type-imageSummary",
   mindmap: "collection-clean-type-mindmap",
   tableFill: "collection-clean-type-tableFill",
   chat: "collection-clean-type-chat",
+  review: "collection-clean-type-review",
 };
 
 function isRegeneratableNoteType(
   type: ZoteroAiutoNoteType | null,
 ): type is RegeneratableAiNoteType {
-  return (
-    type === "summary" ||
-    type === "deepRead" ||
-    type === "imageSummary" ||
-    type === "mindmap" ||
-    type === "tableFill"
-  );
+  return type === "summary" || type === "deepRead" || type === "template";
 }
 
 function isCleanableNoteType(
   type: ZoteroAiutoNoteType | null,
 ): type is CleanableAiNoteType {
   return (
+    type === "template" ||
     type === "summary" ||
     type === "deepRead" ||
     type === "imageSummary" ||
     type === "mindmap" ||
     type === "tableFill" ||
-    type === "chat"
+    type === "chat" ||
+    type === "review"
   );
 }
 
 function getScopeTypes(
   scope: CollectionAiNoteCleanScope,
-  includeChat: boolean,
 ): Set<CleanableAiNoteType> {
   if (scope === "summary") {
     return new Set(["summary"]);
   }
 
-  return new Set(
-    includeChat
-      ? CLEANABLE_NOTE_TYPES
-      : (REGENERATABLE_NOTE_TYPES as CleanableAiNoteType[]),
-  );
+  return new Set(CLEANABLE_NOTE_TYPES);
 }
 
 function getItemTitle(item: Zotero.Item): string {
@@ -140,11 +146,9 @@ export class CollectionAiNoteCleaner {
   public static async inspectCollection(
     collection: Zotero.Collection,
     scope: CollectionAiNoteCleanScope,
-    options: { includeChat?: boolean } = {},
   ): Promise<CollectionAiNoteCleanPlan> {
     const items = await this.collectRegularItemsFromCollectionTree(collection);
-    const includeChat = scope === "all" && options.includeChat === true;
-    const cleanableTypes = getScopeTypes(scope, includeChat);
+    const cleanableTypes = getScopeTypes(scope);
     const notes: CollectionAiNoteRecord[] = [];
     const itemTypeMap = new Map<number, CollectionAiNoteItemPlan>();
     const counts = { ...EMPTY_COUNTS };
@@ -167,11 +171,14 @@ export class CollectionAiNoteCleaner {
           continue;
         }
 
+        const templateIds =
+          noteType === "template" ? getTemplateIdsFromNoteTags(tags) : [];
         notes.push({
           noteId,
           itemId: item.id,
           itemTitle,
           type: noteType,
+          ...(templateIds.length ? { templateIds } : {}),
         });
         counts[noteType] += 1;
 
@@ -181,9 +188,17 @@ export class CollectionAiNoteCleaner {
             itemId: item.id,
             itemTitle,
             types: [],
+            templateIds: [],
           } satisfies CollectionAiNoteItemPlan);
         if (!itemPlan.types.includes(noteType)) {
           itemPlan.types.push(noteType);
+        }
+        if (templateIds.length) {
+          const merged = new Set([
+            ...(itemPlan.templateIds || []),
+            ...templateIds,
+          ]);
+          itemPlan.templateIds = Array.from(merged);
         }
         itemTypeMap.set(item.id, itemPlan);
       }
@@ -193,7 +208,6 @@ export class CollectionAiNoteCleaner {
       collectionId: collection.id,
       collectionName: collection.name,
       scope,
-      includeChat,
       scannedItemCount: items.length,
       notes,
       itemPlans: Array.from(itemTypeMap.values()).map((plan) => ({
@@ -258,8 +272,20 @@ export class CollectionAiNoteCleaner {
 
         for (const type of itemPlan.types) {
           if (!isRegeneratableNoteType(type)) continue;
-          await this.enqueueRegeneration(manager, item, type);
-          queued[type] += 1;
+          if (type === "template") {
+            const tplIds = itemPlan.templateIds || [];
+            for (const templateId of tplIds) {
+              if (!TemplateStore.getTemplate(templateId)) continue;
+              await manager.addTemplateTask(item, templateId, {
+                forceOverwrite: true,
+                source: "manual",
+              });
+              queued.template += 1;
+            }
+          } else {
+            await this.enqueueRegeneration(manager, item, type);
+            queued[type] += 1;
+          }
         }
       }
     }
@@ -317,15 +343,6 @@ export class CollectionAiNoteCleaner {
           summaryMode: "deepRead",
           forceOverwrite: true,
         });
-        break;
-      case "imageSummary":
-        await manager.addImageSummaryTask(item, false);
-        break;
-      case "mindmap":
-        await manager.addMindmapTask(item, false);
-        break;
-      case "tableFill":
-        await manager.addTableFillTask(item, false);
         break;
     }
   }

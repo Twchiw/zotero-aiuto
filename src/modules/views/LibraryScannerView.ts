@@ -21,6 +21,8 @@ import { BaseView } from "./BaseView";
 import { AiNoteService, type AiNoteKind } from "../aiNoteService";
 import { ContentExtractor } from "../contentExtractor";
 import { TaskQueueManager } from "../taskQueue";
+import { TemplateStore } from "../templates/templateStore";
+import type { ProcessingTemplate } from "../templates/types";
 import { MainWindow } from "./MainWindow";
 import { getString } from "../../utils/locale";
 
@@ -59,6 +61,13 @@ interface TreeNode {
   childrenRendered?: boolean;
 }
 
+export type ScannerRunMode = "auto" | "custom";
+
+interface ScannerTemplateDraft {
+  template: ProcessingTemplate;
+  selected: boolean;
+}
+
 /**
  * 库扫描视图类
  */
@@ -68,9 +77,14 @@ export class LibraryScannerView extends BaseView {
   private selectedCount: number = 0;
   private treeContainer: HTMLElement | null = null;
   private selectedCountElement: HTMLElement | null = null;
+  private configPanelElement: HTMLElement | null = null;
   private taskQueueManager: TaskQueueManager;
   private activeScanId: number = 0;
   private scanTarget: AiNoteKind = "summary";
+  private runMode: ScannerRunMode = "auto";
+  private customTemplateDrafts: ScannerTemplateDraft[] = [];
+  private forceOverwrite = false;
+  private preselectedCollectionId: number | null = null;
   private isEnqueuing = false;
   private readonly scannerInfoId = "scanner-info";
   private readonly scannerConfirmButtonId = "scanner-confirm-btn";
@@ -89,7 +103,48 @@ export class LibraryScannerView extends BaseView {
     this.activeScanId++;
   }
 
+  public setPreselectedCollectionId(collectionId: number | null): void {
+    this.preselectedCollectionId =
+      collectionId && collectionId > 0 ? collectionId : null;
+  }
+
+  private ensureCustomTemplateDrafts(): void {
+    const templates = TemplateStore.listTemplates();
+    if (this.customTemplateDrafts.length === 0) {
+      this.customTemplateDrafts = templates.map((template) => ({
+        template,
+        selected: template.enabled,
+      }));
+      return;
+    }
+    const existingById = new Map(
+      this.customTemplateDrafts.map((d) => [d.template.id, d]),
+    );
+    const next: ScannerTemplateDraft[] = [];
+    for (const draft of this.customTemplateDrafts) {
+      const fresh = templates.find((t) => t.id === draft.template.id);
+      if (fresh) next.push({ template: fresh, selected: draft.selected });
+    }
+    for (const tpl of templates) {
+      if (!existingById.has(tpl.id)) {
+        next.push({ template: tpl, selected: false });
+      }
+    }
+    this.customTemplateDrafts = next;
+  }
+
   private getScanTargetLabel(): string {
+    if (this.runMode === "auto") {
+      return getString("library-scanner-mode-auto");
+    }
+    const selectedCount = (this.customTemplateDrafts || []).filter(
+      (d) => d.selected,
+    ).length;
+    if (selectedCount > 0) {
+      return getString("library-scanner-mode-custom-count", {
+        args: { count: selectedCount },
+      });
+    }
     return getLibraryScannerTargetLabel(this.scanTarget);
   }
 
@@ -139,6 +194,21 @@ export class LibraryScannerView extends BaseView {
       ],
     });
 
+    // 运行模式与模板组合配置区
+    this.configPanelElement = this.createElement("div", {
+      id: "scanner-config-panel",
+      styles: {
+        padding: "12px 16px",
+        background: "var(--ai-surface, #fff)",
+        borderBottom: "1px solid var(--ai-border, #ddd)",
+        flexShrink: "0",
+        display: "flex",
+        flexDirection: "column",
+        gap: "10px",
+      },
+    });
+    this.renderConfigPanel();
+
     // 树形结构容器
     this.treeContainer = this.createElement("div", {
       id: "tree-container",
@@ -147,7 +217,7 @@ export class LibraryScannerView extends BaseView {
         minHeight: "0",
         overflow: "auto",
         padding: "15px",
-        background: "#f9f9f9",
+        background: "var(--ai-bg, #f9f9f9)",
       },
     });
 
@@ -195,7 +265,7 @@ export class LibraryScannerView extends BaseView {
     }) as HTMLButtonElement;
 
     cancelButton.addEventListener("click", () => {
-      MainWindow.getInstance().switchTab("dashboard");
+      MainWindow.getInstance().switchTab("tasks");
     });
 
     // 确认按钮
@@ -225,10 +295,186 @@ export class LibraryScannerView extends BaseView {
     footer.appendChild(buttonContainer);
 
     container.appendChild(header);
+    if (this.configPanelElement) {
+      container.appendChild(this.configPanelElement);
+    }
     container.appendChild(this.treeContainer);
     container.appendChild(footer);
 
     return container;
+  }
+
+  private renderConfigPanel(): void {
+    if (!this.configPanelElement) return;
+    this.ensureCustomTemplateDrafts();
+    this.configPanelElement.innerHTML = "";
+
+    const modeRow = this.createElement("div", {
+      styles: {
+        display: "flex",
+        alignItems: "center",
+        flexWrap: "wrap",
+        gap: "10px",
+      },
+    });
+
+    const makeModeBtn = (mode: ScannerRunMode, label: string) => {
+      const active = this.runMode === mode;
+      const btn = this.createElement("button", {
+        styles: {
+          padding: "6px 14px",
+          borderRadius: "6px",
+          border: active
+            ? "1.5px solid #59c0bc"
+            : "1px solid var(--ai-border, #ccc)",
+          background: active ? "rgba(89, 192, 188, 0.14)" : "transparent",
+          color: active ? "#00897b" : "var(--ai-text, #444)",
+          fontWeight: active ? "700" : "500",
+          fontSize: "13px",
+          cursor: "pointer",
+        },
+        textContent: label,
+      });
+      btn.addEventListener("click", () => {
+        if (this.runMode === mode) return;
+        this.runMode = mode;
+        this.renderConfigPanel();
+        this.updateUI();
+      });
+      return btn;
+    };
+
+    modeRow.appendChild(
+      makeModeBtn("auto", getString("library-scanner-mode-auto")),
+    );
+    modeRow.appendChild(
+      makeModeBtn("custom", getString("library-scanner-mode-custom")),
+    );
+
+    if (this.runMode === "custom") {
+      const forceLabel = this.createElement("label", {
+        styles: {
+          marginLeft: "auto",
+          display: "flex",
+          alignItems: "center",
+          gap: "6px",
+          fontSize: "12.5px",
+          cursor: "pointer",
+          color: "var(--ai-text, #333)",
+        },
+      });
+      const forceCb = this.createCheckbox({
+        styles: { width: "15px", height: "15px", cursor: "pointer" },
+      });
+      forceCb.checked = this.forceOverwrite;
+      forceCb.addEventListener("change", () => {
+        this.forceOverwrite = forceCb.checked;
+      });
+      forceLabel.appendChild(forceCb);
+      forceLabel.appendChild(
+        this.createElement("span", {
+          textContent: getString("template-run-dialog-force-overwrite"),
+        }),
+      );
+      modeRow.appendChild(forceLabel);
+    }
+
+    this.configPanelElement.appendChild(modeRow);
+
+    if (this.runMode === "custom") {
+      const list = this.createElement("div", {
+        styles: {
+          display: "flex",
+          flexDirection: "column",
+          gap: "6px",
+          maxHeight: "140px",
+          overflowY: "auto",
+          padding: "8px",
+          border: "1px solid var(--ai-border, #ddd)",
+          borderRadius: "6px",
+          background: "var(--ai-bg, #fafafa)",
+        },
+      });
+      this.customTemplateDrafts.forEach((draft, idx) => {
+        const row = this.createElement("div", {
+          styles: {
+            display: "grid",
+            gridTemplateColumns: "auto auto 1fr auto",
+            gap: "8px",
+            alignItems: "center",
+            fontSize: "12.5px",
+          },
+        });
+        const order = this.createElement("span", {
+          styles: { color: "#59c0bc", fontWeight: "700", minWidth: "22px" },
+          textContent: `#${idx + 1}`,
+        });
+        const cb = this.createCheckbox({
+          styles: { width: "15px", height: "15px", cursor: "pointer" },
+        });
+        cb.checked = draft.selected;
+        cb.addEventListener("change", () => {
+          draft.selected = cb.checked;
+        });
+        const name = this.createElement("span", {
+          textContent: draft.template.name,
+        });
+        const controls = this.createElement("div", {
+          styles: { display: "flex", gap: "4px" },
+        });
+        const mkArrow = (txt: string, disabled: boolean, fn: () => void) => {
+          const b = this.createElement("button", {
+            styles: {
+              width: "22px",
+              height: "22px",
+              border: "1px solid #59c0bc",
+              borderRadius: "3px",
+              background: "transparent",
+              color: disabled ? "#aaa" : "#59c0bc",
+              cursor: disabled ? "default" : "pointer",
+              padding: "0",
+              fontSize: "11px",
+            },
+            textContent: txt,
+          }) as HTMLButtonElement;
+          b.disabled = disabled;
+          b.addEventListener("click", () => {
+            if (!disabled) fn();
+          });
+          return b;
+        };
+        controls.appendChild(
+          mkArrow("↑", idx === 0, () => {
+            [
+              this.customTemplateDrafts[idx - 1],
+              this.customTemplateDrafts[idx],
+            ] = [
+              this.customTemplateDrafts[idx],
+              this.customTemplateDrafts[idx - 1],
+            ];
+            this.renderConfigPanel();
+          }),
+        );
+        controls.appendChild(
+          mkArrow("↓", idx === this.customTemplateDrafts.length - 1, () => {
+            [
+              this.customTemplateDrafts[idx],
+              this.customTemplateDrafts[idx + 1],
+            ] = [
+              this.customTemplateDrafts[idx + 1],
+              this.customTemplateDrafts[idx],
+            ];
+            this.renderConfigPanel();
+          }),
+        );
+        row.appendChild(order);
+        row.appendChild(cb);
+        row.appendChild(name);
+        row.appendChild(controls);
+        list.appendChild(row);
+      });
+      this.configPanelElement.appendChild(list);
+    }
   }
 
   /**
@@ -249,15 +495,45 @@ export class LibraryScannerView extends BaseView {
       await this.scanLibrary(scanId);
       if (!this.isCurrentScan(scanId)) return;
 
+      if (this.preselectedCollectionId) {
+        this.applyPreselectedCollection(this.preselectedCollectionId);
+      }
+
       this.log(
         `[LibraryScanner] 扫描完成 scanId=${scanId}, unprocessed=${this.totalUnprocessed}, elapsedMs=${Date.now() - startedAt}`,
       );
+      this.renderConfigPanel();
       this.updateUI();
     } catch (error) {
       if (!this.isCurrentScan(scanId)) return;
       this.log(`[LibraryScanner] 扫描失败 scanId=${scanId}`, error);
       this.showScanError(error);
     }
+  }
+
+  private applyPreselectedCollection(collectionId: number): boolean {
+    const visit = (nodes: TreeNode[]): boolean => {
+      for (const node of nodes) {
+        if (
+          node.type === "collection" &&
+          node.collection?.id === collectionId
+        ) {
+          this.updateCheckedStateRecursive(node, true);
+          node.expanded = true;
+          let parent = node.parentNode;
+          while (parent) {
+            parent.expanded = true;
+            parent = parent.parentNode;
+          }
+          return true;
+        }
+        if (visit(node.children)) {
+          return true;
+        }
+      }
+      return false;
+    };
+    return visit(this.treeRoot);
   }
 
   /**
@@ -475,8 +751,12 @@ export class LibraryScannerView extends BaseView {
 
   /**
    * 检查条目是否已有当前目标 AI 笔记
+   * 新模板扫描模式下始终返回 false，交由各模板自身的跳过规则与强制重跑开关控制。
    */
   private async hasExistingAINote(item: Zotero.Item): Promise<boolean> {
+    if (this.runMode === "auto" || this.runMode === "custom") {
+      return false;
+    }
     try {
       return await AiNoteService.hasNote(item, this.scanTarget);
     } catch (error) {
@@ -521,18 +801,20 @@ export class LibraryScannerView extends BaseView {
         continue;
       }
 
-      try {
-        if (!(await ContentExtractor.hasUsableAnalyzableAttachment(item))) {
+      if (this.runMode !== "auto" && this.runMode !== "custom") {
+        try {
+          if (!(await ContentExtractor.hasUsableAnalyzableAttachment(item))) {
+            skippedCount++;
+            continue;
+          }
+        } catch (error) {
+          this.log(
+            `[LibraryScanner] 检查可分析附件失败，已跳过: item=${this.getItemDebugID(item)}`,
+            error,
+          );
           skippedCount++;
           continue;
         }
-      } catch (error) {
-        this.log(
-          `[LibraryScanner] 检查可分析附件失败，已跳过: item=${this.getItemDebugID(item)}`,
-          error,
-        );
-        skippedCount++;
-        continue;
       }
 
       const hasNote = await this.hasExistingAINote(item);
@@ -1670,6 +1952,75 @@ export class LibraryScannerView extends BaseView {
     this.updateSelectedCount();
     const targetLabel = this.getScanTargetLabel();
     try {
+      // 新模板扫描模式：自动模板链 / 自定义有序模板组合
+      if (this.runMode === "auto") {
+        let totalEnqueued = 0;
+        for (const item of selectedItems) {
+          const ids = await this.taskQueueManager.addAutoTemplatePipeline(
+            item,
+            { source: "manual" },
+          );
+          totalEnqueued += ids.length;
+        }
+        if (totalEnqueued === 0) {
+          new ztoolkit.ProgressWindow(getString("app-name"))
+            .createLine({
+              text: getString("menuitem-auto-pipeline-empty"),
+              type: "default",
+            })
+            .show();
+          return;
+        }
+        new ztoolkit.ProgressWindow(getString("app-name"))
+          .createLine({
+            text: getString("template-run-dialog-enqueued", {
+              args: { count: totalEnqueued, items: selectedItems.length },
+            }),
+            type: "success",
+          })
+          .show();
+        MainWindow.getInstance().switchTab("tasks");
+        return;
+      }
+
+      if (this.runMode === "custom") {
+        const selectedEntries = this.customTemplateDrafts
+          .filter((d) => d.selected)
+          .map((d) => ({ templateId: d.template.id }));
+        if (selectedEntries.length === 0) {
+          new ztoolkit.ProgressWindow(getString("app-name"))
+            .createLine({
+              text: getString("library-scanner-select-templates-first"),
+              type: "default",
+            })
+            .show();
+          return;
+        }
+        let totalEnqueued = 0;
+        for (const item of selectedItems) {
+          const ids = await this.taskQueueManager.addTemplatePipeline(
+            item,
+            selectedEntries,
+            {
+              forceOverwrite: this.forceOverwrite,
+              source: "manual",
+            },
+          );
+          totalEnqueued += ids.length;
+        }
+        new ztoolkit.ProgressWindow(getString("app-name"))
+          .createLine({
+            text: getString("template-run-dialog-enqueued", {
+              args: { count: totalEnqueued, items: selectedItems.length },
+            }),
+            type: "success",
+          })
+          .show();
+        MainWindow.getInstance().switchTab("tasks");
+        return;
+      }
+
+      // Legacy fallback path (preserves existing summary/deepRead tests)
       const taskIds = await this.taskQueueManager.addTasks(
         selectedItems,
         false,

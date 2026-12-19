@@ -1,0 +1,416 @@
+import { expect } from "chai";
+import { config } from "../../package.json";
+import LLMService, {
+  type LLMGenerateRequest,
+} from "../../src/modules/llmService";
+import {
+  TaskQueueManager,
+  TaskStatus,
+  type TaskItem,
+} from "../../src/modules/taskQueue";
+import { TemplateStore } from "../../src/modules/templates/templateStore";
+import {
+  getTemplateNoteTag,
+  type ProcessingTemplate,
+} from "../../src/modules/templates/types";
+import { setPref } from "../../src/utils/prefs";
+
+interface FakeNote {
+  id: number;
+  libraryID: number;
+  parentID: number;
+  itemType: string;
+  deleted: boolean;
+  html: string;
+  tags: Array<{ tag: string; type?: number }>;
+  isNote: () => boolean;
+  isRegularItem: () => boolean;
+  getNote: () => string;
+  setNote: (html: string) => void;
+  getTags: () => Array<{ tag: string; type?: number }>;
+  setTags: (tags: Array<{ tag: string; type?: number }>) => void;
+  addTag: (tag: string, type?: number) => void;
+  saveTx: () => Promise<void>;
+}
+
+describe("end-to-end cross-template pipeline integration", function () {
+  const globals = globalThis as unknown as Record<string, unknown>;
+  let prevZotero: unknown;
+  let prevAddon: unknown;
+  let originalGenerate: typeof LLMService.generate;
+  let prefs: Map<string, unknown>;
+
+  beforeEach(function () {
+    prevZotero = globals.Zotero;
+    prevAddon = globals.addon;
+    originalGenerate = LLMService.generate;
+    prefs = new Map([
+      [`${config.prefsPrefix}.maxRetries`, "1"],
+      [`${config.prefsPrefix}.batchSize`, "1"],
+      [`${config.prefsPrefix}.batchInterval`, "60"],
+      [`${config.prefsPrefix}.processingTemplates`, "[]"],
+      [`${config.prefsPrefix}.autoRunTemplateOrder`, "[]"],
+    ]);
+
+    globals.addon = {
+      data: {
+        locale: {
+          current: {
+            formatMessagesSync: (
+              requests: Array<{ id: string; args?: Record<string, unknown> }>,
+            ) =>
+              requests.map(({ id, args }) => ({
+                value: `${id}:${JSON.stringify(args || {})}`,
+              })),
+          },
+        },
+      },
+    };
+  });
+
+  afterEach(function () {
+    LLMService.generate = originalGenerate;
+    globals.Zotero = prevZotero;
+    globals.addon = prevAddon;
+  });
+
+  it("passes Extra custom key and note written by Template A into Template B for tagging and collection assignment", async function () {
+    const libraryID = 1;
+    let nextNoteId = 500;
+    const notesById = new Map<number, FakeNote>();
+    const fields = new Map<string, string>([
+      ["title", "Attention Is All You Need"],
+      ["abstractNote", "We propose the Transformer architecture."],
+      ["date", "2017"],
+      ["extra", "Citation Key: vaswani2017"],
+    ]);
+    let itemTags: Array<{ tag: string; type?: number }> = [
+      { tag: "Classic", type: 0 },
+    ];
+    let itemCollectionIds: number[] = [];
+
+    const collections = [
+      {
+        id: 11,
+        key: "COL11",
+        name: "NLP",
+        parentID: null,
+        libraryID,
+        deleted: false,
+      },
+      {
+        id: 12,
+        key: "COL12",
+        name: "Transformers",
+        parentID: 11,
+        libraryID,
+        deleted: false,
+      },
+    ];
+
+    const item = {
+      id: 42,
+      key: "ITEM42",
+      libraryID,
+      library: { editable: true },
+      itemType: "journalArticle",
+      deleted: false,
+      isRegularItem: () => true,
+      isNote: () => false,
+      isAttachment: () => false,
+      getField: (name: string) => fields.get(name) || "",
+      setField: (name: string, val: string) => {
+        fields.set(name, val);
+      },
+      getCreators: () => [
+        { creatorType: "author", firstName: "Ashish", lastName: "Vaswani" },
+      ],
+      getNotes: () =>
+        Array.from(notesById.values())
+          .filter((n) => n.parentID === 42 && !n.deleted)
+          .map((n) => n.id),
+      getTags: () => [...itemTags],
+      setTags: (next: Array<{ tag: string; type?: number }>) => {
+        itemTags = next.map((t) => ({ ...t }));
+      },
+      addTag: (tag: string, type = 0) => {
+        if (!itemTags.some((t) => t.tag === tag)) {
+          itemTags.push({ tag, type });
+        }
+      },
+      getCollections: () => [...itemCollectionIds],
+      addToCollection: (colId: number) => {
+        if (!itemCollectionIds.includes(colId)) {
+          itemCollectionIds.push(colId);
+        }
+      },
+      removeFromCollection: (colId: number) => {
+        itemCollectionIds = itemCollectionIds.filter((id) => id !== colId);
+      },
+      save: async () => undefined,
+      saveTx: async () => undefined,
+    } as unknown as Zotero.Item;
+
+    const itemsById = new Map<number, unknown>([[42, item]]);
+
+    class FakeItemCtor {
+      public libraryID = 1;
+      public parentID = 0;
+      public itemType = "note";
+      public id = 0;
+      public deleted = false;
+      public html = "";
+      public tags: Array<{ tag: string; type?: number }> = [];
+
+      constructor(type: string) {
+        this.itemType = type;
+        this.id = nextNoteId++;
+      }
+
+      isNote() {
+        return this.itemType === "note";
+      }
+      isRegularItem() {
+        return false;
+      }
+      getNote() {
+        return this.html;
+      }
+      setNote(html: string) {
+        this.html = html;
+      }
+      getTags() {
+        return [...this.tags];
+      }
+      setTags(tags: Array<{ tag: string; type?: number }>) {
+        this.tags = tags.map((t) => ({ ...t }));
+      }
+      addTag(tag: string, type = 0) {
+        if (!this.tags.some((t) => t.tag === tag)) {
+          this.tags.push({ tag, type });
+        }
+      }
+      async save() {
+        await this.saveTx();
+      }
+      async saveTx() {
+        notesById.set(this.id, this as unknown as FakeNote);
+        itemsById.set(this.id, this);
+      }
+    }
+
+    globals.Zotero = {
+      Prefs: {
+        get: (key: string) => prefs.get(key),
+        set: (key: string, value: unknown) => prefs.set(key, value),
+        clear: (key: string) => prefs.delete(key),
+      },
+      Item: FakeItemCtor,
+      Items: {
+        get: (id: number) => itemsById.get(id),
+        getAsync: async (id: number) => itemsById.get(id) || null,
+      },
+      Libraries: {
+        userLibraryID: libraryID,
+        get: (id: number) => ({ libraryID: id, editable: true }),
+        isEditable: () => true,
+      },
+      Tags: {
+        getAll: () => [
+          { tag: "Transformer" },
+          { tag: "Sequence Modeling" },
+          { tag: "AI-Summary" },
+        ],
+      },
+      Collections: {
+        getByLibrary: () => collections,
+        get: (id: number) => collections.find((c) => c.id === id) || null,
+        getAsync: async (id: number) =>
+          collections.find((c) => c.id === id) || null,
+      },
+      DB: {
+        executeTransaction: async (fn: () => Promise<void>) => fn(),
+      },
+      ItemTypes: {
+        isValidForType: () => true,
+      },
+      ItemFields: {
+        getID: () => 1,
+        isValidForType: () => true,
+      },
+    };
+
+    setPref("processingTemplates", "[]");
+
+    const templateA: ProcessingTemplate = {
+      id: "tpl-a-extract",
+      name: "Extract Topic",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "extract_topic",
+          name: "Extract Topic",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "Extract core topic for {{title}}",
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeField",
+          targetType: "extraKey",
+          fieldName: "AI-Topic",
+          writeMode: "overwrite",
+          contentSource: "step",
+          stepId: "extract_topic",
+        },
+        {
+          type: "writeNote",
+          titleTemplate: "[Topic] {{title}}",
+          noteTags: [getTemplateNoteTag("tpl-a-extract")],
+          writeMode: "overwrite",
+          contentSource: "merged",
+        },
+      ],
+    };
+
+    const templateB: ProcessingTemplate = {
+      id: "tpl-b-classify",
+      name: "Classify from Extra",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: ["AI-Topic"],
+        itemTags: true,
+        libraryAllTags: true,
+        libraryAllCollections: true,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "classify",
+          name: "Classify",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate:
+            "TopicFromA={{extra.AI-Topic}}\nTags={{allTags}}\nCols={{allCollections}}",
+        },
+      ],
+      finalActions: [
+        {
+          type: "addTags",
+          sourceStepId: "classify",
+          allowCreateNew: false,
+          preserveExisting: true,
+          excludeTagPrefixes: ["AI-"],
+        },
+        {
+          type: "assignCollections",
+          sourceStepId: "classify",
+          allowMultiple: true,
+          allowCreateSubcollection: false,
+          maxNewDepth: 1,
+        },
+      ],
+    };
+
+    TemplateStore.saveTemplate(templateA);
+    TemplateStore.saveTemplate(templateB);
+
+    const seenPrompts: string[] = [];
+    LLMService.generate = async (request: LLMGenerateRequest) => {
+      const prompt = String(
+        request.contents?.[0] &&
+          typeof request.contents[0] === "object" &&
+          "text" in request.contents[0]
+          ? request.contents[0].text
+          : request.prompt || "",
+      );
+      seenPrompts.push(prompt);
+      if (seenPrompts.length === 1) {
+        return {
+          text: "Neural Attention & Transformers",
+          provider: "openai-compat",
+          model: "mock-model",
+        };
+      }
+      return {
+        text: JSON.stringify({
+          tags: ["Transformer", "HallucinatedTag"],
+          collections: ["NLP / Transformers"],
+        }),
+        provider: "openai-compat",
+        model: "mock-model",
+      };
+    };
+
+    type PipelineQueue = TaskQueueManager & {
+      isRunning: boolean;
+      executeNextBatch(): Promise<void>;
+      tasks: Map<string, TaskItem>;
+    };
+    const QueueCtor = TaskQueueManager as unknown as new () => PipelineQueue;
+    const manager = new QueueCtor();
+    manager.start = () => {
+      manager.isRunning = true;
+    };
+
+    const [taskIdA, taskIdB] = await manager.addTemplatePipeline(
+      item,
+      [
+        { templateId: templateA.id },
+        { templateId: templateB.id, dependsOnTemplateIds: [templateA.id] },
+      ],
+      { pipelineRunId: "e2e-run-1" },
+    );
+
+    manager.stop();
+    await manager.executeNextBatch();
+    await manager.executeNextBatch();
+
+    expect(
+      manager.getTask(taskIdA)?.status,
+      manager.getTask(taskIdA)?.error,
+    ).to.equal(TaskStatus.COMPLETED);
+    expect(
+      manager.getTask(taskIdB)?.status,
+      manager.getTask(taskIdB)?.error,
+    ).to.equal(TaskStatus.COMPLETED);
+
+    // 验证模板 A 写入了 Extra 自定义键（保留原有 Citation Key 行）与子笔记
+    const extraAfter = fields.get("extra") || "";
+    expect(extraAfter).to.include("Citation Key: vaswani2017");
+    expect(extraAfter).to.include("AI-Topic: Neural Attention & Transformers");
+    expect(notesById.size).to.equal(1);
+    const createdNote = Array.from(notesById.values())[0];
+    expect(createdNote.tags.map((t) => t.tag)).to.include(
+      getTemplateNoteTag(templateA.id),
+    );
+    expect(createdNote.html).to.include("Neural Attention &amp; Transformers");
+
+    // 验证模板 B 实时读到了模板 A 写入的 Extra 自定义键
+    expect(seenPrompts).to.have.lengthOf(2);
+    expect(seenPrompts[1]).to.include(
+      "TopicFromA=Neural Attention & Transformers",
+    );
+
+    // 验证模板 B 完成打标签（复用库内标签、过滤臆造标签、保留原标签）并归入合集
+    expect(itemTags.map((t) => t.tag)).to.have.members([
+      "Classic",
+      "Transformer",
+    ]);
+    expect(itemCollectionIds).to.deep.equal([12]);
+  });
+});

@@ -1,0 +1,1350 @@
+/**
+ * 统一多模板执行引擎。
+ *
+ * 职责：
+ * - 按需采集输入源（未勾选 attachmentFulltext 时不读取 PDF/附件，无附件条目可直接执行）
+ * - 跳过规则评估与逐章 zab:slot 断点续跑优先
+ * - 模板级模型端点绑定（固定 endpointId 或走全局路由 + Prompt Cache 会话端点固定）
+ * - 步骤流水线（single / chapter_loop / 多轮引用前步 / 合并输出）
+ * - 可插拔动作执行器注册表（内置 writeNote / writeField / addTags / assignCollections，支持外部覆写）
+ */
+
+import { getString } from "../../utils/locale";
+import { getPref } from "../../utils/prefs";
+import {
+  parseChapterStructureResult,
+  type ChapterInfo,
+} from "../../utils/prompts";
+import { AiNoteService } from "../aiNoteService";
+import { ContentExtractor } from "../contentExtractor";
+import type { DeepReadSlot } from "../deepReadEngine";
+import type { LLMPdfProcessMode } from "../llmEndpointManager";
+import type {
+  ConversationMessage,
+  LLMAbortSignal,
+  LLMResponse,
+} from "../llmproviders/types";
+import {
+  isAbortError,
+  throwIfAborted,
+} from "../llmproviders/shared/requestAbort";
+import LLMService, {
+  type LLMChatRequest,
+  type LLMContentInput,
+  type LLMGenerateRequest,
+} from "../llmService";
+import { PDFExtractor } from "../pdfExtractor";
+import {
+  DEFAULT_EXCLUDED_TAG_PREFIXES,
+  getItemTags,
+  listLibraryCollections,
+  listLibraryTags,
+} from "../zoteroItemTaxonomy";
+import {
+  executeAddTagsAction,
+  executeAssignCollectionsAction,
+} from "./taxonomyActionExecutor";
+import {
+  parseExtraMap,
+  readItemFieldValue,
+  writeItemFieldValue,
+} from "./itemFieldService";
+import { evaluateSkipRules, extractNoteTitle } from "./skipRuleEngine";
+import {
+  buildTemplateChapterSkeletonHtml,
+  extractTemplatePlanMetadata,
+  fillDeepReadSlot,
+  findResumableTemplateNote,
+  hasDeepReadV2Slots,
+  markDeepReadSlotRunning,
+  resetRunningDeepReadSlots,
+  saveTemplateSkeletonNote,
+  updateTemplateSlotNote,
+  writeTemplateNote,
+} from "./templateNoteWriter";
+import {
+  assembleMergedOutput,
+  buildChapterSectionTitle,
+  buildEmptyContextSnapshot,
+  formatIsoDate,
+  formatMergedSection,
+  renderTemplateString,
+} from "./templateRenderer";
+import type {
+  ActionContentSource,
+  AddTagsAction,
+  AssignCollectionsAction,
+  ProcessingTemplate,
+  TemplateAction,
+  TemplateActionHandlers,
+  TemplateActionResult,
+  TemplateChapterResult,
+  TemplateContextSnapshot,
+  TemplateExecutionOptions,
+  TemplateExecutionResult,
+  TemplateStep,
+  TemplateStepResult,
+  WriteNoteAction,
+} from "./types";
+
+interface LoadedAttachmentPayload {
+  content: string;
+  isBase64: boolean;
+}
+
+interface SessionEndpointState {
+  endpointId?: string;
+  fixedByTemplate: boolean;
+  allowFallback: boolean;
+}
+
+function isTerminalEndpointError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as { name?: string; suppressTaskRetry?: boolean };
+  return (
+    err.suppressTaskRetry === true ||
+    err.name === "LLMApiCallError" ||
+    err.name === "LLMApiExhaustedError"
+  );
+}
+
+function formatCreators(item: Zotero.Item): {
+  authors: string;
+  firstAuthor: string;
+} {
+  try {
+    const creators = (item.getCreators?.() || []) as Array<{
+      creatorType?: string;
+      firstName?: string;
+      lastName?: string;
+      name?: string;
+    }>;
+    if (!creators.length) return { authors: "", firstAuthor: "" };
+    const formatOne = (c: (typeof creators)[number]) =>
+      c.name?.trim() ||
+      [c.firstName?.trim(), c.lastName?.trim()].filter(Boolean).join(" ");
+    const authorsList = creators
+      .filter((c) => !c.creatorType || c.creatorType === "author")
+      .map(formatOne)
+      .filter(Boolean);
+    const list = authorsList.length
+      ? authorsList
+      : creators.map(formatOne).filter(Boolean);
+    return {
+      authors: list.join(", "),
+      firstAuthor: list[0] || "",
+    };
+  } catch {
+    return { authors: "", firstAuthor: "" };
+  }
+}
+
+function extractYear(rawDate: string): string {
+  const match = String(rawDate || "").match(
+    /\b(1[5-9]\d{2}|20\d{2}|21\d{2})\b/,
+  );
+  return match ? match[1] : "";
+}
+
+function collectExcludeTagPrefixes(template: ProcessingTemplate): string[] {
+  const allActions: TemplateAction[] = [
+    ...template.finalActions,
+    ...template.steps.flatMap((step) => step.actions || []),
+  ];
+  const addTagsActions = allActions.filter(
+    (action): action is AddTagsAction => action.type === "addTags",
+  );
+
+  if (!addTagsActions.length) {
+    return [...DEFAULT_EXCLUDED_TAG_PREFIXES];
+  }
+
+  // 若所有 addTags 动作都显式置空 excludeTagPrefixes: []，则不排除任何前缀
+  const allExplicitlyEmpty = addTagsActions.every(
+    (action) =>
+      Array.isArray(action.excludeTagPrefixes) &&
+      action.excludeTagPrefixes.length === 0,
+  );
+  if (allExplicitlyEmpty) {
+    return [];
+  }
+
+  const prefixes = new Set<string>(DEFAULT_EXCLUDED_TAG_PREFIXES);
+  for (const action of addTagsActions) {
+    for (const p of action.excludeTagPrefixes || []) {
+      const trimmed = p.trim();
+      if (trimmed) prefixes.add(trimmed);
+    }
+  }
+  return Array.from(prefixes);
+}
+
+function collectCollectionFilter(template: ProcessingTemplate): {
+  scopeCollectionIds?: number[];
+  excludedCollectionIds?: number[];
+} {
+  const allActions: TemplateAction[] = [
+    ...template.finalActions,
+    ...template.steps.flatMap((step) => step.actions || []),
+  ];
+  const assignActions = allActions.filter(
+    (action): action is AssignCollectionsAction =>
+      action.type === "assignCollections",
+  );
+  if (!assignActions.length) return {};
+  if (assignActions.length === 1) {
+    return {
+      scopeCollectionIds: assignActions[0].scopeCollectionIds,
+      excludedCollectionIds: assignActions[0].excludedCollectionIds,
+    };
+  }
+
+  const allScoped = assignActions.every(
+    (action) =>
+      Array.isArray(action.scopeCollectionIds) &&
+      action.scopeCollectionIds.length > 0,
+  );
+  const scopeCollectionIds = allScoped
+    ? Array.from(
+        new Set(assignActions.flatMap((a) => a.scopeCollectionIds || [])),
+      )
+    : undefined;
+
+  const excludedSets = assignActions.map(
+    (action) => new Set(action.excludedCollectionIds || []),
+  );
+  const firstExcluded = assignActions[0].excludedCollectionIds || [];
+  const excludedCollectionIds = firstExcluded.filter((id) =>
+    excludedSets.every((set) => set.has(id)),
+  );
+
+  return {
+    scopeCollectionIds,
+    excludedCollectionIds: excludedCollectionIds.length
+      ? excludedCollectionIds
+      : undefined,
+  };
+}
+
+async function readMatchingExistingNotes(
+  item: Zotero.Item,
+  template: ProcessingTemplate,
+  context: TemplateContextSnapshot,
+): Promise<string> {
+  const cfg = template.inputs.existingNotes;
+  if (!cfg?.enabled) return "";
+
+  const noteIDs: number[] = item.getNotes?.() || [];
+  if (!noteIDs.length) return "";
+
+  const rawPattern = (cfg.titlePattern || "").trim();
+  const matchMode = cfg.matchMode || "template";
+  const maxChars = cfg.maxChars && cfg.maxChars > 0 ? cfg.maxChars : 20000;
+  let regex: RegExp | null = null;
+  let expectedTitle = "";
+
+  if (rawPattern) {
+    if (matchMode === "regex") {
+      try {
+        regex = new RegExp(rawPattern, "i");
+      } catch {
+        return "";
+      }
+    } else {
+      expectedTitle = renderTemplateString(rawPattern, context)
+        .trim()
+        .toLowerCase();
+    }
+  }
+
+  const blocks: string[] = [];
+  for (const nid of noteIDs) {
+    const note = await Zotero.Items.getAsync(nid);
+    if (!note || note.deleted) continue;
+    const html = String((note as Zotero.Item).getNote?.() || "");
+    const title = extractNoteTitle(html);
+    if (rawPattern) {
+      if (regex && !regex.test(title)) continue;
+      if (
+        !regex &&
+        expectedTitle &&
+        title.toLowerCase() !== expectedTitle &&
+        !title.toLowerCase().includes(expectedTitle)
+      ) {
+        continue;
+      }
+    }
+    const plainText = html
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, "\n")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    if (plainText) {
+      blocks.push(title ? `### ${title}\n${plainText}` : plainText);
+    }
+  }
+
+  const combined = blocks.join("\n\n").trim();
+  return combined.length > maxChars
+    ? `${combined.slice(0, maxChars)}\n...`
+    : combined;
+}
+
+/**
+ * 按模板 `inputs` 声明按需采集上下文快照。
+ * 未勾选 `attachmentFulltext` 时绝不触碰附件。
+ */
+export async function buildTemplateContextSnapshot(
+  template: ProcessingTemplate,
+  item: Zotero.Item,
+  options: { date?: string } = {},
+): Promise<TemplateContextSnapshot> {
+  const snapshot = buildEmptyContextSnapshot(
+    template.id,
+    template.name,
+    options.date || formatIsoDate(),
+  );
+
+  // 基础标题字段用于 skip rule 变量展开和笔记标题模板，始终安全读取
+  snapshot.title = readItemFieldValue(item, "standardField", "title");
+  snapshot.shortTitle = readItemFieldValue(item, "standardField", "shortTitle");
+  const dateField = readItemFieldValue(item, "standardField", "date");
+  snapshot.year = extractYear(dateField);
+
+  if (template.inputs.metadataAndAbstract) {
+    const { authors, firstAuthor } = formatCreators(item);
+    snapshot.authors = authors;
+    snapshot.firstAuthor = firstAuthor;
+    snapshot.publicationTitle =
+      readItemFieldValue(item, "standardField", "publicationTitle") ||
+      readItemFieldValue(item, "standardField", "bookTitle") ||
+      readItemFieldValue(item, "standardField", "proceedingsTitle");
+    snapshot.abstract = readItemFieldValue(
+      item,
+      "standardField",
+      "abstractNote",
+    );
+    snapshot.doi = readItemFieldValue(item, "standardField", "DOI");
+    try {
+      const itemTypeID = (item as { itemTypeID?: number }).itemTypeID;
+      if (
+        typeof itemTypeID === "number" &&
+        typeof Zotero !== "undefined" &&
+        typeof Zotero.ItemTypes?.getName === "function"
+      ) {
+        snapshot.itemType = Zotero.ItemTypes.getName(itemTypeID) || "";
+      }
+    } catch {
+      snapshot.itemType = "";
+    }
+  }
+
+  for (const fieldName of template.inputs.itemFields || []) {
+    const trimmed = fieldName.trim();
+    if (!trimmed) continue;
+    snapshot.itemFields[trimmed] = readItemFieldValue(
+      item,
+      "standardField",
+      trimmed,
+    );
+  }
+
+  const extraKeys = template.inputs.extraKeys || [];
+  if (extraKeys.length > 0) {
+    const rawExtra = readItemFieldValue(item, "standardField", "extra");
+    const extraMap = parseExtraMap(rawExtra);
+    for (const key of extraKeys) {
+      const trimmed = key.trim();
+      if (!trimmed) continue;
+      const lower = trimmed.toLowerCase();
+      const matchedEntry = Object.entries(extraMap).find(
+        ([k]) => k.toLowerCase() === lower,
+      );
+      snapshot.extraValues[trimmed] = matchedEntry ? matchedEntry[1] : "";
+    }
+  }
+
+  if (template.inputs.itemTags) {
+    const tags = getItemTags(item);
+    snapshot.itemTags = tags.join(", ");
+  }
+
+  if (template.inputs.libraryAllTags) {
+    const excludePrefixes = collectExcludeTagPrefixes(template);
+    const allTags = await listLibraryTags(item.libraryID, {
+      excludePrefixes: excludePrefixes.length ? excludePrefixes : undefined,
+    });
+    snapshot.allTags = allTags.join(", ");
+  }
+
+  if (template.inputs.libraryAllCollections) {
+    const filter = collectCollectionFilter(template);
+    const nodes = listLibraryCollections(item.libraryID, filter);
+    snapshot.allCollections = nodes.map((node) => node.path).join("\n");
+  }
+
+  if (template.inputs.existingNotes?.enabled) {
+    snapshot.existingNotes = await readMatchingExistingNotes(
+      item,
+      template,
+      snapshot,
+    );
+  }
+
+  return snapshot;
+}
+
+async function extractAttachmentPayload(
+  item: Zotero.Item,
+  abortSignal?: LLMAbortSignal,
+): Promise<LoadedAttachmentPayload> {
+  throwIfAborted(abortSignal);
+  const enableSizeLimit = getPref("enablePdfSizeLimit");
+  if (enableSizeLimit && (await PDFExtractor.hasPDFAttachment(item))) {
+    const maxPdfSizeMB = parseFloat(String(getPref("maxPdfSizeMB") || "50"));
+    const fileSizeMB = await PDFExtractor.getPdfFileSize(item);
+    if (fileSizeMB > maxPdfSizeMB) {
+      throw new Error(
+        getString("note-generator-error-pdf-too-large", {
+          args: { size: fileSizeMB.toFixed(1), max: maxPdfSizeMB },
+        }),
+      );
+    }
+  }
+
+  const pdfMode: LLMPdfProcessMode = LLMService.getEffectivePdfProcessMode();
+  const preferBase64 = pdfMode === "base64";
+  const extracted = await ContentExtractor.extractAnalyzableContentFromItem(
+    item,
+    preferBase64,
+    pdfMode,
+    undefined,
+    { abortSignal },
+  );
+  return {
+    content: extracted.content,
+    isBase64: extracted.isBase64,
+  };
+}
+
+function createSessionEndpoint(
+  template: ProcessingTemplate,
+  needsMultiTurnCache: boolean,
+): SessionEndpointState {
+  const boundEndpointId = template.endpointId?.trim();
+  if (boundEndpointId) {
+    return {
+      endpointId: boundEndpointId,
+      fixedByTemplate: true,
+      allowFallback: false,
+    };
+  }
+  if (needsMultiTurnCache && getPref("enablePromptCacheOptimization")) {
+    try {
+      const endpoint = LLMService.acquireChatSessionEndpoint();
+      return {
+        endpointId: endpoint.id,
+        fixedByTemplate: false,
+        allowFallback: true,
+      };
+    } catch {
+      return {
+        fixedByTemplate: false,
+        allowFallback: false,
+      };
+    }
+  }
+  return {
+    fixedByTemplate: false,
+    allowFallback: false,
+  };
+}
+
+async function callModelGenerate(
+  session: SessionEndpointState,
+  request: LLMGenerateRequest,
+): Promise<LLMResponse> {
+  if (session.endpointId) {
+    try {
+      return await LLMService.generateWithEndpoint(session.endpointId, request);
+    } catch (error) {
+      if (
+        !session.fixedByTemplate &&
+        session.allowFallback &&
+        !isAbortError(error, request.transport?.abortSignal) &&
+        !isTerminalEndpointError(error)
+      ) {
+        session.endpointId = undefined;
+        session.allowFallback = false;
+        return LLMService.generate(request);
+      }
+      throw error;
+    }
+  }
+  return LLMService.generate(request);
+}
+
+async function callModelChat(
+  session: SessionEndpointState,
+  request: LLMChatRequest,
+): Promise<LLMResponse> {
+  if (session.endpointId) {
+    try {
+      return await LLMService.chatWithEndpoint(session.endpointId, request);
+    } catch (error) {
+      if (
+        !session.fixedByTemplate &&
+        session.allowFallback &&
+        !isAbortError(error, request.transport?.abortSignal) &&
+        !isTerminalEndpointError(error)
+      ) {
+        session.endpointId = undefined;
+        session.allowFallback = false;
+        return LLMService.chat(request);
+      }
+      throw error;
+    }
+  }
+  return LLMService.chat(request);
+}
+
+function findSlotResumeNoteAction(
+  template: ProcessingTemplate,
+): WriteNoteAction | null {
+  const finalAction = template.finalActions.find(
+    (action): action is WriteNoteAction =>
+      action.type === "writeNote" && action.enableSlotResume === true,
+  );
+  if (finalAction) return finalAction;
+  for (const step of template.steps) {
+    const stepAction = (step.actions || []).find(
+      (action): action is WriteNoteAction =>
+        action.type === "writeNote" && action.enableSlotResume === true,
+    );
+    if (stepAction) return stepAction;
+  }
+  return null;
+}
+
+function resolveActionContent(
+  contentSource: ActionContentSource,
+  stepId: string | undefined,
+  mergedOutput: string,
+  stepOutputs: Record<string, string>,
+  fallbackStepName: string,
+): string {
+  if (contentSource === "merged") {
+    return mergedOutput;
+  }
+  const targetStepId = stepId?.trim();
+  if (!targetStepId || !(targetStepId in stepOutputs)) {
+    throw new Error(
+      getString("template-error-missing-content-source", {
+        args: { step: fallbackStepName, stepId: targetStepId || "(empty)" },
+      }),
+    );
+  }
+  return stepOutputs[targetStepId];
+}
+
+async function executeActionList(params: {
+  template: ProcessingTemplate;
+  item: Zotero.Item;
+  actions: TemplateAction[];
+  contextSnapshot: TemplateContextSnapshot;
+  step?: TemplateStep;
+  stepOutputs: Record<string, string>;
+  mergedOutput: string;
+  response?: LLMResponse;
+  abortSignal?: LLMAbortSignal;
+  actionHandlers?: TemplateActionHandlers;
+  skipWriteNoteAction?: WriteNoteAction | null;
+  existingNoteOverride?: Zotero.Item | null;
+}): Promise<TemplateActionResult[]> {
+  const results: TemplateActionResult[] = [];
+  for (const action of params.actions) {
+    throwIfAborted(params.abortSignal);
+    if (params.skipWriteNoteAction && action === params.skipWriteNoteAction) {
+      results.push({
+        type: "writeNote",
+        status: "completed",
+        noteId: params.existingNoteOverride?.id,
+        detail: "slot-resume-updated",
+      });
+      continue;
+    }
+
+    if (action.type === "writeNote") {
+      if (params.actionHandlers?.writeNote) {
+        results.push(
+          await params.actionHandlers.writeNote({
+            template: params.template,
+            item: params.item,
+            action,
+            contextSnapshot: params.contextSnapshot,
+            step: params.step,
+            stepOutputs: params.stepOutputs,
+            mergedOutput: params.mergedOutput,
+            response: params.response,
+            abortSignal: params.abortSignal,
+          }),
+        );
+        continue;
+      }
+      const content = resolveActionContent(
+        action.contentSource,
+        action.stepId ?? params.step?.id,
+        params.mergedOutput,
+        params.stepOutputs,
+        params.step?.name || params.template.name,
+      );
+      const writeResult = await writeTemplateNote({
+        item: params.item,
+        templateId: params.template.id,
+        action,
+        context: params.contextSnapshot,
+        markdown: content,
+        response: params.response,
+        existingNoteOverride: params.existingNoteOverride,
+      });
+      results.push({
+        type: "writeNote",
+        status: "completed",
+        noteId: writeResult.noteId,
+        detail: writeResult.mode,
+        data: writeResult,
+      });
+      continue;
+    }
+
+    if (action.type === "writeField") {
+      if (params.actionHandlers?.writeField) {
+        results.push(
+          await params.actionHandlers.writeField({
+            template: params.template,
+            item: params.item,
+            action,
+            contextSnapshot: params.contextSnapshot,
+            step: params.step,
+            stepOutputs: params.stepOutputs,
+            mergedOutput: params.mergedOutput,
+            response: params.response,
+            abortSignal: params.abortSignal,
+          }),
+        );
+        continue;
+      }
+      const content = resolveActionContent(
+        action.contentSource,
+        action.stepId ?? params.step?.id,
+        params.mergedOutput,
+        params.stepOutputs,
+        params.step?.name || params.template.name,
+      );
+      const fieldResult = await writeItemFieldValue(
+        params.item,
+        action.targetType,
+        action.fieldName,
+        content,
+        action.writeMode,
+      );
+      results.push({
+        type: "writeField",
+        status: "completed",
+        fieldName: action.fieldName,
+        valueChanged: fieldResult.changed,
+        data: fieldResult,
+      });
+      continue;
+    }
+
+    if (action.type === "addTags") {
+      if (params.actionHandlers?.addTags) {
+        results.push(
+          await params.actionHandlers.addTags({
+            template: params.template,
+            item: params.item,
+            action,
+            contextSnapshot: params.contextSnapshot,
+            step: params.step,
+            stepOutputs: params.stepOutputs,
+            mergedOutput: params.mergedOutput,
+            response: params.response,
+            abortSignal: params.abortSignal,
+          }),
+        );
+      } else {
+        results.push(
+          await executeAddTagsAction(
+            action,
+            params.item,
+            params.stepOutputs,
+            params.contextSnapshot,
+          ),
+        );
+      }
+      continue;
+    }
+
+    if (action.type === "assignCollections") {
+      if (params.actionHandlers?.assignCollections) {
+        results.push(
+          await params.actionHandlers.assignCollections({
+            template: params.template,
+            item: params.item,
+            action,
+            contextSnapshot: params.contextSnapshot,
+            step: params.step,
+            stepOutputs: params.stepOutputs,
+            mergedOutput: params.mergedOutput,
+            response: params.response,
+            abortSignal: params.abortSignal,
+          }),
+        );
+      } else {
+        results.push(
+          await executeAssignCollectionsAction(
+            action,
+            params.item,
+            params.stepOutputs,
+            params.contextSnapshot,
+          ),
+        );
+      }
+    }
+  }
+  return results;
+}
+
+function buildContentInput(
+  attachment: LoadedAttachmentPayload | null,
+): LLMContentInput {
+  if (attachment) {
+    return {
+      kind: "legacy",
+      content: attachment.content,
+      isBase64: attachment.isBase64,
+    };
+  }
+  return {
+    kind: "text",
+    text: "",
+  };
+}
+
+function extractSlotInnerMarkdown(noteHtml: string, slotId: string): string {
+  const escaped = slotId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = noteHtml.match(
+    new RegExp(
+      `<!-- zab:slot:${escaped}:done -->\\s*([\\s\\S]*?)\\s*<!-- zab:slot:${escaped}:end -->`,
+    ),
+  );
+  if (!match?.[1]) return "";
+  return match[1]
+    .replace(/^\s*<h2\b[^>]*>[\s\S]*?<\/h2>\s*/i, "")
+    .replace(/<\/(?:p|div|li|h[1-6])>/gi, "\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .trim();
+}
+
+function isSlotDoneInHtml(noteHtml: string, slotId: string): boolean {
+  const escaped = slotId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`<!-- zab:slot:${escaped}:done -->`).test(noteHtml);
+}
+
+/**
+ * 统一模板执行入口。
+ */
+export async function executeTemplate(
+  template: ProcessingTemplate,
+  item: Zotero.Item,
+  options: TemplateExecutionOptions = {},
+): Promise<TemplateExecutionResult> {
+  if (!item || item.deleted) {
+    throw new Error(getString("template-error-item-unavailable"));
+  }
+  const parentItem = (await AiNoteService.resolveParentItem(item)) || item;
+  throwIfAborted(options.abortSignal);
+
+  options.onProgress?.({
+    stage: "preparing",
+    progress: 5,
+    message: getString("template-progress-preparing", {
+      args: { name: template.name },
+    }),
+  });
+
+  // 1. 构建按需上下文快照（此时不读取 PDF 附件）
+  const contextSnapshot = await buildTemplateContextSnapshot(
+    template,
+    parentItem,
+    { date: options.date },
+  );
+
+  // 2. 逐章断点续跑优先于跳过规则
+  const slotResumeAction = findSlotResumeNoteAction(template);
+  const hasChapterLoopStep = template.steps.some(
+    (step) => step.mode === "chapter_loop",
+  );
+  let resumableNote: { note: Zotero.Item; html: string } | null = null;
+
+  if (!options.forceOverwrite && slotResumeAction && hasChapterLoopStep) {
+    resumableNote = await findResumableTemplateNote({
+      item: parentItem,
+      templateId: template.id,
+      titleTemplate: slotResumeAction.titleTemplate,
+      context: contextSnapshot,
+    });
+  }
+
+  // 3. 跳过规则判定（未命中续跑且非 forceOverwrite）
+  if (!options.forceOverwrite && !resumableNote) {
+    const skipResult = await evaluateSkipRules(
+      template,
+      parentItem,
+      contextSnapshot,
+    );
+    if (skipResult.shouldSkip) {
+      options.onProgress?.({
+        stage: "skipped",
+        progress: 100,
+        message: getString("template-progress-skipped", {
+          args: { name: template.name },
+        }),
+      });
+      return {
+        status: "skipped",
+        templateId: template.id,
+        templateName: template.name,
+        resumed: false,
+        skipResult,
+        mergedOutput: "",
+        stepResults: [],
+        actionResults: [],
+        contextSnapshot,
+      };
+    }
+  }
+
+  if (resumableNote) {
+    options.onProgress?.({
+      stage: "resuming",
+      progress: 10,
+      message: getString("template-progress-resuming", {
+        args: { name: template.name },
+      }),
+    });
+  }
+
+  // 4. 仅在勾选 attachmentFulltext 时提取附件全文
+  let attachmentPayload: LoadedAttachmentPayload | null = null;
+  if (template.inputs.attachmentFulltext) {
+    options.onProgress?.({
+      stage: "extracting",
+      progress: 15,
+      message: getString("progress-note-pdf-processing-message"),
+    });
+    attachmentPayload = await extractAttachmentPayload(
+      parentItem,
+      options.abortSignal,
+    );
+  }
+
+  // 5. 创建会话端点（模板级绑定优先）
+  const session = createSessionEndpoint(
+    template,
+    hasChapterLoopStep || template.steps.length > 1,
+  );
+
+  // 6. 执行步骤流水线
+  const stepResults: TemplateStepResult[] = [];
+  const mergedEntries: Array<{
+    step: TemplateStep;
+    content: string;
+    sectionTitle?: string;
+  }> = [];
+  let lastResponse: LLMResponse | undefined;
+  let activeResumeNote: Zotero.Item | null = resumableNote?.note || null;
+  let activeResumeHtml = resumableNote?.html || "";
+  const totalSteps = template.steps.length;
+
+  for (let stepIndex = 0; stepIndex < totalSteps; stepIndex++) {
+    const step = template.steps[stepIndex];
+    throwIfAborted(options.abortSignal);
+    const stepBaseProgress = 20 + Math.round((stepIndex / totalSteps) * 65);
+    contextSnapshot.stepName = step.name;
+
+    if (step.mode === "chapter_loop") {
+      const cfg = step.chapterConfig;
+      if (!cfg) {
+        throw new Error(
+          getString("template-error-invalid-template", {
+            args: { reason: `chapter_loop step "${step.id}" missing config` },
+          }),
+        );
+      }
+
+      // 6a. 读取或规划章节结构 JSON
+      let chapters: ChapterInfo[] = [];
+      if (activeResumeHtml) {
+        const planMeta = extractTemplatePlanMetadata(activeResumeHtml);
+        if (planMeta?.chapters?.length) {
+          chapters = planMeta.chapters;
+        }
+      }
+
+      if (!chapters.length) {
+        options.onProgress?.({
+          stage: "chapter-planning",
+          progress: stepBaseProgress,
+          message: getString("template-progress-chapter-planning", {
+            args: { step: step.name },
+          }),
+          stepId: step.id,
+          stepName: step.name,
+        });
+        const renderedPlanningPrompt = renderTemplateString(
+          cfg.planningPrompt,
+          contextSnapshot,
+        );
+        const planningResponse = await callModelChat(session, {
+          content: buildContentInput(attachmentPayload),
+          skipOutputLanguage: true,
+          conversation: [{ role: "user", content: renderedPlanningPrompt }],
+          transport: { abortSignal: options.abortSignal },
+        });
+        lastResponse = planningResponse;
+        const parsed = parseChapterStructureResult(planningResponse.text);
+        if (parsed.source === "fallback") {
+          const preview = planningResponse.text
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 400);
+          throw Object.assign(
+            new Error(
+              `${getString("template-error-chapter-planning")}\n${preview || "(empty response)"}`,
+            ),
+            { name: "TemplateChapterPlanningError", suppressTaskRetry: true },
+          );
+        }
+        const maxChapters = Math.max(
+          1,
+          Math.min(24, Math.round(cfg.maxChapters || 12)),
+        );
+        chapters = parsed.chapters.slice(0, maxChapters);
+      }
+
+      // 6b. 若启用 zab:slot 续跑且尚未创建骨架笔记，创建之
+      const plannedSlots: DeepReadSlot[] = chapters.map((chapter, idx) => {
+        const chapterIndex = idx + 1;
+        const slotId =
+          `${step.id}_${chapter.id || `ch${chapterIndex}`}`.replace(
+            /[^A-Za-z0-9_-]+/g,
+            "_",
+          );
+        const sectionTitle = buildChapterSectionTitle(
+          step,
+          chapter,
+          chapterIndex,
+          contextSnapshot,
+        );
+        return {
+          id: slotId,
+          title: sectionTitle.replace(/^#+\s*/, "").trim(),
+          prompt: renderTemplateString(step.promptTemplate, contextSnapshot, {
+            stepName: step.name,
+            chapter_index: String(chapterIndex),
+            title_zh: chapter.title_zh || "",
+            title_en: chapter.title_en || "",
+          }),
+          phaseId: step.id,
+          phaseTitle: step.name,
+          phaseType:
+            cfg.contextPolicy === "none" ? "independent" : "sequential_dynamic",
+          status: "pending",
+        };
+      });
+
+      if (slotResumeAction) {
+        const noteTitle =
+          renderTemplateString(
+            slotResumeAction.titleTemplate,
+            contextSnapshot,
+          ).trim() ||
+          contextSnapshot.title ||
+          template.name;
+        if (!activeResumeNote || !hasDeepReadV2Slots(activeResumeHtml)) {
+          const skeletonHtml = buildTemplateChapterSkeletonHtml({
+            title: noteTitle,
+            templateId: template.id,
+            stepId: step.id,
+            chapters,
+            slots: plannedSlots,
+          });
+          activeResumeNote = await saveTemplateSkeletonNote({
+            item: parentItem,
+            templateId: template.id,
+            title: noteTitle,
+            html: skeletonHtml,
+            noteTags: slotResumeAction.noteTags,
+            existingNote: activeResumeNote,
+          });
+          activeResumeHtml = skeletonHtml;
+        }
+      }
+
+      // 6c. 逐章执行（支持 contextPolicy 与可选独立章节并发）
+      const chapterResults: TemplateChapterResult[] = new Array(
+        chapters.length,
+      );
+      const history: ConversationMessage[] = [];
+      let lastRoundPair: ConversationMessage[] = [];
+
+      const runSingleChapter = async (idx: number): Promise<void> => {
+        const chapter = chapters[idx];
+        const slot = plannedSlots[idx];
+        const chapterIndex = idx + 1;
+        const sectionTitle = buildChapterSectionTitle(
+          step,
+          chapter,
+          chapterIndex,
+          contextSnapshot,
+        );
+
+        if (
+          activeResumeNote &&
+          activeResumeHtml &&
+          isSlotDoneInHtml(activeResumeHtml, slot.id)
+        ) {
+          const existingContent = extractSlotInnerMarkdown(
+            activeResumeHtml,
+            slot.id,
+          );
+          chapterResults[idx] = {
+            chapter,
+            index: chapterIndex,
+            slotId: slot.id,
+            sectionTitle,
+            output: existingContent,
+            status: "resumed",
+          };
+          return;
+        }
+
+        throwIfAborted(options.abortSignal);
+        options.onProgress?.({
+          stage: "chapter",
+          progress:
+            stepBaseProgress +
+            Math.round(
+              ((idx + 0.5) / Math.max(1, chapters.length)) * (65 / totalSteps),
+            ),
+          message: getString("template-progress-chapter-item", {
+            args: {
+              step: step.name,
+              index: chapterIndex,
+              total: chapters.length,
+              title:
+                chapter.title_zh || chapter.title_en || `Ch ${chapterIndex}`,
+            },
+          }),
+          stepId: step.id,
+          stepName: step.name,
+          chapterIndex,
+          chapterTotal: chapters.length,
+          chapterTitle: chapter.title_zh || chapter.title_en,
+        });
+
+        if (activeResumeNote) {
+          activeResumeHtml = await updateTemplateSlotNote({
+            parentItem,
+            templateId: template.id,
+            note: activeResumeNote,
+            updater: (html) =>
+              markDeepReadSlotRunning(html, slot.id, slot.title, slot),
+          });
+        }
+
+        const chapterPrompt = renderTemplateString(
+          step.promptTemplate,
+          contextSnapshot,
+          {
+            stepName: step.name,
+            chapter_index: String(chapterIndex),
+            title_zh: chapter.title_zh || "",
+            title_en: chapter.title_en || "",
+          },
+        );
+
+        const conversation: ConversationMessage[] =
+          cfg.contextPolicy === "full_history"
+            ? [...history, { role: "user", content: chapterPrompt }]
+            : cfg.contextPolicy === "last_round"
+              ? [...lastRoundPair, { role: "user", content: chapterPrompt }]
+              : [{ role: "user", content: chapterPrompt }];
+
+        try {
+          const response = await callModelChat(session, {
+            content: buildContentInput(attachmentPayload),
+            conversation,
+            transport: { abortSignal: options.abortSignal },
+            onProgress: (chunk) => options.onStreamChunk?.(chunk, step.id),
+          });
+          lastResponse = response;
+          const chapterOutput = response.text.trim();
+
+          if (cfg.contextPolicy === "full_history") {
+            history.push(
+              { role: "user", content: chapterPrompt },
+              { role: "assistant", content: chapterOutput },
+            );
+          } else if (cfg.contextPolicy === "last_round") {
+            lastRoundPair = [
+              { role: "user", content: chapterPrompt },
+              { role: "assistant", content: chapterOutput },
+            ];
+          }
+
+          if (activeResumeNote) {
+            activeResumeHtml = await updateTemplateSlotNote({
+              parentItem,
+              templateId: template.id,
+              note: activeResumeNote,
+              updater: (html) =>
+                fillDeepReadSlot(
+                  html,
+                  slot.id,
+                  chapterOutput,
+                  slot.title,
+                  "done",
+                  slot,
+                ),
+            });
+          }
+
+          chapterResults[idx] = {
+            chapter,
+            index: chapterIndex,
+            slotId: slot.id,
+            sectionTitle,
+            output: chapterOutput,
+            status: "completed",
+          };
+        } catch (error) {
+          if (activeResumeNote) {
+            if (isAbortError(error, options.abortSignal)) {
+              activeResumeHtml = await updateTemplateSlotNote({
+                parentItem,
+                templateId: template.id,
+                note: activeResumeNote,
+                updater: (html) => resetRunningDeepReadSlots(html),
+              });
+            } else {
+              const message =
+                error instanceof Error ? error.message : String(error);
+              activeResumeHtml = await updateTemplateSlotNote({
+                parentItem,
+                templateId: template.id,
+                note: activeResumeNote,
+                updater: (html) =>
+                  fillDeepReadSlot(
+                    html,
+                    slot.id,
+                    message,
+                    slot.title,
+                    "error",
+                    slot,
+                  ),
+              });
+            }
+          }
+          throw error;
+        }
+      };
+
+      const concurrency =
+        cfg.contextPolicy === "none" && cfg.concurrency
+          ? Math.max(1, Math.min(8, Math.round(cfg.concurrency)))
+          : 1;
+
+      if (concurrency > 1) {
+        let nextIndex = 0;
+        const workerCount = Math.min(concurrency, chapters.length);
+        const workers = Array.from({ length: workerCount }, async () => {
+          while (nextIndex < chapters.length) {
+            const current = nextIndex++;
+            await runSingleChapter(current);
+          }
+        });
+        await Promise.all(workers);
+      } else {
+        for (let idx = 0; idx < chapters.length; idx++) {
+          await runSingleChapter(idx);
+        }
+      }
+
+      const combinedChapterMarkdown = chapterResults
+        .map((res) => formatMergedSection(res.sectionTitle, res.output))
+        .join("\n\n")
+        .trim();
+
+      contextSnapshot.stepOutputs[step.id] = combinedChapterMarkdown;
+      contextSnapshot.previousOutput = combinedChapterMarkdown;
+      mergedEntries.push({
+        step,
+        content: combinedChapterMarkdown,
+      });
+
+      const currentMerged = assembleMergedOutput(mergedEntries);
+      contextSnapshot.mergedOutput = currentMerged;
+
+      const stepActionResults = await executeActionList({
+        template,
+        item: parentItem,
+        actions: step.actions || [],
+        contextSnapshot,
+        step,
+        stepOutputs: contextSnapshot.stepOutputs,
+        mergedOutput: currentMerged,
+        response: lastResponse,
+        abortSignal: options.abortSignal,
+        actionHandlers: options.actionHandlers,
+        skipWriteNoteAction:
+          slotResumeAction && step.actions?.includes(slotResumeAction)
+            ? slotResumeAction
+            : null,
+        existingNoteOverride: activeResumeNote,
+      });
+
+      stepResults.push({
+        stepId: step.id,
+        stepName: step.name,
+        mode: step.mode,
+        output: combinedChapterMarkdown,
+        includedInMergedOutput: step.includeInMergedOutput,
+        chapters: chapterResults,
+        actionResults: stepActionResults,
+        response: lastResponse,
+      });
+      continue;
+    }
+
+    // single 步骤
+    options.onProgress?.({
+      stage: "step",
+      progress: stepBaseProgress,
+      message: getString("template-progress-step", {
+        args: { step: step.name },
+      }),
+      stepId: step.id,
+      stepName: step.name,
+    });
+
+    const renderedPrompt = renderTemplateString(
+      step.promptTemplate,
+      contextSnapshot,
+    );
+    const renderedSectionTitle = step.sectionTitleTemplate
+      ? renderTemplateString(step.sectionTitleTemplate, contextSnapshot).trim()
+      : undefined;
+
+    const response = await callModelGenerate(session, {
+      task: "custom",
+      prompt: renderedPrompt,
+      content: buildContentInput(attachmentPayload),
+      transport: { abortSignal: options.abortSignal },
+      onProgress: (chunk) => options.onStreamChunk?.(chunk, step.id),
+    });
+    lastResponse = response;
+    const outputText = response.text.trim();
+
+    contextSnapshot.stepOutputs[step.id] = outputText;
+    contextSnapshot.previousOutput = outputText;
+    mergedEntries.push({
+      step,
+      content: outputText,
+      sectionTitle: renderedSectionTitle,
+    });
+
+    const currentMerged = assembleMergedOutput(mergedEntries);
+    contextSnapshot.mergedOutput = currentMerged;
+
+    const stepActionResults = await executeActionList({
+      template,
+      item: parentItem,
+      actions: step.actions || [],
+      contextSnapshot,
+      step,
+      stepOutputs: contextSnapshot.stepOutputs,
+      mergedOutput: currentMerged,
+      response,
+      abortSignal: options.abortSignal,
+      actionHandlers: options.actionHandlers,
+    });
+
+    stepResults.push({
+      stepId: step.id,
+      stepName: step.name,
+      mode: step.mode,
+      output: outputText,
+      sectionTitle: renderedSectionTitle,
+      includedInMergedOutput: step.includeInMergedOutput,
+      actionResults: stepActionResults,
+      response,
+    });
+  }
+
+  // 7. 组装合并输出并执行 finalActions
+  const mergedOutput = assembleMergedOutput(mergedEntries);
+  contextSnapshot.mergedOutput = mergedOutput;
+
+  options.onProgress?.({
+    stage: "actions",
+    progress: 90,
+    message: getString("template-progress-actions"),
+  });
+
+  // 若启用了 zab:slot 续跑且仅包含一个 chapter_loop 步骤，保留已逐章写入的骨架笔记而不破坏 slot 标记；
+  // 若还有额外合并内容（如第二阶段追问），则按 writeNote 策略更新同一笔记。
+  const canKeepSlotNoteAsIs =
+    Boolean(slotResumeAction && activeResumeNote) &&
+    template.steps.length === 1 &&
+    template.steps[0].mode === "chapter_loop";
+
+  const finalActionResults = await executeActionList({
+    template,
+    item: parentItem,
+    actions: template.finalActions || [],
+    contextSnapshot,
+    stepOutputs: contextSnapshot.stepOutputs,
+    mergedOutput,
+    response: lastResponse,
+    abortSignal: options.abortSignal,
+    actionHandlers: options.actionHandlers,
+    skipWriteNoteAction: canKeepSlotNoteAsIs ? slotResumeAction : null,
+    existingNoteOverride: activeResumeNote,
+  });
+
+  options.onProgress?.({
+    stage: "completed",
+    progress: 100,
+    message: getString("template-progress-completed", {
+      args: { name: template.name },
+    }),
+  });
+
+  return {
+    status: "completed",
+    templateId: template.id,
+    templateName: template.name,
+    resumed: Boolean(resumableNote),
+    mergedOutput,
+    stepResults,
+    actionResults: finalActionResults,
+    contextSnapshot,
+    lastResponse,
+  };
+}

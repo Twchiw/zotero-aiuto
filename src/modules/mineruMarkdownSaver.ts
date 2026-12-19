@@ -1,5 +1,34 @@
 import { getPref } from "../utils/prefs";
-import { sanitizePathSegment } from "./noteExportPaths";
+
+function stripControlChars(value: string): string {
+  let out = "";
+  for (const ch of value) {
+    const code = ch.charCodeAt(0);
+    if (code <= 0x1f || code === 0x7f) continue;
+    out += ch;
+  }
+  return out;
+}
+
+function sanitizePathSegment(
+  value: string,
+  fallback: string = "untitled",
+  maxLength: number = 120,
+): string {
+  const cleaned = stripControlChars(String(value || ""))
+    .replace(/[<>:"/\\|?*]/g, "_")
+    .replace(/\s+/g, " ")
+    .replace(/[. ]+$/g, "")
+    .trim();
+
+  if (!cleaned) return fallback;
+  return cleaned.length > maxLength
+    ? cleaned
+        .slice(0, maxLength)
+        .replace(/[. ]+$/g, "")
+        .trim() || fallback
+    : cleaned;
+}
 
 const ATTACHMENT_TITLE_PREFIX = "[zotero-aiuto] MinerU Markdown";
 const ATTACHMENT_TAG = "AI-MinerU-Markdown";

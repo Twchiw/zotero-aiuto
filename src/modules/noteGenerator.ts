@@ -53,14 +53,10 @@ import {
   isAbortError,
   throwIfAborted,
 } from "./llmproviders/shared/requestAbort";
-import { SummaryView } from "./views/SummaryView";
 import { getPref } from "../utils/prefs";
 import { getString } from "../utils/locale";
-import { MainWindow } from "./views/MainWindow";
 import { marked } from "marked";
 import {
-  getConfiguredTableFillPrompt,
-  getConfiguredTableTemplate,
   getBuiltinMultiRoundPromptTemplates,
   getDefaultMultiRoundPromptTemplate,
   mergeMultiRoundPromptTemplates,
@@ -86,7 +82,6 @@ import {
   shouldRunDeepReadSlot,
   type DeepReadSlot,
 } from "./deepReadEngine";
-import { isTableFeatureEnabled } from "./uiCustomization";
 import { AiNoteService, type AiNoteKind } from "./aiNoteService";
 
 /** 多轮精读会话的端点状态 */
@@ -97,12 +92,20 @@ type DeepReadSession = {
   allowFallback: boolean;
 };
 
-type MultiModelSummaryResult = {
-  endpoint: LLMEndpoint;
-  content: string;
-  response: LLMResponse;
-  metadata: LLMNoteMetadata;
-  noteHtml: string;
+type SummaryOutputView = {
+  showLoadingState(message: string): void;
+  startItem(title: string): void;
+  appendContent(chunk: string): void;
+  finishItem(): void;
+  showError(title: string, message: string): void;
+  setDeepReadProgressSlots?(slots: DeepReadSlot[]): void;
+  updateDeepReadProgressSlot?(
+    slotId: string,
+    title: string,
+    status: string,
+    phaseTitle?: string,
+  ): void;
+  setDeepReadRetryHandler?(handler: (slotId: string) => Promise<void>): void;
 };
 
 /**
@@ -154,7 +157,7 @@ export class NoteGenerator {
    */
   public static async generateNoteForItem(
     item: Zotero.Item,
-    outputWindow?: SummaryView,
+    outputWindow?: SummaryOutputView,
     progressCallback?: (
       message: string,
       progress: number,
@@ -190,12 +193,6 @@ export class NoteGenerator {
         "single";
       const summaryMode: SummaryMode =
         requestedSummaryMode === "single" ? "single" : "deepRead";
-      const multiModelEndpoints =
-        LLMEndpointManager.isMultiModelSummaryEnabled()
-          ? LLMEndpointManager.getMultiModelSummaryEndpoints()
-          : [];
-      const useMultiModelSummary =
-        summaryMode === "single" && multiModelEndpoints.length > 0;
       const noteKind: AiNoteKind =
         summaryMode === "single" ? "summary" : "deepRead";
       const existingRecord = await AiNoteService.findNoteRecord(item, noteKind);
@@ -262,14 +259,6 @@ export class NoteGenerator {
       const prefMode = LLMService.getEffectivePdfProcessMode();
       const pdfAttachmentMode =
         (getPref("pdfAttachmentMode" as any) as string) || "default";
-      if (
-        LLMEndpointManager.isMultiModelSummaryEnabled() &&
-        multiModelEndpoints.length === 0
-      ) {
-        throw new Error(
-          getString("note-generator-error-multimodel-no-provider"),
-        );
-      }
 
       let pdfContent = "";
       let isBase64 = false;
@@ -277,7 +266,6 @@ export class NoteGenerator {
 
       // 检查是否应该使用多 PDF 模式
       if (
-        !useMultiModelSummary &&
         summaryMode === "single" &&
         pdfAttachmentMode === "all" &&
         prefMode === "base64"
@@ -322,7 +310,7 @@ export class NoteGenerator {
       }
 
       // AI 精读会复用同一份 PDF 内容；单次总结交给 LLMService 统一解析，避免 MinerU 重复处理。
-      if (summaryMode !== "single" && !useMultiModelSummary) {
+      if (summaryMode !== "single") {
         const extracted = await this.extractPdfContentForMode(
           item,
           prefMode,
@@ -362,25 +350,7 @@ export class NoteGenerator {
       }
 
       // 根据总结模式选择不同的生成策略
-      if (useMultiModelSummary) {
-        const multiModelResult = await this.generateMultiModelSummaryContent({
-          item,
-          itemTitle,
-          endpoints: multiModelEndpoints,
-          summaryMode,
-          pdfContent,
-          isBase64,
-          pdfAttachmentMode,
-          prefMode,
-          outputWindow,
-          progressCallback,
-          streamCallback,
-          abortSignal: options?.abortSignal,
-        });
-        fullContent = multiModelResult.content;
-        noteContentOverride = multiModelResult.noteHtml;
-        llmMetadata = null;
-      } else if (summaryMode === "single") {
+      if (summaryMode === "single") {
         // 单次对话模式：使用传统的单次总结
         // 定义流式输出回调函数
         const onProgress = async (chunk: string) => {
@@ -516,56 +486,6 @@ export class NoteGenerator {
         detail: getString("progress-note-saved-detail"),
       });
 
-      // 异步并行填表（不阻塞笔记返回）
-      const enableTable =
-        (getPref("enableTableOnSingleNote" as any) as boolean) ?? true;
-      if (enableTable && isTableFeatureEnabled()) {
-        // 延迟导入以避免循环依赖
-        import("./literatureReviewService")
-          .then(({ LiteratureReviewService }) => {
-            const tableTemplate = getConfiguredTableTemplate(
-              getPref("tableTemplate" as any) as string,
-            );
-            const fillPrompt = getConfiguredTableFillPrompt(
-              getPref("tableFillPrompt" as any) as string,
-            );
-            const tableStrategy =
-              (getPref("tableStrategy" as any) as string) || "skip";
-
-            // 获取 PDF 附件
-            const noteIDs = (item as any).getAttachments?.() || [];
-            void (async () => {
-              for (const attId of noteIDs) {
-                try {
-                  const att = await Zotero.Items.getAsync(attId);
-                  if (att && att.isPDFAttachment?.()) {
-                    // skip 策略时先检查是否已有表格
-                    if (tableStrategy === "skip") {
-                      const existing =
-                        await LiteratureReviewService.findTableNote(item);
-                      if (existing) break;
-                    }
-                    await LiteratureReviewService.fillTableForSinglePDF(
-                      item,
-                      att,
-                      tableTemplate,
-                      fillPrompt,
-                    ).then((table) =>
-                      LiteratureReviewService.saveTableNote(item, table),
-                    );
-                    break; // 只用第一个 PDF
-                  }
-                } catch (e) {
-                  ztoolkit.log("[zotero-aiuto] 额外填表失败:", e);
-                }
-              }
-            })();
-          })
-          .catch((e) => {
-            ztoolkit.log("[zotero-aiuto] 加载填表服务失败:", e);
-          });
-      }
-
       // 返回创建的笔记对象和内容
       return { note, content: fullContent };
     } catch (error: any) {
@@ -648,312 +568,6 @@ export class NoteGenerator {
       content: PDFExtractor.truncateText(cleanedText),
       isBase64: false,
     };
-  }
-
-  private static async generateMultiModelSummaryContent(params: {
-    item: Zotero.Item;
-    itemTitle: string;
-    endpoints: LLMEndpoint[];
-    summaryMode: SummaryMode;
-    pdfContent: string;
-    isBase64: boolean;
-    pdfAttachmentMode: string;
-    prefMode: string;
-    outputWindow?: SummaryView;
-    progressCallback?: (
-      message: string,
-      progress: number,
-      meta?: TaskProgressMeta,
-    ) => void;
-    streamCallback?: (chunk: string) => void;
-    abortSignal?: LLMAbortSignal;
-  }): Promise<{ content: string; noteHtml: string }> {
-    const {
-      item,
-      itemTitle,
-      endpoints,
-      summaryMode,
-      pdfContent,
-      isBase64,
-      pdfAttachmentMode,
-      prefMode,
-      outputWindow,
-      progressCallback,
-      streamCallback,
-      abortSignal,
-    } = params;
-    const total = endpoints.length;
-    let completed = 0;
-
-    progressCallback?.(
-      getString("note-generator-multimodel-progress-start", {
-        args: { total },
-      }),
-      42,
-    );
-    if (outputWindow) {
-      outputWindow.showLoadingState(
-        getString("note-generator-multimodel-loading", {
-          args: { total, title: itemTitle },
-        }),
-      );
-    }
-
-    const tasks = endpoints.map(async (endpoint) => {
-      try {
-        const result = await this.generateSummaryWithEndpoint({
-          item,
-          itemTitle,
-          endpoint,
-          summaryMode,
-          pdfContent,
-          isBase64,
-          pdfAttachmentMode,
-          prefMode,
-          abortSignal,
-        });
-        completed++;
-        progressCallback?.(
-          getString("note-generator-multimodel-endpoint-complete", {
-            args: { name: endpoint.name, completed, total },
-          }),
-          42 + Math.floor((completed / total) * 36),
-        );
-        return result;
-      } catch (error: any) {
-        completed++;
-        const normalized =
-          error instanceof Error ? error : new Error(String(error));
-        ztoolkit.log(
-          `[zotero-aiuto] 多模型总结失败: ${endpoint.name}`,
-          normalized,
-        );
-        progressCallback?.(
-          getString("note-generator-multimodel-endpoint-failed", {
-            args: { name: endpoint.name, completed, total },
-          }),
-          42 + Math.floor((completed / total) * 36),
-        );
-        return { endpoint, error: normalized };
-      }
-    });
-
-    const settled = await Promise.all(tasks);
-    const successes = settled.filter(
-      (result): result is MultiModelSummaryResult => "noteHtml" in result,
-    );
-    const failures = settled.filter(
-      (
-        result,
-      ): result is {
-        endpoint: LLMEndpoint;
-        error: Error;
-      } => "error" in result,
-    );
-
-    // Preserve every paid-for result if any endpoint returned an incomplete answer.
-    // The outer workflow saves this combined draft and leaves the task retryable.
-    if (
-      failures.some((failure) => failure.error instanceof LLMIncompleteError)
-    ) {
-      throwIfAborted(abortSignal);
-      const draft = settled
-        .map((result) => {
-          if ("noteHtml" in result)
-            return this.formatMultiModelDisplayMarkdown(result);
-          const partial =
-            result.error instanceof LLMIncompleteError
-              ? result.error.response.text
-              : "";
-          return [`## ${result.endpoint.name}`, result.error.message, partial]
-            .filter(Boolean)
-            .join("\n\n");
-        })
-        .join("\n\n---\n\n");
-      throw new LLMIncompleteError(
-        {
-          text: draft,
-          providerId: "multi-model",
-          providerName: endpoints.map((endpoint) => endpoint.name).join(", "),
-          generatedAt: new Date().toISOString(),
-          completion: "partial",
-          recovery: "none",
-          finishReason: "multi_model_incomplete",
-        },
-        failures.flatMap(({ error }) =>
-          error instanceof LLMIncompleteError
-            ? error.continuationDiagnostics
-            : [],
-        ),
-      );
-    }
-
-    if (successes.length === 0) {
-      const details = failures
-        .map((failure) => `${failure.endpoint.name}: ${failure.error.message}`)
-        .join("\n");
-      const error = new Error(
-        getString("note-generator-error-multimodel-all-failed", {
-          args: { details },
-        }),
-      );
-      const suppressAll =
-        failures.length > 0 &&
-        failures.every(
-          (failure) =>
-            (failure.error as Error & { suppressTaskRetry?: boolean })
-              .suppressTaskRetry === true,
-        );
-      if (suppressAll) {
-        (error as Error & { suppressTaskRetry?: boolean }).suppressTaskRetry =
-          true;
-      }
-      throw error;
-    }
-
-    const content = successes
-      .map((result) => this.formatMultiModelDisplayMarkdown(result))
-      .join("\n\n---\n\n");
-    const noteHtml = successes
-      .map((result) => result.noteHtml)
-      .join("\n<hr/>\n");
-    const displayContent = [
-      getString("note-generator-multimodel-complete-heading", {
-        args: { success: successes.length, total },
-      }),
-      "",
-      content,
-      failures.length > 0
-        ? [
-            "",
-            "---",
-            "",
-            getString("note-generator-multimodel-failed-providers-heading"),
-            "",
-            ...failures.map(
-              (failure) =>
-                `- ${failure.endpoint.name}: ${failure.error.message}`,
-            ),
-          ].join("\n")
-        : "",
-    ]
-      .filter((part) => part.trim().length > 0)
-      .join("\n\n");
-
-    if (outputWindow) {
-      outputWindow.startItem(itemTitle);
-      outputWindow.appendContent(displayContent);
-      outputWindow.finishItem();
-    }
-    try {
-      streamCallback?.(displayContent);
-    } catch (error) {
-      ztoolkit.log("[zotero-aiuto] streamCallback error:", error);
-    }
-
-    progressCallback?.(
-      failures.length > 0
-        ? getString("note-generator-multimodel-finished-with-failures", {
-            args: { success: successes.length, failed: failures.length },
-          })
-        : getString("note-generator-multimodel-finished"),
-      80,
-    );
-
-    return { content, noteHtml };
-  }
-
-  private static async generateSummaryWithEndpoint(params: {
-    item: Zotero.Item;
-    itemTitle: string;
-    endpoint: LLMEndpoint;
-    summaryMode: SummaryMode;
-    pdfContent: string;
-    isBase64: boolean;
-    pdfAttachmentMode: string;
-    prefMode: string;
-    abortSignal?: LLMAbortSignal;
-  }): Promise<MultiModelSummaryResult> {
-    const {
-      item,
-      itemTitle,
-      endpoint,
-      summaryMode,
-      pdfContent,
-      isBase64,
-      pdfAttachmentMode,
-      prefMode,
-      abortSignal,
-    } = params;
-
-    if (summaryMode !== "single") {
-      throw new Error(
-        getString("note-generator-error-multimodel-summary-mode-unsupported"),
-      );
-    }
-
-    const endpointPdfMode = LLMService.getEffectivePdfProcessMode(endpoint);
-    const attachmentMode = this.resolveEndpointAttachmentMode(
-      endpoint,
-      pdfAttachmentMode,
-      endpointPdfMode,
-    );
-    const response = await LLMService.generateWithEndpoint(endpoint.id, {
-      task: "summary",
-      content: {
-        kind: "zotero-item",
-        item,
-        attachmentMode,
-      },
-      transport: { abortSignal },
-    });
-    const content = response.text;
-
-    if (!content || !content.trim()) {
-      throw new Error(getString("note-generator-error-empty-response"));
-    }
-
-    const metadata = LLMNoteMetadataService.fromResponse("summary", response);
-    const noteHtml = this.formatNoteContent(
-      itemTitle,
-      content,
-      AiNoteService.getTitle("summary"),
-      metadata,
-    );
-
-    return {
-      endpoint,
-      content,
-      response,
-      metadata,
-      noteHtml,
-    };
-  }
-
-  private static resolveEndpointAttachmentMode(
-    endpoint: LLMEndpoint,
-    pdfAttachmentMode: string,
-    pdfProcessMode: LLMPdfProcessMode,
-  ): "default" | "all" {
-    if (pdfAttachmentMode !== "all") return "default";
-
-    if (pdfProcessMode === "text" || pdfProcessMode === "mineru") return "all";
-    return LLMService.endpointSupportsMultiFile(endpoint) ? "all" : "default";
-  }
-
-  private static formatMultiModelDisplayMarkdown(
-    result: MultiModelSummaryResult,
-  ): string {
-    const model = result.response.model || result.endpoint.model || "(unknown)";
-    return [
-      `## ${result.endpoint.name}`,
-      "",
-      getString("note-generator-model-metadata", {
-        args: { provider: result.endpoint.name, model },
-      }),
-      "",
-      result.content,
-    ].join("\n");
   }
 
   /**
@@ -1191,7 +805,7 @@ export class NoteGenerator {
     pdfContent: string;
     isBase64: boolean;
     itemTitle: string;
-    outputWindow?: SummaryView;
+    outputWindow?: SummaryOutputView;
     progressCallback?: (
       message: string,
       progress: number,
@@ -1965,133 +1579,5 @@ export class NoteGenerator {
       value?.name === "LLMApiCallError" ||
       value?.name === "LLMApiExhaustedError"
     );
-  }
-
-  public static async generateNotesForItems(
-    items: Zotero.Item[],
-    progressCallback?: (
-      current: number,
-      total: number,
-      progress: number,
-      message: string,
-    ) => void,
-  ): Promise<void> {
-    const total = items.length;
-    let successCount = 0; // 成功处理计数
-    let failedCount = 0; // 失败处理计数
-    let stopped = false; // 用户停止标记
-    let processingCompleted = false;
-
-    // 创建并打开主窗口
-    const mainWindow = MainWindow.getInstance();
-    await mainWindow.open("summary");
-
-    // 获取 AI 总结视图
-    const summaryView = mainWindow.getSummaryView();
-    summaryView.updateQueueButton("ready");
-
-    // 设置返回任务队列按钮的回调函数
-    summaryView.setQueueButtonHandler(() => {
-      if (!stopped && !processingCompleted) {
-        stopped = true;
-        summaryView.updateQueueButton("stopped");
-      }
-      mainWindow.switchTab("tasks");
-    });
-
-    // 等待窗口完全初始化,避免渲染问题
-    await Zotero.Promise.delay(200);
-
-    try {
-      // 依次处理每个文献条目
-      for (let i = 0; i < total; i++) {
-        // 检查用户是否点击了停止按钮
-        if (stopped) {
-          ztoolkit.log("[zotero-aiuto] 用户停止了批量处理");
-          break;
-        }
-
-        const item = items[i];
-        const current = i + 1;
-        const itemTitle = item.getField("title") as string;
-
-        try {
-          // 为当前条目生成笔记,带流式输出
-          await this.generateNoteForItem(
-            item,
-            summaryView,
-            (message, progress) => {
-              // 转发进度信息到外层回调
-              progressCallback?.(current, total, progress, message);
-            },
-          );
-
-          // 成功计数加一
-          successCount++;
-        } catch (error: any) {
-          // 记录失败,但继续处理下一个条目
-          failedCount++;
-          ztoolkit.log(`[zotero-aiuto] 处理文献"${itemTitle}"失败:`, error);
-        }
-      }
-
-      // 根据停止状态显示不同的完成消息
-      if (stopped) {
-        // 用户主动停止的情况
-        const notProcessed = total - successCount - failedCount;
-        summaryView.showStopped(successCount, failedCount, notProcessed);
-        summaryView.updateQueueButton("stopped");
-        processingCompleted = true;
-        progressCallback?.(
-          total,
-          total,
-          100,
-          getString("note-generator-batch-stopped", {
-            args: {
-              success: successCount,
-              failed: failedCount,
-              pending: notProcessed,
-            },
-          }),
-        );
-      } else {
-        // 正常完成的情况
-        summaryView.showComplete(successCount, total);
-        summaryView.updateQueueButton("completed");
-        processingCompleted = true;
-
-        // 根据成功/失败情况生成不同的完成消息
-        if (failedCount === 0) {
-          progressCallback?.(
-            total,
-            total,
-            100,
-            getString("note-generator-batch-all-completed"),
-          );
-        } else if (successCount === 0) {
-          progressCallback?.(
-            total,
-            total,
-            100,
-            getString("note-generator-batch-all-failed"),
-          );
-        } else {
-          progressCallback?.(
-            total,
-            total,
-            100,
-            getString("note-generator-batch-partial-complete", {
-              args: { success: successCount, failed: failedCount },
-            }),
-          );
-        }
-      }
-    } catch (error: any) {
-      // 发生系统级错误时禁用停止按钮
-      summaryView.updateQueueButton("error");
-      processingCompleted = true;
-      ztoolkit.log("[zotero-aiuto] 批量处理过程中发生错误:", error);
-      throw error;
-    }
   }
 }

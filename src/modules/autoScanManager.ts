@@ -1,52 +1,212 @@
 /**
  * ================================================================
- * 自动扫描管理器
+ * 自动扫描管理器（多模板编排版）
  * ================================================================
  *
- * 本模块负责监听 Zotero 库中新添加的文献条目，
- * 并自动将需要 AI 分析的条目加入任务队列
- *
- * 主要职责:
- * 1. 监听 Zotero item-add 事件
- * 2. 检查新条目是否需要 AI 笔记（是否已有 AI 笔记）
- * 3. 自动将符合条件的条目加入队列
- * 4. 尊重用户的自动扫描开关设置
+ * 职责:
+ * 1. 监听 Zotero item / collection-item add 事件（带防抖与去重）
+ * 2. 根据 templateStore 中的合集白名单/黑名单（排除优先、含子合集）过滤条目
+ * 3. 读取启用的 autoRunTemplateOrder，按模板是否勾选 attachmentFulltext 智能拆分:
+ *    - 不需要附件的前缀模板立即入队执行
+ *    - 需要附件的剩余片段：附件已就绪则随同一 pipelineRunId 串联入队；
+ *      未就绪则进入 pendingParents，走延迟 2s + 指数退避（2/4/8/16/30s）重试
  *
  * @module autoScanManager
- * @author AI-Butler Team
  */
 
 import { getPref } from "../utils/prefs";
-import { AiNoteService, type AiNoteKind } from "./aiNoteService";
 import { ContentExtractor } from "./contentExtractor";
-import { TaskQueueManager } from "./taskQueue";
+import {
+  generatePipelineRunId,
+  TaskQueueManager,
+  TaskStatus,
+  type TemplatePipelineEntry,
+} from "./taskQueue";
+import { TemplateStore } from "./templates/templateStore";
+import type {
+  AutoRunTemplateEntry,
+  ProcessingTemplate,
+} from "./templates/types";
+import {
+  listLibraryCollections,
+  type CollectionNode,
+} from "./zoteroItemTaxonomy";
+
+export interface ResolvedAutoRunTemplate {
+  entry: AutoRunTemplateEntry;
+  template: ProcessingTemplate;
+}
+
+export interface SplitAutoRunPlan {
+  /** 首个依赖附件全文模板之前的纯元数据前缀模板 */
+  immediatePrefix: ResolvedAutoRunTemplate[];
+  /** 从首个依赖附件全文模板开始的剩余片段（保持原顺序与依赖关系） */
+  attachmentSuffix: ResolvedAutoRunTemplate[];
+}
+
+interface PendingParentState {
+  itemId: number;
+  pipelineRunId: string;
+  entries: TemplatePipelineEntry[];
+  attempts: number;
+}
+
+const DEFAULT_INITIAL_DELAY_MS = 2000;
+const DEFAULT_DEBOUNCE_MS = 200;
+const MAX_RETRY_ATTEMPTS = 5;
+const MAX_RETRY_DELAY_MS = 30000;
+
+function logAutoScan(...args: Parameters<ZToolkit["log"]>): void {
+  try {
+    if (typeof ztoolkit !== "undefined") {
+      ztoolkit.log(...args);
+    }
+  } catch {
+    // Logging is best-effort.
+  }
+}
+
+/**
+ * 收集指定合集 ID 及其全部子孙合集 ID。
+ */
+export function collectWithDescendants(
+  rootIds: number[],
+  nodes: CollectionNode[],
+): Set<number> {
+  const result = new Set<number>(
+    rootIds.filter((id) => Number.isInteger(id) && id > 0),
+  );
+  if (result.size === 0) return result;
+
+  const childrenByParent = new Map<number, number[]>();
+  for (const node of nodes) {
+    if (node.parentId && node.parentId > 0) {
+      const list = childrenByParent.get(node.parentId) || [];
+      list.push(node.id);
+      childrenByParent.set(node.parentId, list);
+    }
+  }
+
+  const queue = Array.from(result);
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const childId of childrenByParent.get(current) || []) {
+      if (!result.has(childId)) {
+        result.add(childId);
+        queue.push(childId);
+      }
+    }
+  }
+  return result;
+}
+
+/**
+ * 纯函数：判断条目所属合集是否满足自动扫描的合集白名单/黑名单规则。
+ * - 排除黑名单优先于白名单；两者均包含对应子合集。
+ * - 白名单为空表示不限范围（允许未归类条目）。
+ */
+export function isItemMatchingCollectionFilters(
+  itemCollectionIds: number[],
+  allNodes: CollectionNode[],
+  includeIds: number[],
+  excludeIds: number[],
+): boolean {
+  const itemSet = new Set(itemCollectionIds);
+
+  if (excludeIds.length > 0) {
+    const expandedExclude = collectWithDescendants(excludeIds, allNodes);
+    for (const id of itemSet) {
+      if (expandedExclude.has(id)) {
+        return false;
+      }
+    }
+  }
+
+  if (includeIds.length > 0) {
+    const expandedInclude = collectWithDescendants(includeIds, allNodes);
+    let matched = false;
+    for (const id of itemSet) {
+      if (expandedInclude.has(id)) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * 纯函数：将有序自动模板链拆分为“无需附件前缀”和“依赖附件及其后续片段”。
+ */
+export function splitAutoRunTemplatesByAttachment(
+  resolved: ResolvedAutoRunTemplate[],
+): SplitAutoRunPlan {
+  const firstAttachmentIndex = resolved.findIndex(
+    (item) => item.template.inputs.attachmentFulltext === true,
+  );
+  if (firstAttachmentIndex === -1) {
+    return {
+      immediatePrefix: [...resolved],
+      attachmentSuffix: [],
+    };
+  }
+  return {
+    immediatePrefix: resolved.slice(0, firstAttachmentIndex),
+    attachmentSuffix: resolved.slice(firstAttachmentIndex),
+  };
+}
+
+function toPipelineEntries(
+  items: ResolvedAutoRunTemplate[],
+): TemplatePipelineEntry[] {
+  return items.map(({ entry, template }) => ({
+    templateId: template.id,
+    ...(entry.dependsOnTemplateIds?.length
+      ? { dependsOnTemplateIds: [...entry.dependsOnTemplateIds] }
+      : {}),
+  }));
+}
+
+/**
+ * 从 Zotero collection-item 通知 ID（格式 `"${collectionID}-${itemID}"`）提取 itemID。
+ */
+export function parseCollectionItemNotifyId(
+  rawId: string | number,
+): number | null {
+  const str = String(rawId ?? "").trim();
+  if (!str) return null;
+  const parts = str.split("-");
+  const candidate = Number(parts[parts.length - 1]);
+  return Number.isInteger(candidate) && candidate > 0 ? candidate : null;
+}
 
 /**
  * 自动扫描管理器类
  */
 export class AutoScanManager {
-  /** 单例实例 */
   private static instance: AutoScanManager | null = null;
 
-  /** Zotero notifier ID */
   private notifierID: string | null = null;
-
-  /** 是否正在运行 */
   private running: boolean = false;
 
-  /** 附件未就绪的待观察父条目集合 */
-  private pendingParents: Set<number> = new Set();
-  /** 轮询重试计时器 */
+  /** 等待附件就绪的剩余模板片段 */
+  private pendingParents: Map<number, PendingParentState> = new Map();
+  /** 附件重试计时器 */
   private retryTimers: Map<number, number> = new Map();
+  /** 条目事件防抖计时器 */
+  private debounceTimers: Map<number, number> = new Map();
+  /** 已为当前轮次立即派发过纯元数据前缀的条目 -> pipelineRunId */
+  private dispatchedPrefixRuns: Map<number, string> = new Map();
 
-  /**
-   * 私有构造函数（单例模式）
-   */
+  private initialDelayMs = DEFAULT_INITIAL_DELAY_MS;
+  private debounceMs = DEFAULT_DEBOUNCE_MS;
+
   private constructor() {}
 
-  /**
-   * 获取单例实例
-   */
   public static getInstance(): AutoScanManager {
     if (!AutoScanManager.instance) {
       AutoScanManager.instance = new AutoScanManager();
@@ -54,49 +214,45 @@ export class AutoScanManager {
     return AutoScanManager.instance;
   }
 
-  /**
-   * 启动自动扫描监听
-   */
   public start(): void {
     if (this.running) {
-      ztoolkit.log("[AutoScan] 已在运行中");
+      logAutoScan("[AutoScan] 已在运行中");
       return;
     }
 
-    // 检查用户是否启用了自动扫描
-    const enabled = getPref("autoScan") as boolean;
+    const enabled = Boolean(getPref("autoScan"));
     if (!enabled) {
-      ztoolkit.log("[AutoScan] 自动扫描已禁用");
+      logAutoScan("[AutoScan] 自动扫描已禁用");
       return;
     }
 
-    // 注册 Zotero notifier
     this.notifierID = Zotero.Notifier.registerObserver(
       {
         notify: async (
           event: string,
           type: string,
           ids: Array<string | number>,
-          extraData: any,
+          extraData: unknown,
         ) => {
           await this.handleNotify(event, type, ids, extraData);
         },
       },
-      ["item"],
+      ["item", "collection-item"],
       "zotero-aiuto-auto-scan",
     );
 
     this.running = true;
-    ztoolkit.log("[AutoScan] 自动扫描已启动");
+    logAutoScan("[AutoScan] 自动扫描已启动");
   }
 
-  /**
-   * 停止自动扫描监听
-   */
   public stop(): void {
     for (const timer of this.retryTimers.values()) clearTimeout(timer);
     this.retryTimers.clear();
+    for (const timer of this.debounceTimers.values()) clearTimeout(timer);
+    this.debounceTimers.clear();
     this.pendingParents.clear();
+    this.dispatchedPrefixRuns.clear();
+
     if (!this.running) {
       return;
     }
@@ -107,227 +263,11 @@ export class AutoScanManager {
     }
 
     this.running = false;
-    ztoolkit.log("[AutoScan] 自动扫描已停止");
+    logAutoScan("[AutoScan] 自动扫描已停止");
   }
 
-  /**
-   * 处理 Zotero 通知事件
-   */
-  private async handleNotify(
-    event: string,
-    type: string,
-    ids: Array<string | number>,
-    extraData: any,
-  ): Promise<void> {
-    if (type !== "item") return;
-
-    // 检查自动扫描是否仍然启用
-    const enabled = getPref("autoScan") as boolean;
-    if (!enabled) {
-      this.stop();
-      return;
-    }
-    try {
-      for (const rawId of ids) {
-        const id = rawId as number;
-        const item = await Zotero.Items.getAsync(id);
-        if (!item) continue;
-
-        // A) 新增顶层条目：延迟检查附件是否就绪
-        if (event === "add" && this.shouldProcess(item)) {
-          // 初始小延迟，给同步/下载留时间
-          await this.delay(2000);
-          await this.enqueueIfReady(item);
-          continue;
-        }
-
-        // B) 新增附件：如果父条目在待观察集合且附件已就绪，则入队
-        if (event === "add" && item.isAttachment && item.isAttachment()) {
-          const parentID = item.parentID as number | undefined;
-          if (parentID && this.pendingParents.has(parentID)) {
-            const parent = await Zotero.Items.getAsync(parentID);
-            if (parent) {
-              await this.enqueueIfReady(parent);
-            }
-          }
-        }
-      }
-    } catch (error: any) {
-      ztoolkit.log("[AutoScan] 处理通知时出错:", error);
-    }
-  }
-
-  /**
-   * 判断条目是否应该被处理
-   * 过滤掉笔记、附件等非文献类型
-   */
-  private shouldProcess(item: Zotero.Item): boolean {
-    // 只处理常规条目（排除笔记、附件等）
-    if (item.isNote() || item.isAttachment()) {
-      return false;
-    }
-
-    // 必须是 top-level item
-    if (item.parentID) {
-      return false;
-    }
-
-    // 排除报告类型（文献综述生成的条目）
-    const itemType = item.itemType || (item as any).getType?.() || "";
-    if (itemType === "report") {
-      return false;
-    }
-
-    // 必须有标题
-    const title = item.getField("title") as string;
-    if (!title || title.trim() === "") {
-      return false;
-    }
-
-    return true;
-  }
-
-  /** 判断是否存在可用的可分析附件 */
-  private async hasUsableAnalyzableAttachment(
-    item: Zotero.Item,
-  ): Promise<boolean> {
-    try {
-      return await ContentExtractor.hasUsableAnalyzableAttachment(item);
-    } catch (e) {
-      ztoolkit.log("[AutoScan] 检查可分析附件时出错:", e);
-      return false;
-    }
-  }
-
-  /** 如果条目附件已就绪且需要 AI，则入队；否则进入待观察并轮询重试 */
-  private async enqueueIfReady(item: Zotero.Item): Promise<void> {
-    if (!this.shouldProcess(item)) return;
-
-    const needsSummary = await this.shouldAutoCreate(item, "summary");
-    const needsDeepRead = await this.shouldAutoCreate(item, "deepRead");
-    if (!needsSummary && !needsDeepRead) return;
-
-    // 检查可分析附件
-    if (await this.hasUsableAnalyzableAttachment(item)) {
-      // 具备条件，按缺失类型分别入队
-      this.pendingParents.delete(item.id);
-      const tqm = TaskQueueManager.getInstance();
-      if (needsSummary) {
-        await tqm.addTask(item, false, {
-          summaryMode: "single",
-          source: "auto",
-        });
-      }
-      if (needsDeepRead) {
-        await tqm.addDeepReadTask(item, false, {
-          summaryMode: "deepRead",
-          source: "auto",
-        });
-      }
-      ztoolkit.log(
-        `[AutoScan] 自动加入新条目到队列: ${item.getField("title")}`,
-      );
-      // 清理重试计时器
-      const timer = this.retryTimers.get(item.id);
-      if (timer) {
-        clearTimeout(timer);
-        this.retryTimers.delete(item.id);
-      }
-      return;
-    }
-
-    // 不具备条件：加入待观察并安排重试（指数退避，最多 5 次）
-    this.pendingParents.add(item.id);
-    const attemptKey = `__attempt_${item.id}` as const;
-    const attempts = ((item as any)[attemptKey] as number) || 0;
-    if (attempts >= 5) {
-      this.pendingParents.delete(item.id);
-      (item as any)[attemptKey] = 0;
-      ztoolkit.log(
-        `[AutoScan] 附件仍未就绪，放弃自动加入: ${item.getField("title")}`,
-      );
-      return;
-    }
-
-    (item as any)[attemptKey] = attempts + 1;
-    const delayMs = Math.min(30000, 2000 * Math.pow(2, attempts)); // 2s,4s,8s,16s,30s
-    const timer = setTimeout(async () => {
-      try {
-        const latest = await Zotero.Items.getAsync(item.id);
-        if (latest && this.shouldProcess(latest)) {
-          await this.enqueueIfReady(latest);
-        }
-      } catch (e) {
-        // 避免空的 catch 触发 ESLint：记录并忽略重试错误
-        ztoolkit.log("[AutoScan] enqueueIfReady retry error:", e);
-      }
-    }, delayMs) as unknown as number;
-    this.retryTimers.set(item.id, timer);
-  }
-
-  /**
-   * 筛选出需要 AI 笔记的条目
-   * 检查是否已经存在 AI 生成的笔记
-   */
-  private async filterItemsNeedingAI(
-    items: Zotero.Item[],
-  ): Promise<Zotero.Item[]> {
-    const result: Zotero.Item[] = [];
-
-    for (const item of items) {
-      const needsSummary = await this.needsAiNoteKind(item, "summary");
-      const needsDeepRead = await this.needsAiNoteKind(item, "deepRead");
-      if (needsSummary || needsDeepRead) {
-        result.push(item);
-      }
-    }
-
-    return result;
-  }
-
-  /**
-   * 检查条目是否已有 AI 笔记
-   */
-  private async hasExistingAINote(item: Zotero.Item): Promise<boolean> {
-    return (
-      (await AiNoteService.hasNote(item, "summary")) ||
-      (await AiNoteService.hasNote(item, "deepRead"))
-    );
-  }
-
-  private async needsAiNoteKind(
-    item: Zotero.Item,
-    kind: AiNoteKind,
-  ): Promise<boolean> {
-    try {
-      return !(await AiNoteService.hasNote(item, kind));
-    } catch (error) {
-      ztoolkit.log("[AutoScan] 检查 AI 笔记时出错:", error);
-      return true;
-    }
-  }
-
-  private async shouldAutoCreate(
-    item: Zotero.Item,
-    kind: AiNoteKind,
-  ): Promise<boolean> {
-    const prefKey =
-      kind === "summary" ? "autoScanSummaryEnabled" : "autoScanDeepReadEnabled";
-    const enabled = (getPref(prefKey as any) as boolean) ?? true;
-    if (!enabled) return false;
-    if (
-      TaskQueueManager.getInstance().isAutoCreationSuppressed(item.id, kind)
-    ) {
-      return false;
-    }
-    return await this.needsAiNoteKind(item, kind);
-  }
-
-  /**
-   * 重新加载配置（用于设置更改后刷新）
-   */
   public reload(): void {
-    const enabled = getPref("autoScan") as boolean;
+    const enabled = Boolean(getPref("autoScan"));
     if (enabled && !this.running) {
       this.start();
     } else if (!enabled && this.running) {
@@ -335,8 +275,320 @@ export class AutoScanManager {
     }
   }
 
-  /** 小延时工具 */
-  private delay(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+  private getResolvedAutoRunTemplates(): ResolvedAutoRunTemplate[] {
+    const order = TemplateStore.getAutoRunTemplateOrder();
+    const resolved: ResolvedAutoRunTemplate[] = [];
+    for (const entry of order) {
+      if (!entry.enabled) continue;
+      const template = TemplateStore.getTemplate(entry.templateId);
+      if (!template || !template.enabled) continue;
+      resolved.push({ entry, template });
+    }
+    return resolved;
+  }
+
+  private matchesCollectionFilters(item: Zotero.Item): boolean {
+    const includeIds = TemplateStore.getAutoScanIncludeCollections();
+    const excludeIds = TemplateStore.getAutoScanExcludeCollections();
+    if (includeIds.length === 0 && excludeIds.length === 0) {
+      return true;
+    }
+    const itemCollectionIds: number[] = item.getCollections?.() || [];
+    const allNodes = listLibraryCollections(item.libraryID);
+    return isItemMatchingCollectionFilters(
+      itemCollectionIds,
+      allNodes,
+      includeIds,
+      excludeIds,
+    );
+  }
+
+  private shouldProcess(item: Zotero.Item): boolean {
+    if (item.isNote?.() || item.isAttachment?.()) {
+      return false;
+    }
+    if (item.parentID) {
+      return false;
+    }
+    const itemType =
+      (item as { itemType?: string; getType?: () => string }).itemType ||
+      (item as { getType?: () => string }).getType?.() ||
+      "";
+    if (itemType === "report") {
+      return false;
+    }
+    const title = String(item.getField("title") || "").trim();
+    if (!title) {
+      return false;
+    }
+    return true;
+  }
+
+  private async hasUsableAnalyzableAttachment(
+    item: Zotero.Item,
+  ): Promise<boolean> {
+    try {
+      return await ContentExtractor.hasUsableAnalyzableAttachment(item);
+    } catch (error) {
+      logAutoScan("[AutoScan] 检查可分析附件时出错:", error);
+      return false;
+    }
+  }
+
+  private hasActiveAutoTasks(
+    itemId: number,
+    entries: TemplatePipelineEntry[],
+  ): boolean {
+    const targetIds = new Set(entries.map((entry) => entry.templateId));
+    return TaskQueueManager.getInstance()
+      .getAllTasks()
+      .some(
+        (task) =>
+          task.itemId === itemId &&
+          task.templateId &&
+          targetIds.has(task.templateId) &&
+          (task.status === TaskStatus.PENDING ||
+            task.status === TaskStatus.PRIORITY ||
+            task.status === TaskStatus.PROCESSING),
+      );
+  }
+
+  private scheduleDebouncedCheck(itemId: number): void {
+    const existing = this.debounceTimers.get(itemId);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+    }
+    const timer = globalThis.setTimeout(() => {
+      this.debounceTimers.delete(itemId);
+      void this.handleCandidateItem(itemId);
+    }, this.debounceMs) as unknown as number;
+    this.debounceTimers.set(itemId, timer);
+  }
+
+  private clearRetryTimer(itemId: number): void {
+    const timer = this.retryTimers.get(itemId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.retryTimers.delete(itemId);
+    }
+  }
+
+  private async handleNotify(
+    event: string,
+    type: string,
+    ids: Array<string | number>,
+    _extraData: unknown,
+  ): Promise<void> {
+    if (event !== "add") return;
+    if (type !== "item" && type !== "collection-item") return;
+
+    const enabled = Boolean(getPref("autoScan"));
+    if (!enabled) {
+      this.stop();
+      return;
+    }
+
+    try {
+      if (type === "collection-item") {
+        for (const rawId of ids) {
+          const itemId = parseCollectionItemNotifyId(rawId);
+          if (itemId !== null) {
+            this.scheduleDebouncedCheck(itemId);
+          }
+        }
+        return;
+      }
+
+      for (const rawId of ids) {
+        const id = Number(rawId);
+        if (!Number.isInteger(id) || id <= 0) continue;
+        const item = await Zotero.Items.getAsync(id);
+        if (!item) continue;
+
+        if (item.isAttachment?.()) {
+          const parentID = Number(item.parentID);
+          if (parentID > 0 && this.pendingParents.has(parentID)) {
+            this.scheduleDebouncedCheck(parentID);
+          }
+          continue;
+        }
+
+        if (this.shouldProcess(item)) {
+          this.scheduleDebouncedCheck(id);
+        }
+      }
+    } catch (error) {
+      logAutoScan("[AutoScan] 处理通知时出错:", error);
+    }
+  }
+
+  /**
+   * 评估并按需入队单个条目（供防抖回调与单元测试调用）。
+   */
+  public async handleCandidateItem(itemId: number): Promise<void> {
+    const item = await Zotero.Items.getAsync(itemId);
+    if (!item || !this.shouldProcess(item)) {
+      this.pendingParents.delete(itemId);
+      this.clearRetryTimer(itemId);
+      return;
+    }
+
+    if (!this.matchesCollectionFilters(item)) {
+      this.pendingParents.delete(itemId);
+      this.clearRetryTimer(itemId);
+      return;
+    }
+
+    const resolved = this.getResolvedAutoRunTemplates();
+    if (resolved.length === 0) {
+      return;
+    }
+
+    const pendingState = this.pendingParents.get(itemId);
+    if (pendingState) {
+      await this.tryEnqueueAttachmentSuffix(item, pendingState);
+      return;
+    }
+
+    const plan = splitAutoRunTemplatesByAttachment(resolved);
+    const tqm = TaskQueueManager.getInstance();
+
+    // 情况 1：全部启用模板均不依赖附件全文 -> 立即整链入队
+    if (plan.attachmentSuffix.length === 0) {
+      const entries = toPipelineEntries(plan.immediatePrefix);
+      if (
+        !this.dispatchedPrefixRuns.has(itemId) &&
+        !this.hasActiveAutoTasks(itemId, entries)
+      ) {
+        const runId = generatePipelineRunId(itemId);
+        this.dispatchedPrefixRuns.set(itemId, runId);
+        await tqm.addTemplatePipeline(item, entries, {
+          source: "auto",
+          pipelineRunId: runId,
+        });
+        logAutoScan(
+          `[AutoScan] 纯元数据模板链已立即入队: ${item.getField("title")}`,
+        );
+      }
+      return;
+    }
+
+    // 情况 2：附件已就绪 -> 整链同 pipelineRunId 串联入队
+    if (await this.hasUsableAnalyzableAttachment(item)) {
+      const allEntries = toPipelineEntries(resolved);
+      if (!this.hasActiveAutoTasks(itemId, allEntries)) {
+        const runId =
+          this.dispatchedPrefixRuns.get(itemId) ||
+          generatePipelineRunId(itemId);
+        this.dispatchedPrefixRuns.delete(itemId);
+        await tqm.addTemplatePipeline(item, allEntries, {
+          source: "auto",
+          pipelineRunId: runId,
+        });
+        logAutoScan(`[AutoScan] 自动模板链已入队: ${item.getField("title")}`);
+      }
+      this.clearRetryTimer(itemId);
+      this.pendingParents.delete(itemId);
+      return;
+    }
+
+    // 情况 3：附件未就绪 -> 前缀立即入队，剩余片段进入 pendingParents 延迟重试
+    const runId =
+      this.dispatchedPrefixRuns.get(itemId) || generatePipelineRunId(itemId);
+    if (
+      plan.immediatePrefix.length > 0 &&
+      !this.dispatchedPrefixRuns.has(itemId)
+    ) {
+      const prefixEntries = toPipelineEntries(plan.immediatePrefix);
+      if (!this.hasActiveAutoTasks(itemId, prefixEntries)) {
+        this.dispatchedPrefixRuns.set(itemId, runId);
+        await tqm.addTemplatePipeline(item, prefixEntries, {
+          source: "auto",
+          pipelineRunId: runId,
+        });
+        logAutoScan(
+          `[AutoScan] 无附件前缀模板已立即入队: ${item.getField("title")}`,
+        );
+      }
+    }
+
+    const state: PendingParentState = {
+      itemId,
+      pipelineRunId: runId,
+      entries: toPipelineEntries(plan.attachmentSuffix),
+      attempts: 0,
+    };
+    this.pendingParents.set(itemId, state);
+    this.scheduleAttachmentRetry(state);
+  }
+
+  private async tryEnqueueAttachmentSuffix(
+    item: Zotero.Item,
+    state: PendingParentState,
+  ): Promise<void> {
+    if (!this.matchesCollectionFilters(item)) {
+      this.pendingParents.delete(item.id);
+      this.clearRetryTimer(item.id);
+      return;
+    }
+
+    if (await this.hasUsableAnalyzableAttachment(item)) {
+      this.pendingParents.delete(item.id);
+      this.clearRetryTimer(item.id);
+      this.dispatchedPrefixRuns.delete(item.id);
+      const tqm = TaskQueueManager.getInstance();
+      if (!this.hasActiveAutoTasks(item.id, state.entries)) {
+        await tqm.addTemplatePipeline(item, state.entries, {
+          source: "auto",
+          pipelineRunId: state.pipelineRunId,
+        });
+        logAutoScan(
+          `[AutoScan] 附件已就绪，剩余模板片段已入队: ${item.getField("title")}`,
+        );
+      }
+      return;
+    }
+
+    this.scheduleAttachmentRetry(state);
+  }
+
+  private scheduleAttachmentRetry(state: PendingParentState): void {
+    this.clearRetryTimer(state.itemId);
+
+    if (state.attempts >= MAX_RETRY_ATTEMPTS) {
+      this.pendingParents.delete(state.itemId);
+      logAutoScan(
+        `[AutoScan] 附件仍未就绪，放弃自动加入剩余模板: ${state.itemId}`,
+      );
+      return;
+    }
+
+    const delayMs = Math.min(
+      MAX_RETRY_DELAY_MS,
+      this.initialDelayMs * Math.pow(2, state.attempts),
+    );
+    state.attempts += 1;
+
+    const timer = globalThis.setTimeout(async () => {
+      this.retryTimers.delete(state.itemId);
+      try {
+        const latest = await Zotero.Items.getAsync(state.itemId);
+        if (!latest || !this.shouldProcess(latest)) {
+          this.pendingParents.delete(state.itemId);
+          return;
+        }
+        const currentState = this.pendingParents.get(state.itemId);
+        if (!currentState) return;
+        await this.tryEnqueueAttachmentSuffix(latest, currentState);
+      } catch (error) {
+        logAutoScan("[AutoScan] enqueue retry error:", error);
+      }
+    }, delayMs) as unknown as number;
+
+    this.retryTimers.set(state.itemId, timer);
+  }
+
+  public getPendingParentIds(): number[] {
+    return Array.from(this.pendingParents.keys());
   }
 }

@@ -3,11 +3,9 @@ import {
   DEFAULT_CHAPTER_FALLBACKS,
   DEFAULT_SUMMARY_PROMPT,
   DEFAULT_SUMMARY_PROMPT_EN,
-  DEFAULT_TABLE_TEMPLATE,
   buildUserMessage,
   generateChapterPrompts,
   getConfiguredSummaryPrompt,
-  getConfiguredTableTemplate,
   getDefaultMultiRoundPromptTemplate,
   getDefaultSummaryPrompt,
   getResolvedDefaultPromptLanguage,
@@ -435,18 +433,6 @@ describe("multi-round prompt templates v2", function () {
       expect(shouldUpdatePrompt(undefined, DEFAULT_SUMMARY_PROMPT)).to.equal(
         true,
       );
-    });
-
-    it("treats saved Chinese table defaults as defaults in English locale", function () {
-      const table = getConfiguredTableTemplate(DEFAULT_TABLE_TEMPLATE);
-
-      expect(table).to.include("| Dimension | Content |");
-      expect(table).to.not.include("| 维度 | 内容 |");
-    });
-
-    it("keeps custom Chinese table rows sharing the built-in header in an English UI", function () {
-      const custom = "| 维度 | 内容 |\n|---|---|\n| 样本 | |";
-      expect(getConfiguredTableTemplate(custom)).to.equal(custom);
     });
 
     it("allows overriding default prompt language to Chinese in an English UI", function () {

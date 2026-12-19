@@ -46,24 +46,18 @@ jobs:
         run: npm run build
       - name: Check deep-read planning failures
         run: npm run test:deepread-planning
-      - name: Check image summary queue
-        run: npm run test:image-summary
       - name: Check PDF extraction recovery
         run: npm run test:pdf
-      - name: Check summary clipboard
-        run: npm run test:summary-clipboard
       - name: Check deep-read note recovery
         run: npm run test:deepread-recovery
       - name: Check EPUB extraction and compatibility
         run: npm run test:epub
-      - name: Check Sidebar viewport scrolling
-        run: npm run test:sidebar
-      - name: Check Onboarding visibility
-        run: npm run test:onboarding
-      - name: Test compatibility boundaries
-        run: npm run test:compat
       - name: Check renderer-matched KaTeX assets
         run: npm run test:katex-assets
+      - name: Check unified template engine and integration
+        run: npm run test:templates
+      - name: Check task queue and pipeline orchestration
+        run: npm run test:task-queue
       - name: Upload build result
         uses: actions/upload-artifact@v4
         with:

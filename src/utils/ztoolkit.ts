@@ -24,14 +24,6 @@ import {
 } from "zotero-plugin-toolkit";
 import { config } from "../../package.json";
 import { ModernProgressWindow } from "./modernProgressWindow";
-import { prepareDocument } from "../compatibility/document";
-
-class ZoteroAiutoDialog extends DialogHelper {
-  override createXULElement(doc: Document, type: string): XULElement {
-    prepareDocument(doc);
-    return super.createXULElement(doc, type);
-  }
-}
 
 /**
  * 项目实际使用的 toolkit 能力集合。
@@ -52,10 +44,7 @@ class ZoteroAiutoToolkit extends BasicTool {
   constructor() {
     super();
     this.UI = new UITool(this);
-    this.Dialog = makeHelperTool(
-      ZoteroAiutoDialog,
-      this,
-    ) as typeof DialogHelper;
+    this.Dialog = makeHelperTool(DialogHelper, this) as typeof DialogHelper;
   }
 
   /**

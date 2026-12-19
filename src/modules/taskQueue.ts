@@ -29,7 +29,6 @@ import { LLMIncompleteError } from "./llmproviders/shared/completion";
 import { config } from "../../package.json";
 import { getString } from "../utils/locale";
 import { getPref } from "../utils/prefs";
-import { getConfiguredTableReviewPrompt } from "../utils/prompts";
 import { NoteGenerator } from "./noteGenerator";
 import { ContentExtractor } from "./contentExtractor";
 import { PDFExtractor, PDFTextExtractionError } from "./pdfExtractor";
@@ -40,7 +39,17 @@ import type {
 import type { LLMApiAttemptDiagnostic } from "./llmService";
 import { isAbortError } from "./llmproviders/shared/requestAbort";
 import { TaskArtifacts, type FixedTaskArtifactType } from "./taskArtifacts";
-import { isTableFeatureEnabled } from "./uiCustomization";
+import {
+  BUILTIN_DEEP_READ_TEMPLATE_ID,
+  BUILTIN_SUMMARY_TEMPLATE_ID,
+} from "./templates/builtinTemplates";
+import { executeTemplate } from "./templates/templateEngine";
+import { TemplateStore } from "./templates/templateStore";
+import type {
+  ProcessingTemplate,
+  TemplateExecutionOptions,
+  TemplateExecutionResult,
+} from "./templates/types";
 
 const TASK_QUEUE_PREF = `${config.prefsPrefix}.taskQueue`;
 
@@ -186,21 +195,40 @@ export enum TaskStatus {
   COMPLETED = "completed", // 已完成
   FAILED = "failed", // 失败
   PRIORITY = "priority", // 优先处理
+  SKIPPED = "skipped", // 命中跳过规则
+  BLOCKED = "blocked", // 因严格前置依赖失败/阻断而中止
 }
 
 /**
  * 任务类型枚举
  */
-export type TaskType =
-  | "summary"
-  | "deepRead"
-  | "imageSummary"
-  | "mindmap"
-  | "tableFill"
-  | "review"
-  | "targetedQuestion";
+export type TaskType = "summary" | "deepRead" | "template";
 
 export type TaskCreationSource = "auto" | "manual";
+export type TaskSource = TaskCreationSource;
+
+export interface TemplatePipelineEntry {
+  templateId: string;
+  dependsOnTemplateIds?: string[];
+}
+
+export interface AddTemplateTaskOptions {
+  priority?: boolean;
+  forceOverwrite?: boolean;
+  source?: TaskSource;
+}
+
+export interface AddTemplatePipelineOptions {
+  priority?: boolean;
+  forceOverwrite?: boolean;
+  source?: TaskSource;
+  pipelineRunId?: string;
+}
+
+export interface AddAutoTemplatePipelineOptions {
+  priority?: boolean;
+  source?: TaskSource;
+}
 
 export interface TaskOptions {
   summaryMode?: string;
@@ -237,6 +265,8 @@ export type TaskStage =
   | "deepread-round"
   | "saving-note"
   | "completed"
+  | "skipped"
+  | "blocked"
   | "failed"
   | "aborted";
 
@@ -268,8 +298,26 @@ export interface TaskItem {
   retryCount: number; // 已重试次数
   maxRetries: number; // 最大重试次数
   duration?: number; // 处理耗时(秒)
-  /** 任务类型: summary(默认) 或 imageSummary(一图总结) 或 mindmap(思维导图) */
+  /** 任务类型: summary / deepRead / template */
   taskType?: TaskType;
+  /** 关联的模板 ID */
+  templateId?: string;
+  /** 关联的模板显示名称 */
+  templateName?: string;
+  /** 是否强制覆盖（忽略跳过规则） */
+  forceOverwrite?: boolean;
+  /** 所属多模板串联批次 ID */
+  pipelineRunId?: string;
+  /** 在同一 pipelineRunId 内的执行顺序（升序） */
+  pipelineOrder?: number;
+  /** 严格前置依赖模板 ID 列表 */
+  dependsOnTemplateIds?: string[];
+  /** 命中跳过规则的原因 */
+  skipReason?: string;
+  /** 触发阻断的前置模板 ID 列表 */
+  blockedByTemplateIds?: string[];
+  /** 模板执行输出摘要 */
+  outputSummary?: string;
   /** 工作流阶段/当前状态标签 */
   workflowStage?: string;
   /** 结构化任务阶段，供任务队列展示与诊断使用 */
@@ -281,17 +329,6 @@ export interface TaskItem {
   /** 当前阶段更新时间 */
   stageUpdatedAt?: Date;
   options?: TaskOptions;
-  /** 综述任务参数 */
-  collectionId?: number;
-  pdfAttachmentIds?: number[];
-  reviewName?: string;
-  reviewPrompt?: string;
-  tableTemplate?: string;
-  /** 针对性提问任务参数 */
-  targetedPrompt?: string;
-  targetedNoteTitle?: string;
-  targetedSelectedTableEntries?: string[];
-  targetedAppendedTableEntries?: string[];
 }
 
 export function getSummaryTaskId(itemId: number): string {
@@ -304,6 +341,24 @@ export function getDeepReadTaskId(itemId: number): string {
 
 export function getLegacySummaryTaskId(itemId: number): string {
   return `task-${itemId}`;
+}
+
+export function getTemplateTaskId(
+  itemId: number,
+  templateId: string,
+  pipelineRunId?: string,
+): string {
+  if (pipelineRunId) {
+    return `template-task-${pipelineRunId}-${itemId}-${templateId}`;
+  }
+  return `template-task-${itemId}-${templateId}`;
+}
+
+let pipelineRunSequence = 0;
+
+export function generatePipelineRunId(itemId: number): string {
+  pipelineRunSequence += 1;
+  return `pipe-${itemId}-${Date.now()}-${pipelineRunSequence}`;
 }
 
 export function getEffectiveTaskType(
@@ -352,6 +407,8 @@ export interface QueueStats {
   priority: number; // 优先处理数
   processing: number; // 处理中数
   completed: number; // 已完成数
+  skipped: number; // 已跳过数
+  blocked: number; // 已阻断数
   failed: number; // 失败数
   successRate: number; // 成功率(%)
 }
@@ -421,6 +478,9 @@ export class TaskQueueManager {
   /** 队列执行器定时器ID */
   private executorTimerId: number | null = null;
 
+  /** 同一串联批次推进下一模板的快速调度定时器ID */
+  private pipelineAdvanceTimerId: number | null = null;
+
   /** 最近一次加载到的持久化快照时间 */
   private lastLoadedSnapshotAt: string | null = null;
 
@@ -481,20 +541,14 @@ export class TaskQueueManager {
       return false;
     }
 
-    // A refresh always replaces the table. Claim the task before yielding to
-    // another enqueue, and discard earlier artifact probes that finish later.
-    const forceTableRefresh =
-      artifactType === "tableFill" && options?.forceOverwrite;
     const createdAt = task.createdAt;
     if (task.status === TaskStatus.COMPLETED) {
-      const shouldRegenerate =
-        forceTableRefresh ||
-        (await this.shouldRegenerateCompletedTask(
-          task,
-          item,
-          artifactType,
-          options,
-        ));
+      const shouldRegenerate = await this.shouldRegenerateCompletedTask(
+        task,
+        item,
+        artifactType,
+        options,
+      );
       if (task.status !== TaskStatus.COMPLETED || task.createdAt !== createdAt)
         return false;
       if (!shouldRegenerate) {
@@ -512,13 +566,11 @@ export class TaskQueueManager {
     }
 
     if (task.status === TaskStatus.FAILED) {
-      const shouldSkip =
-        !forceTableRefresh &&
-        (await this.shouldSkipNewFixedTaskForExistingArtifact(
-          item,
-          artifactType,
-          options,
-        ));
+      const shouldSkip = await this.shouldSkipNewFixedTaskForExistingArtifact(
+        item,
+        artifactType,
+        options,
+      );
       if (task.status !== TaskStatus.FAILED || task.createdAt !== createdAt)
         return false;
       if (shouldSkip) {
@@ -617,16 +669,6 @@ export class TaskQueueManager {
       return policy === "overwrite" || policy === "append";
     }
 
-    if (artifactType === "tableFill") {
-      if (options?.forceOverwrite) {
-        return true;
-      }
-      const policy = (
-        (getPref("tableStrategy" as any) as string) || "skip"
-      ).toLowerCase();
-      return policy === "overwrite";
-    }
-
     return false;
   }
 
@@ -712,9 +754,185 @@ export class TaskQueueManager {
     }
     if (!this.isRunning) this.start();
     if (priority) {
-      this.executeTask(taskId).catch((error) => {
-        logTaskQueue(`优先任务立即执行失败: ${error}`);
-      });
+      const task = this.tasks.get(taskId);
+      if (
+        task &&
+        !this.isItemProcessing(task.itemId) &&
+        this.isTaskPipelineEligible(task)
+      ) {
+        this.executeTask(taskId).catch((error) => {
+          logTaskQueue(`优先任务立即执行失败: ${error}`);
+        });
+      }
+    }
+  }
+
+  private isItemProcessing(itemId: number): boolean {
+    for (const processingId of this.processingTasks) {
+      const task = this.tasks.get(processingId);
+      if (task?.itemId === itemId) {
+        return true;
+      }
+    }
+    for (const task of this.tasks.values()) {
+      if (task.itemId === itemId && task.status === TaskStatus.PROCESSING) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isTaskPipelineEligible(task: TaskItem): boolean {
+    if (!task.pipelineRunId) {
+      return true;
+    }
+    const taskOrder = task.pipelineOrder ?? 0;
+    for (const sibling of this.tasks.values()) {
+      if (sibling.id === task.id) continue;
+      if (sibling.pipelineRunId !== task.pipelineRunId) continue;
+      if (sibling.itemId !== task.itemId) continue;
+      const siblingOrder = sibling.pipelineOrder ?? 0;
+      if (
+        siblingOrder < taskOrder &&
+        (sibling.status === TaskStatus.PENDING ||
+          sibling.status === TaskStatus.PRIORITY ||
+          sibling.status === TaskStatus.PROCESSING)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private getTemplateOrThrow(templateId: string): ProcessingTemplate {
+    const template = TemplateStore.getTemplate(templateId);
+    if (!template) {
+      throw new Error(
+        getString("task-error-template-not-found", { args: { templateId } }),
+      );
+    }
+    return template;
+  }
+
+  protected async runTemplate(
+    template: ProcessingTemplate,
+    item: Zotero.Item,
+    options: TemplateExecutionOptions,
+  ): Promise<TemplateExecutionResult> {
+    return executeTemplate(template, item, options);
+  }
+
+  private buildTemplateOutputSummary(result: TemplateExecutionResult): string {
+    const actionCount =
+      (result.actionResults?.length || 0) +
+      (result.stepResults || []).reduce(
+        (sum, step) => sum + (step.actionResults?.length || 0),
+        0,
+      );
+    const snippet = (result.mergedOutput || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 140);
+    if (snippet) {
+      return actionCount > 0 ? `[${actionCount} actions] ${snippet}` : snippet;
+    }
+    return actionCount > 0
+      ? `${actionCount} actions completed`
+      : result.templateName;
+  }
+
+  private propagatePipelineBlocking(
+    pipelineRunId?: string,
+    itemId?: number,
+  ): TaskItem[] {
+    const targetTasks = Array.from(this.tasks.values())
+      .filter(
+        (t) =>
+          Boolean(t.pipelineRunId) &&
+          (!pipelineRunId || t.pipelineRunId === pipelineRunId) &&
+          (itemId === undefined || t.itemId === itemId),
+      )
+      .sort((a, b) => (a.pipelineOrder ?? 0) - (b.pipelineOrder ?? 0));
+
+    if (targetTasks.length === 0) return [];
+
+    const byRun = new Map<string, TaskItem[]>();
+    for (const task of targetTasks) {
+      const key = `${task.itemId}::${task.pipelineRunId}`;
+      const list = byRun.get(key) || [];
+      list.push(task);
+      byRun.set(key, list);
+    }
+
+    const newlyBlocked: TaskItem[] = [];
+    for (const pipelineTasks of byRun.values()) {
+      const failedOrBlockedIds = new Set<string>();
+      for (const task of pipelineTasks) {
+        if (
+          (task.status === TaskStatus.FAILED ||
+            task.status === TaskStatus.BLOCKED) &&
+          task.templateId
+        ) {
+          failedOrBlockedIds.add(task.templateId);
+        }
+      }
+
+      if (failedOrBlockedIds.size === 0) continue;
+
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const task of pipelineTasks) {
+          if (
+            task.status !== TaskStatus.PENDING &&
+            task.status !== TaskStatus.PRIORITY
+          ) {
+            continue;
+          }
+          const deps = task.dependsOnTemplateIds || [];
+          const hit = deps.filter((depId) => failedOrBlockedIds.has(depId));
+          if (hit.length > 0) {
+            const now = new Date();
+            const message = getString("task-error-blocked-by-dependencies", {
+              args: { deps: hit.join(", ") },
+            });
+            task.status = TaskStatus.BLOCKED;
+            task.blockedByTemplateIds = hit;
+            task.error = message;
+            task.workflowStage = getString("task-queue-status-blocked");
+            task.stage = "blocked";
+            task.stageLabel = getString("task-queue-status-blocked");
+            task.stageDetail = message;
+            task.stageUpdatedAt = now;
+            task.completedAt = now;
+            if (task.templateId) {
+              failedOrBlockedIds.add(task.templateId);
+            }
+            newlyBlocked.push(task);
+            changed = true;
+          }
+        }
+      }
+    }
+
+    return newlyBlocked;
+  }
+
+  private notifyBlockedTasks(blockedTasks: TaskItem[]): void {
+    for (const task of blockedTasks) {
+      this.notifyProgress(
+        task.id,
+        task.progress,
+        task.error || getString("task-queue-status-blocked"),
+        {
+          stage: "blocked",
+          label: getString("task-queue-status-blocked"),
+          detail: task.error,
+          updatedAt: task.stageUpdatedAt?.toISOString(),
+        },
+      );
+      this.notifyComplete(task.id, false, task.error);
+      this.notifyStream(task.id, { type: "error" });
     }
   }
 
@@ -994,6 +1212,215 @@ export class TaskQueueManager {
   }
 
   /**
+   * 添加单个模板任务到队列
+   */
+  public async addTemplateTask(
+    item: Zotero.Item,
+    templateId: string,
+    options?: AddTemplateTaskOptions,
+  ): Promise<string> {
+    if (!isQueueableAiSourceItem(item)) {
+      logTaskQueue(`[zotero-aiuto] 跳过非顶层文献模板任务: ${item.id}`);
+      throw new Error(getInvalidAiSourceItemMessage());
+    }
+
+    const template = this.getTemplateOrThrow(templateId);
+    if (template.inputs.attachmentFulltext) {
+      const usable = await ContentExtractor.hasUsableAnalyzableAttachment(item);
+      if (!usable) {
+        throw new Error(
+          await ContentExtractor.getUnavailableAttachmentMessage([item]),
+        );
+      }
+    }
+
+    const priority = Boolean(options?.priority);
+    const forceOverwrite = Boolean(options?.forceOverwrite);
+    const source: TaskSource = options?.source ?? "manual";
+    const taskId = getTemplateTaskId(item.id, template.id);
+    const taskOptions: TaskOptions = {
+      forceOverwrite,
+      source,
+    };
+
+    if (this.tasks.has(taskId)) {
+      const existing = this.tasks.get(taskId)!;
+      if (existing.status === TaskStatus.PROCESSING) {
+        logTaskQueue(`模板任务正在执行，跳过重复入队: ${taskId}`);
+        return taskId;
+      }
+      this.resetTaskForEnqueue(
+        existing,
+        priority,
+        taskOptions,
+        getString("task-stage-waiting-template", {
+          args: { name: template.name },
+        }),
+      );
+      existing.taskType = "template";
+      existing.templateId = template.id;
+      existing.templateName = template.name;
+      existing.forceOverwrite = forceOverwrite;
+      existing.skipReason = undefined;
+      existing.blockedByTemplateIds = undefined;
+      existing.outputSummary = undefined;
+      await this.saveToStorage();
+      this.startEnqueuedTask(taskId, priority);
+      return taskId;
+    }
+
+    const task: TaskItem = {
+      id: taskId,
+      itemId: item.id,
+      title: String(item.getField("title") || ""),
+      status: priority ? TaskStatus.PRIORITY : TaskStatus.PENDING,
+      progress: 0,
+      createdAt: new Date(),
+      retryCount: 0,
+      maxRetries: parsePositiveIntPref(getPref("maxRetries"), 3),
+      taskType: "template",
+      templateId: template.id,
+      templateName: template.name,
+      forceOverwrite,
+      workflowStage: getString("task-stage-waiting-template", {
+        args: { name: template.name },
+      }),
+      options: taskOptions,
+    };
+
+    this.tasks.set(taskId, task);
+    await this.saveToStorage();
+    logTaskQueue(`添加模板任务: ${task.title} / ${template.name} (${taskId})`);
+    this.startEnqueuedTask(taskId, priority);
+    return taskId;
+  }
+
+  /**
+   * 按有序列表将多份模板串联入队（归属同一 pipelineRunId，同条目严格串行）。
+   */
+  public async addTemplatePipeline(
+    item: Zotero.Item,
+    entries: TemplatePipelineEntry[],
+    options?: AddTemplatePipelineOptions,
+  ): Promise<string[]> {
+    if (!isQueueableAiSourceItem(item)) {
+      logTaskQueue(`[zotero-aiuto] 跳过非顶层文献模板流水线: ${item.id}`);
+      throw new Error(getInvalidAiSourceItemMessage());
+    }
+
+    if (!Array.isArray(entries) || entries.length === 0) {
+      return [];
+    }
+
+    const resolved = entries.map((entry) => ({
+      template: this.getTemplateOrThrow(entry.templateId),
+      dependsOnTemplateIds: Array.isArray(entry.dependsOnTemplateIds)
+        ? Array.from(
+            new Set(
+              entry.dependsOnTemplateIds
+                .map((id) => String(id || "").trim())
+                .filter(Boolean),
+            ),
+          )
+        : undefined,
+    }));
+
+    const priority = Boolean(options?.priority);
+    const forceOverwrite = Boolean(options?.forceOverwrite);
+    const source: TaskSource = options?.source ?? "manual";
+    const pipelineRunId =
+      options?.pipelineRunId?.trim() || generatePipelineRunId(item.id);
+    const baseTime = Date.now();
+    const maxRetries = parsePositiveIntPref(getPref("maxRetries"), 3);
+    const title = String(item.getField("title") || "");
+
+    const existingOrders = Array.from(this.tasks.values())
+      .filter(
+        (task) =>
+          task.pipelineRunId === pipelineRunId && task.itemId === item.id,
+      )
+      .map((task) => task.pipelineOrder ?? 0);
+    const startOrder =
+      existingOrders.length > 0 ? Math.max(...existingOrders) + 1 : 0;
+
+    const taskIds: string[] = [];
+    for (let i = 0; i < resolved.length; i++) {
+      const { template, dependsOnTemplateIds } = resolved[i];
+      const taskId = getTemplateTaskId(item.id, template.id, pipelineRunId);
+      const task: TaskItem = {
+        id: taskId,
+        itemId: item.id,
+        title,
+        status: priority ? TaskStatus.PRIORITY : TaskStatus.PENDING,
+        progress: 0,
+        createdAt: new Date(baseTime + i),
+        retryCount: 0,
+        maxRetries,
+        taskType: "template",
+        templateId: template.id,
+        templateName: template.name,
+        forceOverwrite,
+        pipelineRunId,
+        pipelineOrder: startOrder + i,
+        ...(dependsOnTemplateIds && dependsOnTemplateIds.length > 0
+          ? { dependsOnTemplateIds }
+          : {}),
+        workflowStage: getString("task-stage-waiting-template", {
+          args: { name: template.name },
+        }),
+        options: {
+          forceOverwrite,
+          source,
+        },
+      };
+      this.tasks.set(taskId, task);
+      taskIds.push(taskId);
+    }
+
+    await this.saveToStorage();
+    logTaskQueue(
+      `添加模板流水线: ${title} (pipelineRunId=${pipelineRunId}, count=${taskIds.length})`,
+    );
+
+    if (!this.isRunning) {
+      this.start();
+    } else if (priority && !this.isBatchRunning) {
+      void this.executeNextBatch();
+    }
+
+    return taskIds;
+  }
+
+  /**
+   * 按全局启用的自动模板顺序清单入队。
+   */
+  public async addAutoTemplatePipeline(
+    item: Zotero.Item,
+    options?: AddAutoTemplatePipelineOptions,
+  ): Promise<string[]> {
+    const order = TemplateStore.getAutoRunTemplateOrder();
+    const entries: TemplatePipelineEntry[] = [];
+    for (const entry of order) {
+      if (!entry.enabled) continue;
+      const tpl = TemplateStore.getTemplate(entry.templateId);
+      if (!tpl || !tpl.enabled) continue;
+      entries.push({
+        templateId: tpl.id,
+        ...(entry.dependsOnTemplateIds?.length
+          ? { dependsOnTemplateIds: entry.dependsOnTemplateIds }
+          : {}),
+      });
+    }
+    if (entries.length === 0) {
+      return [];
+    }
+    return this.addTemplatePipeline(item, entries, {
+      priority: options?.priority,
+      source: options?.source ?? "auto",
+    });
+  }
+
+  /**
    * 批量添加任务
    *
    * @param items Zotero 文献条目数组
@@ -1075,939 +1502,6 @@ export class TaskQueueManager {
   }
 
   /**
-   * 添加一图总结任务
-   *
-   * @param item Zotero 文献条目
-   * @returns 任务ID
-   */
-  public async addImageSummaryTask(
-    item: Zotero.Item,
-    priority: boolean = true,
-  ): Promise<string> {
-    return this.enqueueImageSummaryTask(item, priority);
-  }
-
-  /** 批量添加一图总结任务，默认按队列批次设置执行。 */
-  public async addImageSummaryTasks(
-    items: Zotero.Item[],
-    priority: boolean = false,
-  ): Promise<string[]> {
-    return this.enqueueTaskBatch(items, priority, (item, batch) =>
-      this.enqueueImageSummaryTask(item, priority, batch),
-    );
-  }
-
-  private async enqueueImageSummaryTask(
-    item: Zotero.Item,
-    priority: boolean,
-    batch?: TaskEnqueueBatch,
-  ): Promise<string> {
-    const taskId = `img-task-${item.id}`;
-
-    // 检查是否已存在
-    if (this.tasks.has(taskId)) {
-      const existingTask = this.tasks.get(taskId)!;
-      const shouldRun = await this.requeueExistingFixedTask(
-        existingTask,
-        item,
-        "imageSummary",
-        priority,
-        undefined,
-        getString("task-stage-waiting-start"),
-        batch,
-      );
-      if (shouldRun) {
-        this.startEnqueuedTask(taskId, priority, batch);
-      }
-      return taskId;
-    }
-
-    // 创建任务项
-    const task: TaskItem = {
-      id: taskId,
-      itemId: item.id,
-      title: item.getField("title") as string,
-      status: priority ? TaskStatus.PRIORITY : TaskStatus.PENDING,
-      progress: 0,
-      createdAt: new Date(),
-      retryCount: 0,
-      maxRetries: 1, // 一图总结只重试1次
-      taskType: "imageSummary",
-      workflowStage: getString("task-stage-waiting-start"),
-    };
-
-    this.tasks.set(taskId, task);
-    await this.saveEnqueueChanges(batch);
-
-    logTaskQueue(`添加一图总结任务: ${task.title} (${taskId})`);
-
-    this.startEnqueuedTask(taskId, priority, batch);
-
-    return taskId;
-  }
-
-  /**
-   * 执行一图总结任务
-   *
-   * @param taskId 任务ID
-   */
-  private async executeImageSummaryTask(taskId: string): Promise<void> {
-    const task = this.tasks.get(taskId);
-    if (!task || task.taskType !== "imageSummary") {
-      return;
-    }
-
-    // 防止重复执行
-    if (
-      task.status === TaskStatus.PROCESSING ||
-      task.status === TaskStatus.COMPLETED
-    ) {
-      return;
-    }
-
-    // 更新任务状态
-    task.status = TaskStatus.PROCESSING;
-    task.startedAt = new Date();
-    task.progress = 0;
-    task.error = undefined;
-    task.errorDetails = undefined;
-    task.workflowStage = getString("task-stage-initializing");
-    this.processingTasks.add(taskId);
-    this.abortingTasks.delete(taskId);
-    const abortController = createTaskAbortController();
-    this.taskAbortControllers.set(taskId, abortController);
-    await this.saveToStorage();
-
-    logTaskQueue(`开始执行一图总结任务: ${task.title}`);
-
-    try {
-      // 获取 Zotero Item
-      const item = await Zotero.Items.getAsync(task.itemId);
-      if (!item) {
-        throw new Error(getString("task-error-item-not-found"));
-      }
-
-      // 动态导入 ImageSummaryService
-      const { ImageSummaryService } = await import("./imageSummaryService");
-
-      // 执行一图总结
-      await ImageSummaryService.generateForItem(
-        item,
-        (stage, message, progress) => {
-          // 更新任务进度
-          task.progress = progress;
-          task.workflowStage = message;
-          this.notifyProgress(taskId, progress, message);
-          // 保存进度（但不要太频繁）
-          if (progress % 20 === 0 || progress === 100) {
-            this.saveToStorage().catch(() => {});
-          }
-        },
-        abortController.signal,
-      );
-
-      // 任务成功完成
-      task.status = TaskStatus.COMPLETED;
-      this.updateTaskProgress(
-        task,
-        100,
-        getString("task-queue-detail-task-completed"),
-        {
-          stage: "completed",
-          label: getString("progress-completed"),
-          detail: getString("task-detail-completed", {
-            args: { title: task.title },
-          }),
-        },
-      );
-      task.workflowStage = getString("progress-completed");
-      task.completedAt = new Date();
-      task.duration = Math.floor(
-        (task.completedAt.getTime() - task.startedAt!.getTime()) / 1000,
-      );
-
-      logTaskQueue(`一图总结任务完成: ${task.title} (耗时${task.duration}秒)`);
-      this.notifyComplete(taskId, true);
-    } catch (error: any) {
-      // 任务失败
-      const failedAtStage = task.workflowStage;
-      task.error = this.getTaskErrorMessage(error);
-      task.workflowStage = getString("progress-failed");
-      const suppressTaskRetry = this.shouldSuppressTaskRetry(error, task);
-
-      if (!suppressTaskRetry) task.retryCount++;
-      if (!suppressTaskRetry && task.retryCount < task.maxRetries) {
-        task.status = TaskStatus.PENDING;
-        task.progress = 0;
-        logTaskQueue(
-          `一图总结任务失败,将重试 (${task.retryCount}/${task.maxRetries}): ${task.title}`,
-        );
-      } else {
-        task.status = TaskStatus.FAILED;
-        task.completedAt = new Date();
-        logTaskQueue(`一图总结任务最终失败: ${task.title} - ${task.error}`);
-      }
-
-      task.errorDetails = this.buildTaskErrorDetails(
-        task,
-        error,
-        failedAtStage,
-      );
-      this.updateTaskProgress(
-        task,
-        task.progress,
-        task.error || getString("progress-failed"),
-        {
-          stage: "failed",
-          label: getString("progress-failed"),
-          detail: task.errorDetails || task.error,
-        },
-      );
-      this.notifyComplete(taskId, false, task.error);
-    } finally {
-      this.processingTasks.delete(taskId);
-      this.taskAbortControllers.delete(taskId);
-      this.abortingTasks.delete(taskId);
-      await this.saveToStorage();
-    }
-  }
-
-  /**
-   * 获取一图总结任务
-   */
-  public getImageSummaryTasks(): TaskItem[] {
-    return this.getAllTasks().filter((t) => t.taskType === "imageSummary");
-  }
-
-  /**
-   * 添加思维导图任务
-   *
-   * @param item Zotero 文献条目
-   * @returns 任务ID
-   */
-  public async addMindmapTask(
-    item: Zotero.Item,
-    priority: boolean = true,
-  ): Promise<string> {
-    const taskId = `mindmap-task-${item.id}`;
-
-    // 检查是否已存在
-    if (this.tasks.has(taskId)) {
-      const existingTask = this.tasks.get(taskId)!;
-      const shouldRun = await this.requeueExistingFixedTask(
-        existingTask,
-        item,
-        "mindmap",
-        priority,
-        undefined,
-        getString("task-stage-waiting-start"),
-      );
-      if (shouldRun) {
-        if (!this.isRunning) {
-          this.start();
-        }
-        if (priority) {
-          this.executeTask(taskId).catch((e) => {
-            logTaskQueue(`思维导图任务执行失败: ${e}`);
-          });
-        }
-      }
-      return taskId;
-    }
-
-    // 创建任务项
-    const task: TaskItem = {
-      id: taskId,
-      itemId: item.id,
-      title: item.getField("title") as string,
-      status: priority ? TaskStatus.PRIORITY : TaskStatus.PENDING,
-      progress: 0,
-      createdAt: new Date(),
-      retryCount: 0,
-      maxRetries: 2,
-      taskType: "mindmap",
-      workflowStage: getString("task-stage-waiting-start"),
-    };
-
-    this.tasks.set(taskId, task);
-    await this.saveToStorage();
-
-    logTaskQueue(`添加思维导图任务: ${task.title} (${taskId})`);
-
-    if (!this.isRunning) {
-      this.start();
-    }
-
-    if (priority) {
-      this.executeTask(taskId).catch((e) => {
-        logTaskQueue(`思维导图任务执行失败: ${e}`);
-      });
-    }
-
-    return taskId;
-  }
-
-  /**
-   * 执行思维导图任务
-   *
-   * @param taskId 任务ID
-   */
-  private async executeMindmapTask(taskId: string): Promise<void> {
-    const task = this.tasks.get(taskId);
-    if (!task || task.taskType !== "mindmap") {
-      return;
-    }
-
-    // 防止重复执行
-    if (
-      task.status === TaskStatus.PROCESSING ||
-      task.status === TaskStatus.COMPLETED
-    ) {
-      return;
-    }
-
-    // 更新任务状态
-    task.status = TaskStatus.PROCESSING;
-    task.startedAt = new Date();
-    task.progress = 0;
-    task.error = undefined;
-    task.errorDetails = undefined;
-    task.workflowStage = getString("task-stage-initializing");
-    this.processingTasks.add(taskId);
-    this.abortingTasks.delete(taskId);
-    const abortController = createTaskAbortController();
-    this.taskAbortControllers.set(taskId, abortController);
-    await this.saveToStorage();
-
-    logTaskQueue(`开始执行思维导图任务: ${task.title}`);
-
-    try {
-      // 获取 Zotero Item
-      const item = await Zotero.Items.getAsync(task.itemId);
-      if (!item) {
-        throw new Error(getString("task-error-item-not-found"));
-      }
-
-      // 动态导入 MindmapService
-      const { MindmapService } = await import("./mindmapService");
-
-      // 执行思维导图生成
-      await MindmapService.generateForItem(
-        item,
-        (stage, message, progress) => {
-          // 更新任务进度
-          task.progress = progress;
-          task.workflowStage = message;
-          this.notifyProgress(taskId, progress, message);
-          // 保存进度（但不要太频繁）
-          if (progress % 20 === 0 || progress === 100) {
-            this.saveToStorage().catch(() => {});
-          }
-        },
-        abortController.signal,
-      );
-
-      // 任务成功完成
-      task.status = TaskStatus.COMPLETED;
-      task.progress = 100;
-      task.workflowStage = getString("progress-completed");
-      task.completedAt = new Date();
-      task.duration = Math.floor(
-        (task.completedAt.getTime() - task.startedAt!.getTime()) / 1000,
-      );
-
-      logTaskQueue(`思维导图任务完成: ${task.title} (耗时${task.duration}秒)`);
-      this.notifyComplete(taskId, true);
-    } catch (error: any) {
-      // 任务失败
-      const failedAtStage = task.workflowStage;
-      task.error = this.getTaskErrorMessage(error);
-      task.workflowStage = getString("progress-failed");
-      const suppressTaskRetry = this.shouldSuppressTaskRetry(error, task);
-
-      if (!suppressTaskRetry) task.retryCount++;
-      if (!suppressTaskRetry && task.retryCount < task.maxRetries) {
-        task.status = TaskStatus.PENDING;
-        task.progress = 0;
-        logTaskQueue(
-          `思维导图任务失败,将重试 (${task.retryCount}/${task.maxRetries}): ${task.title}`,
-        );
-      } else {
-        task.status = TaskStatus.FAILED;
-        task.completedAt = new Date();
-        logTaskQueue(`思维导图任务最终失败: ${task.title} - ${task.error}`);
-      }
-
-      task.errorDetails = this.buildTaskErrorDetails(
-        task,
-        error,
-        failedAtStage,
-      );
-      this.notifyComplete(taskId, false, task.error);
-    } finally {
-      this.processingTasks.delete(taskId);
-      this.taskAbortControllers.delete(taskId);
-      this.abortingTasks.delete(taskId);
-      await this.saveToStorage();
-    }
-  }
-
-  /**
-   * 获取思维导图任务
-   */
-  public getMindmapTasks(): TaskItem[] {
-    return this.getAllTasks().filter((t) => t.taskType === "mindmap");
-  }
-
-  /**
-   * 添加填表任务
-   */
-  public async addTableFillTask(
-    item: Zotero.Item,
-    priority: boolean = true,
-    options?: TaskItem["options"],
-  ): Promise<string> {
-    const { taskId } = await this.enqueueTableFillTask(item, priority, options);
-    return taskId;
-  }
-
-  /** 单篇刷新优先执行，多篇按队列批次执行。只返回本次接受刷新的任务。 */
-  public async refreshTableTasks(items: Zotero.Item[]): Promise<string[]> {
-    const priority = items.length === 1;
-    return this.enqueueTaskBatch(items, priority, async (item, batch) => {
-      const { taskId, enqueued } = await this.enqueueTableFillTask(
-        item,
-        priority,
-        { forceOverwrite: true },
-        batch,
-      );
-      return enqueued ? taskId : undefined;
-    });
-  }
-
-  private async enqueueTableFillTask(
-    item: Zotero.Item,
-    priority: boolean,
-    options?: TaskOptions,
-    batch?: TaskEnqueueBatch,
-  ): Promise<{ taskId: string; enqueued: boolean }> {
-    if (!isTableFeatureEnabled()) {
-      throw new Error(getString("task-error-table-feature-disabled"));
-    }
-
-    const taskId = `table-task-${item.id}`;
-    const existingTask = this.tasks.get(taskId);
-    if (existingTask) {
-      const queuedRefresh =
-        (existingTask.status === TaskStatus.PENDING ||
-          existingTask.status === TaskStatus.PRIORITY) &&
-        existingTask.options?.forceOverwrite;
-      if (queuedRefresh && options?.forceOverwrite) {
-        return { taskId, enqueued: false };
-      }
-      const shouldRun = await this.requeueExistingFixedTask(
-        existingTask,
-        item,
-        "tableFill",
-        priority,
-        queuedRefresh ? { ...options, forceOverwrite: true } : options,
-        getString("task-stage-waiting-start"),
-        batch,
-      );
-      if (!shouldRun) return { taskId, enqueued: false };
-    } else {
-      const task: TaskItem = {
-        id: taskId,
-        itemId: item.id,
-        title: item.getField("title") as string,
-        status: priority ? TaskStatus.PRIORITY : TaskStatus.PENDING,
-        progress: 0,
-        createdAt: new Date(),
-        retryCount: 0,
-        maxRetries: 2,
-        taskType: "tableFill",
-        workflowStage: getString("task-stage-waiting-start"),
-        options,
-      };
-      this.tasks.set(taskId, task);
-      await this.saveEnqueueChanges(batch);
-      logTaskQueue(`添加填表任务: ${task.title} (${taskId})`);
-    }
-
-    this.startEnqueuedTask(taskId, priority, batch);
-    return { taskId, enqueued: true };
-  }
-
-  /**
-   * 执行填表任务
-   */
-  private async executeTableFillTask(taskId: string): Promise<void> {
-    const task = this.tasks.get(taskId);
-    if (!task || task.taskType !== "tableFill") return;
-
-    if (!isTableFeatureEnabled()) {
-      task.status = TaskStatus.FAILED;
-      task.error = getString("task-error-table-feature-disabled");
-      task.errorDetails = task.error;
-      task.workflowStage = getString("task-stage-disabled");
-      task.completedAt = new Date();
-      this.notifyComplete(taskId, false, task.error);
-      await this.saveToStorage();
-      return;
-    }
-
-    if (
-      task.status === TaskStatus.PROCESSING ||
-      task.status === TaskStatus.COMPLETED
-    )
-      return;
-
-    task.status = TaskStatus.PROCESSING;
-    task.startedAt = new Date();
-    task.progress = 0;
-    task.error = undefined;
-    task.errorDetails = undefined;
-    task.workflowStage = getString("task-stage-initializing");
-    this.processingTasks.add(taskId);
-    this.abortingTasks.delete(taskId);
-    const abortController = createTaskAbortController();
-    this.taskAbortControllers.set(taskId, abortController);
-    await this.saveToStorage();
-
-    try {
-      const item = await Zotero.Items.getAsync(task.itemId);
-      if (!item) throw new Error(getString("task-error-item-not-found"));
-
-      const { LiteratureReviewService } =
-        await import("./literatureReviewService");
-      const { getPref } = await import("../utils/prefs");
-      const { getConfiguredTableTemplate, getConfiguredTableFillPrompt } =
-        await import("../utils/prompts");
-
-      const tableTemplate = getConfiguredTableTemplate(
-        getPref("tableTemplate" as any) as string,
-      );
-      const fillPrompt = getConfiguredTableFillPrompt(
-        getPref("tableFillPrompt" as any) as string,
-      );
-
-      task.workflowStage = getString("progress-pdf-extracting");
-      task.progress = 20;
-      this.notifyProgress(taskId, 20, getString("progress-pdf-extracting"));
-
-      // 找到 PDF 附件
-      const attachmentIDs = (item as any).getAttachments?.() || [];
-      let pdfAtt: Zotero.Item | null = null;
-      for (const attId of attachmentIDs) {
-        const att = await Zotero.Items.getAsync(attId);
-        if (att && (att as any).isPDFAttachment?.()) {
-          pdfAtt = att;
-          break;
-        }
-      }
-
-      if (!pdfAtt) throw new Error(getString("task-error-no-pdf-short"));
-
-      task.workflowStage = getString("task-stage-table-filling");
-      task.progress = 40;
-      this.notifyProgress(taskId, 40, getString("task-stage-table-filling"));
-
-      const tableContent = await LiteratureReviewService.fillTableForSinglePDF(
-        item,
-        pdfAtt,
-        tableTemplate,
-        fillPrompt,
-        undefined,
-        abortController.signal,
-      );
-
-      task.workflowStage = getString("progress-note-saving");
-      task.progress = 80;
-      this.notifyProgress(taskId, 80, getString("progress-note-saving"));
-
-      await LiteratureReviewService.saveTableNote(
-        item,
-        tableContent,
-        task.options?.forceOverwrite === true,
-      );
-
-      task.status = TaskStatus.COMPLETED;
-      task.progress = 100;
-      task.workflowStage = getString("progress-completed");
-      task.completedAt = new Date();
-      task.duration = Math.floor(
-        (task.completedAt.getTime() - task.startedAt!.getTime()) / 1000,
-      );
-
-      logTaskQueue(`填表任务完成: ${task.title} (耗时${task.duration}秒)`);
-      this.notifyComplete(taskId, true);
-    } catch (error: any) {
-      const failedAtStage = task.workflowStage;
-      task.error = this.getTaskErrorMessage(error);
-      task.workflowStage = getString("progress-failed");
-      const suppressTaskRetry = this.shouldSuppressTaskRetry(error, task);
-      if (!suppressTaskRetry) task.retryCount++;
-      if (!suppressTaskRetry && task.retryCount < task.maxRetries) {
-        task.status = TaskStatus.PENDING;
-        task.progress = 0;
-      } else {
-        task.status = TaskStatus.FAILED;
-        task.completedAt = new Date();
-      }
-      task.errorDetails = this.buildTaskErrorDetails(
-        task,
-        error,
-        failedAtStage,
-      );
-      this.notifyComplete(taskId, false, task.error);
-    } finally {
-      this.processingTasks.delete(taskId);
-      this.taskAbortControllers.delete(taskId);
-      this.abortingTasks.delete(taskId);
-      await this.saveToStorage();
-    }
-  }
-
-  /**
-   * 添加综述任务
-   */
-  public async addReviewTask(
-    collection: Zotero.Collection,
-    pdfAttachments: Zotero.Item[],
-    reviewName: string,
-    prompt?: string,
-    tableTemplate?: string,
-  ): Promise<string> {
-    const taskId = `review-task-${collection.id}`;
-
-    // 若已存在则更新
-    if (this.tasks.has(taskId)) {
-      const existing = this.tasks.get(taskId)!;
-      if (existing.status === TaskStatus.PROCESSING) {
-        logTaskQueue(`综述任务正在执行: ${taskId}`);
-        return taskId;
-      }
-      this.tasks.delete(taskId);
-    }
-
-    const task: TaskItem = {
-      id: taskId,
-      itemId: collection.id,
-      title: reviewName,
-      status: TaskStatus.PRIORITY,
-      progress: 0,
-      createdAt: new Date(),
-      retryCount: 0,
-      maxRetries: 1,
-      taskType: "review",
-      workflowStage: getString("task-stage-waiting-start"),
-      collectionId: collection.id,
-      pdfAttachmentIds: pdfAttachments.map((p) => p.id),
-      reviewName,
-      reviewPrompt:
-        prompt || getConfiguredTableReviewPrompt(getPref("tableReviewPrompt")),
-      tableTemplate,
-    };
-
-    this.tasks.set(taskId, task);
-    await this.saveToStorage();
-
-    logTaskQueue(`添加综述任务: ${task.title} (${taskId})`);
-
-    // 立即执行
-    this.executeTask(taskId).catch((e) => {
-      logTaskQueue(`综述任务执行失败: ${e}`);
-    });
-
-    return taskId;
-  }
-
-  /**
-   * 执行综述任务
-   */
-  private async executeReviewTask(taskId: string): Promise<void> {
-    const task = this.tasks.get(taskId);
-    if (!task || task.taskType !== "review") return;
-
-    if (
-      task.status === TaskStatus.PROCESSING ||
-      task.status === TaskStatus.COMPLETED
-    )
-      return;
-
-    task.status = TaskStatus.PROCESSING;
-    task.startedAt = new Date();
-    task.progress = 0;
-    task.error = undefined;
-    task.errorDetails = undefined;
-    task.workflowStage = getString("task-stage-initializing");
-    this.processingTasks.add(taskId);
-    this.abortingTasks.delete(taskId);
-    const abortController = createTaskAbortController();
-    this.taskAbortControllers.set(taskId, abortController);
-    await this.saveToStorage();
-
-    try {
-      if (!task.collectionId || !task.pdfAttachmentIds?.length) {
-        throw new Error(getString("task-error-review-params-incomplete"));
-      }
-
-      const collection = Zotero.Collections.get(
-        task.collectionId,
-      ) as Zotero.Collection;
-      if (!collection)
-        throw new Error(getString("task-error-collection-not-found"));
-
-      // 加载 PDF 附件
-      const pdfAttachments: Zotero.Item[] = [];
-      for (const attId of task.pdfAttachmentIds) {
-        const att = await Zotero.Items.getAsync(attId);
-        if (att) pdfAttachments.push(att);
-      }
-
-      if (pdfAttachments.length === 0)
-        throw new Error(getString("task-error-no-pdf-available"));
-
-      const { LiteratureReviewService } =
-        await import("./literatureReviewService");
-
-      const reviewName =
-        task.reviewName ||
-        getString("task-title-review", {
-          args: { collection: new Date().toISOString().slice(2, 10) },
-        });
-
-      await LiteratureReviewService.generateReview(
-        collection,
-        pdfAttachments,
-        reviewName,
-        task.reviewPrompt || "",
-        task.tableTemplate || "",
-        (message: string, progress: number) => {
-          task.progress = progress;
-          task.workflowStage = message;
-          this.notifyProgress(taskId, progress, message);
-          if (progress % 20 === 0 || progress === 100) {
-            this.saveToStorage().catch(() => {});
-          }
-        },
-        abortController.signal,
-      );
-
-      task.status = TaskStatus.COMPLETED;
-      task.progress = 100;
-      task.workflowStage = getString("progress-completed");
-      task.completedAt = new Date();
-      task.duration = Math.floor(
-        (task.completedAt.getTime() - task.startedAt!.getTime()) / 1000,
-      );
-
-      logTaskQueue(`综述任务完成: ${task.title} (耗时${task.duration}秒)`);
-      this.notifyComplete(taskId, true);
-    } catch (error: any) {
-      const failedAtStage = task.workflowStage;
-      task.error = this.getTaskErrorMessage(error);
-      task.workflowStage = getString("progress-failed");
-      task.status = TaskStatus.FAILED;
-      task.completedAt = new Date();
-      task.errorDetails = this.buildTaskErrorDetails(
-        task,
-        error,
-        failedAtStage,
-      );
-      this.notifyComplete(taskId, false, task.error);
-    } finally {
-      this.processingTasks.delete(taskId);
-      this.taskAbortControllers.delete(taskId);
-      this.abortingTasks.delete(taskId);
-      await this.saveToStorage();
-    }
-  }
-
-  /**
-   * 获取填表任务
-   */
-  public getTableFillTasks(): TaskItem[] {
-    return this.getAllTasks().filter((t) => t.taskType === "tableFill");
-  }
-
-  /**
-   * 获取综述任务
-   */
-  public getReviewTasks(): TaskItem[] {
-    return this.getAllTasks().filter((t) => t.taskType === "review");
-  }
-
-  /**
-   * 添加针对性提问任务
-   */
-  public async addTargetedQuestionTask(
-    collection: Zotero.Collection,
-    pdfAttachments: Zotero.Item[],
-    noteTitle: string,
-    targetedPrompt: string,
-    tableTemplate?: string,
-    options?: {
-      selectedTableEntries?: string[];
-      appendedTableEntries?: string[];
-    },
-  ): Promise<string> {
-    const taskId = `targeted-task-${collection.id}-${Date.now()}-${Math.floor(
-      Math.random() * 1000,
-    )}`;
-
-    const task: TaskItem = {
-      id: taskId,
-      itemId: collection.id,
-      title: noteTitle,
-      status: TaskStatus.PRIORITY,
-      progress: 0,
-      createdAt: new Date(),
-      retryCount: 0,
-      maxRetries: 1,
-      taskType: "targetedQuestion",
-      workflowStage: getString("task-stage-waiting-start"),
-      collectionId: collection.id,
-      pdfAttachmentIds: pdfAttachments.map((p) => p.id),
-      tableTemplate,
-      targetedPrompt,
-      targetedNoteTitle: noteTitle,
-      targetedSelectedTableEntries: options?.selectedTableEntries || [],
-      targetedAppendedTableEntries: options?.appendedTableEntries || [],
-    };
-
-    this.tasks.set(taskId, task);
-    await this.saveToStorage();
-
-    logTaskQueue(`添加针对性提问任务: ${task.title} (${taskId})`);
-
-    // 立即执行
-    this.executeTask(taskId).catch((e) => {
-      logTaskQueue(`针对性提问任务执行失败: ${e}`);
-    });
-
-    return taskId;
-  }
-
-  /**
-   * 执行针对性提问任务
-   */
-  private async executeTargetedQuestionTask(taskId: string): Promise<void> {
-    const task = this.tasks.get(taskId);
-    if (!task || task.taskType !== "targetedQuestion") return;
-
-    if (
-      task.status === TaskStatus.PROCESSING ||
-      task.status === TaskStatus.COMPLETED
-    )
-      return;
-
-    task.status = TaskStatus.PROCESSING;
-    task.startedAt = new Date();
-    task.progress = 0;
-    task.error = undefined;
-    task.errorDetails = undefined;
-    task.workflowStage = getString("task-stage-initializing");
-    this.processingTasks.add(taskId);
-    this.abortingTasks.delete(taskId);
-    const abortController = createTaskAbortController();
-    this.taskAbortControllers.set(taskId, abortController);
-    await this.saveToStorage();
-
-    try {
-      if (
-        !task.collectionId ||
-        !task.pdfAttachmentIds?.length ||
-        !task.targetedPrompt
-      ) {
-        throw new Error(
-          getString("task-error-targeted-question-params-incomplete"),
-        );
-      }
-
-      const collection = Zotero.Collections.get(
-        task.collectionId,
-      ) as Zotero.Collection;
-      if (!collection)
-        throw new Error(getString("task-error-collection-not-found"));
-
-      const pdfAttachments: Zotero.Item[] = [];
-      for (const attId of task.pdfAttachmentIds) {
-        const att = await Zotero.Items.getAsync(attId);
-        if (att) pdfAttachments.push(att);
-      }
-      if (pdfAttachments.length === 0)
-        throw new Error(getString("task-error-no-pdf-available"));
-
-      const { LiteratureReviewService } =
-        await import("./literatureReviewService");
-      const noteTitle =
-        task.targetedNoteTitle ||
-        getString("task-title-targeted-question", {
-          args: { question: new Date().toISOString().slice(2, 10) },
-        });
-
-      await LiteratureReviewService.generateTargetedAnswer(
-        collection,
-        pdfAttachments,
-        noteTitle,
-        task.targetedPrompt,
-        task.tableTemplate || "",
-        {
-          selectedTableEntries: task.targetedSelectedTableEntries || [],
-          appendedTableEntries: task.targetedAppendedTableEntries || [],
-        },
-        (message: string, progress: number) => {
-          task.progress = progress;
-          task.workflowStage = message;
-          this.notifyProgress(taskId, progress, message);
-          if (progress % 20 === 0 || progress === 100) {
-            this.saveToStorage().catch(() => {});
-          }
-        },
-        abortController.signal,
-      );
-
-      task.status = TaskStatus.COMPLETED;
-      task.progress = 100;
-      task.workflowStage = getString("progress-completed");
-      task.completedAt = new Date();
-      task.duration = Math.floor(
-        (task.completedAt.getTime() - task.startedAt!.getTime()) / 1000,
-      );
-
-      logTaskQueue(
-        `针对性提问任务完成: ${task.title} (耗时${task.duration}秒)`,
-      );
-      this.notifyComplete(taskId, true);
-    } catch (error: any) {
-      const failedAtStage = task.workflowStage;
-      task.error = this.getTaskErrorMessage(error);
-      task.workflowStage = getString("progress-failed");
-      task.status = TaskStatus.FAILED;
-      task.completedAt = new Date();
-      task.errorDetails = this.buildTaskErrorDetails(
-        task,
-        error,
-        failedAtStage,
-      );
-      this.notifyComplete(taskId, false, task.error);
-    } finally {
-      this.processingTasks.delete(taskId);
-      this.taskAbortControllers.delete(taskId);
-      this.abortingTasks.delete(taskId);
-      await this.saveToStorage();
-    }
-  }
-
-  /**
-   * 获取针对性提问任务
-   */
-  public getTargetedQuestionTasks(): TaskItem[] {
-    return this.getAllTasks().filter((t) => t.taskType === "targetedQuestion");
-  }
-
-  /**
    * 清空指定文献和任务类型对应的队列记录。
    *
    * 用于批量删除 zotero-aiuto 笔记时同步移除旧任务，再按需要重新入普通队列。
@@ -2033,7 +1527,9 @@ export class TaskQueueManager {
 
       if (
         task.status === TaskStatus.PROCESSING &&
-        (taskType === "summary" || taskType === "deepRead")
+        (taskType === "summary" ||
+          taskType === "deepRead" ||
+          taskType === "template")
       ) {
         const controller = this.taskAbortControllers.get(taskId);
         controller?.abort(getString("provider-error-aborted"));
@@ -2308,7 +1804,11 @@ export class TaskQueueManager {
     }
 
     const taskType = task.taskType || "summary";
-    if (taskType !== "summary" && taskType !== "deepRead") {
+    if (
+      taskType !== "summary" &&
+      taskType !== "deepRead" &&
+      taskType !== "template"
+    ) {
       throw new Error(getString("task-error-abort-unsupported-type"));
     }
 
@@ -2366,12 +1866,14 @@ export class TaskQueueManager {
    * 同状态内按创建时间升序
    */
   public getSortedTasks(): TaskItem[] {
-    const statusOrder = {
+    const statusOrder: Record<TaskStatus, number> = {
       [TaskStatus.PRIORITY]: 1,
       [TaskStatus.PROCESSING]: 2,
       [TaskStatus.PENDING]: 3,
       [TaskStatus.FAILED]: 4,
-      [TaskStatus.COMPLETED]: 5,
+      [TaskStatus.BLOCKED]: 5,
+      [TaskStatus.SKIPPED]: 6,
+      [TaskStatus.COMPLETED]: 7,
     };
 
     return this.getAllTasks().sort((a, b) => {
@@ -2379,6 +1881,14 @@ export class TaskQueueManager {
       const statusDiff = statusOrder[a.status] - statusOrder[b.status];
       if (statusDiff !== 0) {
         return statusDiff;
+      }
+
+      if (
+        a.pipelineRunId &&
+        a.pipelineRunId === b.pipelineRunId &&
+        (a.pipelineOrder ?? 0) !== (b.pipelineOrder ?? 0)
+      ) {
+        return (a.pipelineOrder ?? 0) - (b.pipelineOrder ?? 0);
       }
 
       // 同状态按创建时间排序
@@ -2402,6 +1912,8 @@ export class TaskQueueManager {
     const completed = tasks.filter(
       (t) => t.status === TaskStatus.COMPLETED,
     ).length;
+    const skipped = tasks.filter((t) => t.status === TaskStatus.SKIPPED).length;
+    const blocked = tasks.filter((t) => t.status === TaskStatus.BLOCKED).length;
     const failed = tasks.filter((t) => t.status === TaskStatus.FAILED).length;
 
     const successRate =
@@ -2415,6 +1927,8 @@ export class TaskQueueManager {
       priority,
       processing,
       completed,
+      skipped,
+      blocked,
       failed,
       successRate,
     };
@@ -2514,6 +2028,10 @@ export class TaskQueueManager {
       clearInterval(this.executorTimerId);
       this.executorTimerId = null;
     }
+    if (this.pipelineAdvanceTimerId !== null) {
+      clearTimeout(this.pipelineAdvanceTimerId);
+      this.pipelineAdvanceTimerId = null;
+    }
 
     logTaskQueue("停止队列执行器");
   }
@@ -2600,7 +2118,9 @@ export class TaskQueueManager {
   /**
    * 执行下一批任务
    *
-   * 并行执行 batchSize 个任务，所有任务完成后再进入下一个间隔周期
+   * 并行执行最多 batchSize 个不同文献条目的任务：
+   * - 同一 itemId 同一时刻最多只有 1 个任务处于 PROCESSING
+   * - 同一 pipelineRunId 下的任务严格按 pipelineOrder 升序出队
    */
   private async executeNextBatch(): Promise<void> {
     if (
@@ -2612,16 +2132,37 @@ export class TaskQueueManager {
     }
 
     this.isBatchRunning = true;
+    const progressedPipelineIds = new Set<string>();
 
     try {
       this.mergeStoredDeletedFixedTasks();
-      // 获取待处理任务
+
+      // 先推进已失败/被阻断前置依赖的阻断传播
+      const preBlocked = this.propagatePipelineBlocking();
+      if (preBlocked.length > 0) {
+        await this.saveToStorage();
+        this.notifyBlockedTasks(preBlocked);
+      }
+
+      const processingItemIds = new Set<number>();
+      for (const task of this.tasks.values()) {
+        if (task.status === TaskStatus.PROCESSING) {
+          processingItemIds.add(task.itemId);
+        }
+      }
+      for (const processingId of this.processingTasks) {
+        const task = this.tasks.get(processingId);
+        if (task) processingItemIds.add(task.itemId);
+      }
+
+      // 获取待处理任务（按优先级、pipelineOrder、创建时间排序）
       const pendingTasks = this.getAllTasks()
         .filter(
           (task) =>
             (task.status === TaskStatus.PRIORITY ||
               task.status === TaskStatus.PENDING) &&
-            !this.isTaskDeletedByUser(task),
+            !this.isTaskDeletedByUser(task) &&
+            this.isTaskPipelineEligible(task),
         )
         .sort((a, b) => {
           if (
@@ -2636,6 +2177,14 @@ export class TaskQueueManager {
           ) {
             return 1;
           }
+          if (
+            a.pipelineRunId &&
+            a.pipelineRunId === b.pipelineRunId &&
+            a.itemId === b.itemId
+          ) {
+            const orderDiff = (a.pipelineOrder ?? 0) - (b.pipelineOrder ?? 0);
+            if (orderDiff !== 0) return orderDiff;
+          }
           return a.createdAt.getTime() - b.createdAt.getTime();
         });
 
@@ -2644,14 +2193,29 @@ export class TaskQueueManager {
         return;
       }
 
-      // 选取本批次要执行的任务（最多 batchSize 个）
-      const tasksToExecute = pendingTasks.slice(0, this.batchSize);
+      // 选取本批次要执行的任务：同一 itemId 最多 1 个，跨条目并发上限 batchSize
+      const tasksToExecute: TaskItem[] = [];
+      const selectedItemIds = new Set<number>(processingItemIds);
+      for (const candidate of pendingTasks) {
+        if (tasksToExecute.length >= this.batchSize) break;
+        if (selectedItemIds.has(candidate.itemId)) continue;
+        selectedItemIds.add(candidate.itemId);
+        tasksToExecute.push(candidate);
+        if (candidate.pipelineRunId) {
+          progressedPipelineIds.add(candidate.pipelineRunId);
+        }
+      }
+
+      if (tasksToExecute.length === 0) {
+        logTaskQueue("所有待处理任务均被同条目执行中任务阻塞");
+        return;
+      }
 
       logTaskQueue(
         `开始并行执行批次任务: ${tasksToExecute.length} 个 (批次大小=${this.batchSize})`,
       );
 
-      // 并行执行所有任务
+      // 并行执行本批选中任务（均来自不同 itemId）
       const taskPromises = tasksToExecute.map(async (task) => {
         logTaskQueue(`启动任务: ${task.title}`);
         const wasQuickFail = await this.executeTask(task.id);
@@ -2679,6 +2243,24 @@ export class TaskQueueManager {
 
       if (!hasPending && this.processingTasks.size === 0 && this.isRunning) {
         this.stop();
+      } else if (
+        !this.isShutDown &&
+        this.isRunning &&
+        progressedPipelineIds.size > 0
+      ) {
+        const hasMoreInPipeline = this.getAllTasks().some(
+          (task) =>
+            Boolean(task.pipelineRunId) &&
+            progressedPipelineIds.has(task.pipelineRunId!) &&
+            (task.status === TaskStatus.PRIORITY ||
+              task.status === TaskStatus.PENDING),
+        );
+        if (hasMoreInPipeline && this.pipelineAdvanceTimerId === null) {
+          this.pipelineAdvanceTimerId = globalThis.setTimeout(() => {
+            this.pipelineAdvanceTimerId = null;
+            void this.executeNextBatch();
+          }, 0) as unknown as number;
+        }
       }
     }
   }
@@ -2706,42 +2288,31 @@ export class TaskQueueManager {
       return false;
     }
 
-    // 非普通总结任务转交到各自执行器，避免误走默认总结流程
-    if (
-      task.taskType &&
-      task.taskType !== "summary" &&
-      task.taskType !== "deepRead"
-    ) {
-      if (task.taskType === "imageSummary") {
-        await this.executeImageSummaryTask(taskId);
-        return false;
-      }
-      if (task.taskType === "mindmap") {
-        await this.executeMindmapTask(taskId);
-        return false;
-      }
-      if (task.taskType === "tableFill") {
-        await this.executeTableFillTask(taskId);
-        return false;
-      }
-      if (task.taskType === "review") {
-        await this.executeReviewTask(taskId);
-        return false;
-      }
-      if (task.taskType === "targetedQuestion") {
-        await this.executeTargetedQuestionTask(taskId);
-        return false;
-      }
-    }
-
     // 防止任务被重复执行（竞态条件保护）
-    // 如果任务已在处理中或已完成，跳过执行
+    // 如果任务已在处理中或已完成/已跳过/已阻断，跳过执行
     if (
       task.status === TaskStatus.PROCESSING ||
-      task.status === TaskStatus.COMPLETED
+      task.status === TaskStatus.COMPLETED ||
+      task.status === TaskStatus.SKIPPED ||
+      task.status === TaskStatus.BLOCKED
     ) {
-      logTaskQueue(`任务已在处理中或已完成，跳过重复执行: ${taskId}`);
+      logTaskQueue(`任务已处于终态或处理中，跳过重复执行: ${taskId}`);
       return false;
+    }
+
+    // 执行前检查串联前置依赖是否已失败/阻断
+    if (task.pipelineRunId) {
+      const blockedList = this.propagatePipelineBlocking(
+        task.pipelineRunId,
+        task.itemId,
+      );
+      if (blockedList.length > 0) {
+        await this.saveToStorage();
+        this.notifyBlockedTasks(blockedList);
+      }
+      if ((task.status as TaskStatus) === TaskStatus.BLOCKED) {
+        return true;
+      }
     }
 
     // 更新任务状态为处理中
@@ -2750,6 +2321,8 @@ export class TaskQueueManager {
     task.progress = 0;
     task.error = undefined;
     task.errorDetails = undefined;
+    task.skipReason = undefined;
+    task.blockedByTemplateIds = undefined;
     task.workflowStage = undefined;
     task.stage = undefined;
     task.stageLabel = undefined;
@@ -2760,23 +2333,29 @@ export class TaskQueueManager {
     const abortController = createTaskAbortController();
     this.taskAbortControllers.set(taskId, abortController);
     await this.saveToStorage();
+    const isTemplateTask = task.taskType === "template";
     const isDeepReadTask = task.taskType === "deepRead";
-    this.updateTaskProgress(
-      task,
-      task.progress,
-      isDeepReadTask
+    const startedMessage = isTemplateTask
+      ? getString("task-started-template", {
+          args: { name: task.templateName || task.templateId || "" },
+        })
+      : isDeepReadTask
         ? getString("task-started-deep-read")
-        : getString("task-started-summary"),
-      {
-        stage: "preparing",
-        label: isDeepReadTask
-          ? getString("task-stage-processing-deep-read")
-          : getString("task-stage-processing-summary"),
-        detail: getString("task-detail-started", {
-          args: { title: task.title },
-        }),
-      },
-    );
+        : getString("task-started-summary");
+    const startedLabel = isTemplateTask
+      ? getString("task-stage-processing-template", {
+          args: { name: task.templateName || task.templateId || "" },
+        })
+      : isDeepReadTask
+        ? getString("task-stage-processing-deep-read")
+        : getString("task-stage-processing-summary");
+    this.updateTaskProgress(task, task.progress, startedMessage, {
+      stage: "preparing",
+      label: startedLabel,
+      detail: getString("task-detail-started", {
+        args: { title: task.title },
+      }),
+    });
     this.notifyStream(taskId, { type: "start", title: task.title });
 
     logTaskQueue(`开始执行任务: ${task.title} (${taskId})`);
@@ -2799,6 +2378,121 @@ export class TaskQueueManager {
         this.notifyComplete(taskId, false, getInvalidAiSourceItemMessage());
         logTaskQueue(
           `[zotero-aiuto] 任务目标不是顶层文献，已跳过执行: ${task.title} (${taskId})`,
+        );
+        return false;
+      }
+
+      if (isTemplateTask) {
+        const template = this.getTemplateOrThrow(task.templateId || "");
+        task.templateName = template.name;
+
+        if (template.inputs.attachmentFulltext) {
+          this.updateTaskProgress(
+            task,
+            5,
+            getString("task-detail-checking-pdf-attachment"),
+            {
+              stage: "pdf-checking",
+              label: getString("progress-pdf-checking"),
+              detail: getString("task-detail-checking-pdf-attachment"),
+            },
+          );
+          const hasAnalyzable =
+            await ContentExtractor.hasAnalyzableAttachment(item);
+          if (!hasAnalyzable) {
+            throw new Error(getNoPdfErrorMessage());
+          }
+        }
+
+        const result = await this.runTemplate(template, item, {
+          forceOverwrite: Boolean(
+            task.forceOverwrite ?? task.options?.forceOverwrite,
+          ),
+          abortSignal: abortController.signal,
+          onProgress: (info) => {
+            const mappedStage: TaskStage =
+              info.stage === "skipped"
+                ? "skipped"
+                : info.stage === "completed"
+                  ? "completed"
+                  : info.stage === "extracting"
+                    ? "pdf-extracting"
+                    : info.stage === "chapter-planning"
+                      ? "deepread-planning"
+                      : info.stage === "chapter"
+                        ? "deepread-round"
+                        : info.stage === "actions"
+                          ? "saving-note"
+                          : "preparing";
+            this.updateTaskProgress(task, info.progress, info.message, {
+              stage: mappedStage,
+              label: info.message,
+              detail: info.stepName || info.chapterTitle,
+              currentRound: info.chapterIndex,
+              totalRounds: info.chapterTotal,
+            });
+          },
+          onStreamChunk: (chunk) => {
+            if (this.abortingTasks.has(taskId)) return;
+            try {
+              this.notifyStream(taskId, { type: "chunk", chunk });
+            } catch (e) {
+              logTaskQueue(`流式内容广播失败: ${e}`);
+            }
+          },
+        });
+
+        if (this.abortingTasks.has(taskId) || abortController.signal.aborted) {
+          throw new Error(getString("provider-error-aborted"));
+        }
+
+        const completedAt = new Date();
+        task.completedAt = completedAt;
+        task.duration = task.startedAt
+          ? Math.floor(
+              (completedAt.getTime() - task.startedAt.getTime()) / 1000,
+            )
+          : 0;
+
+        if (result.status === "skipped") {
+          task.status = TaskStatus.SKIPPED;
+          task.skipReason =
+            result.skipResult?.reason ||
+            getString("template-progress-skipped", {
+              args: { name: template.name },
+            });
+          task.outputSummary = task.skipReason;
+          this.updateTaskProgress(task, 100, task.skipReason, {
+            stage: "skipped",
+            label: getString("task-queue-status-skipped"),
+            detail: task.skipReason,
+          });
+          await this.saveToStorage();
+          this.notifyComplete(taskId, true);
+          this.notifyStream(taskId, { type: "finish" });
+          logTaskQueue(
+            `模板任务已跳过: ${task.title} / ${template.name} (${task.skipReason})`,
+          );
+          return true;
+        }
+
+        task.status = TaskStatus.COMPLETED;
+        task.outputSummary = this.buildTemplateOutputSummary(result);
+        this.updateTaskProgress(
+          task,
+          100,
+          getString("task-queue-detail-task-completed"),
+          {
+            stage: "completed",
+            label: getString("progress-completed"),
+            detail: task.outputSummary,
+          },
+        );
+        await this.saveToStorage();
+        this.notifyComplete(taskId, true);
+        this.notifyStream(taskId, { type: "finish" });
+        logTaskQueue(
+          `模板任务完成: ${task.title} / ${template.name} (耗时${task.duration}秒)`,
         );
         return false;
       }
@@ -2922,10 +2616,6 @@ export class TaskQueueManager {
       this.notifyComplete(taskId, true);
       // 发送结束事件
       this.notifyStream(taskId, { type: "finish" });
-      // 自动触发一图总结（如果设置已启用且是普通总结任务）
-      if (!task.taskType || task.taskType === "summary") {
-        this.maybeAutoTriggerImageSummary(task.itemId);
-      }
       return false; // 非快速失败，计入批次
     } catch (error: any) {
       // 任务失败
@@ -2945,7 +2635,18 @@ export class TaskQueueManager {
       const isNoPdfError =
         task.error === getNoPdfErrorMessage() ||
         task.error === getLegacyNoPdfErrorMessage();
-      if (isTaskAborted || isNoPdfError || suppressTaskRetry) {
+      const isTemplateNotFound =
+        task.taskType === "template" &&
+        task.error ===
+          getString("task-error-template-not-found", {
+            args: { templateId: task.templateId || "" },
+          });
+      if (
+        isTaskAborted ||
+        isNoPdfError ||
+        isTemplateNotFound ||
+        suppressTaskRetry
+      ) {
         task.status = TaskStatus.FAILED;
         task.completedAt = new Date();
         logTaskQueue(
@@ -2993,6 +2694,17 @@ export class TaskQueueManager {
       );
       this.notifyComplete(taskId, false, task.error);
       this.notifyStream(taskId, { type: "error" });
+
+      if (task.status === TaskStatus.FAILED && task.pipelineRunId) {
+        const newlyBlocked = this.propagatePipelineBlocking(
+          task.pipelineRunId,
+          task.itemId,
+        );
+        if (newlyBlocked.length > 0) {
+          this.notifyBlockedTasks(newlyBlocked);
+        }
+      }
+
       return isNoPdfError; // 无 PDF 错误时返回 true，表示快速失败
     } finally {
       // 移除处理中标记
@@ -3335,35 +3047,6 @@ export class TaskQueueManager {
     });
   }
 
-  /**
-   * 检查是否应该自动触发一图总结
-   * 只有当设置启用且任务是普通总结任务时才触发
-   */
-  private async maybeAutoTriggerImageSummary(itemId: number): Promise<void> {
-    try {
-      const { getPref } = await import("../utils/prefs");
-      const autoTrigger =
-        (getPref("autoImageSummaryOnComplete" as any) as boolean) || false;
-
-      if (!autoTrigger) {
-        return;
-      }
-
-      // 获取 Zotero Item
-      const item = await Zotero.Items.getAsync(itemId);
-      if (!item) {
-        return;
-      }
-
-      logTaskQueue(
-        `[zotero-aiuto] 自动触发一图总结: ${item.getField("title")}`,
-      );
-      await this.addImageSummaryTask(item);
-    } catch (error) {
-      logTaskQueue(`[zotero-aiuto] 自动触发一图总结失败:`, error);
-    }
-  }
-
   // ==================== 持久化 ====================
 
   private isTaskDeletedByUser(task: TaskItem): boolean {
@@ -3460,11 +3143,21 @@ export class TaskQueueManager {
 
       this.loadDeletedFixedTasksFromData(data);
 
-      // 恢复任务数据
+      // 恢复任务数据（向下兼容映射旧 summary / deepRead 任务的 templateId）
       this.tasks.clear();
       for (const taskData of data.tasks || []) {
+        const legacyTaskType = (taskData.taskType || "summary") as TaskType;
+        const mappedTemplateId =
+          taskData.templateId ||
+          (legacyTaskType === "deepRead"
+            ? BUILTIN_DEEP_READ_TEMPLATE_ID
+            : legacyTaskType === "summary"
+              ? BUILTIN_SUMMARY_TEMPLATE_ID
+              : undefined);
         const task: TaskItem = {
           ...taskData,
+          taskType: legacyTaskType,
+          ...(mappedTemplateId ? { templateId: mappedTemplateId } : {}),
           createdAt: new Date(taskData.createdAt),
           startedAt: taskData.startedAt
             ? new Date(taskData.startedAt)

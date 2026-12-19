@@ -6,8 +6,7 @@
  */
 
 import { version, config, repository, author } from "../../../../package.json";
-import { createCard, createStyledButton } from "../ui/components";
-import { openInteractiveOnboardingTour } from "../../onboarding";
+import { createCard } from "../ui/components";
 import { getString } from "../../../utils/locale";
 
 export class AboutPage {
@@ -33,16 +32,6 @@ export class AboutPage {
       paddingBottom: "10px",
     });
     this.container.appendChild(title);
-
-    const tutorialButton = createStyledButton(
-      getString("settings-about-open-tutorial"),
-      "#00a67e",
-      "medium",
-    );
-    tutorialButton.addEventListener("click", () => {
-      void openInteractiveOnboardingTour("settings");
-    });
-    this.container.appendChild(tutorialButton);
 
     const aboutContent = doc.createElement("div");
     Object.assign(aboutContent.style, {

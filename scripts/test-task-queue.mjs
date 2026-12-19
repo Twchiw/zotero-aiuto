@@ -13,6 +13,9 @@ await build({
       "taskQueue.batch-enqueue",
       "taskQueue.source-filter",
       "taskQueue.settings-resume",
+      "taskQueue.pipeline",
+      "autoScanManager",
+      "libraryStatusColumn",
     ]
       .map((name) => `import './test/${name}.test.ts';`)
       .join("\n"),

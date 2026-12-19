@@ -1,50 +1,67 @@
 import { config } from "../../package.json";
 import { getString } from "../utils/locale";
-import { legacyItemColumns } from "../compatibility/legacyUi";
-import { isLegacyHost } from "../compatibility/host";
 import {
   isDeepReadNote,
   isRegularSummaryNote,
+  hasNoteTag,
   type NoteTag,
 } from "./aiNoteClassifier";
-import { hasIncompleteDeepReadContent } from "./deepReadEngine";
+import {
+  hasDeepReadV2Slots,
+  hasIncompleteDeepReadContent,
+  hasRunnableDeepReadSlots,
+} from "./deepReadEngine";
 import { TaskQueueManager, TaskStatus, type TaskItem } from "./taskQueue";
+import {
+  BUILTIN_DEEP_READ_TEMPLATE_ID,
+  BUILTIN_SUMMARY_TEMPLATE_ID,
+} from "./templates/builtinTemplates";
+import { readItemFieldValue } from "./templates/itemFieldService";
+import {
+  evaluateSkipRulesPure,
+  extractNoteTitle,
+} from "./templates/skipRuleEngine";
+import {
+  buildEmptyContextSnapshot,
+  formatIsoDate,
+  renderTemplateString,
+} from "./templates/templateRenderer";
+import { TemplateStore } from "./templates/templateStore";
+import {
+  getTemplateNoteTag,
+  type ProcessingTemplate,
+  type SkipCondition,
+  type SkipEvaluationNote,
+  type TemplateContextSnapshot,
+} from "./templates/types";
+import { listLibraryCollections } from "./zoteroItemTaxonomy";
 
-type AiStatusColumnKind = "summary" | "deepRead";
+export const OVERALL_STATUS_COLUMN_DATA_KEY = "zoteroAiutoOverallStatus";
+export const TEMPLATE_STATUS_COLUMN_PREFIX = "zoteroAiutoTemplate_";
 
-const COLUMN_CONFIGS = [
-  {
-    kind: "summary",
-    dataKey: "zoteroAiutoSummaryStatus",
-    labelKey: "library-status-column-summary",
-  },
-  {
-    kind: "deepRead",
-    dataKey: "zoteroAiutoDeepReadStatus",
-    labelKey: "library-status-column-deep-read",
-  },
-] as const satisfies Array<{
-  kind: AiStatusColumnKind;
-  dataKey: string;
-  labelKey: string;
-}>;
-
-const DEFAULT_STATUS_JSON = JSON.stringify({
-  status: "idle",
-  progress: 0,
-  tooltip: "",
-} satisfies LibraryStatusColumnData);
-
-type SummaryColumnStatus =
-  "idle" | "queued" | "processing" | "completed" | "failed";
-
-export interface LibraryStatusColumnData {
-  status: SummaryColumnStatus;
-  progress: number;
-  tooltip: string;
+export function getTemplateStatusColumnDataKey(templateId: string): string {
+  return `${TEMPLATE_STATUS_COLUMN_PREFIX}${templateId}`;
 }
 
-export type SummaryTaskLike = Pick<
+export type TemplateColumnStatus =
+  | "idle"
+  | "queued"
+  | "processing"
+  | "completed"
+  | "partial"
+  | "failed"
+  | "blocked"
+  | "skipped";
+
+export interface LibraryStatusColumnData {
+  status: TemplateColumnStatus;
+  progress: number;
+  tooltip: string;
+  completedCount?: number;
+  totalCount?: number;
+}
+
+export type StatusTaskLike = Pick<
   TaskItem,
   | "id"
   | "itemId"
@@ -54,18 +71,34 @@ export type SummaryTaskLike = Pick<
   | "completedAt"
   | "error"
   | "taskType"
+  | "templateId"
+  | "templateName"
+  | "skipReason"
+  | "blockedByTemplateIds"
 >;
 
-let registeredDataKeys: string[] = [];
+const DEFAULT_STATUS_JSON = JSON.stringify({
+  status: "idle",
+  progress: 0,
+  tooltip: "",
+} satisfies LibraryStatusColumnData);
+
+interface RegisteredColumnEntry {
+  templateId: string;
+  dataKey: string;
+  label: string;
+}
+
+let overallColumnDataKey: string | null = null;
+const registeredTemplateColumns = new Map<string, RegisteredColumnEntry>();
 let notifierID: string | null = null;
 let unsubscribeProgress: (() => void) | null = null;
 let unsubscribeComplete: (() => void) | null = null;
 let refreshTimer: number | null = null;
-const DEFAULT_REFRESH_DELAY_MS = 3000;
+const DEFAULT_REFRESH_DELAY_MS = 1500;
 const pendingRefreshItemIDs = new Set<number>();
 let forceRefreshAll = false;
-const summaryNoteCache = new Map<number, boolean>();
-const deepReadNoteCache = new Map<number, boolean>();
+const templateArtifactCache = new Map<string, boolean>();
 
 function logLibraryStatusColumn(...args: Parameters<ZToolkit["log"]>): void {
   try {
@@ -77,97 +110,62 @@ function logLibraryStatusColumn(...args: Parameters<ZToolkit["log"]>): void {
   }
 }
 
-export function isSummaryTask(task: SummaryTaskLike): boolean {
-  return !task.taskType || task.taskType === "summary";
+function getCacheKey(itemId: number, templateId: string): string {
+  return `${itemId}::${templateId}`;
 }
 
-export function isDeepReadTask(task: SummaryTaskLike): boolean {
-  return task.taskType === "deepRead";
-}
-
-export function resolveSummaryStatusFromTasks(
-  tasks: SummaryTaskLike[],
-  hasSummaryNote: boolean,
-): LibraryStatusColumnData {
-  return resolveKindStatus(
-    tasks,
-    hasSummaryNote,
-    "summary",
-    getString("library-status-summary"),
-  );
-}
-
-export function resolveDeepReadStatusFromTasks(
-  tasks: SummaryTaskLike[],
-  hasDeepReadNote: boolean,
-): LibraryStatusColumnData {
-  return resolveKindStatus(
-    tasks,
-    hasDeepReadNote,
-    "deepRead",
-    getString("library-status-deep-read"),
-  );
-}
-
-export function resolveCombinedAiStatusFromTasks(
-  tasks: SummaryTaskLike[],
-  hasSummaryNote: boolean,
-  hasDeepReadNote: boolean,
-): LibraryStatusColumnData {
-  const summary = resolveKindStatus(
-    tasks,
-    hasSummaryNote,
-    "summary",
-    getString("library-status-summary"),
-  );
-  const deepRead = resolveKindStatus(
-    tasks,
-    hasDeepReadNote,
-    "deepRead",
-    getString("library-status-deep-read"),
-  );
-  const parts = [summary.tooltip, deepRead.tooltip];
-
-  if (summary.status === "processing" || deepRead.status === "processing") {
-    const active = summary.status === "processing" ? summary : deepRead;
-    return {
-      status: "processing",
-      progress: active.progress,
-      tooltip: parts.join("\n"),
-    };
+function invalidateItemCache(itemId: number): void {
+  const prefix = `${itemId}::`;
+  for (const key of Array.from(templateArtifactCache.keys())) {
+    if (key.startsWith(prefix)) {
+      templateArtifactCache.delete(key);
+    }
   }
-  if (summary.status === "queued" || deepRead.status === "queued") {
-    const active = summary.status === "queued" ? summary : deepRead;
-    return {
-      status: "queued",
-      progress: active.progress,
-      tooltip: parts.join("\n"),
-    };
-  }
-  if (summary.status === "failed" || deepRead.status === "failed") {
-    const active = summary.status === "failed" ? summary : deepRead;
-    return {
-      status: "failed",
-      progress: active.progress,
-      tooltip: parts.join("\n"),
-    };
-  }
-  if (summary.status === "completed" && deepRead.status === "completed") {
-    return { status: "completed", progress: 100, tooltip: parts.join("\n") };
-  }
-  return { status: "idle", progress: 0, tooltip: parts.join("\n") };
 }
 
-function resolveKindStatus(
-  tasks: SummaryTaskLike[],
-  hasNote: boolean,
-  taskType: "summary" | "deepRead",
-  label: string,
-): LibraryStatusColumnData {
-  const kindTasks = tasks.filter((task) =>
-    taskType === "summary" ? isSummaryTask(task) : isDeepReadTask(task),
+/**
+ * 判断某任务是否归属指定模板（向下兼容旧 summary / deepRead 任务）。
+ */
+export function isTemplateTask(
+  task: StatusTaskLike,
+  templateId: string,
+): boolean {
+  if (task.templateId) {
+    return task.templateId === templateId;
+  }
+  if (templateId === BUILTIN_SUMMARY_TEMPLATE_ID) {
+    return !task.taskType || task.taskType === "summary";
+  }
+  if (templateId === BUILTIN_DEEP_READ_TEMPLATE_ID) {
+    return task.taskType === "deepRead";
+  }
+  return false;
+}
+
+function templateHasWriteNoteAction(template: ProcessingTemplate): boolean {
+  if (template.finalActions.some((action) => action.type === "writeNote")) {
+    return true;
+  }
+  return template.steps.some((step) =>
+    (step.actions || []).some((action) => action.type === "writeNote"),
   );
-  const activeTask = pickLatestTaskByStatus(kindTasks, [
+}
+
+/**
+ * 纯函数：计算单个条目在单个模板下的状态。
+ * 优先级：运行中/排队 > 失败/阻断 > 产物存在/命中跳过规则(已完成) > 未处理。
+ */
+export function resolveTemplateStatusFromTasks(
+  tasks: StatusTaskLike[],
+  template: Pick<ProcessingTemplate, "id" | "name" | "finalActions" | "steps">,
+  hasArtifactOrSkipMatched: boolean,
+): LibraryStatusColumnData {
+  const label = template.name || template.id;
+  const matchedTasks = tasks.filter((task) =>
+    isTemplateTask(task, template.id),
+  );
+
+  const activeTask = pickLatestTaskByStatus(matchedTasks, [
     TaskStatus.PROCESSING,
     TaskStatus.PRIORITY,
     TaskStatus.PENDING,
@@ -194,7 +192,44 @@ function resolveKindStatus(
           : getString("library-status-tooltip-queued", { args: { label } }),
     };
   }
-  if (hasNote) {
+
+  const latestTerminal = matchedTasks
+    .filter((task) =>
+      [
+        TaskStatus.FAILED,
+        TaskStatus.BLOCKED,
+        TaskStatus.COMPLETED,
+        TaskStatus.SKIPPED,
+      ].includes(task.status),
+    )
+    .sort((a, b) => getTaskTime(b) - getTaskTime(a))[0];
+
+  if (latestTerminal?.status === TaskStatus.FAILED) {
+    return {
+      status: "failed",
+      progress: clampProgress(latestTerminal.progress),
+      tooltip: latestTerminal.error
+        ? getString("library-status-tooltip-failed-with-error", {
+            args: { label, error: latestTerminal.error },
+          })
+        : getString("library-status-tooltip-failed", { args: { label } }),
+    };
+  }
+
+  if (latestTerminal?.status === TaskStatus.BLOCKED) {
+    const deps = latestTerminal.blockedByTemplateIds?.join(", ") || "";
+    return {
+      status: "blocked",
+      progress: 0,
+      tooltip: deps
+        ? getString("library-status-tooltip-blocked-with-deps", {
+            args: { label, deps },
+          })
+        : getString("library-status-tooltip-blocked", { args: { label } }),
+    };
+  }
+
+  if (hasArtifactOrSkipMatched) {
     return {
       status: "completed",
       progress: 100,
@@ -203,24 +238,156 @@ function resolveKindStatus(
       }),
     };
   }
-  const failedTask = pickLatestTaskByStatus(kindTasks, [TaskStatus.FAILED]);
-  if (failedTask) {
+
+  if (latestTerminal?.status === TaskStatus.SKIPPED) {
     return {
-      status: "failed",
-      progress: clampProgress(failedTask.progress),
-      tooltip: failedTask.error
-        ? getString("library-status-tooltip-failed-with-error", {
-            args: { label, error: failedTask.error },
+      status: "completed",
+      progress: 100,
+      tooltip: latestTerminal.skipReason
+        ? getString("library-status-tooltip-skipped-with-reason", {
+            args: { label, reason: latestTerminal.skipReason },
           })
-        : getString("library-status-tooltip-failed", { args: { label } }),
+        : getString("library-status-tooltip-skipped", { args: { label } }),
     };
   }
+
+  // 对纯标签/合集类（无 writeNote 动作）的模板，若最近任务已完成则视为已完成
+  if (
+    latestTerminal?.status === TaskStatus.COMPLETED &&
+    !templateHasWriteNoteAction(template as ProcessingTemplate)
+  ) {
+    return {
+      status: "completed",
+      progress: 100,
+      tooltip: getString("library-status-tooltip-completed", {
+        args: { label },
+      }),
+    };
+  }
+
   return {
     status: "idle",
     progress: 0,
     tooltip: getString("library-status-tooltip-idle", {
-      args: { label: label.replace("AI ", "") },
+      args: { label },
     }),
+  };
+}
+
+/**
+ * 纯函数：聚合条目在所有启用模板下的总状态与 tooltip 明细。
+ */
+export function resolveOverallStatusFromTemplates(
+  tasks: StatusTaskLike[],
+  enabledTemplates: Array<
+    Pick<ProcessingTemplate, "id" | "name" | "finalActions" | "steps">
+  >,
+  artifactMap: Map<string, boolean> | Record<string, boolean>,
+): LibraryStatusColumnData {
+  const totalCount = enabledTemplates.length;
+  if (totalCount === 0) {
+    return {
+      status: "idle",
+      progress: 0,
+      tooltip: "",
+      completedCount: 0,
+      totalCount: 0,
+    };
+  }
+
+  const perTemplate = enabledTemplates.map((template) => {
+    const hasArtifact =
+      artifactMap instanceof Map
+        ? Boolean(artifactMap.get(template.id))
+        : Boolean(artifactMap[template.id]);
+    return {
+      template,
+      data: resolveTemplateStatusFromTasks(tasks, template, hasArtifact),
+    };
+  });
+
+  const completedCount = perTemplate.filter(
+    (entry) =>
+      entry.data.status === "completed" || entry.data.status === "skipped",
+  ).length;
+  const header = getString("library-status-overall-summary", {
+    args: { completed: completedCount, total: totalCount },
+  });
+  const detailLines = perTemplate.map((entry) => entry.data.tooltip);
+  const tooltip = [header, ...detailLines].join("\n");
+
+  const processing = perTemplate.find(
+    (entry) => entry.data.status === "processing",
+  );
+  if (processing) {
+    return {
+      status: "processing",
+      progress: processing.data.progress,
+      tooltip,
+      completedCount,
+      totalCount,
+    };
+  }
+
+  const queued = perTemplate.find((entry) => entry.data.status === "queued");
+  if (queued) {
+    return {
+      status: "queued",
+      progress: queued.data.progress,
+      tooltip,
+      completedCount,
+      totalCount,
+    };
+  }
+
+  const failed = perTemplate.find((entry) => entry.data.status === "failed");
+  if (failed) {
+    return {
+      status: "failed",
+      progress: failed.data.progress,
+      tooltip,
+      completedCount,
+      totalCount,
+    };
+  }
+
+  const blocked = perTemplate.find((entry) => entry.data.status === "blocked");
+  if (blocked) {
+    return {
+      status: "blocked",
+      progress: 0,
+      tooltip,
+      completedCount,
+      totalCount,
+    };
+  }
+
+  if (completedCount === totalCount) {
+    return {
+      status: "completed",
+      progress: 100,
+      tooltip,
+      completedCount,
+      totalCount,
+    };
+  }
+
+  if (completedCount > 0) {
+    return {
+      status: "partial",
+      progress: Math.round((completedCount / totalCount) * 100),
+      tooltip,
+      completedCount,
+      totalCount,
+    };
+  }
+
+  return {
+    status: "idle",
+    progress: 0,
+    tooltip,
+    completedCount,
+    totalCount,
   };
 }
 
@@ -232,21 +399,122 @@ export function isAiStatusTrackedNote(
   tags: NoteTag[],
   noteHtml: string,
 ): boolean {
+  if (
+    tags.some((entry) =>
+      String(entry?.tag || "")
+        .trim()
+        .toLowerCase()
+        .startsWith("ai-template:"),
+    )
+  ) {
+    return true;
+  }
   return isRegularSummaryNote(tags, noteHtml) || isDeepReadNote(tags, noteHtml);
 }
 
+/**
+ * 注册总状态列与所有启用且开启 registerStatusColumn 的模板动态列。
+ */
 export function registerLibraryStatusColumn(): void {
-  if (registeredDataKeys.length || typeof Zotero === "undefined") {
+  if (typeof Zotero === "undefined") {
     return;
   }
 
   try {
-    for (const columnConfig of COLUMN_CONFIGS) {
-      const result = (
-        isLegacyHost() ? legacyItemColumns : Zotero.ItemTreeManager
-      ).registerColumn({
-        dataKey: columnConfig.dataKey,
-        label: getString(columnConfig.labelKey),
+    if (!overallColumnDataKey) {
+      const result = Zotero.ItemTreeManager.registerColumn({
+        dataKey: OVERALL_STATUS_COLUMN_DATA_KEY,
+        label: getString("library-status-column-overall"),
+        pluginID: config.addonID,
+        enabledTreeIDs: ["main"],
+        width: "72",
+        minWidth: 56,
+        fixedWidth: false,
+        staticWidth: false,
+        showInColumnPicker: true,
+        columnPickerSubMenu: true,
+        zoteroPersist: ["width", "hidden"],
+        dataProvider: (item) => provideOverallStatusData(item),
+        renderCell: renderOverallStatusCell,
+      });
+
+      if (result) {
+        overallColumnDataKey = result;
+      } else {
+        logLibraryStatusColumn("[zotero-aiuto] AI 总状态列注册失败");
+      }
+    }
+
+    syncTemplateStatusColumns();
+
+    if (!unsubscribeProgress && !unsubscribeComplete) {
+      bindQueueRefreshCallbacks();
+    }
+    if (!notifierID) {
+      bindNoteRefreshNotifier();
+    }
+
+    logLibraryStatusColumn(
+      "[zotero-aiuto] AI 状态列已注册",
+      [overallColumnDataKey, ...Array.from(registeredTemplateColumns.keys())]
+        .filter(Boolean)
+        .join(", "),
+    );
+  } catch (error) {
+    logLibraryStatusColumn("[zotero-aiuto] AI 状态列注册失败", error);
+  }
+}
+
+/**
+ * 对比当前已注册动态列与 templateStore 中 enabled && registerStatusColumn 的模板集合，
+ * 通过 Zotero.ItemTreeManager.registerColumn / unregisterColumn 动态增删列。
+ */
+export function syncTemplateStatusColumns(): {
+  registered: string[];
+  unregistered: string[];
+} {
+  const registered: string[] = [];
+  const unregistered: string[] = [];
+
+  if (typeof Zotero === "undefined" || !Zotero.ItemTreeManager) {
+    return { registered, unregistered };
+  }
+
+  const desiredTemplates = TemplateStore.listTemplates().filter(
+    (tpl) => tpl.enabled && Boolean(tpl.registerStatusColumn),
+  );
+  const desiredByDataKey = new Map<string, ProcessingTemplate>();
+  for (const tpl of desiredTemplates) {
+    desiredByDataKey.set(getTemplateStatusColumnDataKey(tpl.id), tpl);
+  }
+
+  // 注销不再需要或标题发生变化的旧动态列
+  for (const [dataKey, entry] of Array.from(
+    registeredTemplateColumns.entries(),
+  )) {
+    const desired = desiredByDataKey.get(dataKey);
+    if (!desired || desired.name !== entry.label) {
+      try {
+        Zotero.ItemTreeManager.unregisterColumn(dataKey);
+      } catch (error) {
+        logLibraryStatusColumn(
+          "[zotero-aiuto] 注销模板状态列失败",
+          dataKey,
+          error,
+        );
+      }
+      registeredTemplateColumns.delete(dataKey);
+      unregistered.push(dataKey);
+    }
+  }
+
+  // 注册新增或需要更新的动态列
+  for (const [dataKey, tpl] of desiredByDataKey.entries()) {
+    if (registeredTemplateColumns.has(dataKey)) continue;
+    try {
+      const result = Zotero.ItemTreeManager.registerColumn({
+        dataKey,
+        label: tpl.name,
         pluginID: config.addonID,
         enabledTreeIDs: ["main"],
         width: "64",
@@ -256,34 +524,36 @@ export function registerLibraryStatusColumn(): void {
         showInColumnPicker: true,
         columnPickerSubMenu: true,
         zoteroPersist: ["width", "hidden"],
-        dataProvider: (item) => provideStatusData(item, columnConfig.kind),
-        renderCell: renderStatusCell,
+        dataProvider: (item) => provideTemplateStatusData(item, tpl.id),
+        renderCell: renderTemplateStatusCell,
       });
-
-      if (!result) {
-        logLibraryStatusColumn(
-          "[zotero-aiuto] AI 状态列注册失败",
-          getString(columnConfig.labelKey),
-        );
-        continue;
+      if (result) {
+        registeredTemplateColumns.set(result, {
+          templateId: tpl.id,
+          dataKey: result,
+          label: tpl.name,
+        });
+        registered.push(result);
       }
-
-      registeredDataKeys.push(result);
+    } catch (error) {
+      logLibraryStatusColumn(
+        "[zotero-aiuto] 注册模板状态列失败",
+        dataKey,
+        error,
+      );
     }
-
-    if (!registeredDataKeys.length) {
-      return;
-    }
-
-    bindQueueRefreshCallbacks();
-    bindNoteRefreshNotifier();
-    logLibraryStatusColumn(
-      "[zotero-aiuto] AI 状态列已注册",
-      registeredDataKeys.join(", "),
-    );
-  } catch (error) {
-    logLibraryStatusColumn("[zotero-aiuto] AI 状态列注册失败", error);
   }
+
+  if (registered.length > 0 || unregistered.length > 0) {
+    templateArtifactCache.clear();
+    scheduleRefreshAll();
+  }
+
+  return { registered, unregistered };
+}
+
+export function getRegisteredTemplateStatusColumnKeys(): string[] {
+  return Array.from(registeredTemplateColumns.keys());
 }
 
 export function unregisterLibraryStatusColumn(): void {
@@ -306,61 +576,154 @@ export function unregisterLibraryStatusColumn(): void {
     notifierID = null;
   }
 
-  for (const dataKey of registeredDataKeys) {
+  if (overallColumnDataKey) {
     try {
-      (isLegacyHost()
-        ? legacyItemColumns
-        : Zotero.ItemTreeManager
-      ).unregisterColumn(dataKey);
+      Zotero.ItemTreeManager.unregisterColumn(overallColumnDataKey);
     } catch (error) {
       logLibraryStatusColumn(
-        "[zotero-aiuto] 注销 AI 状态列失败",
+        "[zotero-aiuto] 注销 AI 总状态列失败",
+        overallColumnDataKey,
+        error,
+      );
+    }
+    overallColumnDataKey = null;
+  }
+
+  for (const dataKey of Array.from(registeredTemplateColumns.keys())) {
+    try {
+      Zotero.ItemTreeManager.unregisterColumn(dataKey);
+    } catch (error) {
+      logLibraryStatusColumn(
+        "[zotero-aiuto] 注销模板状态列失败",
         dataKey,
         error,
       );
     }
   }
-  registeredDataKeys = [];
+  registeredTemplateColumns.clear();
 
   pendingRefreshItemIDs.clear();
   forceRefreshAll = false;
-  summaryNoteCache.clear();
-  deepReadNoteCache.clear();
+  templateArtifactCache.clear();
 }
 
-function provideStatusData(
-  item: Zotero.Item,
-  kind: AiStatusColumnKind,
-): string {
+function provideOverallStatusData(item: Zotero.Item): string {
   try {
     const itemId = getRegularItemId(item);
     if (!itemId) {
-      return serializeStatusData({
-        status: "idle",
-        progress: 0,
-        tooltip: "",
-      });
+      return DEFAULT_STATUS_JSON;
     }
 
-    const manager = TaskQueueManager.getInstance();
-    const tasks = manager
+    const enabledTemplates = TemplateStore.listTemplates().filter(
+      (tpl) => tpl.enabled,
+    );
+    const tasks = TaskQueueManager.getInstance()
       .getAllTasks()
       .filter((task) => task.itemId === itemId);
-    const data =
-      kind === "summary"
-        ? resolveSummaryStatusFromTasks(
-            tasks,
-            hasRegularSummaryNote(item, itemId),
-          )
-        : resolveDeepReadStatusFromTasks(tasks, hasDeepReadNote(item, itemId));
-    return serializeStatusData(data);
+
+    const artifactMap = new Map<string, boolean>();
+    for (const tpl of enabledTemplates) {
+      artifactMap.set(tpl.id, hasTemplateArtifactSync(item, itemId, tpl));
+    }
+
+    return serializeStatusData(
+      resolveOverallStatusFromTemplates(tasks, enabledTemplates, artifactMap),
+    );
   } catch (error) {
-    logLibraryStatusColumn("[zotero-aiuto] 读取 AI 状态列失败", error);
+    logLibraryStatusColumn("[zotero-aiuto] 读取 AI 总状态列失败", error);
     return DEFAULT_STATUS_JSON;
   }
 }
 
-function renderStatusCell(
+function provideTemplateStatusData(
+  item: Zotero.Item,
+  templateId: string,
+): string {
+  try {
+    const itemId = getRegularItemId(item);
+    if (!itemId) {
+      return DEFAULT_STATUS_JSON;
+    }
+
+    const template = TemplateStore.getTemplate(templateId);
+    if (!template) {
+      return DEFAULT_STATUS_JSON;
+    }
+
+    const tasks = TaskQueueManager.getInstance()
+      .getAllTasks()
+      .filter((task) => task.itemId === itemId);
+    const hasArtifact = hasTemplateArtifactSync(item, itemId, template);
+
+    return serializeStatusData(
+      resolveTemplateStatusFromTasks(tasks, template, hasArtifact),
+    );
+  } catch (error) {
+    logLibraryStatusColumn(
+      "[zotero-aiuto] 读取模板状态列失败",
+      templateId,
+      error,
+    );
+    return DEFAULT_STATUS_JSON;
+  }
+}
+
+function renderOverallStatusCell(
+  _index: number,
+  data: string,
+  column: _ZoteroTypes.ItemTreeManager.ItemTreeColumnOptions & {
+    className: string;
+  },
+  _isFirstColumn: boolean,
+  doc: Document,
+): HTMLElement {
+  const parsed = parseStatusData(data);
+  const cell = doc.createElement("span");
+  cell.className = `cell ${column.className}`;
+  if (parsed.status === "idle" && !parsed.tooltip) {
+    cell.title = "";
+    return cell;
+  }
+
+  cell.title = parsed.tooltip;
+  if (parsed.tooltip) {
+    cell.setAttribute("aria-label", parsed.tooltip);
+  }
+  cell.style.display = "flex";
+  cell.style.alignItems = "center";
+  cell.style.justifyContent = "center";
+  cell.style.gap = "4px";
+  cell.style.width = "100%";
+  cell.style.height = "100%";
+
+  const circle = doc.createElement("span");
+  circle.style.width = "12px";
+  circle.style.height = "12px";
+  circle.style.borderRadius = "50%";
+  circle.style.boxSizing = "border-box";
+  circle.style.display = "inline-block";
+  circle.style.flex = "0 0 auto";
+  applyCircleStyle(circle, parsed);
+  cell.appendChild(circle);
+
+  if (
+    typeof parsed.completedCount === "number" &&
+    typeof parsed.totalCount === "number" &&
+    parsed.totalCount > 0 &&
+    parsed.completedCount > 0
+  ) {
+    const badge = doc.createElement("span");
+    badge.textContent = `${parsed.completedCount}/${parsed.totalCount}`;
+    badge.style.fontSize = "11px";
+    badge.style.lineHeight = "1";
+    badge.style.opacity = "0.85";
+    cell.appendChild(badge);
+  }
+
+  return cell;
+}
+
+function renderTemplateStatusCell(
   _index: number,
   data: string,
   column: _ZoteroTypes.ItemTreeManager.ItemTreeColumnOptions & {
@@ -394,7 +757,6 @@ function renderStatusCell(
   circle.style.boxSizing = "border-box";
   circle.style.display = "inline-block";
   circle.style.flex = "0 0 auto";
-
   applyCircleStyle(circle, parsed);
   cell.appendChild(circle);
   return cell;
@@ -406,10 +768,17 @@ function applyCircleStyle(
 ): void {
   const progress = clampProgress(data.progress);
 
-  if (data.status === "completed") {
+  if (data.status === "completed" || data.status === "skipped") {
     circle.style.background = "#34a853";
     circle.style.border = "none";
     circle.style.boxShadow = "inset 0 0 0 1px rgba(0, 0, 0, 0.12)";
+    return;
+  }
+
+  if (data.status === "partial") {
+    const visibleProgress = Math.max(progress, 15);
+    circle.style.background = `radial-gradient(circle at center, Canvas 0 44%, transparent 46%), conic-gradient(#34a853 ${visibleProgress}%, rgba(52, 168, 83, 0.22) 0)`;
+    circle.style.border = "none";
     return;
   }
 
@@ -434,6 +803,13 @@ function applyCircleStyle(
     return;
   }
 
+  if (data.status === "blocked") {
+    circle.style.background = "#f59e0b";
+    circle.style.border = "none";
+    circle.style.boxShadow = "inset 0 0 0 1px rgba(0, 0, 0, 0.12)";
+    return;
+  }
+
   circle.style.background = "transparent";
   circle.style.border = "1px solid rgba(95, 99, 104, 0.42)";
   circle.style.boxShadow = "none";
@@ -444,7 +820,16 @@ function parseStatusData(data: string): LibraryStatusColumnData {
     const parsed = JSON.parse(data) as Partial<LibraryStatusColumnData>;
     const status = parsed.status || "idle";
     if (
-      !["idle", "queued", "processing", "completed", "failed"].includes(status)
+      ![
+        "idle",
+        "queued",
+        "processing",
+        "completed",
+        "partial",
+        "failed",
+        "blocked",
+        "skipped",
+      ].includes(status)
     ) {
       return JSON.parse(DEFAULT_STATUS_JSON) as LibraryStatusColumnData;
     }
@@ -452,57 +837,202 @@ function parseStatusData(data: string): LibraryStatusColumnData {
       status,
       progress: clampProgress(parsed.progress || 0),
       tooltip: parsed.tooltip || "",
+      ...(typeof parsed.completedCount === "number"
+        ? { completedCount: parsed.completedCount }
+        : {}),
+      ...(typeof parsed.totalCount === "number"
+        ? { totalCount: parsed.totalCount }
+        : {}),
     };
   } catch {
     return JSON.parse(DEFAULT_STATUS_JSON) as LibraryStatusColumnData;
   }
 }
 
-function hasRegularSummaryNote(item: Zotero.Item, itemId: number): boolean {
-  return hasAiNoteKind(item, itemId, "summary", summaryNoteCache);
-}
-
-function hasDeepReadNote(item: Zotero.Item, itemId: number): boolean {
-  return hasAiNoteKind(item, itemId, "deepRead", deepReadNoteCache);
-}
-
-function hasAiNoteKind(
+function buildSyncTemplateContext(
   item: Zotero.Item,
-  itemId: number,
-  kind: "summary" | "deepRead",
-  cache: Map<number, boolean>,
-): boolean {
-  const cached = cache.get(itemId);
-  if (cached !== undefined) return cached;
+  template: ProcessingTemplate,
+): TemplateContextSnapshot {
+  const snapshot = buildEmptyContextSnapshot(
+    template.id,
+    template.name,
+    formatIsoDate(),
+  );
+  snapshot.title = readItemFieldValue(item, "standardField", "title");
+  snapshot.shortTitle = readItemFieldValue(item, "standardField", "shortTitle");
+  const dateField = readItemFieldValue(item, "standardField", "date");
+  const yearMatch = dateField.match(/\b(1[5-9]\d{2}|20\d{2}|21\d{2})\b/);
+  snapshot.year = yearMatch ? yearMatch[1] : "";
+  return snapshot;
+}
 
+function loadNotesSync(item: Zotero.Item): SkipEvaluationNote[] {
   const noteIDs = getNoteIds(item);
+  const notes: SkipEvaluationNote[] = [];
   for (const noteID of noteIDs) {
     try {
       const note = Zotero.Items.get(noteID);
-      if (!note || !note.isNote?.()) continue;
-
-      const tags = ((note as any).getTags?.() || []) as NoteTag[];
-      const noteHtml = ((note as any).getNote?.() || "") as string;
-      const matches =
-        kind === "summary"
-          ? isRegularSummaryNote(tags, noteHtml)
-          : isDeepReadNote(tags, noteHtml) &&
-            !hasIncompleteDeepReadContent(noteHtml);
-      if (matches) {
-        cache.set(itemId, true);
-        return true;
-      }
+      if (!note || !note.isNote?.() || note.deleted) continue;
+      const tags = ((note as { getTags?: () => NoteTag[] }).getTags?.() ||
+        []) as NoteTag[];
+      const html = String(
+        (note as { getNote?: () => string }).getNote?.() || "",
+      );
+      notes.push({
+        title: extractNoteTitle(html),
+        html,
+        tags,
+      });
     } catch {
       continue;
     }
   }
+  return notes;
+}
 
-  cache.set(itemId, false);
+function hasTemplateArtifactSync(
+  item: Zotero.Item,
+  itemId: number,
+  template: ProcessingTemplate,
+): boolean {
+  const cacheKey = getCacheKey(itemId, template.id);
+  const cached = templateArtifactCache.get(cacheKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const notes = loadNotesSync(item);
+  const templateTag = getTemplateNoteTag(template.id);
+  const templateContext = buildSyncTemplateContext(item, template);
+
+  // 若该模板存在未完成 zab:slot 骨架笔记，则视为未完成（优先断点续跑）
+  const hasIncompleteSlotNote = notes.some((note) => {
+    const tagMatched = hasNoteTag(note.tags, templateTag);
+    const legacyDeepRead =
+      template.id === BUILTIN_DEEP_READ_TEMPLATE_ID &&
+      isDeepReadNote(note.tags, note.html);
+    if (!tagMatched && !legacyDeepRead) return false;
+    return (
+      (hasDeepReadV2Slots(note.html) && hasRunnableDeepReadSlots(note.html)) ||
+      hasIncompleteDeepReadContent(note.html)
+    );
+  });
+  if (hasIncompleteSlotNote) {
+    templateArtifactCache.set(cacheKey, false);
+    return false;
+  }
+
+  // 1. 命中启用的跳过规则 -> 视为已完成
+  if (template.skipRules?.enabled) {
+    const activeConditions = (template.skipRules.conditions || []).filter(
+      (c) => c.enabled,
+    );
+    if (activeConditions.length > 0) {
+      const fields: Record<string, string> = {};
+      for (const cond of activeConditions) {
+        if (
+          cond.type === "fieldNotEmpty" &&
+          cond.targetType === "standardField" &&
+          cond.fieldName.trim()
+        ) {
+          const name = cond.fieldName.trim();
+          fields[name] = readItemFieldValue(item, "standardField", name);
+        }
+      }
+      const needExtra = activeConditions.some(
+        (c): c is Extract<SkipCondition, { type: "fieldNotEmpty" }> =>
+          c.type === "fieldNotEmpty" && c.targetType === "extraKey",
+      );
+      const extra = needExtra
+        ? readItemFieldValue(item, "standardField", "extra")
+        : "";
+      const itemTags = activeConditions.some(
+        (c) => c.type === "hasNonEmptyTags",
+      )
+        ? ((item.getTags?.() || []) as NoteTag[]).map((entry) =>
+            String(entry.tag || ""),
+          )
+        : [];
+      const collectionConds = activeConditions.filter(
+        (c): c is Extract<SkipCondition, { type: "inTargetCollections" }> =>
+          c.type === "inTargetCollections",
+      );
+      const collectionIds = collectionConds.length
+        ? [...(item.getCollections?.() || [])]
+        : [];
+      const needTree = collectionConds.some(
+        (c) => typeof c.rootCollectionId === "number",
+      );
+      const collectionNodes = needTree
+        ? listLibraryCollections(item.libraryID)
+        : [];
+
+      const skipResult = evaluateSkipRulesPure(template.skipRules, {
+        fields,
+        extra,
+        notes,
+        itemTags,
+        collectionIds,
+        collectionNodes,
+        templateContext,
+      });
+      if (skipResult.shouldSkip) {
+        templateArtifactCache.set(cacheKey, true);
+        return true;
+      }
+    }
+  }
+
+  // 2. 产物存在判定（针对 writeNote 类模板：命中模板标签/渲染标题/旧版内置笔记）
+  const writeNoteActions = [
+    ...template.finalActions.filter((a) => a.type === "writeNote"),
+    ...template.steps.flatMap((s) =>
+      (s.actions || []).filter((a) => a.type === "writeNote"),
+    ),
+  ];
+  if (writeNoteActions.length > 0) {
+    const renderedTitles = writeNoteActions
+      .map((action) =>
+        action.type === "writeNote"
+          ? renderTemplateString(action.titleTemplate, templateContext)
+              .trim()
+              .toLowerCase()
+          : "",
+      )
+      .filter(Boolean);
+
+    const matched = notes.some((note) => {
+      if (hasNoteTag(note.tags, templateTag)) return true;
+      const noteTitle = (note.title || extractNoteTitle(note.html))
+        .trim()
+        .toLowerCase();
+      if (noteTitle && renderedTitles.includes(noteTitle)) return true;
+      if (
+        template.id === BUILTIN_SUMMARY_TEMPLATE_ID &&
+        isRegularSummaryNote(note.tags, note.html)
+      ) {
+        return true;
+      }
+      if (
+        template.id === BUILTIN_DEEP_READ_TEMPLATE_ID &&
+        isDeepReadNote(note.tags, note.html)
+      ) {
+        return true;
+      }
+      return false;
+    });
+    templateArtifactCache.set(cacheKey, matched);
+    return matched;
+  }
+
+  templateArtifactCache.set(cacheKey, false);
   return false;
 }
 
 function getNoteIds(item: Zotero.Item): number[] {
-  const noteIDs = ((item as any).getNotes?.() || []) as Array<number | string>;
+  const noteIDs = ((
+    item as { getNotes?: () => Array<number | string> }
+  ).getNotes?.() || []) as Array<number | string>;
   return noteIDs
     .map((id) => Number(id))
     .filter((id) => Number.isInteger(id) && id > 0);
@@ -534,9 +1064,20 @@ function bindNoteRefreshNotifier(): void {
         }
 
         if (type === "item-tag") {
-          summaryNoteCache.clear();
-          deepReadNoteCache.clear();
+          templateArtifactCache.clear();
           scheduleRefreshAll();
+          return;
+        }
+
+        if (type === "collection-item") {
+          for (const rawId of ids) {
+            const parts = String(rawId).split("-");
+            const itemID = Number(parts[parts.length - 1]);
+            if (Number.isInteger(itemID) && itemID > 0) {
+              invalidateItemCache(itemID);
+              scheduleItemRefresh(itemID);
+            }
+          }
           return;
         }
 
@@ -548,18 +1089,17 @@ function bindNoteRefreshNotifier(): void {
         await refreshItemsAndParents(itemIDs);
       },
     },
-    ["item", "item-tag"],
+    ["item", "item-tag", "collection-item"],
     "zotero-aiuto-library-status-column",
   );
 }
 
 function refreshTaskRow(taskId: string): void {
   const task = TaskQueueManager.getInstance().getTask(taskId);
-  if (!task || (!isSummaryTask(task) && !isDeepReadTask(task))) {
+  if (!task) {
     return;
   }
-  summaryNoteCache.delete(task.itemId);
-  deepReadNoteCache.delete(task.itemId);
+  invalidateItemCache(task.itemId);
   scheduleItemRefresh(task.itemId);
 }
 
@@ -569,17 +1109,16 @@ async function refreshItemsAndParents(itemIDs: number[]): Promise<void> {
   }
 
   for (const itemID of itemIDs) {
-    summaryNoteCache.delete(itemID);
-    deepReadNoteCache.delete(itemID);
+    invalidateItemCache(itemID);
     try {
       const item = await Zotero.Items.getAsync(itemID);
       if (!item) continue;
       const parentID = Number(
-        (item as any)?.parentID || (item as any)?.parentItemID,
+        (item as { parentID?: number; parentItemID?: number })?.parentID ||
+          (item as { parentItemID?: number })?.parentItemID,
       );
       if (Number.isInteger(parentID) && parentID > 0) {
-        summaryNoteCache.delete(parentID);
-        deepReadNoteCache.delete(parentID);
+        invalidateItemCache(parentID);
         if (shouldRefreshParentForChildItem(item)) {
           scheduleItemRefresh(parentID);
         }
@@ -599,8 +1138,11 @@ function shouldRefreshParentForChildItem(item: Zotero.Item | false): boolean {
   }
 
   if (item.isNote?.()) {
-    const tags = ((item as any).getTags?.() || []) as NoteTag[];
-    const noteHtml = ((item as any).getNote?.() || "") as string;
+    const tags = ((item as { getTags?: () => NoteTag[] }).getTags?.() ||
+      []) as NoteTag[];
+    const noteHtml = String(
+      (item as { getNote?: () => string }).getNote?.() || "",
+    );
     return isAiStatusTrackedNote(tags, noteHtml);
   }
 
@@ -638,8 +1180,6 @@ async function flushRefresh(): Promise<void> {
 
   if (!shouldRefreshAll && !itemIDs.length) return;
 
-  // Status values changed, not the column definitions. A column refresh rebuilds
-  // the tree and can reselect the open note, taking focus from its editor (#398).
   invalidateStatusRowCaches(shouldRefreshAll ? null : itemIDs);
   try {
     await Zotero.Notifier.trigger(
@@ -657,8 +1197,6 @@ async function flushRefresh(): Promise<void> {
 function invalidateStatusRowCaches(itemIDs: number[] | null): void {
   try {
     for (const pane of Zotero.getZoteroPanes?.() || []) {
-      // Zotero 6–9 cache rendered row data. Clear only the affected rows before
-      // the redraw notification; newer hosts without this cache need no work.
       const itemsView = pane.itemsView as
         false | { _rowCache?: Record<string, unknown> };
       if (!itemsView || !itemsView._rowCache) continue;
@@ -677,16 +1215,16 @@ function invalidateStatusRowCaches(itemIDs: number[] | null): void {
 }
 
 function pickLatestTaskByStatus(
-  tasks: SummaryTaskLike[],
+  tasks: StatusTaskLike[],
   statuses: TaskStatus[],
-): SummaryTaskLike | undefined {
+): StatusTaskLike | undefined {
   const statusSet = new Set(statuses);
   return tasks
     .filter((task) => statusSet.has(task.status))
     .sort((a, b) => getTaskTime(b) - getTaskTime(a))[0];
 }
 
-function getTaskTime(task: SummaryTaskLike): number {
+function getTaskTime(task: StatusTaskLike): number {
   return (
     normalizeDate(task.completedAt)?.getTime() ||
     normalizeDate(task.createdAt)?.getTime() ||

@@ -1,21 +1,74 @@
 import { expect } from "chai";
 import {
-  isDeepReadTask,
+  OVERALL_STATUS_COLUMN_DATA_KEY,
+  getRegisteredTemplateStatusColumnKeys,
+  getTemplateStatusColumnDataKey,
   isAiStatusTrackedNote,
-  isSummaryTask,
-  resolveCombinedAiStatusFromTasks,
-  resolveDeepReadStatusFromTasks,
-  resolveSummaryStatusFromTasks,
-  type SummaryTaskLike,
+  isTemplateTask,
+  registerLibraryStatusColumn,
+  resolveOverallStatusFromTemplates,
+  resolveTemplateStatusFromTasks,
+  syncTemplateStatusColumns,
+  unregisterLibraryStatusColumn,
+  type StatusTaskLike,
 } from "../src/modules/libraryStatusColumn";
 import { TaskStatus } from "../src/modules/taskQueue";
+import {
+  BUILTIN_DEEP_READ_TEMPLATE_ID,
+  BUILTIN_SUMMARY_TEMPLATE_ID,
+} from "../src/modules/templates/builtinTemplates";
+import { TemplateStore } from "../src/modules/templates/templateStore";
+import type { ProcessingTemplate } from "../src/modules/templates/types";
 
-function createTask(
-  status: TaskStatus,
-  options: Partial<SummaryTaskLike> = {},
-): SummaryTaskLike {
+function makeTemplate(
+  id: string,
+  name: string,
+  overrides: Partial<ProcessingTemplate> = {},
+): ProcessingTemplate {
   return {
-    id: `task-${options.itemId || 1}-${status}`,
+    id,
+    name,
+    enabled: true,
+    inputs: {
+      metadataAndAbstract: true,
+      itemFields: [],
+      extraKeys: [],
+      itemTags: false,
+      libraryAllTags: false,
+      libraryAllCollections: false,
+      attachmentFulltext: false,
+    },
+    skipRules: { enabled: false, logic: "OR", conditions: [] },
+    steps: [
+      {
+        id: "s1",
+        name: "Step 1",
+        mode: "single",
+        includeInMergedOutput: true,
+        promptTemplate: "Run {{title}}",
+      },
+    ],
+    finalActions: [
+      {
+        type: "writeNote",
+        titleTemplate: `[${name}] {{title}}`,
+        writeMode: "overwrite",
+        contentSource: "merged",
+      },
+    ],
+    registerStatusColumn: true,
+    ...overrides,
+  };
+}
+
+function makeTask(
+  status: TaskStatus,
+  options: Partial<StatusTaskLike> = {},
+): StatusTaskLike {
+  return {
+    id:
+      options.id ||
+      `task-${options.itemId || 1}-${options.templateId || "x"}-${status}`,
     itemId: options.itemId || 1,
     status,
     progress: options.progress ?? 0,
@@ -23,158 +76,287 @@ function createTask(
     completedAt: options.completedAt,
     error: options.error,
     taskType: options.taskType,
+    templateId: options.templateId,
+    templateName: options.templateName,
+    skipReason: options.skipReason,
+    blockedByTemplateIds: options.blockedByTemplateIds,
   };
 }
 
-describe("library status column", function () {
-  it("treats unset and summary task types as summary tasks only", function () {
-    expect(isSummaryTask(createTask(TaskStatus.PENDING))).to.equal(true);
+describe("library status column (Phase 4A)", function () {
+  const globals = globalThis as unknown as Record<string, unknown>;
+  let prevZotero: unknown;
+  let prevAddon: unknown;
+  let registeredCols: Map<string, { dataKey: string; label: string }>;
+  let unregisteredLog: string[];
+  let registeredLog: string[];
+  let originalListTemplates: typeof TemplateStore.listTemplates;
+
+  beforeEach(function () {
+    prevZotero = globals.Zotero;
+    prevAddon = globals.addon;
+    registeredCols = new Map();
+    unregisteredLog = [];
+    registeredLog = [];
+    originalListTemplates = TemplateStore.listTemplates;
+
+    globals.addon = {
+      data: {
+        locale: {
+          current: {
+            formatMessagesSync: (
+              requests: Array<{ id: string; args?: Record<string, unknown> }>,
+            ) =>
+              requests.map(({ id, args }) => ({
+                value: `${id}:${JSON.stringify(args || {})}`,
+              })),
+          },
+        },
+      },
+    };
+
+    globals.Zotero = {
+      Prefs: { get: () => undefined, set() {}, clear() {} },
+      ItemTreeManager: {
+        registerColumn(col: { dataKey: string; label: string }) {
+          registeredCols.set(col.dataKey, {
+            dataKey: col.dataKey,
+            label: col.label,
+          });
+          registeredLog.push(col.dataKey);
+          return col.dataKey;
+        },
+        unregisterColumn(dataKey: string) {
+          registeredCols.delete(dataKey);
+          unregisteredLog.push(dataKey);
+          return true;
+        },
+      },
+      Notifier: {
+        registerObserver: () => "obs-1",
+        unregisterObserver() {},
+        trigger: async () => {},
+      },
+      getZoteroPanes: () => [],
+    };
+  });
+
+  afterEach(function () {
+    unregisterLibraryStatusColumn();
+    TemplateStore.listTemplates = originalListTemplates;
+    globals.Zotero = prevZotero;
+    globals.addon = prevAddon;
+  });
+
+  it("matches template tasks and preserves backward compatibility for legacy summary/deepRead", function () {
     expect(
-      isSummaryTask(
-        createTask(TaskStatus.PENDING, {
-          taskType: "summary",
-        }),
+      isTemplateTask(
+        makeTask(TaskStatus.PENDING, { taskType: "summary" }),
+        BUILTIN_SUMMARY_TEMPLATE_ID,
       ),
     ).to.equal(true);
     expect(
-      isSummaryTask(
-        createTask(TaskStatus.PENDING, {
-          taskType: "imageSummary",
+      isTemplateTask(
+        makeTask(TaskStatus.PENDING, { taskType: "deepRead" }),
+        BUILTIN_DEEP_READ_TEMPLATE_ID,
+      ),
+    ).to.equal(true);
+    expect(
+      isTemplateTask(
+        makeTask(TaskStatus.PENDING, {
+          taskType: "template",
+          templateId: "custom-a",
         }),
+        "custom-a",
+      ),
+    ).to.equal(true);
+    expect(
+      isTemplateTask(
+        makeTask(TaskStatus.PENDING, {
+          taskType: "template",
+          templateId: "custom-b",
+        }),
+        "custom-a",
       ),
     ).to.equal(false);
   });
 
-  it("returns idle when there is no task or summary note", function () {
-    const status = resolveSummaryStatusFromTasks([], false);
+  it("resolves single template status with queue priority over artifacts", function () {
+    const tpl = makeTemplate("tpl-a", "Summary");
 
-    expect(status.status).to.equal("idle");
-    expect(status.progress).to.equal(0);
-    expect(status.tooltip).to.equal("\u672a\u603b\u7ed3");
-  });
+    expect(resolveTemplateStatusFromTasks([], tpl, false).status).to.equal(
+      "idle",
+    );
+    expect(resolveTemplateStatusFromTasks([], tpl, true).status).to.equal(
+      "completed",
+    );
 
-  it("uses active task status before existing summary notes", function () {
-    const status = resolveSummaryStatusFromTasks(
-      [createTask(TaskStatus.PROCESSING, { progress: 43 })],
+    const processing = resolveTemplateStatusFromTasks(
+      [
+        makeTask(TaskStatus.PROCESSING, {
+          taskType: "template",
+          templateId: "tpl-a",
+          progress: 55,
+        }),
+      ],
+      tpl,
       true,
     );
+    expect(processing.status).to.equal("processing");
+    expect(processing.progress).to.equal(55);
 
-    expect(status.status).to.equal("processing");
-    expect(status.progress).to.equal(43);
-    expect(status.tooltip).to.equal("AI \u603b\u7ed3\u5904\u7406\u4e2d 43%");
-  });
-
-  it("shows queued state for pending and priority summary tasks", function () {
-    const status = resolveSummaryStatusFromTasks(
-      [createTask(TaskStatus.PRIORITY)],
+    const queued = resolveTemplateStatusFromTasks(
+      [
+        makeTask(TaskStatus.PRIORITY, {
+          taskType: "template",
+          templateId: "tpl-a",
+        }),
+      ],
+      tpl,
       false,
     );
+    expect(queued.status).to.equal("queued");
 
-    expect(status.status).to.equal("queued");
-    expect(status.tooltip).to.contain("优先");
-  });
-
-  it("shows completed when a regular summary note exists", function () {
-    const status = resolveSummaryStatusFromTasks([], true);
-
-    expect(status.status).to.equal("completed");
-    expect(status.progress).to.equal(100);
-    expect(status.tooltip).to.equal("AI \u603b\u7ed3\u5df2\u5b8c\u6210");
-  });
-
-  it("keeps completed green when a failed task has an existing summary note", function () {
-    const status = resolveSummaryStatusFromTasks(
-      [createTask(TaskStatus.FAILED, { error: "quota exceeded" })],
+    const failed = resolveTemplateStatusFromTasks(
+      [
+        makeTask(TaskStatus.FAILED, {
+          taskType: "template",
+          templateId: "tpl-a",
+          error: "boom",
+        }),
+      ],
+      tpl,
       true,
     );
+    expect(failed.status).to.equal("failed");
 
-    expect(status.status).to.equal("completed");
-    expect(status.progress).to.equal(100);
-  });
-
-  it("ignores non-summary tasks when calculating status", function () {
-    const status = resolveSummaryStatusFromTasks(
+    const blocked = resolveTemplateStatusFromTasks(
       [
-        createTask(TaskStatus.PROCESSING, {
-          progress: 80,
-          taskType: "mindmap",
+        makeTask(TaskStatus.BLOCKED, {
+          taskType: "template",
+          templateId: "tpl-a",
+          blockedByTemplateIds: ["tpl-0"],
         }),
       ],
+      tpl,
       false,
     );
+    expect(blocked.status).to.equal("blocked");
+    expect(blocked.tooltip).to.contain("tpl-0");
 
-    expect(status.status).to.equal("idle");
-    expect(status.tooltip).to.equal("\u672a\u603b\u7ed3");
-  });
-
-  it("resolves deep-read task status independently", function () {
-    const summaryStatus = resolveSummaryStatusFromTasks(
+    const skipped = resolveTemplateStatusFromTasks(
       [
-        createTask(TaskStatus.PROCESSING, {
-          progress: 80,
-          taskType: "deepRead",
+        makeTask(TaskStatus.SKIPPED, {
+          taskType: "template",
+          templateId: "tpl-a",
+          skipReason: "already done",
         }),
       ],
+      tpl,
       false,
     );
-    const deepReadStatus = resolveDeepReadStatusFromTasks(
+    expect(skipped.status).to.equal("completed");
+    expect(skipped.tooltip).to.contain("already done");
+  });
+
+  it("does not treat stale completed writeNote tasks as completed without artifact", function () {
+    const noteTpl = makeTemplate("tpl-note", "NoteTpl");
+    expect(
+      resolveTemplateStatusFromTasks(
+        [
+          makeTask(TaskStatus.COMPLETED, {
+            taskType: "template",
+            templateId: "tpl-note",
+          }),
+        ],
+        noteTpl,
+        false,
+      ).status,
+    ).to.equal("idle");
+
+    const tagOnlyTpl = makeTemplate("tpl-tag", "TagTpl", {
+      finalActions: [
+        {
+          type: "addTags",
+          sourceStepId: "s1",
+          allowCreateNew: false,
+          preserveExisting: true,
+        },
+      ],
+    });
+    expect(
+      resolveTemplateStatusFromTasks(
+        [
+          makeTask(TaskStatus.COMPLETED, {
+            taskType: "template",
+            templateId: "tpl-tag",
+          }),
+        ],
+        tagOnlyTpl,
+        false,
+      ).status,
+    ).to.equal("completed");
+  });
+
+  it("aggregates overall status and tooltip across enabled templates", function () {
+    const t1 = makeTemplate("t1", "T1");
+    const t2 = makeTemplate("t2", "T2");
+    const t3 = makeTemplate("t3", "T3");
+
+    const partial = resolveOverallStatusFromTemplates([], [t1, t2, t3], {
+      t1: true,
+      t2: false,
+      t3: false,
+    });
+    expect(partial.status).to.equal("partial");
+    expect(partial.completedCount).to.equal(1);
+    expect(partial.totalCount).to.equal(3);
+    expect(partial.progress).to.equal(33);
+    expect(partial.tooltip).to.contain("1");
+    expect(partial.tooltip).to.contain("T1");
+    expect(partial.tooltip).to.contain("T2");
+    expect(partial.tooltip).to.contain("T3");
+
+    const allDone = resolveOverallStatusFromTemplates([], [t1, t2], {
+      t1: true,
+      t2: true,
+    });
+    expect(allDone.status).to.equal("completed");
+    expect(allDone.progress).to.equal(100);
+
+    const hasProcessing = resolveOverallStatusFromTemplates(
       [
-        createTask(TaskStatus.PROCESSING, {
-          progress: 80,
-          taskType: "deepRead",
+        makeTask(TaskStatus.PROCESSING, {
+          taskType: "template",
+          templateId: "t2",
+          progress: 42,
         }),
       ],
-      false,
+      [t1, t2],
+      { t1: true, t2: false },
     );
+    expect(hasProcessing.status).to.equal("processing");
+    expect(hasProcessing.progress).to.equal(42);
 
-    expect(summaryStatus.status).to.equal("idle");
-    expect(summaryStatus.tooltip).to.equal("\u672a\u603b\u7ed3");
-    expect(deepReadStatus.status).to.equal("processing");
-    expect(deepReadStatus.progress).to.equal(80);
-    expect(deepReadStatus.tooltip).to.equal(
-      "AI \u7cbe\u8bfb\u5904\u7406\u4e2d 80%",
-    );
-  });
-
-  it("returns idle when there is no deep-read task or note", function () {
-    const status = resolveDeepReadStatusFromTasks([], false);
-
-    expect(status.status).to.equal("idle");
-    expect(status.progress).to.equal(0);
-    expect(status.tooltip).to.equal("\u672a\u7cbe\u8bfb");
-  });
-
-  it("shows completed when a deep-read note exists", function () {
-    const status = resolveDeepReadStatusFromTasks([], true);
-
-    expect(status.status).to.equal("completed");
-    expect(status.progress).to.equal(100);
-    expect(status.tooltip).to.equal("AI \u7cbe\u8bfb\u5df2\u5b8c\u6210");
-  });
-
-  it("does not treat stale completed deep-read tasks as complete without a usable note", function () {
-    const status = resolveDeepReadStatusFromTasks(
+    const hasFailed = resolveOverallStatusFromTemplates(
       [
-        createTask(TaskStatus.COMPLETED, {
-          taskType: "deepRead",
-          completedAt: new Date("2026-01-01T00:00:10Z"),
+        makeTask(TaskStatus.FAILED, {
+          taskType: "template",
+          templateId: "t2",
+          error: "timeout",
         }),
       ],
-      false,
+      [t1, t2],
+      { t1: true, t2: false },
     );
-
-    expect(status.status).to.equal("idle");
-    expect(status.tooltip).to.equal("\u672a\u7cbe\u8bfb");
+    expect(hasFailed.status).to.equal("failed");
   });
 
-  it("treats deepRead as its own task type", function () {
-    const task = createTask(TaskStatus.PENDING, { taskType: "deepRead" });
-    expect(isSummaryTask(task)).to.equal(false);
-    expect(isDeepReadTask(task)).to.equal(true);
-  });
-
-  it("tracks only AI status notes for parent refreshes", function () {
-    expect(isAiStatusTrackedNote([], "<p>regular note</p>")).to.equal(false);
+  it("tracks AI-Template tags alongside legacy AI note tags", function () {
+    expect(isAiStatusTrackedNote([], "<p>plain</p>")).to.equal(false);
+    expect(
+      isAiStatusTrackedNote([{ tag: "AI-Template:custom-1" }], "<p>ok</p>"),
+    ).to.equal(true);
     expect(
       isAiStatusTrackedNote([{ tag: "AI-Generated" }], "<p>summary</p>"),
     ).to.equal(true);
@@ -183,21 +365,63 @@ describe("library status column", function () {
     ).to.equal(true);
   });
 
-  it("combines summary and deep-read status in one tooltip", function () {
-    const status = resolveCombinedAiStatusFromTasks(
-      [
-        createTask(TaskStatus.PROCESSING, {
-          progress: 42,
-          taskType: "deepRead",
-        }),
-      ],
-      true,
-      false,
-    );
+  it("registers overall column and dynamically diffs per-template columns", function () {
+    let templates: ProcessingTemplate[] = [
+      makeTemplate("tpl-a", "Alpha", { registerStatusColumn: true }),
+      makeTemplate("tpl-b", "Beta", { registerStatusColumn: false }),
+      makeTemplate("tpl-c", "Gamma", {
+        enabled: false,
+        registerStatusColumn: true,
+      }),
+    ];
+    TemplateStore.listTemplates = () => templates;
 
-    expect(status.status).to.equal("processing");
-    expect(status.progress).to.equal(42);
-    expect(status.tooltip).to.contain("AI 总结已完成");
-    expect(status.tooltip).to.contain("AI 精读处理中 42%");
+    registerLibraryStatusColumn();
+    expect(registeredCols.has(OVERALL_STATUS_COLUMN_DATA_KEY)).to.equal(true);
+    expect(getRegisteredTemplateStatusColumnKeys()).to.deep.equal([
+      getTemplateStatusColumnDataKey("tpl-a"),
+    ]);
+
+    // Toggle tpl-b on, rename tpl-a, enable tpl-c
+    templates = [
+      makeTemplate("tpl-a", "Alpha Renamed", { registerStatusColumn: true }),
+      makeTemplate("tpl-b", "Beta", { registerStatusColumn: true }),
+      makeTemplate("tpl-c", "Gamma", {
+        enabled: true,
+        registerStatusColumn: true,
+      }),
+    ];
+    const diff1 = syncTemplateStatusColumns();
+    expect(diff1.unregistered).to.deep.equal([
+      getTemplateStatusColumnDataKey("tpl-a"),
+    ]);
+    expect(diff1.registered).to.have.members([
+      getTemplateStatusColumnDataKey("tpl-a"),
+      getTemplateStatusColumnDataKey("tpl-b"),
+      getTemplateStatusColumnDataKey("tpl-c"),
+    ]);
+    expect(
+      registeredCols.get(getTemplateStatusColumnDataKey("tpl-a"))?.label,
+    ).to.equal("Alpha Renamed");
+
+    // Unchanged call performs no churn
+    const diff2 = syncTemplateStatusColumns();
+    expect(diff2.registered).to.deep.equal([]);
+    expect(diff2.unregistered).to.deep.equal([]);
+
+    // Disable tpl-b column
+    templates = [
+      makeTemplate("tpl-a", "Alpha Renamed", { registerStatusColumn: true }),
+    ];
+    const diff3 = syncTemplateStatusColumns();
+    expect(diff3.unregistered).to.have.members([
+      getTemplateStatusColumnDataKey("tpl-b"),
+      getTemplateStatusColumnDataKey("tpl-c"),
+    ]);
+
+    // Shutdown cleans everything
+    unregisterLibraryStatusColumn();
+    expect(registeredCols.size).to.equal(0);
+    expect(unregisteredLog).to.include(OVERALL_STATUS_COLUMN_DATA_KEY);
   });
 });

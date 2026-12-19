@@ -1,12 +1,12 @@
-import { ImageNoteGenerator } from "./imageNoteGenerator";
-import { LiteratureReviewService } from "./literatureReviewService";
-import { MindmapService } from "./mindmapService";
 import { NoteGenerator } from "./noteGenerator";
 import { AiNoteService } from "./aiNoteService";
 import { hasIncompleteDeepReadContent } from "./deepReadEngine";
+import { evaluateSkipRules } from "./templates/skipRuleEngine";
+import { buildTemplateContextSnapshot } from "./templates/templateEngine";
+import { findResumableTemplateNote } from "./templates/templateNoteWriter";
+import type { ProcessingTemplate } from "./templates/types";
 
-export type FixedTaskArtifactType =
-  "summary" | "deepRead" | "imageSummary" | "mindmap" | "tableFill";
+export type FixedTaskArtifactType = "summary" | "deepRead";
 
 export interface TaskArtifactProbeResult {
   exists: boolean;
@@ -25,12 +25,6 @@ export class TaskArtifacts {
           return this.probeSummary(item);
         case "deepRead":
           return this.probeDeepRead(item);
-        case "imageSummary":
-          return this.probeImageSummary(item);
-        case "mindmap":
-          return this.probeMindmap(item);
-        case "tableFill":
-          return this.probeTable(item);
       }
 
       return {
@@ -48,6 +42,62 @@ export class TaskArtifacts {
         probeFailed: true,
         reason: "probe-failed",
       };
+    }
+  }
+
+  public static async probeTemplate(
+    template: ProcessingTemplate,
+    item: Zotero.Item,
+  ): Promise<TaskArtifactProbeResult> {
+    try {
+      const contextSnapshot = await buildTemplateContextSnapshot(
+        template,
+        item,
+      );
+      const slotResumeAction =
+        template.finalActions.find(
+          (a) => a.type === "writeNote" && a.enableSlotResume,
+        ) ||
+        template.steps
+          .flatMap((s) => s.actions || [])
+          .find((a) => a.type === "writeNote" && a.enableSlotResume);
+      const hasChapterLoop = template.steps.some(
+        (s) => s.mode === "chapter_loop",
+      );
+      if (
+        slotResumeAction &&
+        slotResumeAction.type === "writeNote" &&
+        hasChapterLoop
+      ) {
+        const resumable = await findResumableTemplateNote({
+          item,
+          templateId: template.id,
+          titleTemplate: slotResumeAction.titleTemplate,
+          context: contextSnapshot,
+        });
+        if (resumable) {
+          return { exists: false, reason: "template-slots-incomplete" };
+        }
+      }
+
+      if (template.skipRules?.enabled) {
+        const skipResult = await evaluateSkipRules(
+          template,
+          item,
+          contextSnapshot,
+        );
+        if (skipResult.shouldSkip) {
+          return { exists: true, reason: skipResult.reason };
+        }
+      }
+
+      return { exists: false, reason: "template-artifact-missing" };
+    } catch (error) {
+      ztoolkit.log(
+        `[zotero-aiuto] Failed to probe template artifact (${template.id}) for item ${item.id}:`,
+        error,
+      );
+      return { exists: false, probeFailed: true, reason: "probe-failed" };
     }
   }
 
@@ -82,49 +132,6 @@ export class TaskArtifacts {
     }
 
     return { exists: true };
-  }
-
-  private static async probeImageSummary(
-    item: Zotero.Item,
-  ): Promise<TaskArtifactProbeResult> {
-    const note = await ImageNoteGenerator.findExistingImageNote(item);
-    if (!note) {
-      return { exists: false, reason: "image-note-missing" };
-    }
-
-    const image = await ImageNoteGenerator.getImageFromNote(note);
-    return image?.trim()
-      ? { exists: true }
-      : { exists: false, reason: "image-unreadable" };
-  }
-
-  private static async probeMindmap(
-    item: Zotero.Item,
-  ): Promise<TaskArtifactProbeResult> {
-    const note = await MindmapService.findExistingMindmapNote(item);
-    if (!note) {
-      return { exists: false, reason: "mindmap-note-missing" };
-    }
-
-    const noteHtml: string = (note as any).getNote?.() || "";
-    const markmapMatch = noteHtml.match(/```markmap\s*\n([\s\S]*?)\n```/);
-    return markmapMatch?.[1]?.trim()
-      ? { exists: true }
-      : { exists: false, reason: "mindmap-content-missing" };
-  }
-
-  private static async probeTable(
-    item: Zotero.Item,
-  ): Promise<TaskArtifactProbeResult> {
-    const note = await LiteratureReviewService.findTableNoteItem(item);
-    if (!note) {
-      return { exists: false, reason: "table-note-missing" };
-    }
-
-    const content = await LiteratureReviewService.findTableNote(item);
-    return content?.trim()
-      ? { exists: true }
-      : { exists: false, reason: "table-note-empty" };
   }
 
   private static noteHasUsableContent(note: Zotero.Item): boolean {

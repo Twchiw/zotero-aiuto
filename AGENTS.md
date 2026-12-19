@@ -4,14 +4,16 @@
 
 ## 代码入口
 
-| 位置                                                   | 职责                                     |
-| ------------------------------------------------------ | ---------------------------------------- |
-| `src/index.ts`、`src/hooks.ts`                         | 插件初始化、菜单与工具栏注册、卸载清理   |
-| `src/modules/`                                         | 任务队列、附件解析、笔记生成、精读与综述 |
-| `src/modules/ItemPaneSection.ts`、`src/modules/views/` | 条目侧栏、主窗口和设置页                 |
-| `src/modules/llmproviders/`、`src/modules/agent/`      | 模型适配、研究助手及其工具               |
-| `addon/`、`src/compatibility/`                         | 插件清单、静态资源、本地化与宿主兼容     |
-| `test/`、`scripts/`                                    | 回归测试、构建和检查脚本                 |
+| 位置                                | 职责                                               |
+| ----------------------------------- | -------------------------------------------------- |
+| `src/index.ts`、`src/hooks.ts`      | 插件初始化、右键菜单与工具栏注册、卸载清理         |
+| `src/modules/`                      | 任务队列、自动扫描、附件解析、笔记写入与状态列管理 |
+| `src/modules/templates/`            | 统一多模板存储、渲染、跳过引擎、执行器与内置模板   |
+| `src/modules/zoteroItemTaxonomy.ts` | Zotero 条目标签与合集层级树事务读写工具            |
+| `src/modules/views/`                | 主窗口（任务队列、模板与设置、手动扫描）与运行弹窗 |
+| `src/modules/llmproviders/`         | 多 Provider 模型适配与统一请求/流式传输            |
+| `addon/`                            | 插件清单、静态资源、默认偏好与双语本地化资源       |
+| `test/`、`scripts/`                 | 回归测试、构建和检查脚本                           |
 
 ## 开发约定
 
@@ -23,5 +25,5 @@
 ## 开发与验证
 
 - 首次开发运行 `npm install`，参照 `.env.example` 配置 `.env`，用 `npm start` 启动调试。
-- 功能改动应补充或更新对应测试。按模块运行 `npm run test:sidebar`、`npm run test:task-queue` 或 `npm run test:agent` 等脚本。
+- 功能改动应补充或更新对应测试。按模块运行 `npm run test:templates`、`npm run test:task-queue`、`npm run test:i18n` 等脚本。
 - 代码交付前运行 `npm run build` 和 `npm run lint:check`。安装包位于 `.scaffold/build/zotero-aiuto.xpi`。

@@ -1,0 +1,472 @@
+import { expect } from "chai";
+import { ContentExtractor } from "../../src/modules/contentExtractor";
+import LLMService from "../../src/modules/llmService";
+import { buildBuiltinAutoTaxonomyTemplate } from "../../src/modules/templates/builtinTemplates";
+import {
+  executeAddTagsAction,
+  executeAssignCollectionsAction,
+  parseCollectionsFromLlmOutput,
+  parseTagsFromLlmOutput,
+  type AddTagsActionData,
+  type AssignCollectionsActionData,
+} from "../../src/modules/templates/taxonomyActionExecutor";
+import { executeTemplate } from "../../src/modules/templates/templateEngine";
+import type { FlatCollectionRecord } from "../../src/modules/zoteroItemTaxonomy";
+import { setPref } from "../../src/utils/prefs";
+
+interface MockCollectionRecord extends FlatCollectionRecord {
+  save: () => Promise<void>;
+}
+
+function createMockHost(options?: {
+  tags?: Array<{ tag: string; type?: number }>;
+  collections?: FlatCollectionRecord[];
+}) {
+  const libraryTags = (options?.tags || []).map((t) => ({
+    tag: t.tag,
+    type: t.type ?? 0,
+  }));
+  const collections = new Map<number, MockCollectionRecord>();
+  let nextCollectionId = 200;
+
+  for (const col of options?.collections || []) {
+    collections.set(col.id, {
+      ...col,
+      async save() {},
+    });
+  }
+
+  class MockZoteroCollection {
+    id = 0;
+    key = "";
+    name = "";
+    parentID: number | null = null;
+    libraryID = 1;
+    deleted = false;
+
+    constructor(init: { name: string; libraryID: number; parentID?: number }) {
+      this.id = nextCollectionId++;
+      this.key = `C${this.id}`;
+      this.name = init.name;
+      this.libraryID = init.libraryID;
+      this.parentID = init.parentID ?? null;
+    }
+
+    async save() {
+      collections.set(this.id, this as unknown as MockCollectionRecord);
+    }
+  }
+
+  const prevZotero = globalThis.Zotero;
+  globalThis.Zotero = {
+    ...prevZotero,
+    Collection: MockZoteroCollection,
+    Libraries: {
+      isEditable: () => true,
+    },
+    DB: {
+      executeTransaction: async <T>(fn: () => Promise<T>) => fn(),
+    },
+    ItemFields: {
+      getID: (name: string) => (name ? 1 : 0),
+      isValidForType: () => true,
+    },
+    ItemTypes: {
+      getName: () => "journalArticle",
+    },
+    Tags: {
+      getAll: async () => [...libraryTags],
+    },
+    Collections: {
+      getByLibrary: () => Array.from(collections.values()),
+    },
+  } as unknown as typeof Zotero;
+
+  function createPaper(init?: {
+    fields?: Record<string, string>;
+    tags?: string[];
+    collections?: number[];
+  }) {
+    const fields: Record<string, string> = {
+      title: "Efficient Multimodal Reasoning",
+      abstractNote: "We study fast inference for vision-language models.",
+      date: "2025",
+      publicationTitle: "ICLR",
+      ...(init?.fields || {}),
+    };
+    const tags = (init?.tags || []).map((tag) => ({ tag, type: 0 }));
+    const itemCollections = [...(init?.collections || [])];
+
+    return {
+      id: 42,
+      libraryID: 1,
+      itemTypeID: 1,
+      parentID: 0,
+      deleted: false,
+      isAttachment: () => false,
+      isNote: () => false,
+      getField: (name: string) => fields[name] ?? "",
+      setField: (name: string, value: string) => {
+        fields[name] = value;
+      },
+      getCreators: () => [
+        { creatorType: "author", firstName: "Lin", lastName: "Chen" },
+      ],
+      getTags: () => [...tags],
+      setTags: (next: Array<{ tag: string; type: number }>) => {
+        tags.splice(0, tags.length, ...next.map((t) => ({ ...t })));
+      },
+      getNotes: () => [],
+      getCollections: () => [...itemCollections],
+      addToCollection: (id: number) => {
+        if (!itemCollections.includes(id)) itemCollections.push(id);
+      },
+      removeFromCollection: (id: number) => {
+        const idx = itemCollections.indexOf(id);
+        if (idx >= 0) itemCollections.splice(idx, 1);
+      },
+      async saveTx() {},
+      async save() {},
+    };
+  }
+
+  return {
+    collections,
+    createPaper,
+    restore() {
+      globalThis.Zotero = prevZotero;
+    },
+  };
+}
+
+describe("taxonomyActionExecutor", function () {
+  let host: ReturnType<typeof createMockHost> | null = null;
+  let origGenerate: typeof LLMService.generate;
+  let origExtract: typeof ContentExtractor.extractAnalyzableContentFromItem;
+
+  beforeEach(function () {
+    setPref("enablePdfSizeLimit", false);
+    setPref("enablePromptCacheOptimization", false);
+    origGenerate = LLMService.generate;
+    origExtract = ContentExtractor.extractAnalyzableContentFromItem;
+  });
+
+  afterEach(function () {
+    LLMService.generate = origGenerate;
+    ContentExtractor.extractAnalyzableContentFromItem = origExtract;
+    host?.restore();
+    host = null;
+  });
+
+  describe("parseTagsFromLlmOutput", function () {
+    it("parses fenced JSON, compound objects, pure arrays, and mixed prose with cleaning/dedupe", function () {
+      expect(
+        parseTagsFromLlmOutput(
+          '{"tags": [" NLP ", "nlp", "", "   ", "Multimodal"]}',
+        ),
+      ).to.deep.equal(["NLP", "Multimodal"]);
+
+      expect(
+        parseTagsFromLlmOutput(
+          [
+            "以下是推荐结果：",
+            "```json",
+            '{ "tags": ["LLM", "Reasoning", "llm"], "collections": ["AI / NLP"] }',
+            "```",
+            "供参考。",
+          ].join("\n"),
+        ),
+      ).to.deep.equal(["LLM", "Reasoning"]);
+
+      expect(parseTagsFromLlmOutput('["CV", "cv", "  "]')).to.deep.equal([
+        "CV",
+      ]);
+
+      expect(
+        parseTagsFromLlmOutput('说明 [注]：{"tags": ["RL", "Planning"]} 结束'),
+      ).to.deep.equal(["RL", "Planning"]);
+
+      expect(parseTagsFromLlmOutput('{"tags": []}')).to.deep.equal([]);
+      expect(parseTagsFromLlmOutput("[]")).to.deep.equal([]);
+    });
+
+    it("throws TaxonomyOutputParseError on malformed or invalid payloads", function () {
+      const invalidSamples = [
+        "",
+        "   ",
+        "I recommend NLP and Multimodal tags.",
+        '{ "tags": ["NLP"',
+        '"just a string"',
+        "123",
+        '{ "collections": ["AI / NLP"] }',
+        '{ "tags": "NLP" }',
+        '{ "tags": [123, 456] }',
+      ];
+
+      for (const sample of invalidSamples) {
+        let caught: Error | null = null;
+        try {
+          parseTagsFromLlmOutput(sample);
+        } catch (error) {
+          caught = error as Error;
+        }
+        expect(caught, `expected error for: ${sample}`).to.not.equal(null);
+        expect(caught?.name).to.equal("TaxonomyOutputParseError");
+      }
+    });
+  });
+
+  describe("parseCollectionsFromLlmOutput", function () {
+    it("parses objects, arrays, fenced JSON, empty arrays, and normalizes separators", function () {
+      expect(
+        parseCollectionsFromLlmOutput(
+          JSON.stringify({
+            tags: ["VLM"],
+            collections: [
+              "领域/多模态",
+              "领域 > 多模态",
+              "方法\\高效推理",
+              " 方法 /  高效推理 ",
+              "",
+              " / ",
+            ],
+          }),
+        ),
+      ).to.deep.equal(["领域 / 多模态", "方法 / 高效推理"]);
+
+      expect(
+        parseCollectionsFromLlmOutput(
+          '推荐：\n```json\n["AI > Agents", "AI/Agents"]\n```',
+        ),
+      ).to.deep.equal(["AI / Agents"]);
+
+      expect(parseCollectionsFromLlmOutput("[]")).to.deep.equal([]);
+      expect(
+        parseCollectionsFromLlmOutput('{"collections": []}'),
+      ).to.deep.equal([]);
+    });
+
+    it("throws TaxonomyOutputParseError on malformed or missing collections field", function () {
+      const invalidSamples = [
+        "",
+        "No collection needed, just plain text.",
+        '{"collections": "AI / NLP"}',
+        '{"tags": ["NLP"]}',
+        '{"collections": [1, 2]}',
+        '{"collections": ["AI / NLP"',
+      ];
+
+      for (const sample of invalidSamples) {
+        let caught: Error | null = null;
+        try {
+          parseCollectionsFromLlmOutput(sample);
+        } catch (error) {
+          caught = error as Error;
+        }
+        expect(caught, `expected error for: ${sample}`).to.not.equal(null);
+        expect(caught?.name).to.equal("TaxonomyOutputParseError");
+      }
+    });
+  });
+
+  describe("default action executors", function () {
+    it("executes addTags with detailed stats (reused/created/skipped) and skips cleanly on empty list", async function () {
+      host = createMockHost({
+        tags: [{ tag: "Multimodal" }, { tag: "AI-Summary" }],
+      });
+      const paper = host.createPaper({ tags: ["ToRead"] });
+
+      const result = await executeAddTagsAction(
+        {
+          type: "addTags",
+          sourceStepId: "classify",
+          allowCreateNew: true,
+          preserveExisting: true,
+          excludeTagPrefixes: ["AI-"],
+        },
+        paper as unknown as Zotero.Item,
+        {
+          classify: JSON.stringify({
+            tags: ["multimodal", "FastInference", "AI-Summary"],
+          }),
+        },
+      );
+
+      expect(result.status).to.equal("completed");
+      expect(result.valueChanged).to.equal(true);
+      const data = result.data as AddTagsActionData;
+      expect(data.reused).to.deep.equal(["Multimodal"]);
+      expect(data.created).to.deep.equal(["FastInference"]);
+      expect(data.skipped).to.deep.equal(["AI-Summary"]);
+      expect(data.finalTags).to.deep.equal([
+        "ToRead",
+        "Multimodal",
+        "FastInference",
+      ]);
+
+      const emptyRes = await executeAddTagsAction(
+        {
+          type: "addTags",
+          sourceStepId: "classify",
+          allowCreateNew: false,
+          preserveExisting: true,
+        },
+        paper as unknown as Zotero.Item,
+        { classify: '{"tags": []}' },
+      );
+      expect(emptyRes.status).to.equal("skipped");
+      expect(emptyRes.valueChanged).to.equal(false);
+    });
+
+    it("executes assignCollections without removing source inbox on empty or all-rejected outputs", async function () {
+      host = createMockHost({
+        collections: [
+          { id: 1, key: "C1", name: "Inbox", parentID: null, libraryID: 1 },
+          { id: 2, key: "C2", name: "AI", parentID: null, libraryID: 1 },
+        ],
+      });
+      const paper = host.createPaper({ collections: [1] });
+
+      const emptyRes = await executeAssignCollectionsAction(
+        {
+          type: "assignCollections",
+          sourceStepId: "classify",
+          allowMultiple: true,
+          allowCreateSubcollection: false,
+          removeFromSourceCollectionIds: [1],
+        },
+        paper as unknown as Zotero.Item,
+        { classify: '{"collections": []}' },
+      );
+      expect(emptyRes.status).to.equal("skipped");
+      expect(paper.getCollections()).to.deep.equal([1]);
+
+      const rejectedRes = await executeAssignCollectionsAction(
+        {
+          type: "assignCollections",
+          sourceStepId: "classify",
+          allowMultiple: true,
+          allowCreateSubcollection: true,
+          createUnderParentIds: [2],
+          maxNewDepth: 1,
+          removeFromSourceCollectionIds: [1],
+        },
+        paper as unknown as Zotero.Item,
+        { classify: '{"collections": ["AI / Too / Deep"]}' },
+      );
+      expect(rejectedRes.status).to.equal("skipped");
+      const rejectedData = rejectedRes.data as AssignCollectionsActionData;
+      expect(rejectedData.removedIds).to.deep.equal([]);
+      expect(rejectedData.skippedTargets).to.have.lengthOf(1);
+      expect(paper.getCollections()).to.deep.equal([1]);
+    });
+  });
+
+  describe("end-to-end builtin-auto-taxonomy", function () {
+    it("runs metadata-only item through builtin-auto-taxonomy, injects filtered taxonomy, tags, creates subcollection, and removes inbox", async function () {
+      host = createMockHost({
+        tags: [
+          { tag: "AI-Summary" },
+          { tag: "Multimodal" },
+          { tag: "Efficient Inference" },
+        ],
+        collections: [
+          { id: 1, key: "C1", name: "00-Inbox", parentID: null, libraryID: 1 },
+          { id: 2, key: "C2", name: "领域", parentID: null, libraryID: 1 },
+          { id: 3, key: "C3", name: "多模态", parentID: 2, libraryID: 1 },
+          { id: 4, key: "C4", name: "归档", parentID: null, libraryID: 1 },
+        ],
+      });
+
+      let extractCalled = false;
+      ContentExtractor.extractAnalyzableContentFromItem = async () => {
+        extractCalled = true;
+        throw new Error("Should not extract attachment for auto-taxonomy!");
+      };
+
+      let capturedPrompt = "";
+      LLMService.generate = async (req) => {
+        capturedPrompt = req.prompt || "";
+        return {
+          text: [
+            "分析完成：",
+            "```json",
+            JSON.stringify({
+              tags: ["multimodal", "AI-Template:hack", "UnlistedTag"],
+              collections: ["领域 > 多模态", "领域 / 高效推理"],
+            }),
+            "```",
+          ].join("\n"),
+          providerId: "openai",
+          providerName: "Mock",
+          model: "mock-model",
+          generatedAt: "2026-12-19T00:00:00.000Z",
+          warnings: [],
+        };
+      };
+
+      const template = buildBuiltinAutoTaxonomyTemplate();
+      // 开启指定父合集下建 1 级子合集并移出收件箱，同时排除“归档”合集
+      const assignAction = template.finalActions.find(
+        (action) => action.type === "assignCollections",
+      );
+      if (assignAction && assignAction.type === "assignCollections") {
+        assignAction.excludedCollectionIds = [4];
+        assignAction.allowCreateSubcollection = true;
+        assignAction.createUnderParentIds = [2];
+        assignAction.maxNewDepth = 1;
+        assignAction.removeFromSourceCollectionIds = [1];
+      }
+
+      const paper = host.createPaper({
+        tags: ["ToRead"],
+        collections: [1],
+      });
+
+      const result = await executeTemplate(
+        template,
+        paper as unknown as Zotero.Item,
+      );
+
+      expect(extractCalled).to.equal(false);
+      expect(result.status).to.equal("completed");
+
+      // 上下文注入校验：过滤 AI- 系统标签与黑名单合集，保留清晰层级路径树
+      expect(capturedPrompt).to.include("Multimodal");
+      expect(capturedPrompt).to.include("Efficient Inference");
+      expect(capturedPrompt).to.not.include("AI-Summary");
+      expect(capturedPrompt).to.include("领域 / 多模态");
+      expect(capturedPrompt).to.not.include("归档");
+
+      // 标签落盘校验：默认 allowCreateNew=false，归一复用 + 拦截系统/未收录标签 + 保留原标签
+      const addTagsRes = result.actionResults.find((r) => r.type === "addTags");
+      expect(addTagsRes?.status).to.equal("completed");
+      const tagData = addTagsRes?.data as AddTagsActionData;
+      expect(tagData.reused).to.deep.equal(["Multimodal"]);
+      expect(tagData.skipped).to.deep.equal([
+        "AI-Template:hack",
+        "UnlistedTag",
+      ]);
+      expect(paper.getTags().map((t) => t.tag)).to.deep.equal([
+        "ToRead",
+        "Multimodal",
+      ]);
+
+      // 合集落盘校验：归入已有“领域 / 多模态”，在父合集“领域”下新建“高效推理”，移出“00-Inbox”
+      const assignRes = result.actionResults.find(
+        (r) => r.type === "assignCollections",
+      );
+      expect(assignRes?.status).to.equal("completed");
+      const colData = assignRes?.data as AssignCollectionsActionData;
+      expect(colData.createdCollections.map((c) => c.path)).to.deep.equal([
+        "领域 / 高效推理",
+      ]);
+      expect(colData.removedIds).to.deep.equal([1]);
+      expect(paper.getCollections()).to.not.include(1);
+      expect(paper.getCollections()).to.include(3);
+      expect(paper.getCollections()).to.include(
+        colData.createdCollections[0].id,
+      );
+    });
+  });
+});

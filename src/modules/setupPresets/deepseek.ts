@@ -91,13 +91,6 @@ function getChanges(values: SetupPresetValues): SetupPresetChange[] {
       after: getString("setup-preset-value-enable"),
     },
     {
-      label: getString("setup-preset-change-save-chat"),
-      before: getPref("saveChatHistory")
-        ? getString("setup-preset-value-enabled")
-        : getString("setup-preset-value-disabled"),
-      after: getString("setup-preset-value-enable"),
-    },
-    {
       label: getString("setup-preset-change-temperature"),
       before: getPref("enableTemperature")
         ? getString("setup-preset-value-send")
@@ -149,8 +142,7 @@ function apply(values: SetupPresetValues): void {
   setPref("llmRoutingStrategy", "priority");
   setPref("pdfProcessMode", "text");
   setPref("autoScan", true);
-  setPref("saveChatHistory", true as any);
-  setPref("enableTemperature", false as any);
+  setPref("enableTemperature", false);
   setPref("enableMaxTokens", false as any);
   setPref("enableTopP", false as any);
   LLMEndpointManager.saveEndpoints([deepSeekEndpoint, ...endpoints]);

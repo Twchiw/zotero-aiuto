@@ -1,7 +1,6 @@
 import { expect } from "chai";
 import { OpenAICompatProvider } from "../src/modules/llmproviders/OpenAICompatProvider";
 import { OpenAIProvider } from "../src/modules/llmproviders/OpenAIProvider";
-import { buildAgentHttpRequest } from "../src/modules/llmproviders/shared/agentTransport";
 import type { LLMOptions } from "../src/modules/llmproviders/types";
 
 const globals = globalThis as unknown as Record<string, unknown>;
@@ -105,8 +104,6 @@ describe("OpenAI-compatible token limits (#438)", function () {
     await provider.chat("", false, conversation, preset);
     expect(requests[0].thinking).to.deep.equal({ type: "disabled" });
     expect(requests[0]).not.to.have.property("reasoning_effort");
-    const agent = buildAgentHttpRequest("openai-compat", [], [], preset);
-    expect(agent.body.thinking).to.deep.equal(requests[0].thinking);
     await provider.chat("", false, conversation, {
       ...preset,
       apiUrl: options.apiUrl,
@@ -227,25 +224,5 @@ describe("OpenAI-compatible token limits (#438)", function () {
     });
     expect(result).to.include({ text: "OK", maxOutputTokens: 2048 });
     expect(requests[0]).to.have.property("max_completion_tokens", 2048);
-  });
-
-  it("keeps Agent token budgets consistent with compatible provider requests", function () {
-    for (const model of ["gpt-6.1-sol", "gpt-6.1-terra", "o3-mini"]) {
-      const request = buildAgentHttpRequest("openai-compat", [], [], {
-        ...options,
-        model,
-      });
-      expect(request.body).to.have.property("max_completion_tokens", 2048);
-      expect(request.body).not.to.have.property("max_tokens");
-    }
-    for (const providerId of ["openai-compat", "openrouter"]) {
-      const request = buildAgentHttpRequest(providerId, [], [], {
-        ...options,
-        model:
-          providerId === "openrouter" ? "openai/gpt-6.1-sol" : "deepseek-chat",
-      });
-      expect(request.body).to.have.property("max_tokens", 2048);
-      expect(request.body).not.to.have.property("max_completion_tokens");
-    }
   });
 });

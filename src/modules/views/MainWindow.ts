@@ -3,39 +3,18 @@
  * 主窗口容器
  * ================================================================
  *
- * 本模块是插件主界面的容器,整合所有子视图
- *
- * 主要职责:
- * 1. 创建和管理对话框窗口
- * 2. 提供标签页导航功能
- * 3. 管理多个子视图的切换
- * 4. 统一的窗口生命周期管理
- * 5. 子视图间的通信协调
- *
- * 子视图列表:
- * - DashboardView: 仪表盘概览
- * - SummaryView: AI 总结输出
- * - TaskQueueView: 任务队列管理
- * - SettingsView: 快捷设置面板
- *
- * 技术实现:
- * - 使用 ztoolkit.Dialog 创建对话框，并为当前实例绑定真实主窗口 openDialog
- * - 标签页切换显示不同视图
- * - 响应式布局适配不同窗口大小
+ * 精简后的 3 视图结构：
+ * - TaskQueueView (tasks): 任务队列管理（默认入口）
+ * - SettingsView (settings): 设置与提示词管理
+ * - LibraryScannerView (scanner): 手动批量扫描
  *
  * @module MainWindow
- * @author AI-Butler Team
  */
 
 import { config } from "../../../package.json";
-import { prepareDocument } from "../../compatibility/document";
-import { DashboardView } from "./DashboardView";
-import { SummaryView } from "./SummaryView";
-import { AgentView } from "./agent/AgentView";
 import { TaskQueueView } from "./TaskQueueView";
 import { SettingsView } from "./SettingsView";
 import { LibraryScannerView } from "./LibraryScannerView";
-import { LiteratureReviewView } from "./LiteratureReviewView";
 import { BaseView } from "./BaseView";
 import type { AiNoteKind } from "../aiNoteService";
 import { getString } from "../../utils/locale";
@@ -44,19 +23,11 @@ import {
   type MainTabDescriptor,
   type MainWindowScaffoldRefs,
 } from "./layout/windowScaffold";
-// 移除对窗口尺寸偏好的依赖,窗口/内容区域使用 100% 填充
 
 /**
  * 标签页类型
  */
-export type TabType =
-  | "dashboard"
-  | "summary"
-  | "agent"
-  | "tasks"
-  | "settings"
-  | "scanner"
-  | "literature-review";
+export type TabType = "tasks" | "settings" | "scanner";
 
 type OpenDialogWindow = Window & {
   openDialog?: (
@@ -92,9 +63,9 @@ export class MainWindow {
   /** UI 初始化重试次数（用于等待异步渲染完成）*/
   private initAttempts = 0;
   /** UI 初始化最大重试次数 */
-  private readonly maxInitAttempts = 60; // ~3s 若按 50ms 重试，提升慢机稳定性
+  private readonly maxInitAttempts = 60;
 
-  /** UI 是否已成功初始化（完成注入样式、创建按钮与渲染视图）*/
+  /** UI 是否已成功初始化 */
   private uiInitialized: boolean = false;
   /** 是否正在执行初始化，避免并发重复渲染 */
   private uiInitializing: boolean = false;
@@ -102,7 +73,7 @@ export class MainWindow {
   private useCompactLayout: boolean = false;
 
   /** 当前激活的标签页 */
-  private activeTab: TabType = "dashboard";
+  private activeTab: TabType = "tasks";
 
   private navigationListeners = new Set<() => void>();
 
@@ -133,14 +104,6 @@ export class MainWindow {
   /** 所有视图实例 */
   private views: Map<TabType, BaseView> = new Map();
 
-  /** 仪表盘视图 */
-  private dashboardView: DashboardView;
-
-  /** AI 总结视图 */
-  private summaryView: SummaryView;
-
-  private agentView: AgentView;
-
   /** 任务队列视图 */
   private taskQueueView: TaskQueueView;
 
@@ -150,36 +113,17 @@ export class MainWindow {
   /** 库扫描视图 */
   private libraryScannerView: LibraryScannerView;
 
-  /** 文献综述视图 */
-  private literatureReviewView: LiteratureReviewView;
-
   /**
    * 构造函数
    */
   private constructor() {
-    // 初始化各个视图
-    this.dashboardView = new DashboardView();
-    this.summaryView = new SummaryView();
-    this.agentView = new AgentView();
     this.taskQueueView = new TaskQueueView();
     this.settingsView = new SettingsView();
     this.libraryScannerView = new LibraryScannerView();
-    this.literatureReviewView = new LiteratureReviewView();
 
-    // 为总结视图设置默认的“返回任务队列”行为，避免未设置回调时按钮无效
-    // 当外部未覆盖回调时，点击按钮将直接切换到任务队列标签页
-    this.summaryView.setQueueButtonHandler(() => {
-      this.switchTab("tasks");
-    });
-
-    // 注册视图
-    this.views.set("dashboard", this.dashboardView);
-    this.views.set("summary", this.summaryView);
-    this.views.set("agent", this.agentView);
     this.views.set("tasks", this.taskQueueView);
     this.views.set("settings", this.settingsView);
     this.views.set("scanner", this.libraryScannerView);
-    this.views.set("literature-review", this.literatureReviewView);
   }
 
   /** 获取主窗口单例 */
@@ -193,10 +137,17 @@ export class MainWindow {
   /**
    * 打开主窗口
    *
-   * @param initialTab 初始显示的标签页,默认为 dashboard
+   * @param initialTab 初始显示的标签页,默认为 tasks
+   * @param options 可选参数（例如打开 scanner 时预选合集）
    */
-  public async open(initialTab: TabType = "dashboard"): Promise<void> {
-    // 防止并发重复打开
+  public async open(
+    initialTab: TabType = "tasks",
+    options?: { collectionId?: number },
+  ): Promise<void> {
+    if (options?.collectionId && options.collectionId > 0) {
+      this.libraryScannerView.setPreselectedCollectionId(options.collectionId);
+    }
+
     if (this.isOpening) {
       this.activeTab = initialTab;
       return;
@@ -206,8 +157,7 @@ export class MainWindow {
       if (!this.isDialogActive()) {
         this.onUnload();
       } else {
-        // 如果窗口已打开,只切换标签页
-        this.switchTab(initialTab);
+        this.switchTab(initialTab, Boolean(options?.collectionId));
         try {
           this.dialog?.window?.focus?.();
         } catch (e) {
@@ -224,7 +174,6 @@ export class MainWindow {
       const dialogData: { [key: string]: any } = {
         loadCallback: () => {
           this.onLoad();
-          // 确保在窗口真正完成加载后再初始化 UI
           try {
             this.initAttempts = 0;
             this.initializeUI();
@@ -260,12 +209,10 @@ export class MainWindow {
           height: dialogSize.height,
           centerscreen: true,
           resizable: true,
-          // Use native window controls, including title-bar maximize/restore.
           noDialogMode: true,
         });
       this.isOpen = true;
 
-      // 额外兜底：某些环境下 load 可能过早触发/或渲染延迟，这里再轻量兜底一次
       await Zotero.Promise.delay(150);
       if (
         this.isDialogActive() &&
@@ -474,11 +421,8 @@ export class MainWindow {
 
   /**
    * 初始化 UI
-   *
-   * @private
    */
   private initializeUI(): void {
-    // 已初始化或正在初始化则直接返回，避免并发/重复
     if (this.uiInitialized || this.uiInitializing) return;
     this.uiInitializing = true;
 
@@ -489,7 +433,6 @@ export class MainWindow {
     }
 
     const doc = dialog.window.document;
-    prepareDocument(doc);
     const tryInit = () => {
       if (this.dialog !== dialog || !this.isDialogHandleActive(dialog)) {
         this.uiInitializing = false;
@@ -501,7 +444,6 @@ export class MainWindow {
       ) as HTMLElement;
 
       if (!host) {
-        // 如果容器还未渲染出来，重试；达到上限后进行兜底创建
         if (this.initAttempts < this.maxInitAttempts) {
           this.initAttempts++;
           setTimeout(tryInit, 50);
@@ -516,28 +458,15 @@ export class MainWindow {
       host.classList.add("zotero-aiuto-root");
       host.classList.toggle("zotero-aiuto-compact", this.useCompactLayout);
 
-      // 注入 CSS（只在首次完成时执行）
       this.injectStyles();
 
-      // 创建冻结式窗口脚手架
       const tabs: Array<MainTabDescriptor<TabType>> = [
-        {
-          id: "dashboard",
-          label: getString("main-window-tab-dashboard"),
-          icon: "📊",
-        },
-        {
-          id: "summary",
-          label: getString("main-window-tab-summary"),
-          icon: "📝",
-        },
-        {
-          id: "agent",
-          label: getString("main-window-tab-agent"),
-          icon: "✦",
-          className: "agent-tab",
-        },
         { id: "tasks", label: getString("main-window-tab-tasks"), icon: "📋" },
+        {
+          id: "scanner",
+          label: getString("main-window-tab-scanner"),
+          icon: "🔍",
+        },
         {
           id: "settings",
           label: getString("main-window-tab-settings"),
@@ -550,27 +479,20 @@ export class MainWindow {
       this.tabBar = this.scaffold.topNav;
       this.viewContainer = this.scaffold.viewPort;
 
-      // 渲染所有视图（只在首次完成时执行）
       this.renderViews();
-
-      // 切换到初始标签页(强制显示)
       this.switchTab(this.activeTab, true);
 
-      // 标记完成
       this.uiInitialized = true;
       this.uiInitializing = false;
       this.notifyNavigationChange();
     };
 
-    // 启动首次尝试
     this.initAttempts = 0;
     tryInit();
   }
 
   /**
    * 注入样式
-   *
-   * @private
    */
   private injectStyles(): void {
     if (!this.isDialogActive()) return;
@@ -604,69 +526,44 @@ export class MainWindow {
       themeLink.href = `chrome://${config.addonRef}/content/zotero-aiuto-theme.css`;
       head.appendChild(themeLink);
     }
-    if (!doc.getElementById("zotero-aiuto-agent-css")) {
-      const agentLink = doc.createElement("link");
-      agentLink.id = "zotero-aiuto-agent-css";
-      agentLink.rel = "stylesheet";
-      agentLink.href = `chrome://${config.addonRef}/content/agent.css`;
-      head.appendChild(agentLink);
-    }
   }
 
   /**
    * 渲染所有视图
-   *
-   * @private
    */
   private renderViews(): void {
     if (!this.viewContainer) return;
 
     this.views.forEach((view) => {
       const viewElement = view.render();
-      // 页面层绝对定位，避免内容高度推动顶部导航或窗口外层滚动
       viewElement.style.position = "absolute";
       viewElement.style.inset = "0";
       viewElement.style.width = "100%";
       viewElement.style.height = "100%";
       viewElement.style.minHeight = "0";
-      viewElement.style.display = "none"; // 初始隐藏
+      viewElement.style.display = "none";
       this.viewContainer!.appendChild(viewElement);
     });
   }
 
   /**
    * 切换标签页
-   *
-   * @param tabId 标签页 ID
-   * @param force 强制切换(即使已是当前标签)
    */
   public switchTab(tabId: TabType, force: boolean = false): void {
     if (this.activeTab === tabId && !force) return;
 
-    // 隐藏当前视图
     const currentView = this.views.get(this.activeTab);
     if (currentView && this.activeTab !== tabId) {
       currentView.hide();
     }
 
-    // 更新激活状态
     this.activeTab = tabId;
-
-    // 如果是 scanner 或 literature-review 视图,隐藏标签栏
-    this.scaffold?.setMainNavVisible(
-      tabId !== "scanner" && tabId !== "literature-review",
-    );
-
-    // 更新标签按钮样式
+    this.scaffold?.setMainNavVisible(true);
     this.updateTabButtons();
 
-    // 显示新视图
     const newView = this.views.get(tabId);
     if (newView) {
       newView.show();
-    } else {
-      // 视图未实现,显示占位符
-      this.showPlaceholder(tabId);
     }
     if (this.uiInitialized) this.notifyNavigationChange();
   }
@@ -676,77 +573,26 @@ export class MainWindow {
     this.switchTab("scanner", true);
   }
 
-  /**
-   * 更新标签按钮样式
-   *
-   * @private
-   */
+  public async openLibraryScannerForCollection(
+    collectionId: number,
+  ): Promise<void> {
+    await this.open("scanner", { collectionId });
+  }
+
   private updateTabButtons(): void {
     this.scaffold?.setActiveTab(this.activeTab);
   }
 
-  /**
-   * 显示占位符
-   *
-   * @private
-   */
-  private showPlaceholder(tabId: TabType): void {
-    if (!this.viewContainer || !this.isDialogActive()) return;
-
-    // 隐藏所有视图
-    this.views.forEach((view) => view.hide());
-
-    // 创建临时占位符
-    const placeholder = this.viewContainer.querySelector(".placeholder");
-    if (placeholder) {
-      placeholder.remove();
-    }
-
-    const placeholderDiv = this.dialog.window.document.createElement("div");
-    placeholderDiv.className = "placeholder";
-    Object.assign(placeholderDiv.style, {
-      width: "100%",
-      height: "100%",
-      display: "flex",
-      flexDirection: "column",
-      alignItems: "center",
-      justifyContent: "center",
-      color: "#9e9e9e",
-      fontSize: "16px",
-    });
-
-    placeholderDiv.innerHTML = `
-      <div style="font-size: 64px; margin-bottom: 20px;">🚧</div>
-      <div>${getString("main-window-feature-in-development")}</div>
-      <div style="font-size: 12px; margin-top: 10px; opacity: 0.7;">${getString("main-window-coming-soon")}</div>
-    `;
-
-    this.viewContainer.appendChild(placeholderDiv);
-  }
-
-  /**
-   * 关闭窗口
-   */
   public close(): void {
     if (this.dialog) {
       this.dialog.window?.close?.();
     }
   }
 
-  /**
-   * 窗口加载完成回调
-   *
-   * @private
-   */
   private onLoad(): void {
     ztoolkit.log("[zotero-aiuto] 主窗口已加载");
   }
 
-  /**
-   * 窗口卸载回调
-   *
-   * @private
-   */
   private onUnload(): void {
     this.isOpen = false;
     this.isOpening = false;
@@ -757,52 +603,19 @@ export class MainWindow {
     ztoolkit.log("[zotero-aiuto] 主窗口已关闭");
   }
 
-  /**
-   * 获取仪表盘视图
-   *
-   * @returns 仪表盘视图实例
-   */
-  public getDashboardView(): DashboardView {
-    return this.dashboardView;
-  }
-
-  /**
-   * 获取 AI 总结视图
-   *
-   * @returns AI 总结视图实例
-   */
-  public getSummaryView(): SummaryView {
-    return this.summaryView;
-  }
-
-  /**
-   * 获取任务队列视图
-   *
-   * @returns 任务队列视图实例
-   */
   public getTaskQueueView(): TaskQueueView {
     return this.taskQueueView;
   }
 
-  /**
-   * 检查窗口是否打开
-   *
-   * @returns 是否打开
-   */
+  public getLibraryScannerView(): LibraryScannerView {
+    return this.libraryScannerView;
+  }
+
   public isWindowOpen(): boolean {
     return this.isOpen && this.isDialogActive();
   }
 
   public getDialogWindow(): Window | null {
     return this.isDialogActive() ? (this.dialog.window as Window) : null;
-  }
-
-  /**
-   * 获取文献综述视图
-   *
-   * @returns 文献综述视图实例
-   */
-  public getLiteratureReviewView(): LiteratureReviewView {
-    return this.literatureReviewView;
   }
 }

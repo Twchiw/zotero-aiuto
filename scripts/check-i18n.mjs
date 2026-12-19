@@ -356,17 +356,9 @@ for (const ftl of FTL_FILES) {
   }
 }
 
-const STATIC_I18N_PAGES = [
-  "addon/content/mindmap.html",
-  "addon/content/mindmapViewer.html",
-  "addon/content/imageSummaryViewer.html",
-];
+const STATIC_I18N_PAGES = [];
 
-const STATIC_PAGE_FTL_PREFIXES = {
-  "addon/content/mindmap.html": "static-mindmap",
-  "addon/content/mindmapViewer.html": "static-mindmap-viewer",
-  "addon/content/imageSummaryViewer.html": "static-image-summary-viewer",
-};
+const STATIC_PAGE_FTL_PREFIXES = {};
 
 function lineNumberAt(source, index) {
   return source.slice(0, index).split(/\r?\n/).length;
@@ -638,33 +630,6 @@ const MIGRATED_FORBIDDEN_TEXT = [
     ],
   },
   {
-    file: "src/modules/views/SummaryView.ts",
-    texts: [
-      "AI 总结输出",
-      "完整追问",
-      "在这里输入您的问题",
-      "请输入问题内容",
-      "没有可用的论文上下文",
-      "删除该提问-响应对",
-      "折叠/展开",
-      "准备好开始追问",
-      "等待 AI 总结",
-      "已请求:",
-      "查看任务队列",
-      "正在打开任务队列",
-    ],
-  },
-  {
-    file: "src/modules/libraryScannerDialog.ts",
-    texts: [
-      "扫描缺",
-      "已选择:",
-      "确认并加入队列",
-      "所有文献都已有",
-      "加入队列失败",
-    ],
-  },
-  {
     file: "src/modules/views/LibraryScannerView.ts",
     texts: [
       "扫描缺",
@@ -674,19 +639,6 @@ const MIGRATED_FORBIDDEN_TEXT = [
       "所有文献都已有",
       "全选/全不选",
       "请先选择要分析的文献",
-    ],
-  },
-  {
-    file: "src/modules/views/DashboardView.ts",
-    texts: [
-      "📊 仪表盘",
-      "zotero-aiuto 正在",
-      "助手已为您",
-      "扫描未总结论文",
-      "新手教程 / 重温教程",
-      "暂无最近活动",
-      "已启动自动扫描",
-      "处理失败",
     ],
   },
   {
@@ -714,7 +666,7 @@ const MIGRATED_FORBIDDEN_TEXT = [
     ],
   },
   {
-    file: "src/modules/views/settings/DataSettingsPage.ts",
+    file: "src/modules/views/settings/GeneralDataSettingsPage.ts",
     texts: [
       "💾 数据管理",
       "包含任务队列清理",
@@ -737,55 +689,6 @@ const MIGRATED_FORBIDDEN_TEXT = [
       "正在获取模型列表",
       "保存并应用配置",
       "确认并应用",
-    ],
-  },
-  {
-    file: "src/modules/views/settings/UiSettingsPage.ts",
-    texts: [
-      "🎨 界面设置",
-      "自动滚动到最新输出",
-      'createSettingsPanel(\n      "右键菜单个性化"',
-      "折叠到「zotero-aiuto」子菜单",
-      "侧边栏功能与排序",
-      "上移",
-      "下移",
-    ],
-  },
-  {
-    file: "src/modules/views/settings/ImageSummarySettingsPage.ts",
-    texts: [
-      "🖼️ 一图总结设置",
-      "快速开始",
-      "推荐首次配置使用",
-      "应用生图预设",
-      "❌ 请先填写 API Key",
-      "正在测试连接…",
-      "官方 Endpoint：",
-      "显示/隐藏密钥",
-      "一图总结设置已保存",
-    ],
-  },
-  {
-    file: "src/modules/views/settings/NoteExportSettingsPage.ts",
-    texts: [
-      "📤 笔记自动导出",
-      "尚未添加监听分类",
-      "添加当前选中分类",
-      "跳过已有文件",
-      "● 已就绪",
-      "AI 精读 DOCX",
-    ],
-  },
-  {
-    file: "src/modules/views/settings/MindmapSettingsPage.ts",
-    texts: [
-      "🧠 思维导图设置",
-      'textContent: "🧠 思维导图设置"',
-      "当前使用：默认提示词（未保存自定义）",
-      "留空使用默认提示词模板...",
-      'createSectionTitle("📂 导出路径设置")',
-      'fp.init(win, "选择导出目录"',
-      "📊 当前配置预览",
     ],
   },
   {
@@ -827,19 +730,6 @@ const MIGRATED_FORBIDDEN_TEXT = [
       "思维导图任务已加入队列",
       "表格功能已在设置中关闭",
       "已将 1 个重分析任务加入高优队列",
-    ],
-  },
-  {
-    file: "src/modules/ItemPaneSection.ts",
-    texts: [
-      "openDialog not available",
-      "Failed to open viewer window",
-      "Document body not available",
-      "Unknown XML parsing error",
-      "Line ${line}, Column ${col}",
-      "XML Parsing Error\n${errorText}",
-      "Location: ${errorLocation}",
-      "Context:\n${errorContext}",
     ],
   },
   {
@@ -938,24 +828,6 @@ const MIGRATED_FORBIDDEN_TEXT = [
     texts: [
       "AI artifact already exists; skipped",
       "AI artifact already complete; marked completed",
-    ],
-  },
-  {
-    file: "src/modules/ItemPaneSection.ts",
-    texts: [
-      "重新渲染 zotero-aiuto 侧边栏",
-      "表格归纳</span>",
-      "🔄 重新生成",
-      "⏳ 生成中...",
-      "🖼️ 生成一图总结",
-      "🧠 生成思维导图",
-      "💬 快速追问",
-      "输入问题...",
-      "保存为笔记",
-      "复制回答",
-      "笔记渲染失败",
-      "放大查看",
-      "打开图片所在文件夹",
     ],
   },
 ];

@@ -830,20 +830,6 @@ export class ApiSettingsPage {
       ),
     );
 
-    // 自动扫描间隔
-    form.appendChild(
-      this.createFormGroup(
-        getString("settings-api-scan-interval-label"),
-        this.createInput(
-          "scanInterval",
-          "number",
-          getPref("scanInterval") as string,
-          "300",
-        ),
-        getString("settings-api-scan-interval-help"),
-      ),
-    );
-
     // === PDF 处理配置分隔线 ===
     const pdfTitle = this.createElement("h3", {
       textContent: getString("settings-api-pdf-section-title"),
@@ -2781,7 +2767,6 @@ export class ApiSettingsPage {
       setPref("batchSize", inputValue("batchSize", "1"));
       setPref("batchInterval", inputValue("batchInterval", "60"));
       TaskQueueManager.getInstance().reloadSettings();
-      setPref("scanInterval", inputValue("scanInterval", "300"));
       setPref("pdfProcessMode", selectValue("pdfProcessMode", "base64"));
       setPref(
         "mineruServiceMode",
@@ -2983,9 +2968,6 @@ export class ApiSettingsPage {
       const batchIntervalEl = this.container.querySelector(
         "#setting-batchInterval",
       ) as HTMLInputElement;
-      const scanIntervalEl = this.container.querySelector(
-        "#setting-scanInterval",
-      ) as HTMLInputElement;
       // PDF 处理模式
       const pdfModeEl = this.container.querySelector(
         "#setting-pdfProcessMode",
@@ -3053,7 +3035,6 @@ export class ApiSettingsPage {
         ),
         batchSize: batchSizeEl?.value?.trim() || "1",
         batchInterval: batchIntervalEl?.value?.trim() || "60",
-        scanInterval: scanIntervalEl?.value?.trim() || "300",
         pdfProcessMode,
       } as const;
 
@@ -3207,7 +3188,6 @@ export class ApiSettingsPage {
       setPref("batchSize", values.batchSize);
       setPref("batchInterval", values.batchInterval);
       TaskQueueManager.getInstance().reloadSettings();
-      setPref("scanInterval", values.scanInterval);
       // PDF 处理模式
       setPref("pdfProcessMode", values.pdfProcessMode);
 
@@ -3718,7 +3698,6 @@ export class ApiSettingsPage {
     setPref("batchSize", "1");
     setPref("batchInterval", "60");
     TaskQueueManager.getInstance().reloadSettings();
-    setPref("scanInterval", "300");
     setPref("pdfProcessMode", "base64");
     setPref("mineruServiceMode", "official");
     setPref("mineruCustomApiUrl", "");
@@ -3797,8 +3776,6 @@ export class ApiSettingsPage {
     setPref("llmEndpoints", "[]");
     setPref("llmRoutingStrategy", "priority");
     setPref("llmRoundRobinCursor", "");
-    setPref("multiModelSummaryEnabled", false);
-    setPref("multiModelSummaryEndpointIds", "[]");
     setPref("temperature", "0.7");
     setPref("maxTokens", "81920");
     setPref("topP", "1.0");

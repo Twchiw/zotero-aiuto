@@ -1,0 +1,310 @@
+import { expect } from "chai";
+import {
+  AutoScanManager,
+  isItemMatchingCollectionFilters,
+  parseCollectionItemNotifyId,
+  splitAutoRunTemplatesByAttachment,
+} from "../src/modules/autoScanManager";
+import { ContentExtractor } from "../src/modules/contentExtractor";
+import {
+  TaskQueueManager,
+  type TemplatePipelineEntry,
+} from "../src/modules/taskQueue";
+import { TemplateStore } from "../src/modules/templates/templateStore";
+import type { ProcessingTemplate } from "../src/modules/templates/types";
+import type { CollectionNode } from "../src/modules/zoteroItemTaxonomy";
+
+function makeNode(
+  id: number,
+  name: string,
+  parentId: number | null = null,
+): CollectionNode {
+  return {
+    id,
+    key: `K${id}`,
+    name,
+    parentId,
+    libraryID: 1,
+    depth: parentId ? 1 : 0,
+    segments: [name],
+    path: name,
+  };
+}
+
+function makeTemplate(
+  id: string,
+  attachmentFulltext: boolean,
+): ProcessingTemplate {
+  return {
+    id,
+    name: id,
+    enabled: true,
+    inputs: {
+      metadataAndAbstract: true,
+      itemFields: [],
+      extraKeys: [],
+      itemTags: false,
+      libraryAllTags: false,
+      libraryAllCollections: false,
+      attachmentFulltext,
+    },
+    skipRules: { enabled: false, logic: "OR", conditions: [] },
+    steps: [
+      {
+        id: "s1",
+        name: "S1",
+        mode: "single",
+        includeInMergedOutput: true,
+        promptTemplate: "Run {{title}}",
+      },
+    ],
+    finalActions: [],
+  };
+}
+
+describe("AutoScanManager (Phase 4A)", function () {
+  const globals = globalThis as unknown as Record<string, unknown>;
+  let prevZotero: unknown;
+  let originalGetTemplate: typeof TemplateStore.getTemplate;
+  let originalGetOrder: typeof TemplateStore.getAutoRunTemplateOrder;
+  let originalGetInclude: typeof TemplateStore.getAutoScanIncludeCollections;
+  let originalGetExclude: typeof TemplateStore.getAutoScanExcludeCollections;
+  let originalHasUsable: typeof ContentExtractor.hasUsableAnalyzableAttachment;
+  let originalGetQueue: typeof TaskQueueManager.getInstance;
+  let items: Map<number, Zotero.Item>;
+  let enqueued: Array<{
+    itemId: number;
+    entries: TemplatePipelineEntry[];
+    pipelineRunId?: string;
+    source?: string;
+  }>;
+  let hasAttachment: boolean;
+  let templates: Map<string, ProcessingTemplate>;
+  let includeCols: number[];
+  let excludeCols: number[];
+
+  beforeEach(function () {
+    prevZotero = globals.Zotero;
+    originalGetTemplate = TemplateStore.getTemplate;
+    originalGetOrder = TemplateStore.getAutoRunTemplateOrder;
+    originalGetInclude = TemplateStore.getAutoScanIncludeCollections;
+    originalGetExclude = TemplateStore.getAutoScanExcludeCollections;
+    originalHasUsable = ContentExtractor.hasUsableAnalyzableAttachment;
+    originalGetQueue = TaskQueueManager.getInstance;
+
+    items = new Map();
+    enqueued = [];
+    hasAttachment = false;
+    includeCols = [];
+    excludeCols = [];
+    templates = new Map([
+      ["tpl-meta", makeTemplate("tpl-meta", false)],
+      ["tpl-summary", makeTemplate("tpl-summary", true)],
+      ["tpl-post", makeTemplate("tpl-post", false)],
+    ]);
+
+    TemplateStore.getTemplate = (id: string) => templates.get(id) || null;
+    TemplateStore.getAutoRunTemplateOrder = () => [
+      { templateId: "tpl-meta", enabled: true },
+      {
+        templateId: "tpl-summary",
+        enabled: true,
+        dependsOnTemplateIds: ["tpl-meta"],
+      },
+      { templateId: "tpl-post", enabled: true },
+    ];
+    TemplateStore.getAutoScanIncludeCollections = () => includeCols;
+    TemplateStore.getAutoScanExcludeCollections = () => excludeCols;
+    ContentExtractor.hasUsableAnalyzableAttachment = async () => hasAttachment;
+    TaskQueueManager.getInstance = () =>
+      ({
+        getAllTasks: () => [],
+        addTemplatePipeline: async (
+          item: Zotero.Item,
+          entries: TemplatePipelineEntry[],
+          opts?: { pipelineRunId?: string; source?: string },
+        ) => {
+          enqueued.push({
+            itemId: item.id,
+            entries,
+            pipelineRunId: opts?.pipelineRunId,
+            source: opts?.source,
+          });
+          return entries.map((e) => `${item.id}-${e.templateId}`);
+        },
+      }) as unknown as TaskQueueManager;
+
+    globals.Zotero = {
+      Prefs: { get: () => undefined, set() {}, clear() {} },
+      Items: {
+        getAsync: async (id: number) => items.get(id),
+      },
+      Collections: {
+        getByLibrary: () => [
+          { id: 10, key: "C10", name: "Parent", parentID: null, libraryID: 1 },
+          { id: 11, key: "C11", name: "Child", parentID: 10, libraryID: 1 },
+          {
+            id: 20,
+            key: "C20",
+            name: "Excluded",
+            parentID: null,
+            libraryID: 1,
+          },
+          {
+            id: 21,
+            key: "C21",
+            name: "ExcludedChild",
+            parentID: 20,
+            libraryID: 1,
+          },
+        ],
+      },
+    };
+  });
+
+  afterEach(function () {
+    AutoScanManager.getInstance().stop();
+    TemplateStore.getTemplate = originalGetTemplate;
+    TemplateStore.getAutoRunTemplateOrder = originalGetOrder;
+    TemplateStore.getAutoScanIncludeCollections = originalGetInclude;
+    TemplateStore.getAutoScanExcludeCollections = originalGetExclude;
+    ContentExtractor.hasUsableAnalyzableAttachment = originalHasUsable;
+    TaskQueueManager.getInstance = originalGetQueue;
+    globals.Zotero = prevZotero;
+  });
+
+  function createPaper(id: number, collectionIds: number[] = []): Zotero.Item {
+    const item = {
+      id,
+      libraryID: 1,
+      parentID: null,
+      itemType: "journalArticle",
+      isNote: () => false,
+      isAttachment: () => false,
+      getField: () => `Paper ${id}`,
+      getCollections: () => collectionIds,
+    } as unknown as Zotero.Item;
+    items.set(id, item);
+    return item;
+  }
+
+  it("applies include/exclude collection filters with subcollections and exclude precedence", function () {
+    const nodes = [
+      makeNode(10, "IncludeRoot", null),
+      makeNode(11, "IncludeChild", 10),
+      makeNode(12, "ExcludedInsideInclude", 10),
+      makeNode(20, "ExcludeRoot", null),
+      makeNode(21, "ExcludeChild", 20),
+    ];
+
+    expect(isItemMatchingCollectionFilters([], nodes, [], [])).to.equal(true);
+    expect(isItemMatchingCollectionFilters([], nodes, [10], [])).to.equal(
+      false,
+    );
+    expect(isItemMatchingCollectionFilters([11], nodes, [10], [])).to.equal(
+      true,
+    );
+    // Exclude wins over include
+    expect(isItemMatchingCollectionFilters([12], nodes, [10], [12])).to.equal(
+      false,
+    );
+    expect(
+      isItemMatchingCollectionFilters([11, 21], nodes, [10], [20]),
+    ).to.equal(false);
+  });
+
+  it("splits auto-run templates at the first attachmentFulltext template", function () {
+    const plan = splitAutoRunTemplatesByAttachment([
+      {
+        entry: { templateId: "tpl-meta", enabled: true },
+        template: makeTemplate("tpl-meta", false),
+      },
+      {
+        entry: {
+          templateId: "tpl-summary",
+          enabled: true,
+          dependsOnTemplateIds: ["tpl-meta"],
+        },
+        template: makeTemplate("tpl-summary", true),
+      },
+      {
+        entry: { templateId: "tpl-post", enabled: true },
+        template: makeTemplate("tpl-post", false),
+      },
+    ]);
+
+    expect(plan.immediatePrefix.map((x) => x.template.id)).to.deep.equal([
+      "tpl-meta",
+    ]);
+    expect(plan.attachmentSuffix.map((x) => x.template.id)).to.deep.equal([
+      "tpl-summary",
+      "tpl-post",
+    ]);
+    expect(plan.attachmentSuffix[0].entry.dependsOnTemplateIds).to.deep.equal([
+      "tpl-meta",
+    ]);
+  });
+
+  it("parses collection-item notifier IDs", function () {
+    expect(parseCollectionItemNotifyId("12-345")).to.equal(345);
+    expect(parseCollectionItemNotifyId("bad")).to.equal(null);
+  });
+
+  it("immediately enqueues metadata-only prefix and waits for attachment for remaining suffix", async function () {
+    const scanner = AutoScanManager.getInstance();
+    scanner.stop();
+    createPaper(1, [11]);
+    includeCols = [10];
+
+    await scanner.handleCandidateItem(1);
+    expect(enqueued).to.have.length(1);
+    expect(enqueued[0].entries.map((e) => e.templateId)).to.deep.equal([
+      "tpl-meta",
+    ]);
+    expect(enqueued[0].source).to.equal("auto");
+    expect(scanner.getPendingParentIds()).to.deep.equal([1]);
+
+    // Simulate attachment becoming ready
+    hasAttachment = true;
+    await scanner.handleCandidateItem(1);
+    expect(enqueued).to.have.length(2);
+    expect(enqueued[1].entries.map((e) => e.templateId)).to.deep.equal([
+      "tpl-summary",
+      "tpl-post",
+    ]);
+    expect(enqueued[1].entries[0].dependsOnTemplateIds).to.deep.equal([
+      "tpl-meta",
+    ]);
+    expect(enqueued[1].pipelineRunId).to.equal(enqueued[0].pipelineRunId);
+    expect(scanner.getPendingParentIds()).to.deep.equal([]);
+  });
+
+  it("enqueues the entire chain in one pipelineRunId when attachment is already ready", async function () {
+    const scanner = AutoScanManager.getInstance();
+    scanner.stop();
+    hasAttachment = true;
+    createPaper(2, [10]);
+    includeCols = [10];
+
+    await scanner.handleCandidateItem(2);
+    expect(enqueued).to.have.length(1);
+    expect(enqueued[0].entries.map((e) => e.templateId)).to.deep.equal([
+      "tpl-meta",
+      "tpl-summary",
+      "tpl-post",
+    ]);
+    expect(scanner.getPendingParentIds()).to.deep.equal([]);
+  });
+
+  it("skips items in excluded collections even if matched by whitelist", async function () {
+    const scanner = AutoScanManager.getInstance();
+    scanner.stop();
+    createPaper(3, [11, 21]);
+    includeCols = [10];
+    excludeCols = [20];
+
+    await scanner.handleCandidateItem(3);
+    expect(enqueued).to.have.length(0);
+    expect(scanner.getPendingParentIds()).to.deep.equal([]);
+  });
+});

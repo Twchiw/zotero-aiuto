@@ -232,26 +232,6 @@ if (!fs.existsSync(BUILD_ROOT)) {
       fail("Built preferences.xhtml has no data-l10n-id attributes");
     }
   }
-
-  for (const rel of [
-    "content/mindmap.html",
-    "content/mindmapViewer.html",
-    "content/imageSummaryViewer.html",
-  ]) {
-    const fullPath = path.join(BUILD_ROOT, rel);
-    if (!fs.existsSync(fullPath)) {
-      fail(`Missing built static page: ${rel}`);
-      continue;
-    }
-    const pageSource = fs.readFileSync(fullPath, "utf8");
-    assertNoScaffoldPlaceholders(rel, pageSource);
-    if (hasMojibake(pageSource)) {
-      fail(`Built static page contains common mojibake markers: ${rel}`);
-    }
-    if (!pageSource.includes("window.zoteroAiutoL10n")) {
-      fail(`Built static page is missing zoteroAiutoL10n helper: ${rel}`);
-    }
-  }
 }
 
 if (failed) process.exit(1);

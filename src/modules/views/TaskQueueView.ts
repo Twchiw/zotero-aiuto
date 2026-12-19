@@ -31,9 +31,9 @@
  */
 
 import { BaseView } from "./BaseView";
-import { MainWindow } from "./MainWindow";
 import { TaskQueueManager, TaskItem, TaskStatus, TaskType } from "../taskQueue";
 import { TaskArtifacts } from "../taskArtifacts";
+import { TemplateStore } from "../templates/templateStore";
 import { createCard } from "./ui/components";
 import { getString } from "../../utils/locale";
 
@@ -52,8 +52,14 @@ export class TaskQueueView extends BaseView {
   /** 当前筛选状态 */
   private filterStatus: TaskStatus | "all" = "all";
 
-  /** 任务类型筛选: all(全部), summary(AI 总结), deepRead(AI 精读), imageSummary(一图总结) */
+  /** 任务类型筛选: all(全部), summary(AI 总结), deepRead(AI 精读) */
   private filterTaskType: TaskType | "all" = "all";
+
+  /** 模板筛选: all 或具体 templateId */
+  private filterTemplateId: string = "all";
+
+  /** 模板筛选按钮行容器 */
+  private templateFilterRow: HTMLElement | null = null;
 
   /** 文本搜索关键字 */
   private searchQuery: string = "";
@@ -72,9 +78,6 @@ export class TaskQueueView extends BaseView {
 
   /** 统计信息容器 */
   private statsContainer: HTMLElement | null = null;
-
-  /** 详情按钮的流式订阅取消函数 - 防止重复订阅 */
-  private detailStreamUnsubscribe?: () => void;
 
   /**
    * 构造函数
@@ -217,6 +220,18 @@ export class TaskQueueView extends BaseView {
           "#4caf50",
         ),
         this.createStatCard(
+          "skipped",
+          getString("task-queue-status-skipped"),
+          "0",
+          "#607d8b",
+        ),
+        this.createStatCard(
+          "blocked",
+          getString("task-queue-status-blocked"),
+          "0",
+          "#f59e0b",
+        ),
+        this.createStatCard(
           "failed",
           getString("task-queue-status-failed"),
           "0",
@@ -298,6 +313,14 @@ export class TaskQueueView extends BaseView {
       {
         label: getString("task-queue-status-failed"),
         value: TaskStatus.FAILED,
+      },
+      {
+        label: getString("task-queue-status-blocked"),
+        value: TaskStatus.BLOCKED,
+      },
+      {
+        label: getString("task-queue-status-skipped"),
+        value: TaskStatus.SKIPPED,
       },
       {
         label: getString("task-queue-status-completed"),
@@ -396,26 +419,6 @@ export class TaskQueueView extends BaseView {
         label: getString("task-queue-type-deep-read"),
         value: "deepRead" as TaskType,
       },
-      {
-        label: getString("task-queue-type-image-summary"),
-        value: "imageSummary" as TaskType,
-      },
-      {
-        label: getString("task-queue-type-mindmap"),
-        value: "mindmap" as TaskType,
-      },
-      {
-        label: getString("task-queue-type-table-fill"),
-        value: "tableFill" as TaskType,
-      },
-      {
-        label: getString("task-queue-type-review"),
-        value: "review" as TaskType,
-      },
-      {
-        label: getString("task-queue-type-targeted-question"),
-        value: "targetedQuestion" as TaskType,
-      },
     ];
 
     const applyTypeButtonState = () => {
@@ -464,8 +467,80 @@ export class TaskQueueView extends BaseView {
 
     filterBar.appendChild(statusRow);
     filterBar.appendChild(typeRow);
+    this.templateFilterRow = this.createElement("div", {
+      styles: {
+        display: "flex",
+        gap: "8px",
+        alignItems: "center",
+        flexWrap: "wrap",
+      },
+    });
+    filterBar.appendChild(this.templateFilterRow);
+    this.renderTemplateFilterButtons();
 
     return filterBar;
+  }
+
+  private renderTemplateFilterButtons(): void {
+    if (!this.templateFilterRow) return;
+    this.templateFilterRow.innerHTML = "";
+
+    const options = new Map<string, string>();
+    try {
+      for (const tpl of TemplateStore.listTemplates()) {
+        options.set(tpl.id, tpl.name || tpl.id);
+      }
+    } catch {
+      // Ignore in headless test envs
+    }
+    for (const task of this.tasks) {
+      if (task.templateId && !options.has(task.templateId)) {
+        options.set(task.templateId, task.templateName || task.templateId);
+      }
+    }
+    if (options.size === 0) return;
+
+    const label = this.createElement("span", {
+      styles: {
+        fontSize: "12px",
+        color: "var(--ai-text-muted)",
+        fontWeight: "600",
+      },
+      textContent: getString("task-queue-template-filter-label"),
+    });
+    this.templateFilterRow.appendChild(label);
+
+    const entries: Array<{ id: string; name: string }> = [
+      { id: "all", name: getString("task-queue-filter-all") },
+      ...Array.from(options.entries()).map(([id, name]) => ({ id, name })),
+    ];
+
+    for (const entry of entries) {
+      const active = this.filterTemplateId === entry.id;
+      const btn = this.createElement("button", {
+        className: `template-filter-btn ${active ? "active" : ""}`,
+        styles: {
+          padding: "4px 10px",
+          fontSize: "12px",
+          border: active ? "1.5px solid #00897b" : "1px solid var(--ai-border)",
+          borderRadius: "999px",
+          backgroundColor: active ? "rgba(0, 137, 123, 0.14)" : "transparent",
+          color: active ? "#00897b" : "var(--ai-text-muted)",
+          fontWeight: active ? "700" : "500",
+          cursor: "pointer",
+        },
+        textContent: entry.name,
+      });
+      btn.addEventListener("click", () => {
+        this.filterTemplateId =
+          this.filterTemplateId === entry.id && entry.id !== "all"
+            ? "all"
+            : entry.id;
+        this.renderTemplateFilterButtons();
+        this.renderTaskList();
+      });
+      this.templateFilterRow.appendChild(btn);
+    }
   }
 
   /**
@@ -494,22 +569,35 @@ export class TaskQueueView extends BaseView {
       });
     }
 
+    // 模板筛选
+    if (this.filterTemplateId !== "all") {
+      filteredTasks = filteredTasks.filter(
+        (task) => task.templateId === this.filterTemplateId,
+      );
+    }
+
     // 文本搜索
     if (this.searchQuery) {
       const q = this.searchQuery.toLowerCase();
-      filteredTasks = filteredTasks.filter((t) =>
-        (t.title || "").toLowerCase().includes(q),
+      filteredTasks = filteredTasks.filter(
+        (t) =>
+          (t.title || "").toLowerCase().includes(q) ||
+          (t.templateName || "").toLowerCase().includes(q) ||
+          (t.outputSummary || "").toLowerCase().includes(q) ||
+          (t.skipReason || "").toLowerCase().includes(q),
       );
     }
 
     // 排序任务
     filteredTasks.sort((a, b) => {
-      const statusOrder = {
+      const statusOrder: Record<TaskStatus, number> = {
         [TaskStatus.PRIORITY]: 0,
         [TaskStatus.PROCESSING]: 1,
         [TaskStatus.PENDING]: 2,
         [TaskStatus.FAILED]: 3,
-        [TaskStatus.COMPLETED]: 4,
+        [TaskStatus.BLOCKED]: 4,
+        [TaskStatus.SKIPPED]: 5,
+        [TaskStatus.COMPLETED]: 6,
       };
 
       const orderA = statusOrder[a.status];
@@ -545,6 +633,10 @@ export class TaskQueueView extends BaseView {
   private getTaskStageLabel(task: TaskItem): string {
     if (task.status === TaskStatus.COMPLETED)
       return getString("task-queue-status-completed");
+    if (task.status === TaskStatus.SKIPPED)
+      return getString("task-queue-status-skipped");
+    if (task.status === TaskStatus.BLOCKED)
+      return getString("task-queue-status-blocked");
     if (task.status === TaskStatus.FAILED)
       return task.stageLabel || getString("task-queue-status-failed");
     return (
@@ -561,11 +653,17 @@ export class TaskQueueView extends BaseView {
       return getString("task-queue-status-processing");
     if (task.status === TaskStatus.COMPLETED)
       return getString("task-queue-status-completed");
+    if (task.status === TaskStatus.SKIPPED)
+      return getString("task-queue-status-skipped");
+    if (task.status === TaskStatus.BLOCKED)
+      return getString("task-queue-status-blocked");
     return getString("task-queue-status-failed");
   }
 
   private getTaskStageColor(task: TaskItem): string {
     if (task.status === TaskStatus.FAILED) return "#f44336";
+    if (task.status === TaskStatus.BLOCKED) return "#f59e0b";
+    if (task.status === TaskStatus.SKIPPED) return "#607d8b";
     if (task.status === TaskStatus.COMPLETED) return "#4caf50";
     if (task.status === TaskStatus.PRIORITY) return "#ff9800";
     const stage = task.stage || "";
@@ -696,18 +794,22 @@ export class TaskQueueView extends BaseView {
    * @private
    */
   private createTaskElement(task: TaskItem): HTMLElement {
-    const statusColors = {
+    const statusColors: Record<TaskStatus, string> = {
       [TaskStatus.PENDING]: "#9e9e9e",
       [TaskStatus.PROCESSING]: "#2196f3",
       [TaskStatus.COMPLETED]: "#4caf50",
+      [TaskStatus.SKIPPED]: "#607d8b",
+      [TaskStatus.BLOCKED]: "#f59e0b",
       [TaskStatus.FAILED]: "#f44336",
       [TaskStatus.PRIORITY]: "#ff9800",
     };
 
-    const statusLabels = {
+    const statusLabels: Record<TaskStatus, string> = {
       [TaskStatus.PENDING]: getString("task-queue-status-badge-pending"),
       [TaskStatus.PROCESSING]: getString("task-queue-status-badge-processing"),
       [TaskStatus.COMPLETED]: getString("task-queue-status-badge-completed"),
+      [TaskStatus.SKIPPED]: getString("task-queue-status-badge-skipped"),
+      [TaskStatus.BLOCKED]: getString("task-queue-status-badge-blocked"),
       [TaskStatus.FAILED]: getString("task-queue-status-badge-failed"),
       [TaskStatus.PRIORITY]: getString("task-queue-status-badge-priority"),
     };
@@ -765,7 +867,8 @@ export class TaskQueueView extends BaseView {
             ? "ai-pill--error"
             : task.status === TaskStatus.PROCESSING
               ? "ai-pill--info"
-              : task.status === TaskStatus.PRIORITY
+              : task.status === TaskStatus.PRIORITY ||
+                  task.status === TaskStatus.BLOCKED
                 ? "ai-pill--warn"
                 : ""
       }`,
@@ -780,13 +883,47 @@ export class TaskQueueView extends BaseView {
     });
     taskStatus.title = this.buildTaskStageTooltip(task);
 
-    // 任务类型标识 (一图总结/思维导图特殊显示)
+    if (task.pipelineRunId) {
+      const orderNum = (task.pipelineOrder ?? 0) + 1;
+      const pipeBadge = this.createElement("span", {
+        styles: {
+          fontSize: "10.5px",
+          padding: "2px 7px",
+          borderRadius: "10px",
+          backgroundColor: "rgba(89, 192, 188, 0.14)",
+          color: "#00897b",
+          border: "1px solid rgba(89, 192, 188, 0.4)",
+          fontWeight: "600",
+          lineHeight: "15px",
+        },
+        textContent: `#${orderNum} / pipeline`,
+      });
+      pipeBadge.title = task.pipelineRunId;
+      taskHeader.appendChild(pipeBadge);
+    }
+
+    // 任务类型标识
     const isSummary = !task.taskType || task.taskType === "summary";
     const isDeepRead = task.taskType === "deepRead";
-    const isImageSummary = task.taskType === "imageSummary";
-    const isMindmap = task.taskType === "mindmap";
-    const isTargetedQuestion = task.taskType === "targetedQuestion";
-    if (isSummary) {
+    const isTemplate = task.taskType === "template";
+    if (isTemplate) {
+      const typeBadge = this.createElement("span", {
+        styles: {
+          fontSize: "11px",
+          padding: "2px 8px",
+          borderRadius: "10px",
+          backgroundColor: "#00897b",
+          color: "white",
+          fontWeight: "600",
+          lineHeight: "16px",
+        },
+        textContent:
+          task.templateName ||
+          task.templateId ||
+          getString("task-queue-type-template"),
+      });
+      taskHeader.appendChild(typeBadge);
+    } else if (isSummary) {
       const typeBadge = this.createElement("span", {
         styles: {
           fontSize: "11px",
@@ -814,71 +951,6 @@ export class TaskQueueView extends BaseView {
       });
       taskHeader.appendChild(typeBadge);
     }
-    if (isImageSummary) {
-      const typeBadge = this.createElement("span", {
-        styles: {
-          fontSize: "11px",
-          padding: "2px 8px",
-          borderRadius: "10px",
-          backgroundColor: "#9c27b0",
-          color: "white",
-        },
-        textContent: getString("task-queue-type-image-summary"),
-      });
-      taskHeader.appendChild(typeBadge);
-    }
-    if (isMindmap) {
-      const typeBadge = this.createElement("span", {
-        styles: {
-          fontSize: "11px",
-          padding: "2px 8px",
-          borderRadius: "10px",
-          backgroundColor: "#4caf50",
-          color: "white",
-        },
-        textContent: getString("task-queue-type-mindmap"),
-      });
-      taskHeader.appendChild(typeBadge);
-    }
-    if (task.taskType === "tableFill") {
-      const typeBadge = this.createElement("span", {
-        styles: {
-          fontSize: "11px",
-          padding: "2px 8px",
-          borderRadius: "10px",
-          backgroundColor: "#ff9800",
-          color: "white",
-        },
-        textContent: getString("task-queue-type-table-fill"),
-      });
-      taskHeader.appendChild(typeBadge);
-    }
-    if (task.taskType === "review") {
-      const typeBadge = this.createElement("span", {
-        styles: {
-          fontSize: "11px",
-          padding: "2px 8px",
-          borderRadius: "10px",
-          backgroundColor: "#2196f3",
-          color: "white",
-        },
-        textContent: getString("task-queue-type-review"),
-      });
-      taskHeader.appendChild(typeBadge);
-    }
-    if (isTargetedQuestion) {
-      const typeBadge = this.createElement("span", {
-        styles: {
-          fontSize: "11px",
-          padding: "2px 8px",
-          borderRadius: "10px",
-          backgroundColor: "#0ea5e9",
-          color: "white",
-        },
-        textContent: getString("task-queue-type-targeted-question"),
-      });
-      taskHeader.appendChild(typeBadge);
-    }
 
     taskHeader.appendChild(taskStatus);
 
@@ -902,6 +974,21 @@ export class TaskQueueView extends BaseView {
         ? this.escapeHtml(task.stageDetail)
         : "";
 
+    const safeSkipReason =
+      task.status === TaskStatus.SKIPPED && task.skipReason
+        ? this.escapeHtml(task.skipReason)
+        : "";
+    const safeBlockedDeps =
+      task.status === TaskStatus.BLOCKED &&
+      Array.isArray(task.blockedByTemplateIds) &&
+      task.blockedByTemplateIds.length > 0
+        ? this.escapeHtml(task.blockedByTemplateIds.join(", "))
+        : "";
+    const safeOutputSummary =
+      task.status !== TaskStatus.SKIPPED && task.outputSummary
+        ? this.escapeHtml(task.outputSummary)
+        : "";
+
     // 任务信息
     const taskInfo = this.createElement("div", {
       styles: {
@@ -912,6 +999,9 @@ export class TaskQueueView extends BaseView {
       innerHTML: `
         ${getString("task-queue-created-at")}: ${task.createdAt.toLocaleString()}
         ${task.completedAt ? `<br/>${getString("task-queue-completed-at")}: ${task.completedAt.toLocaleString()}` : ""}
+        ${safeOutputSummary ? `<br/><span style="color: #00897b;">${getString("task-queue-output-summary-label")}: ${safeOutputSummary}</span>` : ""}
+        ${safeSkipReason ? `<br/><span style="color: #607d8b;">${getString("task-queue-skip-reason-label")}: ${safeSkipReason}</span>` : ""}
+        ${safeBlockedDeps ? `<br/><span style="color: #d97706;">${getString("task-queue-blocked-by-label")}: ${safeBlockedDeps}</span>` : ""}
         ${safeError ? `<br/><span style="color: #f44336;">${getString("task-queue-error-label")}: ${safeError}</span>` : ""}
         ${task.retryCount > 0 ? `<br/>${getString("task-queue-retry-count")}: ${task.retryCount}` : ""}
         ${safeWorkflowStage ? `<br/><strong style="color: ${this.getTaskStageColor(task)};">${getString("task-queue-stage-label")}: ${safeWorkflowStage}</strong>` : ""}
@@ -934,7 +1024,7 @@ export class TaskQueueView extends BaseView {
       },
     });
 
-    // 详情按钮：打开 AI 总结面板并展示本次调用的流式结果
+    // 详情按钮：定位到主文献列表中的对应条目
     const detailBtn = this.createElement("button", {
       styles: {
         padding: "6px 12px",
@@ -948,66 +1038,13 @@ export class TaskQueueView extends BaseView {
       textContent: getString("task-queue-action-details"),
     });
     detailBtn.addEventListener("click", async () => {
-      // 先取消之前的流式订阅，避免重复
-      if (this.detailStreamUnsubscribe) {
-        this.detailStreamUnsubscribe();
-        this.detailStreamUnsubscribe = undefined;
+      try {
+        const zoteroPane = Zotero.getActiveZoteroPane();
+        await zoteroPane?.selectItem(task.itemId);
+        Zotero.getMainWindow()?.focus?.();
+      } catch (e) {
+        ztoolkit.log("[zotero-aiuto] 定位文献失败:", e);
       }
-
-      const win = MainWindow.getInstance();
-      await win.open("summary");
-      const view = win.getSummaryView();
-      view.clear();
-      // 使用任务的 startedAt 作为计时起点，避免每次进入都从 0 开始
-      const startedAt = task.startedAt || undefined;
-      view.showLoadingState(
-        getString("task-queue-analyzing-title", {
-          args: { title: task.title },
-        }),
-        startedAt,
-      );
-
-      // 若任务已完成,无法再接收流，回退展示已保存笔记
-      if (task.status === TaskStatus.COMPLETED) {
-        await view.showSavedNoteForItem(task.itemId);
-        return;
-      }
-
-      if (task.status === TaskStatus.FAILED) {
-        view.showError(task.title, task.error || "", task.errorDetails);
-        return;
-      }
-
-      if (!this.manager) this.manager = TaskQueueManager.getInstance();
-      // 查看详情只订阅事件，不启动队列或根据旧笔记修改任务状态。
-      let started = false;
-      this.detailStreamUnsubscribe = this.manager.onStream((taskId, event) => {
-        if (taskId !== task.id) return;
-        if (event.type === "start") {
-          if (!started) {
-            view.startItem(task.title);
-            started = true;
-          }
-        } else if (event.type === "chunk" && event.chunk) {
-          if (!started) {
-            view.startItem(task.title);
-            started = true;
-          }
-          view.appendContent(event.chunk);
-        } else if (event.type === "finish") {
-          view.finishItem();
-          if (this.detailStreamUnsubscribe) {
-            this.detailStreamUnsubscribe();
-            this.detailStreamUnsubscribe = undefined;
-          }
-        } else if (event.type === "error") {
-          view.showError(task.title, task.error || "", task.errorDetails);
-          if (this.detailStreamUnsubscribe) {
-            this.detailStreamUnsubscribe();
-            this.detailStreamUnsubscribe = undefined;
-          }
-        }
-      });
     });
     actions.appendChild(detailBtn);
 
@@ -1032,7 +1069,8 @@ export class TaskQueueView extends BaseView {
 
     if (
       ((task.taskType || "summary") === "summary" ||
-        task.taskType === "deepRead") &&
+        task.taskType === "deepRead" ||
+        task.taskType === "template") &&
       task.status === TaskStatus.PROCESSING
     ) {
       const abortBtn = this.createElement("button", {
@@ -1322,6 +1360,8 @@ export class TaskQueueView extends BaseView {
       pending: this.tasks.filter((t) => t.status === TaskStatus.PENDING).length,
       completed: this.tasks.filter((t) => t.status === TaskStatus.COMPLETED)
         .length,
+      skipped: this.tasks.filter((t) => t.status === TaskStatus.SKIPPED).length,
+      blocked: this.tasks.filter((t) => t.status === TaskStatus.BLOCKED).length,
       failed: this.tasks.filter((t) => t.status === TaskStatus.FAILED).length,
     };
 
@@ -1695,6 +1735,7 @@ export class TaskQueueView extends BaseView {
       .getAllTasks()
       .map((task) => this.normalizeTerminalTaskForDisplay(task));
     this.updateStats();
+    this.renderTemplateFilterButtons();
     this.renderTaskList();
   }
 
@@ -1707,11 +1748,6 @@ export class TaskQueueView extends BaseView {
     }
     this.unsubscribeProgress?.();
     this.unsubscribeComplete?.();
-    // 清理详情按钮的流式订阅
-    if (this.detailStreamUnsubscribe) {
-      this.detailStreamUnsubscribe();
-      this.detailStreamUnsubscribe = undefined;
-    }
     super.onDestroy();
   }
 }

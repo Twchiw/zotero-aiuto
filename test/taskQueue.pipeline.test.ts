@@ -1,0 +1,450 @@
+import { expect } from "chai";
+import { config } from "../package.json";
+import {
+  TaskQueueManager,
+  TaskStatus,
+  type TaskItem,
+} from "../src/modules/taskQueue";
+import {
+  BUILTIN_DEEP_READ_TEMPLATE_ID,
+  BUILTIN_SUMMARY_TEMPLATE_ID,
+} from "../src/modules/templates/builtinTemplates";
+import { TemplateStore } from "../src/modules/templates/templateStore";
+import type {
+  ProcessingTemplate,
+  TemplateExecutionOptions,
+  TemplateExecutionResult,
+} from "../src/modules/templates/types";
+
+type PipelineQueue = TaskQueueManager & {
+  tasks: Map<string, TaskItem>;
+  batchSize: number;
+  maxConcurrency: number;
+  isRunning: boolean;
+  executeNextBatch(): Promise<void>;
+  loadFromStorage(resetProcessing: boolean): void;
+  runTemplate: (
+    template: ProcessingTemplate,
+    item: Zotero.Item,
+    options: TemplateExecutionOptions,
+  ) => Promise<TemplateExecutionResult>;
+};
+
+function makeTemplate(
+  id: string,
+  name: string,
+  attachmentFulltext = false,
+): ProcessingTemplate {
+  return {
+    id,
+    name,
+    enabled: true,
+    inputs: {
+      metadataAndAbstract: true,
+      itemFields: [],
+      extraKeys: [],
+      itemTags: false,
+      libraryAllTags: false,
+      libraryAllCollections: false,
+      attachmentFulltext,
+    },
+    skipRules: { enabled: false, logic: "OR", conditions: [] },
+    steps: [
+      {
+        id: "s1",
+        name: "Step 1",
+        mode: "single",
+        includeInMergedOutput: true,
+        promptTemplate: "Run {{title}}",
+      },
+    ],
+    finalActions: [],
+  };
+}
+
+function makeCompletedResult(
+  template: ProcessingTemplate,
+): TemplateExecutionResult {
+  return {
+    status: "completed",
+    templateId: template.id,
+    templateName: template.name,
+    resumed: false,
+    mergedOutput: `Output from ${template.id}`,
+    stepResults: [],
+    actionResults: [],
+    contextSnapshot: {} as TemplateExecutionResult["contextSnapshot"],
+  };
+}
+
+function makeSkippedResult(
+  template: ProcessingTemplate,
+  reason: string,
+): TemplateExecutionResult {
+  return {
+    status: "skipped",
+    templateId: template.id,
+    templateName: template.name,
+    resumed: false,
+    skipResult: { shouldSkip: true, matchedConditions: [], reason },
+    mergedOutput: "",
+    stepResults: [],
+    actionResults: [],
+    contextSnapshot: {} as TemplateExecutionResult["contextSnapshot"],
+  };
+}
+
+const queuePref = `${config.prefsPrefix}.taskQueue`;
+
+describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
+  const globals = globalThis as unknown as Record<string, unknown>;
+  let prevZotero: unknown;
+  let prevAddon: unknown;
+  let prefs: Map<string, unknown>;
+  let items: Map<number, Zotero.Item>;
+  let templates: Map<string, ProcessingTemplate>;
+  let originalGetTemplate: typeof TemplateStore.getTemplate;
+  let originalGetOrder: typeof TemplateStore.getAutoRunTemplateOrder;
+
+  beforeEach(function () {
+    prevZotero = globals.Zotero;
+    prevAddon = globals.addon;
+    prefs = new Map([
+      [`${config.prefsPrefix}.maxRetries`, "1"],
+      [`${config.prefsPrefix}.batchSize`, "2"],
+      [`${config.prefsPrefix}.batchInterval`, "60"],
+    ]);
+    items = new Map();
+    templates = new Map([
+      ["tpl-a", makeTemplate("tpl-a", "Template A")],
+      ["tpl-b", makeTemplate("tpl-b", "Template B")],
+      ["tpl-c", makeTemplate("tpl-c", "Template C")],
+      ["tpl-d", makeTemplate("tpl-d", "Template D")],
+    ]);
+
+    originalGetTemplate = TemplateStore.getTemplate;
+    originalGetOrder = TemplateStore.getAutoRunTemplateOrder;
+    TemplateStore.getTemplate = (id: string) => templates.get(id) || null;
+    TemplateStore.getAutoRunTemplateOrder = () => [];
+
+    globals.addon = {
+      data: {
+        locale: {
+          current: {
+            formatMessagesSync: (
+              requests: Array<{ id: string; args?: Record<string, unknown> }>,
+            ) =>
+              requests.map(({ id, args }) => ({
+                value: `${id}:${JSON.stringify(args || {})}`,
+              })),
+          },
+        },
+      },
+    };
+    globals.Zotero = {
+      Prefs: {
+        get: (key: string) => prefs.get(key),
+        set: (key: string, value: unknown) => prefs.set(key, value),
+        clear: (key: string) => prefs.delete(key),
+      },
+      Items: {
+        getAsync: async (id: number) => items.get(id),
+      },
+    };
+  });
+
+  afterEach(function () {
+    TemplateStore.getTemplate = originalGetTemplate;
+    TemplateStore.getAutoRunTemplateOrder = originalGetOrder;
+    globals.Zotero = prevZotero;
+    globals.addon = prevAddon;
+  });
+
+  function addPaper(id: number): Zotero.Item {
+    const item = {
+      id,
+      isRegularItem: () => true,
+      getField: () => `Paper ${id}`,
+    } as unknown as Zotero.Item;
+    items.set(id, item);
+    return item;
+  }
+
+  function createQueue(autoStart = false): PipelineQueue {
+    const QueueCtor = TaskQueueManager as unknown as new () => PipelineQueue;
+    const manager = new QueueCtor();
+    manager.batchSize = 2;
+    manager.maxConcurrency = 2;
+    if (!autoStart) {
+      manager.start = () => {
+        manager.isRunning = true;
+      };
+    }
+    return manager;
+  }
+
+  it("executes tasks for the same item strictly serially in pipelineOrder", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    const activeByItem = new Map<number, number>();
+    const executionOrder: string[] = [];
+    let overlapDetected = false;
+
+    manager.runTemplate = async (tpl, item) => {
+      const count = (activeByItem.get(item.id) || 0) + 1;
+      activeByItem.set(item.id, count);
+      if (count > 1) overlapDetected = true;
+      executionOrder.push(`${item.id}:${tpl.id}`);
+      await new Promise((r) => setTimeout(r, 15));
+      activeByItem.set(item.id, count - 1);
+      return makeCompletedResult(tpl);
+    };
+
+    const ids = await manager.addTemplatePipeline(
+      paper,
+      [
+        { templateId: "tpl-a" },
+        { templateId: "tpl-b" },
+        { templateId: "tpl-c" },
+      ],
+      { pipelineRunId: "run-serial" },
+    );
+    expect(ids).to.have.length(3);
+
+    // Manually stop timer and drive deterministic batches
+    manager.stop();
+    await manager.executeNextBatch();
+    await manager.executeNextBatch();
+    await manager.executeNextBatch();
+
+    expect(overlapDetected).to.equal(false);
+    expect(executionOrder).to.deep.equal(["1:tpl-a", "1:tpl-b", "1:tpl-c"]);
+    expect(ids.map((id) => manager.getTask(id)?.status)).to.deep.equal([
+      TaskStatus.COMPLETED,
+      TaskStatus.COMPLETED,
+      TaskStatus.COMPLETED,
+    ]);
+  });
+
+  it("runs tasks for different items concurrently up to batchSize", async function () {
+    const manager = createQueue();
+    const paper1 = addPaper(1);
+    const paper2 = addPaper(2);
+    let inFlight = 0;
+    let maxInFlight = 0;
+
+    manager.runTemplate = async (tpl) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 30));
+      inFlight -= 1;
+      return makeCompletedResult(tpl);
+    };
+
+    await manager.addTemplatePipeline(paper1, [{ templateId: "tpl-a" }], {
+      pipelineRunId: "p1",
+    });
+    await manager.addTemplatePipeline(paper2, [{ templateId: "tpl-a" }], {
+      pipelineRunId: "p2",
+    });
+    manager.stop();
+
+    await manager.executeNextBatch();
+    expect(maxInFlight).to.equal(2);
+  });
+
+  it("does not block downstream templates when predecessor is SKIPPED", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    const ran: string[] = [];
+
+    manager.runTemplate = async (tpl) => {
+      ran.push(tpl.id);
+      if (tpl.id === "tpl-a") {
+        return makeSkippedResult(tpl, "already tagged");
+      }
+      return makeCompletedResult(tpl);
+    };
+
+    const [idA, idB] = await manager.addTemplatePipeline(
+      paper,
+      [
+        { templateId: "tpl-a" },
+        { templateId: "tpl-b", dependsOnTemplateIds: ["tpl-a"] },
+      ],
+      { pipelineRunId: "run-skip" },
+    );
+    manager.stop();
+
+    await manager.executeNextBatch();
+    await manager.executeNextBatch();
+
+    expect(ran).to.deep.equal(["tpl-a", "tpl-b"]);
+    expect(manager.getTask(idA)?.status).to.equal(TaskStatus.SKIPPED);
+    expect(manager.getTask(idA)?.skipReason).to.equal("already tagged");
+    expect(manager.getTask(idB)?.status).to.equal(TaskStatus.COMPLETED);
+    expect(manager.getStats().skipped).to.equal(1);
+  });
+
+  it("propagates FAILED to dependent tasks (chained BLOCKED) without blocking unrelated tasks", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    const ran: string[] = [];
+
+    manager.runTemplate = async (tpl) => {
+      ran.push(tpl.id);
+      if (tpl.id === "tpl-a") {
+        throw Object.assign(new Error("API failed"), {
+          suppressTaskRetry: true,
+        });
+      }
+      return makeCompletedResult(tpl);
+    };
+
+    const [idA, idB, idC, idD] = await manager.addTemplatePipeline(
+      paper,
+      [
+        { templateId: "tpl-a" },
+        { templateId: "tpl-b", dependsOnTemplateIds: ["tpl-a"] },
+        { templateId: "tpl-c", dependsOnTemplateIds: ["tpl-b"] },
+        { templateId: "tpl-d" },
+      ],
+      { pipelineRunId: "run-block" },
+    );
+    manager.stop();
+
+    await manager.executeNextBatch();
+    expect(manager.getTask(idA)?.status).to.equal(TaskStatus.FAILED);
+    expect(manager.getTask(idB)?.status).to.equal(TaskStatus.BLOCKED);
+    expect(manager.getTask(idB)?.blockedByTemplateIds).to.deep.equal(["tpl-a"]);
+    expect(manager.getTask(idC)?.status).to.equal(TaskStatus.BLOCKED);
+    expect(manager.getTask(idC)?.blockedByTemplateIds).to.deep.equal(["tpl-b"]);
+    expect(manager.getTask(idD)?.status).to.equal(TaskStatus.PENDING);
+
+    await manager.executeNextBatch();
+    expect(manager.getTask(idD)?.status).to.equal(TaskStatus.COMPLETED);
+    expect(ran).to.deep.equal(["tpl-a", "tpl-d"]);
+    expect(manager.getStats().blocked).to.equal(2);
+  });
+
+  it("passes forceOverwrite through to executeTemplate", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    let capturedForceOverwrite: boolean | undefined;
+
+    manager.runTemplate = async (tpl, _item, opts) => {
+      capturedForceOverwrite = opts.forceOverwrite;
+      return makeCompletedResult(tpl);
+    };
+
+    const taskId = await manager.addTemplateTask(paper, "tpl-a", {
+      forceOverwrite: true,
+    });
+    manager.stop();
+
+    await manager.executeNextBatch();
+    expect(capturedForceOverwrite).to.equal(true);
+    expect(manager.getTask(taskId)?.status).to.equal(TaskStatus.COMPLETED);
+  });
+
+  it("migrates legacy persisted summary and deepRead tasks by mapping templateId", function () {
+    prefs.set(
+      queuePref,
+      JSON.stringify({
+        savedAt: "2026-01-01T00:00:00Z",
+        tasks: [
+          {
+            id: "summary-task-1",
+            itemId: 1,
+            title: "Legacy Summary",
+            status: TaskStatus.COMPLETED,
+            progress: 100,
+            createdAt: "2026-01-01T00:00:00Z",
+            retryCount: 0,
+            maxRetries: 3,
+            taskType: "summary",
+          },
+          {
+            id: "deepread-task-2",
+            itemId: 2,
+            title: "Legacy DeepRead",
+            status: TaskStatus.PENDING,
+            progress: 0,
+            createdAt: "2026-01-01T00:00:01Z",
+            retryCount: 0,
+            maxRetries: 1,
+            taskType: "deepRead",
+          },
+        ],
+      }),
+    );
+
+    const manager = createQueue();
+    expect(manager.getTask("summary-task-1")?.templateId).to.equal(
+      BUILTIN_SUMMARY_TEMPLATE_ID,
+    );
+    expect(manager.getTask("deepread-task-2")?.templateId).to.equal(
+      BUILTIN_DEEP_READ_TEMPLATE_ID,
+    );
+  });
+
+  it("enqueues only enabled templates in autoRunTemplateOrder via addAutoTemplatePipeline", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    templates.set("tpl-c", makeTemplate("tpl-c", "Disabled", false));
+    templates.get("tpl-c")!.enabled = false;
+    TemplateStore.getAutoRunTemplateOrder = () => [
+      { templateId: "tpl-a", enabled: true },
+      { templateId: "tpl-b", enabled: false },
+      { templateId: "tpl-c", enabled: true },
+      {
+        templateId: "tpl-d",
+        enabled: true,
+        dependsOnTemplateIds: ["tpl-a"],
+      },
+    ];
+    manager.runTemplate = async (tpl) => makeCompletedResult(tpl);
+
+    const ids = await manager.addAutoTemplatePipeline(paper);
+    manager.stop();
+    expect(ids).to.have.length(2);
+    expect(manager.getTask(ids[0])?.templateId).to.equal("tpl-a");
+    expect(manager.getTask(ids[1])?.templateId).to.equal("tpl-d");
+    expect(manager.getTask(ids[1])?.dependsOnTemplateIds).to.deep.equal([
+      "tpl-a",
+    ]);
+  });
+
+  it("auto-advances pipeline steps sequentially via scheduler without waiting batchInterval", async function () {
+    const manager = createQueue(true);
+    const paper = addPaper(1);
+    const order: string[] = [];
+
+    manager.runTemplate = async (tpl) => {
+      order.push(tpl.id);
+      await new Promise((r) => setTimeout(r, 10));
+      return makeCompletedResult(tpl);
+    };
+
+    const ids = await manager.addTemplatePipeline(
+      paper,
+      [{ templateId: "tpl-a" }, { templateId: "tpl-b" }],
+      { pipelineRunId: "run-auto-advance" },
+    );
+
+    const deadline = Date.now() + 2000;
+    while (
+      Date.now() < deadline &&
+      ids.some((id) => manager.getTask(id)?.status !== TaskStatus.COMPLETED)
+    ) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    manager.stop();
+
+    expect(order).to.deep.equal(["tpl-a", "tpl-b"]);
+    expect(ids.map((id) => manager.getTask(id)?.status)).to.deep.equal([
+      TaskStatus.COMPLETED,
+      TaskStatus.COMPLETED,
+    ]);
+  });
+});

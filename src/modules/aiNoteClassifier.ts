@@ -8,6 +8,7 @@ const TABLE_NOTE_TAG = "AI-Table";
 const CHAT_NOTE_TAGS = ["zotero-aiuto-Chat", "AI-Butler-Chat"];
 const MINDMAP_NOTE_TAG = "AI-Mindmap";
 const IMAGE_NOTE_TAGS = ["AI-Image-Summary", "AI-ImageSummary"];
+export const TEMPLATE_NOTE_TAG_PREFIX = "AI-Template:";
 
 // Accept existing Zotero notes without rewriting their titles or tags.
 const AI_SUMMARY_HEADING_RE =
@@ -28,6 +29,7 @@ const REVIEW_HEADING_RE = /(?:zotero-aiuto|AI\s*管家).*(?:文献综述|综述)
 export type ZoteroAiutoNoteType =
   | "summary"
   | "deepRead"
+  | "template"
   | "imageSummary"
   | "mindmap"
   | "tableFill"
@@ -36,6 +38,24 @@ export type ZoteroAiutoNoteType =
 
 export function hasNoteTag(tags: NoteTag[], tag: string): boolean {
   return tags.some((t) => t.tag === tag);
+}
+
+export function getTemplateIdsFromNoteTags(tags: NoteTag[]): string[] {
+  const ids: string[] = [];
+  for (const entry of tags) {
+    const raw = String(entry?.tag || "").trim();
+    if (raw.toLowerCase().startsWith(TEMPLATE_NOTE_TAG_PREFIX.toLowerCase())) {
+      const id = raw.slice(TEMPLATE_NOTE_TAG_PREFIX.length).trim();
+      if (id && !ids.includes(id)) {
+        ids.push(id);
+      }
+    }
+  }
+  return ids;
+}
+
+export function isTemplateNote(tags: NoteTag[]): boolean {
+  return getTemplateIdsFromNoteTags(tags).length > 0;
 }
 
 export function isFollowUpChatNote(tags: NoteTag[], noteHtml: string): boolean {
@@ -128,6 +148,9 @@ export function classifyZoteroAiutoNote(
   if (hasNoteTag(tags, INCOMPLETE_NOTE_TAG)) return null;
   if (isFollowUpChatNote(tags, noteHtml)) {
     return "chat";
+  }
+  if (isTemplateNote(tags)) {
+    return "template";
   }
   if (isDeepReadNote(tags, noteHtml)) {
     return "deepRead";

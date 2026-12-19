@@ -3,7 +3,6 @@ import { LLMEndpointManager } from "../src/modules/llmEndpointManager";
 import LLMService from "../src/modules/llmService";
 import { ProviderRegistry } from "../src/modules/llmproviders/ProviderRegistry";
 import type { LLMOptions } from "../src/modules/llmproviders/types";
-import { buildAgentHttpRequest } from "../src/modules/llmproviders/shared/agentTransport";
 import {
   mergeRequestHeaders,
   parseCustomRequestHeaders,
@@ -331,22 +330,6 @@ describe("Custom LLM request headers", function () {
           expect(new Set(names).size).to.equal(names.length);
         }
       }
-    });
-
-    it(`applies ${id} custom headers after building Agent protocol defaults`, function () {
-      const request = buildAgentHttpRequest(
-        id,
-        [{ role: "user", content: "Find papers." }],
-        [],
-        {
-          apiUrl: "https://example.invalid/v1",
-          apiKey: "default-key",
-          model: "test-model",
-          customHeaders,
-        },
-      );
-      expect(request.headers).to.include(customHeaders);
-      expect(request.headers).not.to.have.property("Authorization");
     });
   }
 });

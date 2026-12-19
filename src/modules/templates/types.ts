@@ -1,0 +1,349 @@
+import type { ChapterInfo } from "../../utils/prompts";
+import type { LLMAbortSignal, LLMResponse } from "../llmproviders/types";
+import type { CollectionNode } from "../zoteroItemTaxonomy";
+import type { NoteTag } from "../aiNoteClassifier";
+
+export const TEMPLATE_NOTE_TAG_PREFIX = "AI-Template:";
+export const PROCESSING_TEMPLATE_EXPORT_SCHEMA =
+  "zotero-aiuto.processing-template";
+export const PROCESSING_TEMPLATE_COLLECTION_EXPORT_SCHEMA =
+  "zotero-aiuto.processing-templates";
+export const PROCESSING_TEMPLATE_EXPORT_VERSION = 1;
+
+export type FieldTargetType = "standardField" | "extraKey";
+export type FieldWriteMode = "overwrite" | "append";
+export type NoteWriteMode = "overwrite" | "append" | "createNew";
+export type ActionContentSource = "merged" | "step";
+export type ChapterContextPolicy = "none" | "last_round" | "full_history";
+export type SkipRuleLogic = "OR" | "AND";
+
+export interface TemplateExistingNotesInput {
+  enabled: boolean;
+  /** 按标题模板或正则筛选需要注入的前置笔记 */
+  titlePattern?: string;
+  /** 默认按简单包含/模板匹配，也可设为 regex */
+  matchMode?: "template" | "regex";
+  maxChars?: number;
+}
+
+export interface TemplateInputs {
+  /** 条目标题、作者、年份、期刊、DOI、摘要等基础元数据 */
+  metadataAndAbstract: boolean;
+  /** 指定读取的 Zotero 标准字段名（如 shortTitle、extra、archive） */
+  itemFields: string[];
+  /** 指定从 Extra 解析的自定义键（Key: Value） */
+  extraKeys: string[];
+  /** 读取条目已有子笔记内容 */
+  existingNotes?: TemplateExistingNotesInput;
+  /** 条目原有标签 */
+  itemTags: boolean;
+  /** 文库现有全部标签 */
+  libraryAllTags: boolean;
+  /** 文库现有全部合集树（含完整路径） */
+  libraryAllCollections: boolean;
+  /** PDF / EPUB / 快照全文（复用三模式解析） */
+  attachmentFulltext: boolean;
+}
+
+export type SkipCondition =
+  | {
+      type: "fieldNotEmpty";
+      targetType: FieldTargetType;
+      fieldName: string;
+      enabled: boolean;
+    }
+  | {
+      type: "noteTitleMatch";
+      /** 支持变量模板展开（如 "[总结] {{title}}"）或正则 */
+      pattern: string;
+      matchMode: "template" | "regex";
+      /** 兼容识别旧版 AI-Summary / AI-DeepRead / AI-Generated / AI-Butler 笔记 */
+      includeLegacyAiNotes?: boolean;
+      enabled: boolean;
+    }
+  | {
+      type: "hasNonEmptyTags";
+      /** 忽略以指定前缀开头的系统标签（如 ["AI-"]） */
+      ignorePrefixes?: string[];
+      enabled: boolean;
+    }
+  | {
+      type: "inTargetCollections";
+      /** 条目已位于任一指定合集时命中 */
+      collectionIds?: number[];
+      /** 或位于指定基准父合集子树下时命中 */
+      rootCollectionId?: number;
+      enabled: boolean;
+    };
+
+export interface TemplateSkipRules {
+  enabled: boolean;
+  logic: SkipRuleLogic;
+  conditions: SkipCondition[];
+}
+
+export interface TemplateChapterConfig {
+  planningPrompt: string;
+  /** 默认 12 */
+  maxChapters: number;
+  contextPolicy: ChapterContextPolicy;
+  /** 独立章节可选并发数（1–8） */
+  concurrency?: number;
+}
+
+export interface WriteNoteAction {
+  type: "writeNote";
+  titleTemplate: string;
+  noteTags?: string[];
+  writeMode: NoteWriteMode;
+  contentSource: ActionContentSource;
+  stepId?: string;
+  enableSlotResume?: boolean;
+}
+
+export interface WriteFieldAction {
+  type: "writeField";
+  targetType: FieldTargetType;
+  fieldName: string;
+  writeMode: FieldWriteMode;
+  contentSource: ActionContentSource;
+  stepId?: string;
+}
+
+export interface AddTagsAction {
+  type: "addTags";
+  sourceStepId: string;
+  allowCreateNew: boolean;
+  preserveExisting: true;
+  excludeTagPrefixes?: string[];
+}
+
+export interface AssignCollectionsAction {
+  type: "assignCollections";
+  sourceStepId: string;
+  allowMultiple: boolean;
+  scopeCollectionIds?: number[];
+  excludedCollectionIds?: number[];
+  allowCreateSubcollection: boolean;
+  createUnderParentIds?: Array<number | null>;
+  maxNewDepth?: number;
+  removeFromSourceCollectionIds?: number[];
+}
+
+export type TemplateAction =
+  WriteNoteAction | WriteFieldAction | AddTagsAction | AssignCollectionsAction;
+
+export interface TemplateStep {
+  id: string;
+  name: string;
+  mode: "single" | "chapter_loop";
+  /** 自定义该轮在合并结果中的标题名称，如 "## {{stepName}}" / "### {{chapter_index}}. {{title_zh}}" */
+  sectionTitleTemplate?: string;
+  /** 是否纳入模板合并结果 */
+  includeInMergedOutput: boolean;
+  /** 支持变量替换与引用前步输出 {{steps.<id>.output}} / {{previousOutput}} */
+  promptTemplate: string;
+  /** 仅 chapter_loop 使用 */
+  chapterConfig?: TemplateChapterConfig;
+  /** 可选：步骤级即时输出动作 */
+  actions?: TemplateAction[];
+}
+
+export interface ProcessingTemplate {
+  id: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  /** 内置模板允许用户编辑并支持一键重置 */
+  builtin?: boolean;
+  /** 仅模板级模型绑定；未指定时沿用全局端点路由 */
+  endpointId?: string;
+  /** 上下文输入源声明 */
+  inputs: TemplateInputs;
+  /** 跳过规则 */
+  skipRules: TemplateSkipRules;
+  /** 步骤流水线 */
+  steps: TemplateStep[];
+  /** 模板级最终输出动作 */
+  finalActions: TemplateAction[];
+  /** 是否在 Zotero 主文献列表动态注册该模板的独立状态列 */
+  registerStatusColumn?: boolean;
+}
+
+export interface AutoRunTemplateEntry {
+  templateId: string;
+  enabled: boolean;
+  /** 可选：声明严格前置依赖 */
+  dependsOnTemplateIds?: string[];
+}
+
+export interface TemplateContextSnapshot {
+  templateId: string;
+  templateName: string;
+  date: string;
+  title: string;
+  shortTitle: string;
+  authors: string;
+  firstAuthor: string;
+  year: string;
+  publicationTitle: string;
+  abstract: string;
+  doi: string;
+  itemType: string;
+  itemFields: Record<string, string>;
+  extraValues: Record<string, string>;
+  existingNotes: string;
+  itemTags: string;
+  allTags: string;
+  allCollections: string;
+  previousOutput: string;
+  stepOutputs: Record<string, string>;
+  mergedOutput: string;
+  stepName?: string;
+  chapter_index?: string;
+  title_zh?: string;
+  title_en?: string;
+}
+
+export interface SkipEvaluationNote {
+  title?: string;
+  html: string;
+  tags: NoteTag[];
+}
+
+export interface SkipEvaluationContext {
+  fields: Record<string, string>;
+  extra: string;
+  notes: SkipEvaluationNote[];
+  itemTags: string[];
+  collectionIds: number[];
+  collectionNodes: CollectionNode[];
+  templateContext: TemplateContextSnapshot;
+}
+
+export interface SkipEvaluationResult {
+  shouldSkip: boolean;
+  matchedConditions: string[];
+  reason?: string;
+}
+
+export interface TemplateActionExecutionContext {
+  template: ProcessingTemplate;
+  item: Zotero.Item;
+  action: TemplateAction;
+  contextSnapshot: TemplateContextSnapshot;
+  step?: TemplateStep;
+  stepOutputs: Record<string, string>;
+  mergedOutput: string;
+  response?: LLMResponse;
+  abortSignal?: LLMAbortSignal;
+}
+
+export interface TemplateActionResult {
+  type: TemplateAction["type"];
+  status: "completed" | "skipped" | "unsupported";
+  detail?: string;
+  noteId?: number;
+  fieldName?: string;
+  valueChanged?: boolean;
+  data?: unknown;
+}
+
+export type TemplateActionHandler<
+  TAction extends TemplateAction = TemplateAction,
+> = (
+  ctx: Omit<TemplateActionExecutionContext, "action"> & { action: TAction },
+) => Promise<TemplateActionResult>;
+
+export type TemplateActionHandlers = Partial<{
+  [K in TemplateAction["type"]]: TemplateActionHandler<
+    Extract<TemplateAction, { type: K }>
+  >;
+}>;
+
+export interface TemplateChapterResult {
+  chapter: ChapterInfo;
+  index: number;
+  slotId: string;
+  sectionTitle: string;
+  output: string;
+  status: "completed" | "resumed";
+}
+
+export interface TemplateStepResult {
+  stepId: string;
+  stepName: string;
+  mode: TemplateStep["mode"];
+  output: string;
+  sectionTitle?: string;
+  includedInMergedOutput: boolean;
+  chapters?: TemplateChapterResult[];
+  actionResults: TemplateActionResult[];
+  response?: LLMResponse;
+}
+
+export interface TemplateExecutionProgress {
+  stage:
+    | "preparing"
+    | "skipped"
+    | "resuming"
+    | "extracting"
+    | "step"
+    | "chapter-planning"
+    | "chapter"
+    | "actions"
+    | "completed";
+  progress: number;
+  message: string;
+  stepId?: string;
+  stepName?: string;
+  chapterIndex?: number;
+  chapterTotal?: number;
+  chapterTitle?: string;
+}
+
+export interface TemplateExecutionOptions {
+  /** 强制重跑，忽略跳过规则 */
+  forceOverwrite?: boolean;
+  /** 中止信号 */
+  abortSignal?: LLMAbortSignal;
+  /** 进度回调 */
+  onProgress?: (info: TemplateExecutionProgress) => void;
+  /** 流式文本回调 */
+  onStreamChunk?: (chunk: string, stepId: string) => void;
+  /** 可插拔动作执行器注册表（内置 writeNote / writeField / addTags / assignCollections，可在此覆写） */
+  actionHandlers?: TemplateActionHandlers;
+  /** 跳过规则评估时的当前日期覆写（便于测试确定性） */
+  date?: string;
+}
+
+export interface TemplateExecutionResult {
+  status: "completed" | "skipped";
+  templateId: string;
+  templateName: string;
+  resumed: boolean;
+  skipResult?: SkipEvaluationResult;
+  mergedOutput: string;
+  stepResults: TemplateStepResult[];
+  actionResults: TemplateActionResult[];
+  contextSnapshot: TemplateContextSnapshot;
+  lastResponse?: LLMResponse;
+}
+
+export interface ProcessingTemplateExport {
+  schema: typeof PROCESSING_TEMPLATE_EXPORT_SCHEMA;
+  version: typeof PROCESSING_TEMPLATE_EXPORT_VERSION;
+  exportedAt: string;
+  template: ProcessingTemplate;
+}
+
+export interface ProcessingTemplateCollectionExport {
+  schema: typeof PROCESSING_TEMPLATE_COLLECTION_EXPORT_SCHEMA;
+  version: typeof PROCESSING_TEMPLATE_EXPORT_VERSION;
+  exportedAt: string;
+  templates: ProcessingTemplate[];
+}
+
+export function getTemplateNoteTag(templateId: string): string {
+  return `${TEMPLATE_NOTE_TAG_PREFIX}${templateId.trim()}`;
+}

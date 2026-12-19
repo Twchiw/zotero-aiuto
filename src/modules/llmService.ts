@@ -37,14 +37,7 @@ import {
   resolveReasoningEffort,
 } from "./llmproviders/shared/reasoning";
 import { sanitizeLLMOutputText } from "./llmproviders/shared/outputSanitizer";
-import { requestAgentTurn } from "./llmproviders/shared/agentTransport";
 import { parseCustomRequestHeaders } from "./llmproviders/shared/requestHeaders";
-import type {
-  LLMAgentMessage,
-  LLMAgentTurn,
-  LLMAgentStreamUpdate,
-  LLMToolDefinition,
-} from "./llmproviders/agentTypes";
 import { LLMIncompleteError } from "./llmproviders/shared/completion";
 import { getApiRetryDelay, waitForApiRetry } from "./llmproviders/shared/retry";
 import {
@@ -66,14 +59,7 @@ import type {
   ProgressCb,
 } from "./llmproviders/types";
 
-export type LLMTask =
-  | "summary"
-  | "mindmap"
-  | "table"
-  | "literature-review"
-  | "chat"
-  | "image-summary"
-  | "custom";
+export type LLMTask = "summary" | "custom";
 
 export type LLMContentPolicy = "auto" | "text" | "pdf-base64" | "mineru";
 export type LLMAttachmentMode = "default" | "all";
@@ -189,16 +175,6 @@ export type LLMChatRequest = {
   transport?: LLMTransportOptions;
   metadata?: Record<string, unknown>;
   onProgress?: ProgressCb;
-};
-
-export type LLMAgentRequest = {
-  messages: LLMAgentMessage[];
-  tools: LLMToolDefinition[];
-  endpointId?: string;
-  generation?: LLMGenerationOptions;
-  transport?: LLMTransportOptions;
-  onProgress?: ProgressCb;
-  onUpdate?: (update: LLMAgentStreamUpdate) => void;
 };
 
 type ResolvedSingleContent = {
@@ -586,84 +562,6 @@ export class LLMService {
 
   static async chatText(request: LLMChatRequest): Promise<string> {
     return (await this.chat(request)).text;
-  }
-
-  /** Native tool calling uses the same endpoint, credentials and retry boundary. */
-  static async agentTurn(request: LLMAgentRequest): Promise<LLMAgentTurn> {
-    throwIfAborted(request.transport?.abortSignal);
-    const endpoints = request.endpointId
-      ? [this.getRunnableEndpoint(request.endpointId)]
-      : LLMEndpointManager.prepareRoute().endpoints;
-    const maxAttempts =
-      request.transport?.retry === false
-        ? 1
-        : LLMEndpointManager.getMaxAttemptCount();
-    let lastError: Error | undefined;
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      throwIfAborted(request.transport?.abortSignal);
-      const endpoint =
-        endpoints[
-          request.transport?.keyRotation === false
-            ? 0
-            : attempt % endpoints.length
-        ];
-      try {
-        this.getProviderForEndpoint(endpoint);
-        const options = this.buildOptions(
-          endpoint,
-          request.generation,
-          request.transport,
-          {
-            stream: request.transport?.stream ?? Boolean(request.onUpdate),
-            // Explicit Agent budgets apply even when ordinary generation uses defaults.
-            ...(request.generation?.maxOutputTokens !== undefined
-              ? { maxTokens: request.generation.maxOutputTokens }
-              : {}),
-            ...(request.generation?.temperature !== undefined
-              ? { temperature: request.generation.temperature }
-              : {}),
-            ...(request.generation?.topP !== undefined
-              ? { topP: request.generation.topP }
-              : {}),
-          },
-        );
-        request.transport?.onStatus?.({
-          stage: "llm-waiting",
-          label: getString("progress-llm-waiting"),
-          endpointName: endpoint.name,
-          model: endpoint.model,
-        });
-        return await requestAgentTurn(
-          endpoint.providerType,
-          request.messages,
-          request.tools,
-          options,
-          request.onProgress,
-          request.onUpdate,
-        );
-      } catch (error: unknown) {
-        if (error instanceof LLMIncompleteError) throw error;
-        if (isAbortError(error, request.transport?.abortSignal)) {
-          throw normalizeAbortError(error, request.transport?.abortSignal);
-        }
-        lastError = this.toApiCallError(endpoint, error);
-        // Do not log request/response text: Agent turns can contain library data.
-        ztoolkit.log(
-          `[LLMService] Agent request failed (${attempt + 1}/${maxAttempts}).`,
-        );
-      } finally {
-        if (!request.endpointId)
-          LLMEndpointManager.markEndpointAttempted(endpoint.id);
-      }
-      if (lastError)
-        await this.waitBeforeRetry(
-          lastError,
-          attempt,
-          maxAttempts,
-          request.transport,
-        );
-    }
-    throw new LLMApiExhaustedError(maxAttempts, lastError);
   }
 
   static async testConnection(): Promise<string> {
