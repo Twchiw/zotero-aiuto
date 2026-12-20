@@ -46,24 +46,29 @@ export class AboutPage {
       repository?.url?.replace(/^git\+/, "").replace(/\.git$/, "") ||
       "https://github.com/Twchiw/zotero-aiuto";
 
-    const header = createHtmlElement(doc, "header", {
-      className: "ai-page__header",
-      children: [
-        createHtmlElement(doc, "div", {
-          className: "ai-page__header-main",
+    const isEmbeddedModal =
+      this.container.classList?.contains("ai-about-modal-host") ?? false;
+
+    const header = isEmbeddedModal
+      ? null
+      : createHtmlElement(doc, "header", {
+          className: "ai-page__header",
           children: [
-            createHtmlElement(doc, "h2", {
-              className: "ai-page__title",
-              textContent: getString("settings-about-clean-title"),
-            }),
-            createHtmlElement(doc, "p", {
-              className: "ai-page__subtitle",
-              textContent: getString("settings-about-subtitle"),
+            createHtmlElement(doc, "div", {
+              className: "ai-page__header-main",
+              children: [
+                createHtmlElement(doc, "h2", {
+                  className: "ai-page__title",
+                  textContent: getString("settings-about-clean-title"),
+                }),
+                createHtmlElement(doc, "p", {
+                  className: "ai-page__subtitle",
+                  textContent: getString("settings-about-subtitle"),
+                }),
+              ],
             }),
           ],
-        }),
-      ],
-    });
+        });
 
     const body = createHtmlElement(doc, "div", {
       className: "ai-page__body",
@@ -295,8 +300,10 @@ export class AboutPage {
     body.appendChild(infoGroup.root);
 
     const page = createHtmlElement(doc, "div", {
-      className: "ai-page ai-settings-page",
-      children: [header, body],
+      className: isEmbeddedModal
+        ? "ai-page ai-settings-page ai-about-page--modal"
+        : "ai-page ai-settings-page",
+      children: header ? [header, body] : [body],
     });
     this.container.appendChild(page);
   }

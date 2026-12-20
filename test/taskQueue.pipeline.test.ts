@@ -415,6 +415,31 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     ]);
   });
 
+  it("forwards forceOverwrite: true in addAutoTemplatePipeline", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    TemplateStore.getAutoRunTemplateOrder = () => [
+      { templateId: "tpl-a", enabled: true },
+    ];
+    let capturedForceOverwrite: boolean | undefined;
+    manager.runTemplate = async (tpl, _item, opts) => {
+      capturedForceOverwrite = opts?.forceOverwrite;
+      return makeCompletedResult(tpl);
+    };
+
+    const ids = await manager.addAutoTemplatePipeline(paper, {
+      source: "manual",
+      forceOverwrite: true,
+    });
+    manager.stop();
+    expect(ids).to.have.length(1);
+    expect(manager.getTask(ids[0])?.forceOverwrite).to.equal(true);
+    expect(manager.getTask(ids[0])?.options?.forceOverwrite).to.equal(true);
+
+    await manager.executeNextBatch();
+    expect(capturedForceOverwrite).to.equal(true);
+  });
+
   it("auto-advances pipeline steps sequentially via scheduler without waiting batchInterval", async function () {
     const manager = createQueue(true);
     const paper = addPaper(1);

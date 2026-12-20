@@ -227,6 +227,7 @@ export interface AddTemplatePipelineOptions {
 
 export interface AddAutoTemplatePipelineOptions {
   priority?: boolean;
+  forceOverwrite?: boolean;
   source?: TaskSource;
 }
 
@@ -1492,6 +1493,7 @@ export class TaskQueueManager {
     }
     return this.addTemplatePipeline(item, entries, {
       priority: options?.priority,
+      forceOverwrite: options?.forceOverwrite,
       source: options?.source ?? "auto",
     });
   }

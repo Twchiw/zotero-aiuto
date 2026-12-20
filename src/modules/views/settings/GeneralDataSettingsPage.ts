@@ -1,9 +1,11 @@
 /**
- * 通用与数据设置页（macOS Sequoia 设计系统）
+ * 通用设置页（v2 设计系统）
  *
- * - 语言与外观：提示词语言、输出语言预设与自定义输入、学科口径、Markdown 主题、入队打开面板
- * - 队列统计与配置备份：三联统计卡、现代 ModalSheet 导入/导出（支持文件选择与复制/下载）
- * - 危险操作区：清空已完成、清理空 AI 笔记、清空所有任务、恢复默认设置（统一 ConfirmSheet）
+ * 严格对照 design/v2/screens/general-v2.elyx：
+ * - 移除重复的任务队列统计三联卡及清空任务按钮
+ * - 卡片 1：外观与交互（Segmented Control 外观切换 + 入队打开主面板 + 笔记渲染主题）
+ * - 卡片 2：全局默认（输出语言 + 学科口径 + 内置提示词语言）
+ * - 卡片 3：数据与维护（配置导出/导入 + 清理空 AI 笔记 + 恢复默认设置）
  */
 
 import { getString } from "../../../utils/locale";
@@ -36,11 +38,13 @@ import {
 import { AutoScanManager } from "../../autoScanManager";
 import { syncTemplateStatusColumns } from "../../libraryStatusColumn";
 import { TaskQueueManager } from "../../taskQueue";
+import { ThemeManager } from "../../themeManager";
 import {
   createButton,
   createInput,
   createInsetGroup,
   createSaveIndicator,
+  createSegmentedControl,
   createSelect,
   createSettingRow,
   createToggleSwitch,
@@ -210,6 +214,8 @@ const OUTPUT_LANGUAGE_DOMAIN_LABEL_IDS: Record<OutputLanguageDomain, string> = {
 export class GeneralDataSettingsPage {
   private container: HTMLElement;
   private saveIndicator: SaveIndicatorHandle | null = null;
+  private defaultsCollapsed = false;
+  private dataCollapsed = false;
   private outputLangTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingOutputLanguage: string | null = null;
 
@@ -245,6 +251,36 @@ export class GeneralDataSettingsPage {
     this.saveIndicator?.showSaved();
   }
 
+  private buildCardHead(
+    doc: Document,
+    title: string,
+    collapsed: boolean,
+    onToggle: () => void,
+  ): HTMLElement {
+    const toggleBtn = createHtmlElement(doc, "button", {
+      className: "ai-v2-card__head-toggle",
+      attributes: {
+        type: "button",
+        "aria-expanded": collapsed ? "false" : "true",
+      },
+      children: [
+        createIcon(collapsed ? "chevron-right" : "chevron-down", {
+          size: 13,
+          doc,
+        }),
+        createHtmlElement(doc, "span", {
+          className: "ai-v2-card__title",
+          textContent: title,
+        }),
+      ],
+    });
+    toggleBtn.addEventListener("click", onToggle);
+    return createHtmlElement(doc, "div", {
+      className: "ai-v2-card__head",
+      children: [toggleBtn],
+    });
+  }
+
   public render(): void {
     const doc = this.getDoc();
     this.cancelPendingSave();
@@ -254,18 +290,18 @@ export class GeneralDataSettingsPage {
     this.saveIndicator = saveIndicator;
 
     const header = createHtmlElement(doc, "header", {
-      className: "ai-page__header",
+      className: "ai-page__header ai-v2-page-header",
       children: [
         createHtmlElement(doc, "div", {
           className: "ai-page__header-main",
           children: [
             createHtmlElement(doc, "h2", {
               className: "ai-page__title",
-              textContent: getString("settings-general-data-title"),
+              textContent: getString("settings-general-v2-title"),
             }),
             createHtmlElement(doc, "p", {
               className: "ai-page__subtitle",
-              textContent: getString("settings-general-data-description"),
+              textContent: getString("settings-general-v2-subtitle"),
             }),
           ],
         }),
@@ -277,224 +313,12 @@ export class GeneralDataSettingsPage {
     });
 
     const body = createHtmlElement(doc, "div", {
-      className: "ai-page__body",
+      className: "ai-page__body ai-v2-page-body",
     });
 
-    // 1. 语言与外观
-    const prefsGroup = createInsetGroup({
-      title: getString("settings-general-section-preferences"),
-      doc,
-    });
-    this.appendPromptLanguageRow(doc, prefsGroup);
-    // 作为模板未设置覆盖项时的回退值保留全局默认入口。
-    this.appendOutputLanguageRows(doc, prefsGroup);
-
-    const currentUiTheme = normalizeUiThemePref(getPref("theme"));
-    const themeSelect = createSelect(
-      "theme",
-      [
-        { value: "auto", label: getString("settings-ui-theme-auto") },
-        { value: "light", label: getString("settings-ui-theme-light") },
-        { value: "dark", label: getString("settings-ui-theme-dark") },
-      ],
-      currentUiTheme,
-      (val) => {
-        const nextTheme = normalizeUiThemePref(val);
-        setPref("theme", nextTheme);
-        this.notifySaved();
-        this.applyLiveUiTheme(doc);
-      },
-      doc,
-    );
-    themeSelect.classList.add("ai-settings-control-w-lg");
-    prefsGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-ui-appearance-theme"),
-        description: getString("settings-ui-appearance-theme-help"),
-        control: themeSelect,
-        doc,
-      }),
-    );
-
-    const openTaskPanelOnSummon = Boolean(
-      getPref("openTaskPanelOnSummon") ?? false,
-    );
-    prefsGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-ui-open-task-panel-on-summon"),
-        description: getString("settings-ui-open-task-panel-on-summon-help"),
-        control: createToggleSwitch({
-          id: "setting-openTaskPanelOnSummon",
-          checked: openTaskPanelOnSummon,
-          doc,
-          onChange: (checked) => {
-            setPref("openTaskPanelOnSummon", checked);
-            this.notifySaved();
-          },
-        }),
-        doc,
-      }),
-    );
-
-    body.appendChild(prefsGroup.root);
-
-    // 2. 队列统计与配置备份
-    const dataGroup = createInsetGroup({
-      title: getString("settings-general-section-data"),
-      doc,
-    });
-
-    const stats = this.getStats();
-    const statsGrid = createHtmlElement(doc, "div", {
-      className: "ai-stats-grid",
-      children: [
-        this.createStatTile(
-          doc,
-          getString("settings-data-stat-total"),
-          String(stats.total),
-          "layers",
-        ),
-        this.createStatTile(
-          doc,
-          getString("settings-data-stat-completed"),
-          String(stats.completed),
-          "check-circle",
-          "success",
-        ),
-        this.createStatTile(
-          doc,
-          getString("settings-data-stat-failed"),
-          String(stats.failed),
-          "alert-triangle",
-          "danger",
-        ),
-      ],
-    });
-    dataGroup.card.appendChild(statsGrid);
-
-    const backupActions = createHtmlElement(doc, "div", {
-      className: "ai-settings-inline",
-      children: [
-        createButton({
-          label: getString("settings-data-export-clean"),
-          icon: "download",
-          variant: "secondary",
-          size: "sm",
-          doc,
-          onClick: () => this.exportSettings(),
-        }),
-        createButton({
-          label: getString("settings-data-import-clean"),
-          icon: "upload",
-          variant: "primary",
-          size: "sm",
-          doc,
-          onClick: () => this.importSettings(),
-        }),
-      ],
-    });
-    const backupRow = createSettingRow({
-      label: getString("settings-general-backup-title"),
-      description: getString("settings-general-backup-desc"),
-      control: backupActions,
-      doc,
-    });
-    dataGroup.card.appendChild(backupRow);
-
-    body.appendChild(dataGroup.root);
-
-    // 3. 危险操作区
-    const dangerGroup = createInsetGroup({
-      title: getString("settings-general-section-danger"),
-      description: getString("settings-general-section-danger-desc"),
-      danger: true,
-      doc,
-    });
-
-    dangerGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-data-clear-completed-clean"),
-        description: getString("settings-data-clear-completed-desc"),
-        control: createButton({
-          label: getString("settings-data-clear-completed-clean"),
-          icon: "check",
-          variant: "secondary",
-          size: "sm",
-          doc,
-          onClick: () => {
-            void (async () => {
-              await TaskQueueManager.getInstance().clearCompleted();
-              this.render();
-              new ztoolkit.ProgressWindow(
-                getString("settings-data-progress-title"),
-              )
-                .createLine({
-                  text: getString("settings-data-clear-completed-done"),
-                  type: "success",
-                })
-                .show();
-            })();
-          },
-        }),
-        doc,
-      }),
-    );
-
-    dangerGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-data-clear-empty-all"),
-        description: getString("settings-data-clear-empty-desc"),
-        control: createButton({
-          label: getString("settings-data-clear-empty-all"),
-          icon: "trash",
-          variant: "danger-outline",
-          size: "sm",
-          doc,
-          onClick: () => {
-            void this.clearEmptyNotes();
-          },
-        }),
-        doc,
-      }),
-    );
-
-    dangerGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-data-clear-all-clean"),
-        description: getString("settings-data-clear-all-desc"),
-        control: createButton({
-          label: getString("settings-data-clear-all-clean"),
-          icon: "trash",
-          variant: "danger-outline",
-          size: "sm",
-          doc,
-          onClick: () => {
-            void this.clearAllTasks();
-          },
-        }),
-        doc,
-      }),
-    );
-
-    dangerGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-data-reset-all-clean"),
-        description: getString("settings-data-reset-all-desc"),
-        control: createButton({
-          label: getString("settings-data-reset-all-clean"),
-          icon: "rotate-ccw",
-          variant: "danger",
-          size: "sm",
-          doc,
-          onClick: () => {
-            void this.resetAll();
-          },
-        }),
-        doc,
-      }),
-    );
-
-    body.appendChild(dangerGroup.root);
+    body.appendChild(this.buildAppearanceCard(doc));
+    body.appendChild(this.buildDefaultsCard(doc));
+    body.appendChild(this.buildDataCard(doc));
 
     const page = createHtmlElement(doc, "div", {
       className: "ai-page ai-settings-page",
@@ -503,29 +327,207 @@ export class GeneralDataSettingsPage {
     this.container.appendChild(page);
   }
 
-  private createStatTile(
-    doc: Document,
-    label: string,
-    value: string,
-    icon: "layers" | "check-circle" | "alert-triangle",
-    tone?: "success" | "danger",
-  ): HTMLElement {
-    return createHtmlElement(doc, "div", {
-      className: tone ? `ai-stat-tile ai-stat-tile--${tone}` : "ai-stat-tile",
-      children: [
-        createHtmlElement(doc, "div", {
-          className: "ai-stat-tile__top",
-          children: [
-            createHtmlElement(doc, "span", { textContent: label }),
-            createIcon(icon, { size: 15, doc }),
-          ],
-        }),
-        createHtmlElement(doc, "div", {
-          className: "ai-stat-tile__value",
-          textContent: value,
-        }),
-      ],
+  private buildAppearanceCard(doc: Document): HTMLElement {
+    const card = createHtmlElement(doc, "section", {
+      className: "ai-v2-card",
     });
+
+    const currentUiTheme = normalizeUiThemePref(getPref("theme"));
+    const themeControl = createSegmentedControl<"auto" | "light" | "dark">({
+      ariaLabel: getString("settings-general-v2-appearance-label"),
+      value: currentUiTheme,
+      doc,
+      options: [
+        { value: "auto", label: getString("settings-general-v2-theme-auto") },
+        { value: "light", label: getString("settings-general-v2-theme-light") },
+        { value: "dark", label: getString("settings-general-v2-theme-dark") },
+      ],
+      onChange: (nextTheme) => {
+        setPref("theme", nextTheme);
+        this.notifySaved();
+        this.applyLiveUiTheme(doc);
+      },
+    });
+
+    card.appendChild(
+      createSettingRow({
+        label: getString("settings-general-v2-appearance-label"),
+        description: getString("settings-general-v2-appearance-desc"),
+        control: themeControl.element,
+        doc,
+      }),
+    );
+
+    const openRow = createSettingRow({
+      label: getString("settings-general-v2-open-panel-label"),
+      description: getString("settings-general-v2-open-panel-desc"),
+      control: createToggleSwitch({
+        id: "setting-openTaskPanelOnSummon",
+        checked: Boolean(getPref("openTaskPanelOnSummon") ?? false),
+        doc,
+        onChange: (checked) => {
+          setPref("openTaskPanelOnSummon", checked);
+          this.notifySaved();
+        },
+      }),
+      doc,
+    });
+    openRow.classList.add("ai-v2-card__row-divided");
+    card.appendChild(openRow);
+
+    const currentMdTheme =
+      String(getPref("markdownTheme") || "") || DEFAULT_MARKDOWN_THEME;
+    const mdSelect = createSelect(
+      "markdownTheme",
+      [
+        { value: "github", label: getString("settings-ui-theme-github") },
+        {
+          value: "redstriking",
+          label: getString("settings-ui-theme-redstriking"),
+        },
+      ],
+      currentMdTheme === "redstriking" ? "redstriking" : "github",
+      (val) => {
+        setPref("markdownTheme", val);
+        try {
+          ThemeManager.getInstance().setCurrentTheme(val);
+        } catch {
+          // Best effort in tests
+        }
+        this.notifySaved();
+      },
+      doc,
+    );
+    mdSelect.classList.add("ai-v2-control-w-180");
+
+    const mdRow = createSettingRow({
+      label: getString("settings-general-v2-markdown-theme-label"),
+      description: getString("settings-general-v2-markdown-theme-desc"),
+      control: mdSelect,
+      doc,
+    });
+    mdRow.classList.add("ai-v2-card__row-divided");
+    card.appendChild(mdRow);
+
+    return card;
+  }
+
+  private buildDefaultsCard(doc: Document): HTMLElement {
+    const card = createHtmlElement(doc, "section", {
+      className: "ai-v2-card",
+    });
+
+    card.appendChild(
+      this.buildCardHead(
+        doc,
+        getString("settings-general-v2-card-defaults"),
+        this.defaultsCollapsed,
+        () => {
+          this.defaultsCollapsed = !this.defaultsCollapsed;
+          this.render();
+        },
+      ),
+    );
+
+    if (this.defaultsCollapsed) return card;
+
+    this.appendOutputLanguageRowsTo(doc, card, true);
+
+    const promptSelect = this.buildPromptLanguageSelect(doc);
+    promptSelect.classList.add("ai-v2-control-w-180");
+    const promptRow = createSettingRow({
+      label: getString("settings-general-v2-prompt-lang-label"),
+      description: getString("settings-general-v2-prompt-lang-desc"),
+      control: promptSelect,
+      doc,
+    });
+    promptRow.classList.add("ai-v2-card__row-divided");
+    card.appendChild(promptRow);
+
+    return card;
+  }
+
+  private buildDataCard(doc: Document): HTMLElement {
+    const card = createHtmlElement(doc, "section", {
+      className: "ai-v2-card",
+    });
+
+    card.appendChild(
+      this.buildCardHead(
+        doc,
+        getString("settings-general-v2-card-data"),
+        this.dataCollapsed,
+        () => {
+          this.dataCollapsed = !this.dataCollapsed;
+          this.render();
+        },
+      ),
+    );
+
+    if (this.dataCollapsed) return card;
+
+    const exportRow = createSettingRow({
+      label: getString("settings-general-v2-config-label"),
+      description: getString("settings-general-v2-config-desc"),
+      control: createHtmlElement(doc, "div", {
+        className: "ai-v2-row-actions",
+        children: [
+          createButton({
+            label: getString("settings-general-v2-export-btn"),
+            variant: "secondary",
+            size: "sm",
+            doc,
+            onClick: () => this.exportSettings(),
+          }),
+          createButton({
+            label: getString("settings-general-v2-import-btn"),
+            variant: "subtle",
+            size: "sm",
+            doc,
+            onClick: () => this.importSettings(),
+          }),
+        ],
+      }),
+      doc,
+    });
+    exportRow.classList.add("ai-v2-card__row-divided");
+    card.appendChild(exportRow);
+
+    const emptyNotesRow = createSettingRow({
+      label: getString("settings-general-v2-empty-notes-label"),
+      description: getString("settings-general-v2-empty-notes-desc"),
+      control: createButton({
+        label: getString("settings-general-v2-empty-notes-btn"),
+        variant: "secondary",
+        size: "sm",
+        doc,
+        onClick: () => {
+          void this.clearEmptyNotes();
+        },
+      }),
+      doc,
+    });
+    emptyNotesRow.classList.add("ai-v2-card__row-divided");
+    card.appendChild(emptyNotesRow);
+
+    const resetRow = createSettingRow({
+      label: getString("settings-general-v2-reset-label"),
+      description: getString("settings-general-v2-reset-desc"),
+      control: createButton({
+        label: getString("settings-general-v2-reset-btn"),
+        variant: "danger-outline",
+        size: "sm",
+        doc,
+        onClick: () => {
+          void this.resetAll();
+        },
+      }),
+      doc,
+    });
+    resetRow.classList.add("ai-v2-card__row-divided");
+    card.appendChild(resetRow);
+
+    return card;
   }
 
   private applyLiveUiTheme(doc: Document): void {
@@ -536,6 +538,12 @@ export class GeneralDataSettingsPage {
       if (root) {
         applyThemeToElement(root, doc.defaultView || undefined);
       }
+      const portal = doc.getElementById(
+        "zotero-aiuto-select-portal",
+      ) as HTMLElement | null;
+      if (portal) {
+        applyThemeToElement(portal, doc.defaultView || undefined);
+      }
     } catch {
       // Best effort
     }
@@ -544,25 +552,34 @@ export class GeneralDataSettingsPage {
       .catch(() => {});
   }
 
-  private appendPromptLanguageRow(
-    doc: Document,
-    group: ReturnType<typeof createInsetGroup>,
-  ): void {
-    const select = this.buildPromptLanguageSelect(doc);
-    select.classList.add("ai-settings-control-w-lg");
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-prompts-language-label"),
-        description: getString("settings-prompts-language-help"),
-        control: select,
-        doc,
-      }),
-    );
+  private notifyTemplatesReloaded(): void {
+    const doc = this.getDoc();
+    try {
+      const view = doc.defaultView as (Window & typeof globalThis) | null;
+      const EventCtor = view?.CustomEvent || CustomEvent;
+      if (typeof EventCtor === "function") {
+        doc.dispatchEvent?.(
+          new EventCtor("zotero-aiuto:templates-changed", {
+            bubbles: true,
+          }),
+        );
+      }
+    } catch {
+      // Best effort in isolated tests
+    }
+    void import("../MainWindow")
+      .then(({ MainWindow }) => {
+        const mw = MainWindow.getInstance();
+        mw.getSettingsView().reloadTemplatesPage();
+        mw.notifyTemplatesChanged();
+      })
+      .catch(() => {});
   }
 
-  private appendOutputLanguageRows(
+  private appendOutputLanguageRowsTo(
     doc: Document,
-    group: ReturnType<typeof createInsetGroup>,
+    parent: HTMLElement,
+    compact: boolean,
   ): void {
     const currentValue = getOutputLanguage();
     const initialPreset = OUTPUT_LANGUAGE_PRESET_VALUES.has(currentValue)
@@ -576,13 +593,16 @@ export class GeneralDataSettingsPage {
       getString("settings-output-language-placeholder"),
       doc,
     );
-    customInput.classList.add("ai-settings-control-w-lg");
+    customInput.classList.add(
+      compact ? "ai-v2-control-w-180" : "ai-settings-control-w-lg",
+    );
 
     const customRow = createSettingRow({
       label: getString("settings-output-language-custom-label"),
       control: customInput,
       doc,
     });
+    if (compact) customRow.classList.add("ai-v2-card__row-divided");
     customRow.style.display =
       initialPreset === CUSTOM_PRESET_VALUE ? "" : "none";
 
@@ -643,17 +663,19 @@ export class GeneralDataSettingsPage {
       },
       doc,
     );
-    presetSelect.classList.add("ai-settings-control-w-lg");
-
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-output-language-label"),
-        description: getString("settings-output-language-help"),
-        control: presetSelect,
-        doc,
-      }),
+    presetSelect.classList.add(
+      compact ? "ai-v2-control-w-180" : "ai-settings-control-w-lg",
     );
-    group.appendRow(customRow);
+
+    const langRow = createSettingRow({
+      label: getString("settings-general-v2-lang-label"),
+      description: getString("settings-general-v2-lang-desc"),
+      control: presetSelect,
+      doc,
+    });
+    if (compact) langRow.classList.add("ai-v2-card__row-divided");
+    parent.appendChild(langRow);
+    parent.appendChild(customRow);
 
     const domainSelect = createSelect(
       "outputLanguageDomain",
@@ -668,15 +690,17 @@ export class GeneralDataSettingsPage {
       },
       doc,
     );
-    domainSelect.classList.add("ai-settings-control-w-lg");
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-output-language-domain-label"),
-        description: getString("settings-output-language-domain-help"),
-        control: domainSelect,
-        doc,
-      }),
+    domainSelect.classList.add(
+      compact ? "ai-v2-control-w-180" : "ai-settings-control-w-lg",
     );
+    const domainRow = createSettingRow({
+      label: getString("settings-general-v2-domain-label"),
+      description: getString("settings-general-v2-domain-desc"),
+      control: domainSelect,
+      doc,
+    });
+    if (compact) domainRow.classList.add("ai-v2-card__row-divided");
+    parent.appendChild(domainRow);
   }
 
   private buildPromptLanguageSelect(doc?: Document) {
@@ -709,7 +733,16 @@ export class GeneralDataSettingsPage {
   public renderDefaultPromptLanguageSetting(): HTMLElement {
     const doc = this.getDoc();
     const group = createInsetGroup({ doc });
-    this.appendPromptLanguageRow(doc, group);
+    const select = this.buildPromptLanguageSelect(doc);
+    select.classList.add("ai-settings-control-w-lg");
+    group.appendRow(
+      createSettingRow({
+        label: getString("settings-prompts-language-label"),
+        description: getString("settings-prompts-language-help"),
+        control: select,
+        doc,
+      }),
+    );
     return group.root;
   }
 
@@ -719,19 +752,8 @@ export class GeneralDataSettingsPage {
   public renderOutputLanguageSetting(): HTMLElement {
     const doc = this.getDoc();
     const group = createInsetGroup({ doc });
-    this.appendOutputLanguageRows(doc, group);
+    this.appendOutputLanguageRowsTo(doc, group.card, false);
     return group.root;
-  }
-
-  private getStats() {
-    const q = TaskQueueManager.getInstance();
-    q.refreshFromStorage();
-    const all = q.getAllTasks();
-    return {
-      total: all.length,
-      completed: all.filter((t) => t.status === "completed").length,
-      failed: all.filter((t) => t.status === "failed").length,
-    };
   }
 
   public buildExportJson(): string {
@@ -861,6 +883,7 @@ export class GeneralDataSettingsPage {
     } catch {
       // Best effort
     }
+    this.notifyTemplatesReloaded();
     void import("../../../hooks")
       .then(({ refreshTemplateContextMenus }) =>
         refreshTemplateContextMenus?.(),
@@ -1015,26 +1038,6 @@ export class GeneralDataSettingsPage {
     });
   }
 
-  private async clearAllTasks(): Promise<void> {
-    const ok = await openConfirmSheet({
-      title: getString("settings-data-clear-all-title"),
-      message: getString("settings-data-clear-all-confirm"),
-      confirmLabel: getString("settings-data-clear-all-clean"),
-      danger: true,
-      doc: this.getDoc(),
-    });
-    if (!ok) return;
-
-    await TaskQueueManager.getInstance().clearAll();
-    this.render();
-    new ztoolkit.ProgressWindow(getString("settings-data-progress-title"))
-      .createLine({
-        text: getString("settings-data-clear-all-done"),
-        type: "success",
-      })
-      .show();
-  }
-
   public async resetAll(): Promise<void> {
     const ok = await openConfirmSheet({
       title: getString("settings-data-reset-title"),
@@ -1054,7 +1057,7 @@ export class GeneralDataSettingsPage {
     setPref("llmEndpoints", "[]");
     setPref("llmRoutingStrategy", "priority");
     setPref("maxApiSwitchCount", "3");
-    setPref("failedKeyCooldown", "300");
+    setPref("failedKeyCooldown", "300000");
     setPref("openaiApiUrl", "https://api.openai.com/v1/responses");
     setPref("openaiApiKey", "");
     setPref("openaiApiModel", modelDefaults.openaiApiModel);
@@ -1132,6 +1135,7 @@ export class GeneralDataSettingsPage {
     } catch {
       // Best effort
     }
+    this.notifyTemplatesReloaded();
     void import("../../../hooks")
       .then(({ refreshTemplateContextMenus }) =>
         refreshTemplateContextMenus?.(),

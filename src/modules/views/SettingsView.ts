@@ -37,9 +37,16 @@ interface SettingsPageLike {
   canLeave?: () => Promise<boolean> | boolean;
 }
 
+function normalizeCategory(category: SettingCategory): SettingCategory {
+  if (category === "modelPlatform") return "modelServices";
+  if (category === "autoScan") return "automation";
+  if (category === "generalData") return "general";
+  return category;
+}
+
 export class SettingsView extends BaseView {
   private settingsContainer: HTMLElement | null = null;
-  private currentCategory: SettingCategory = "modelPlatform";
+  private currentCategory: SettingCategory = "modelServices";
   private pages: Map<SettingCategory, SettingsPageLike> = new Map();
   private renderedCategory: SettingCategory | null = null;
   private isLeavingCategory = false;
@@ -62,14 +69,38 @@ export class SettingsView extends BaseView {
     return this.currentCategory;
   }
 
+  public getSelectedTemplateId(): string | null {
+    return this.pendingTemplateId;
+  }
+
   public selectTemplate(templateId: string): void {
-    this.pendingTemplateId = templateId || null;
-    const page = this.pages.get("templates") as
-      | (SettingsPageLike & { selectTemplate?: (id: string) => void })
-      | undefined;
-    if (page?.selectTemplate) {
-      page.selectTemplate(templateId);
-      this.pendingTemplateId = null;
+    const trimmed = templateId?.trim() || null;
+    if (this.isVisible && this.renderedCategory === "templates") {
+      const page = this.pages.get("templates") as
+        | (SettingsPageLike & { selectTemplate?: (id: string) => void })
+        | undefined;
+      if (page?.selectTemplate && trimmed) {
+        this.pendingTemplateId = null;
+        page.selectTemplate(trimmed);
+        return;
+      }
+    }
+    this.pendingTemplateId = trimmed;
+  }
+
+  public reloadTemplatesPage(selectTemplateId?: string): void {
+    if (selectTemplateId) {
+      this.pendingTemplateId = selectTemplateId;
+    }
+    const existing = this.pages.get("templates");
+    if (existing) {
+      this.pages.delete("templates");
+    }
+    if (this.renderedCategory === "templates") {
+      this.renderedCategory = null;
+    }
+    if (this.isVisible && this.currentCategory === "templates") {
+      this.renderSettings("templates");
     }
   }
 
@@ -85,10 +116,11 @@ export class SettingsView extends BaseView {
    * 切换设置分类（由 MainWindow 统一 Sidebar 或外部调用，内置未保存离开守卫）
    */
   public setCategory(category: SettingCategory, force: boolean = false): void {
-    const changed = category !== this.currentCategory;
+    const normalized = normalizeCategory(category);
+    const changed = normalized !== this.currentCategory;
     if (!changed) {
-      if (this.isVisible && (force || this.renderedCategory !== category)) {
-        this.renderSettings(category);
+      if (this.isVisible && (force || this.renderedCategory !== normalized)) {
+        this.renderSettings(normalized);
         if (this.settingsContainer) {
           this.settingsContainer.scrollTop = 0;
         }
@@ -111,7 +143,7 @@ export class SettingsView extends BaseView {
       void Promise.resolve(currentPage.canLeave())
         .then((allowed) => {
           if (!allowed) return;
-          this.applyCategoryChange(category, force);
+          this.applyCategoryChange(normalized, force);
         })
         .finally(() => {
           this.isLeavingCategory = false;
@@ -119,7 +151,7 @@ export class SettingsView extends BaseView {
       return;
     }
 
-    this.applyCategoryChange(category, force);
+    this.applyCategoryChange(normalized, force);
   }
 
   private flushAllPendingSaves(): void {
@@ -132,17 +164,18 @@ export class SettingsView extends BaseView {
     category: SettingCategory,
     force: boolean = false,
   ): void {
-    const changed = category !== this.currentCategory;
+    const normalized = normalizeCategory(category);
+    const changed = normalized !== this.currentCategory;
     if (changed) {
       this.flushAllPendingSaves();
-      this.currentCategory = category;
+      this.currentCategory = normalized;
     }
 
     if (
       this.isVisible &&
-      (changed || force || this.renderedCategory !== category)
+      (changed || force || this.renderedCategory !== normalized)
     ) {
-      this.renderSettings(category);
+      this.renderSettings(normalized);
       if (this.settingsContainer) {
         this.settingsContainer.scrollTop = 0;
       }
@@ -151,14 +184,14 @@ export class SettingsView extends BaseView {
 
   private renderSettings(category: SettingCategory): void {
     if (!this.settingsContainer) return;
+    const normalized = normalizeCategory(category);
     this.flushAllPendingSaves();
     this.settingsContainer.innerHTML = "";
 
-    let page = this.pages.get(category);
+    let page = this.pages.get(normalized);
     if (!page) {
-      switch (category) {
+      switch (normalized) {
         case "modelServices":
-        case "modelPlatform":
           page = new ModelPlatformSettingsPage(this.settingsContainer);
           break;
         case "api":
@@ -167,14 +200,10 @@ export class SettingsView extends BaseView {
         case "templates":
           page = new TemplatesSettingsPage(this.settingsContainer);
           break;
-        case "autoScan":
-          page = new AutoScanSettingsPage(this.settingsContainer);
-          break;
         case "automation":
           page = new AutoScanSettingsPage(this.settingsContainer);
           break;
         case "general":
-        case "generalData":
           page = new GeneralDataSettingsPage(this.settingsContainer);
           break;
         case "about":
@@ -182,14 +211,14 @@ export class SettingsView extends BaseView {
           break;
       }
       if (page) {
-        this.pages.set(category, page);
+        this.pages.set(normalized, page);
       }
     }
 
     if (page && typeof page.render === "function") {
       page.render();
-      this.renderedCategory = category;
-      if (category === "templates" && this.pendingTemplateId) {
+      this.renderedCategory = normalized;
+      if (normalized === "templates" && this.pendingTemplateId) {
         const target = this.pendingTemplateId;
         this.pendingTemplateId = null;
         (

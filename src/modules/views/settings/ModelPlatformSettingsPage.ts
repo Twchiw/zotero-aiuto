@@ -1,5 +1,10 @@
 /**
- * 模型平台设置页面（macOS Sequoia 设计系统）
+ * 模型与服务设置页面（v2 设计系统）
+ *
+ * 严格对照 design/v2/screens/model-services-v2.elyx：
+ * - 页头：标题「模型与服务」+ 单行副标题 + 保存指示 + 快速配置 + 添加服务
+ * - 卡片 1：大模型端点（EndpointSettingsPanel v2）
+ * - 卡片 2：文档解析（MinerU 云端/自建解析折叠配置 + PDF 默认读取方式 + 高级解析选项折叠栏）
  */
 
 import { getString } from "../../../utils/locale";
@@ -7,26 +12,45 @@ import { getPref, setPref } from "../../../utils/prefs";
 import { pickFolder } from "../../folderPicker";
 import {
   getMineruCustomApiFormat,
+  getMineruServiceConfig,
   isCustomMineruServer,
 } from "../../mineruConfig";
 import { showSetupWizard } from "../SetupWizard";
 import {
   createButton,
-  createDisclosure,
+  createCollapsedAdvancedBar,
   createInput,
-  createInsetGroup,
   createSaveIndicator,
   createSelect,
   createSettingRow,
   createToggleSwitch,
+  type CollapsedAdvancedBarHandle,
+  type SaveIndicatorHandle,
 } from "../ui/components";
 import { EndpointSettingsPanel } from "../ui/EndpointSettingsPanel";
 import { createIcon } from "../ui/icons";
 import { createHtmlElement } from "../ui/theme";
 
+function normalizeInteger(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max?: number,
+): string {
+  const parsed = Number.parseInt((raw || "").trim(), 10);
+  if (!Number.isFinite(parsed)) return String(fallback);
+  const clamped = Math.max(min, parsed);
+  return String(typeof max === "number" ? Math.min(max, clamped) : clamped);
+}
+
 export class ModelPlatformSettingsPage {
   private container: HTMLElement;
   private endpointPanel: EndpointSettingsPanel | null = null;
+  private parserCollapsed = false;
+  private mineruExpanded = false;
+  private parserAdvExpanded = false;
+  private saveIndicator: SaveIndicatorHandle | null = null;
+  private parserAdvBar: CollapsedAdvancedBarHandle | null = null;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -36,12 +60,35 @@ export class ModelPlatformSettingsPage {
     this.endpointPanel?.flushPendingPersist();
   }
 
+  private isMineruConfigured(): boolean {
+    if (isCustomMineruServer()) {
+      return Boolean(String(getPref("mineruCustomApiUrl") || "").trim());
+    }
+    return Boolean(String(getPref("mineruApiKey") || "").trim());
+  }
+
+  private buildParserAdvSummary(): string {
+    const autoDownload =
+      (getPref("autoDownloadMissingPdf") ?? true) === true
+        ? getString("settings-services-v2-parser-adv-on")
+        : getString("settings-services-v2-parser-adv-off");
+    const sizeEnabled = Boolean(getPref("enablePdfSizeLimit") ?? false);
+    const maxMB = Number(getPref("maxPdfSizeMB") || 50);
+    const limit = sizeEnabled
+      ? `${maxMB} MB`
+      : getString("settings-services-v2-parser-adv-unlimited");
+    return getString("settings-services-v2-parser-adv-summary", {
+      args: { download: autoDownload, limit },
+    });
+  }
+
   public render(): void {
     const doc = this.container.ownerDocument || Zotero.getMainWindow().document;
     this.endpointPanel?.cancelPendingPersist();
     this.container.textContent = "";
 
     const saveIndicator = createSaveIndicator(doc);
+    this.saveIndicator = saveIndicator;
 
     const endpointPanel = new EndpointSettingsPanel({
       modalHost: this.container,
@@ -52,8 +99,7 @@ export class ModelPlatformSettingsPage {
     this.endpointPanel = endpointPanel;
 
     const wizardBtn = createButton({
-      label: getString("settings-model-platform-wizard-btn"),
-      icon: "wand",
+      label: getString("settings-services-v2-quick-setup"),
       variant: "secondary",
       size: "sm",
       doc,
@@ -69,8 +115,7 @@ export class ModelPlatformSettingsPage {
 
     const addBtn = createButton({
       id: "zotero-aiuto-add-endpoint-button",
-      label: getString("endpoint-add-btn"),
-      icon: "plus",
+      label: getString("settings-services-v2-add-service"),
       variant: "primary",
       size: "sm",
       doc,
@@ -78,18 +123,18 @@ export class ModelPlatformSettingsPage {
     });
 
     const header = createHtmlElement(doc, "header", {
-      className: "ai-page__header",
+      className: "ai-page__header ai-v2-page-header",
       children: [
         createHtmlElement(doc, "div", {
           className: "ai-page__header-main",
           children: [
             createHtmlElement(doc, "h2", {
               className: "ai-page__title",
-              textContent: getString("settings-model-platform-clean-title"),
+              textContent: getString("settings-services-v2-title"),
             }),
             createHtmlElement(doc, "p", {
               className: "ai-page__subtitle",
-              textContent: getString("settings-model-platform-description"),
+              textContent: getString("settings-services-v2-subtitle"),
             }),
           ],
         }),
@@ -101,10 +146,10 @@ export class ModelPlatformSettingsPage {
     });
 
     const body = createHtmlElement(doc, "div", {
-      className: "ai-page__body",
+      className: "ai-page__body ai-v2-page-body",
     });
     body.appendChild(endpointPanel.getElement());
-    body.appendChild(this.buildMineruGroup(doc));
+    body.appendChild(this.buildParserCard(doc));
 
     const page = createHtmlElement(doc, "div", {
       className: "ai-page ai-settings-page",
@@ -143,15 +188,344 @@ export class ModelPlatformSettingsPage {
     });
   }
 
-  private buildMineruGroup(doc: Document): HTMLElement {
-    const group = createInsetGroup({
-      title: getString("settings-model-platform-mineru-title"),
-      description: getString("settings-model-platform-mineru-description"),
+  private buildParserCard(doc: Document): HTMLElement {
+    const card = createHtmlElement(doc, "section", {
+      className: "ai-v2-card",
+    });
+
+    const collapseBtn = createHtmlElement(doc, "button", {
+      className: "ai-v2-card__head-toggle",
+      attributes: {
+        type: "button",
+        "aria-expanded": this.parserCollapsed ? "false" : "true",
+      },
+      children: [
+        createIcon(this.parserCollapsed ? "chevron-right" : "chevron-down", {
+          size: 13,
+          doc,
+        }),
+        createHtmlElement(doc, "span", {
+          className: "ai-v2-card__title",
+          textContent: getString("settings-services-v2-parser-title"),
+        }),
+      ],
+    });
+    collapseBtn.addEventListener("click", () => {
+      this.parserCollapsed = !this.parserCollapsed;
+      this.render();
+    });
+
+    const configBtn = createButton({
+      label: this.mineruExpanded
+        ? getString("settings-services-v2-parser-collapse")
+        : getString("settings-services-v2-parser-configure"),
+      variant: "subtle",
+      size: "sm",
+      doc,
+      onClick: () => {
+        this.parserCollapsed = false;
+        this.mineruExpanded = !this.mineruExpanded;
+        this.render();
+      },
+    });
+
+    card.appendChild(
+      createHtmlElement(doc, "div", {
+        className: "ai-v2-card__head",
+        children: [collapseBtn, configBtn],
+      }),
+    );
+
+    if (this.parserCollapsed) {
+      return card;
+    }
+
+    // 行 1：MinerU 云端解析
+    const statusPill = createHtmlElement(doc, "span", {
+      className: this.isMineruConfigured()
+        ? "ai-pill ai-pill--success"
+        : "ai-pill",
+      textContent: this.isMineruConfigured()
+        ? getString("settings-services-v2-mineru-configured")
+        : getString("settings-services-v2-mineru-unconfigured"),
+    });
+
+    const testBtn = createButton({
+      label: getString("settings-services-v2-mineru-test"),
+      variant: "secondary",
+      size: "sm",
+      doc,
+      onClick: (event) => {
+        event.stopPropagation();
+        this.testMineruConfig();
+      },
+    });
+
+    const mineruRow = createSettingRow({
+      label: isCustomMineruServer()
+        ? getString("settings-services-v2-mineru-custom-title")
+        : getString("settings-services-v2-mineru-title"),
+      description: getString("settings-services-v2-mineru-desc"),
+      control: createHtmlElement(doc, "div", {
+        className: "ai-v2-row-actions",
+        children: [statusPill, testBtn],
+      }),
       doc,
     });
+    mineruRow.classList.add("ai-v2-parser-row", "ai-v2-card__row-divided");
+    mineruRow.addEventListener("click", (event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.("button")) return;
+      this.mineruExpanded = !this.mineruExpanded;
+      this.render();
+    });
+    card.appendChild(mineruRow);
+
+    if (this.mineruExpanded) {
+      const mineruForm = this.buildMineruForm(doc, statusPill);
+      const wrap = createHtmlElement(doc, "div", {
+        className: "ai-v2-parser-detail",
+        children: [mineruForm],
+      });
+      card.appendChild(wrap);
+    }
+
+    // 行 2：PDF 默认读取方式
+    const pdfModeValue = String(getPref("pdfProcessMode") || "base64");
+    const pdfSelect = createSelect(
+      "pdfProcessMode",
+      [
+        {
+          value: "base64",
+          label: getString("settings-services-v2-pdf-mode-base64"),
+        },
+        {
+          value: "text",
+          label: getString("settings-services-v2-pdf-mode-text"),
+        },
+        {
+          value: "mineru",
+          label: getString("settings-services-v2-pdf-mode-mineru"),
+        },
+      ],
+      pdfModeValue === "text" || pdfModeValue === "mineru"
+        ? pdfModeValue
+        : "base64",
+      (val) => {
+        setPref("pdfProcessMode", val);
+        this.saveIndicator?.showSaved();
+      },
+      doc,
+    );
+    pdfSelect.classList.add("ai-v2-control-w-180");
+
+    const pdfRow = createSettingRow({
+      label: getString("settings-services-v2-pdf-default-label"),
+      description: getString("settings-services-v2-pdf-default-desc"),
+      control: pdfSelect,
+      doc,
+    });
+    pdfRow.classList.add("ai-v2-card__row-divided");
+    card.appendChild(pdfRow);
+
+    // 底部折叠区：高级解析选项（原 ApiSettingsPage 的 PDF 基础设施设置）
+    const advContent = this.buildParserAdvancedContent(doc);
+    const advBar = createCollapsedAdvancedBar({
+      title: getString("settings-services-v2-parser-adv-title"),
+      summary: this.buildParserAdvSummary(),
+      expanded: this.parserAdvExpanded,
+      content: advContent,
+      doc,
+      onToggle: (expanded) => {
+        this.parserAdvExpanded = expanded;
+      },
+    });
+    this.parserAdvBar = advBar;
+
+    card.appendChild(
+      createHtmlElement(doc, "div", {
+        className: "ai-v2-card__adv-wrap",
+        children: [advBar.root],
+      }),
+    );
+
+    return card;
+  }
+
+  private testMineruConfig(): void {
+    try {
+      const config = getMineruServiceConfig();
+      const modeText = isCustomMineruServer()
+        ? getString("settings-services-v2-mineru-mode-custom", {
+            args: { url: config.apiUrl },
+          })
+        : getString("settings-services-v2-mineru-mode-official");
+      new ztoolkit.ProgressWindow(
+        getString("settings-services-v2-mineru-title"),
+        { closeTime: 2400 },
+      )
+        .createLine({
+          text: getString("settings-services-v2-mineru-test-ok", {
+            args: { mode: modeText },
+          }),
+          type: "success",
+        })
+        .show();
+    } catch (error: any) {
+      new ztoolkit.ProgressWindow(
+        getString("settings-services-v2-mineru-title"),
+        { closeTime: 3000 },
+      )
+        .createLine({
+          text: getString("settings-services-v2-mineru-test-fail", {
+            args: { message: error?.message || String(error) },
+          }),
+          type: "fail",
+        })
+        .show();
+    }
+  }
+
+  private buildParserAdvancedContent(doc: Document): HTMLElement {
+    const inner = createHtmlElement(doc, "div", {
+      className: "ai-v2-adv-rows",
+    });
+
+    const refreshSummary = () => {
+      this.parserAdvBar?.setSummary(this.buildParserAdvSummary());
+      this.saveIndicator?.showSaved();
+    };
+
+    inner.appendChild(
+      createSettingRow({
+        label: getString("settings-services-v2-parser-adv-download-label"),
+        description: getString("settings-services-v2-parser-adv-download-desc"),
+        control: createToggleSwitch({
+          id: "setting-autoDownloadMissingPdf",
+          checked: (getPref("autoDownloadMissingPdf") ?? true) === true,
+          doc,
+          onChange: (checked) => {
+            setPref("autoDownloadMissingPdf", checked);
+            refreshSummary();
+          },
+        }),
+        doc,
+      }),
+    );
+
+    const enableSizeLimit = Boolean(getPref("enablePdfSizeLimit") ?? false);
+    const maxSizeInput = createInput(
+      "maxPdfSizeMB",
+      "number",
+      String(getPref("maxPdfSizeMB") || 50),
+      "50",
+      doc,
+    );
+    maxSizeInput.min = "1";
+    maxSizeInput.classList.add("ai-v2-unit-input__field");
+    maxSizeInput.disabled = !enableSizeLimit;
+    maxSizeInput.addEventListener("change", () => {
+      const normalized = Number.parseInt(
+        normalizeInteger(maxSizeInput.value, 50, 1),
+        10,
+      );
+      maxSizeInput.value = String(normalized);
+      setPref("maxPdfSizeMB", normalized);
+      refreshSummary();
+    });
+
+    inner.appendChild(
+      createSettingRow({
+        label: getString("settings-services-v2-parser-adv-size-label"),
+        description: getString("settings-services-v2-parser-adv-size-desc"),
+        control: createHtmlElement(doc, "div", {
+          className: "ai-settings-inline",
+          children: [
+            createToggleSwitch({
+              id: "setting-enablePdfSizeLimit",
+              checked: enableSizeLimit,
+              doc,
+              onChange: (checked) => {
+                maxSizeInput.disabled = !checked;
+                setPref("enablePdfSizeLimit", checked);
+                refreshSummary();
+              },
+            }),
+            createHtmlElement(doc, "div", {
+              className: "ai-v2-unit-input",
+              children: [
+                maxSizeInput,
+                createHtmlElement(doc, "span", {
+                  className: "ai-v2-unit-input__suffix",
+                  textContent: "MB",
+                }),
+              ],
+            }),
+          ],
+        }),
+        doc,
+      }),
+    );
+
+    const pdfAttachmentModeValue =
+      String(getPref("pdfAttachmentMode") || "") || "default";
+    const attachSelect = createSelect(
+      "pdfAttachmentMode",
+      [
+        {
+          value: "default",
+          label: getString("settings-api-pdf-attachment-default"),
+        },
+        {
+          value: "all",
+          label: getString("settings-api-pdf-attachment-all"),
+        },
+      ],
+      pdfAttachmentModeValue,
+      (val) => {
+        setPref("pdfAttachmentMode", val);
+        refreshSummary();
+      },
+      doc,
+    );
+    attachSelect.classList.add("ai-v2-control-w-md");
+
+    inner.appendChild(
+      createSettingRow({
+        label: getString("settings-services-v2-parser-adv-attach-label"),
+        description: getString("settings-services-v2-parser-adv-attach-desc"),
+        control: attachSelect,
+        doc,
+      }),
+    );
+
+    return inner;
+  }
+
+  private buildMineruForm(doc: Document, statusPill: HTMLElement): HTMLElement {
     const form = createHtmlElement(doc, "div", {
       className: "ai-settings-disclosure-inner",
     });
+
+    const syncStatusPill = () => {
+      const ok = this.isMineruConfigured();
+      statusPill.className = ok ? "ai-pill ai-pill--success" : "ai-pill";
+      statusPill.textContent = ok
+        ? getString("settings-services-v2-mineru-configured")
+        : getString("settings-services-v2-mineru-unconfigured");
+    };
+
+    const saveMineru = () =>
+      this.saveMineruSettings(
+        form,
+        {
+          markdownToggle,
+          attachmentToggle,
+          syncToggle,
+        },
+        syncStatusPill,
+      );
+
     const serviceSelect = createSelect(
       "mineruServiceMode",
       [
@@ -165,7 +539,7 @@ export class ModelPlatformSettingsPage {
         },
       ],
       isCustomMineruServer() ? "custom" : "official",
-      () => this.saveMineruSettings(form),
+      saveMineru,
       doc,
     );
     serviceSelect.classList.add("ai-settings-control-w-lg");
@@ -212,7 +586,7 @@ export class ModelPlatformSettingsPage {
         },
       ],
       getMineruCustomApiFormat(),
-      () => this.saveMineruSettings(form),
+      saveMineru,
       doc,
     );
     formatSelect.classList.add("ai-settings-control-w-lg");
@@ -264,7 +638,7 @@ export class ModelPlatformSettingsPage {
         },
       ],
       String(getPref("mineruModelVersion") || "vlm"),
-      () => this.saveMineruSettings(form),
+      saveMineru,
       doc,
     );
     modelSelect.classList.add("ai-settings-control-w-lg");
@@ -280,7 +654,7 @@ export class ModelPlatformSettingsPage {
       id: "mineruSaveMarkdown",
       checked: Boolean(getPref("mineruSaveMarkdown")),
       doc,
-      onChange: () => this.saveMineruSettings(form),
+      onChange: () => saveMineru(),
     });
     form.appendChild(
       createSettingRow({
@@ -294,7 +668,7 @@ export class ModelPlatformSettingsPage {
       id: "mineruSaveAsAttachment",
       checked: Boolean(getPref("mineruSaveAsAttachment") ?? true),
       doc,
-      onChange: () => this.saveMineruSettings(form),
+      onChange: () => saveMineru(),
     });
     form.appendChild(
       createSettingRow({
@@ -308,7 +682,7 @@ export class ModelPlatformSettingsPage {
       id: "mineruSyncExternal",
       checked: Boolean(getPref("mineruSyncExternal")),
       doc,
-      onChange: () => this.saveMineruSettings(form),
+      onChange: () => saveMineru(),
     });
     form.appendChild(
       createSettingRow({
@@ -339,7 +713,7 @@ export class ModelPlatformSettingsPage {
         ).then((selected) => {
           if (selected) {
             externalPath.value = selected;
-            this.saveMineruSettings(form);
+            saveMineru();
           }
         });
       },
@@ -374,7 +748,7 @@ export class ModelPlatformSettingsPage {
         },
       ],
       String(getPref("mineruFileNameMode") || "citationKey-title"),
-      () => this.saveMineruSettings(form),
+      saveMineru,
       doc,
     );
     fileNameSelect.classList.add("ai-settings-control-w-lg");
@@ -396,29 +770,25 @@ export class ModelPlatformSettingsPage {
     };
     serviceSelect.addEventListener("change", updateVisibility);
     formatSelect.addEventListener("change", updateVisibility);
-    form.addEventListener("input", () => this.saveMineruSettings(form));
+    form.addEventListener("input", () => saveMineru());
     updateVisibility();
 
-    const disclosure = createDisclosure({
-      title: getString("settings-api-mineru-disclosure-title"),
-      content: form,
-      expanded: isCustomMineruServer(),
-      doc,
-    });
-    group.card.appendChild(disclosure.root);
-    return group.root;
+    return form;
   }
 
-  private saveMineruSettings(form: HTMLElement): void {
+  private saveMineruSettings(
+    form: HTMLElement,
+    toggles: {
+      markdownToggle: { getChecked: () => boolean };
+      attachmentToggle: { getChecked: () => boolean };
+      syncToggle: { getChecked: () => boolean };
+    },
+    onSaved?: () => void,
+  ): void {
     const value = (id: string) =>
       (
         form.querySelector(`#setting-${id}`) as HTMLInputElement | null
       )?.value.trim() || "";
-    const checked = (id: string) =>
-      Boolean(
-        (form.querySelector(`#setting-${id}`) as HTMLInputElement | null)
-          ?.checked,
-      );
     const selected = (id: string, fallback: string) => {
       const el = form.querySelector(`#setting-${id}`) as
         (HTMLElement & { getValue?: () => string }) | null;
@@ -441,13 +811,15 @@ export class ModelPlatformSettingsPage {
       "mineruModelVersion",
       selected("mineruModelVersion", "vlm") === "pipeline" ? "pipeline" : "vlm",
     );
-    setPref("mineruSaveMarkdown", checked("mineruSaveMarkdown"));
-    setPref("mineruSaveAsAttachment", checked("mineruSaveAsAttachment"));
-    setPref("mineruSyncExternal", checked("mineruSyncExternal"));
+    setPref("mineruSaveMarkdown", toggles.markdownToggle.getChecked());
+    setPref("mineruSaveAsAttachment", toggles.attachmentToggle.getChecked());
+    setPref("mineruSyncExternal", toggles.syncToggle.getChecked());
     setPref("mineruExternalPath", value("mineruExternalPath"));
     setPref(
       "mineruFileNameMode",
       selected("mineruFileNameMode", "citationKey-title"),
     );
+    onSaved?.();
+    this.saveIndicator?.showSaved();
   }
 }

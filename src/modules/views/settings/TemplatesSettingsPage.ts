@@ -1,11 +1,12 @@
 /**
- * 模板管理设置页（macOS Sequoia 风格重构版）
+ * 模板编辑页（v2 单页流水线与实时自动保存版）
  *
- * - 顶部紧凑模板切换栏 + 快捷操作（消除双栏侧栏嵌套）
- * - 三分段子视图：基础与触发 / 步骤流水线 / 动作与输出
- * - 局部容器精准刷新 + 显式保存毛玻璃浮动栏 + 脏状态检测与离开守卫
- * - 模板变量一键插入芯片条 + 可搜索合集多选器 + 文件导入/导出弹窗
- * 每次保存、删除、重置内置模板或导入后，自动同步状态列与所有主窗口条目右键菜单。
+ * - 移除顶部模板下拉切换器、3-Tab 拆分与底部黄色保存条；模板切换由左侧侧边栏承担。
+ * - 单页垂直流：1. 读什么 → 2. 怎么分析 → 3. 写到哪。
+ * - 全实时静默自动保存：开关/下拉/胶囊/结构增删立即落盘，文本/提示词 450ms 防抖自动保存。
+ * - 校验失败（如非法正则或空提示词）时在字段下方显示内联错误提示，不阻断编辑且不写入损坏数据。
+ * - 每次持久化后在 document 上派发 zotero-aiuto:templates-changed 事件通知侧边栏刷新，
+ *   并同步文献列表状态列与右键菜单。
  */
 
 import { getString } from "../../../utils/locale";
@@ -14,7 +15,7 @@ import {
   OUTPUT_LANGUAGE_DOMAINS,
   type OutputLanguageDomain,
 } from "../../../utils/outputLanguage";
-import { LLMEndpointManager } from "../../llmEndpointManager";
+import { LLMEndpointManager, type LLMEndpoint } from "../../llmEndpointManager";
 import { syncTemplateStatusColumns } from "../../libraryStatusColumn";
 import {
   cloneProcessingTemplate,
@@ -23,11 +24,10 @@ import {
 import {
   exportTemplateJson,
   TemplateStore,
+  validateProcessingTemplate,
 } from "../../templates/templateStore";
 import {
   getTemplateNoteTag,
-  PROCESSING_TEMPLATE_COLLECTION_EXPORT_SCHEMA,
-  PROCESSING_TEMPLATE_EXPORT_SCHEMA,
   type ProcessingTemplate,
   type SkipCondition,
   type TemplateAction,
@@ -39,39 +39,44 @@ import {
 } from "../../zoteroItemTaxonomy";
 import {
   createButton,
+  createCollapsedAdvancedBar,
   createDisclosure,
   createFormGroup,
   createInput,
-  createInsetGroup,
+  createPopoverMenu,
+  createSaveIndicator,
   createSearchInput,
-  createSegmentedControl,
   createSelect,
-  createSettingRow,
-  createTextarea,
+  createToggleChip,
   createToggleSwitch,
   openConfirmSheet,
   openModalSheet,
+  type CollapsedAdvancedBarHandle,
   type CustomSelectElement,
-  type SegmentedControlHandle,
+  type PopoverMenuItem,
+  type SaveIndicatorHandle,
 } from "../ui/components";
 import { createIcon } from "../ui/icons";
 import { createHtmlElement } from "../ui/theme";
 
-type TemplateEditorTab = "basics" | "steps" | "actions";
+const TEMPLATES_CHANGED_EVENT = "zotero-aiuto:templates-changed";
+const AUTOSAVE_DEBOUNCE_MS = 450;
 
-interface VariableChipSpec {
-  token: string;
-  isStepRef?: boolean;
-}
+const OUTPUT_LANGUAGE_ZH_CN = "\u7b80\u4f53\u4e2d\u6587";
+const OUTPUT_LANGUAGE_JA = "\u65e5\u672c\u8a9e";
 
-const BASE_TEMPLATE_VARIABLES: string[] = [
+const PRIMARY_VARIABLE_CHIPS: string[] = [
   "{{title}}",
-  "{{shortTitle}}",
   "{{authors}}",
+  "{{abstract}}",
+  "{{output_language}}",
+];
+
+const EXTRA_VARIABLE_CHIPS: string[] = [
+  "{{shortTitle}}",
   "{{firstAuthor}}",
   "{{year}}",
   "{{publicationTitle}}",
-  "{{abstract}}",
   "{{doi}}",
   "{{itemType}}",
   "{{templateName}}",
@@ -86,37 +91,60 @@ const BASE_TEMPLATE_VARIABLES: string[] = [
   "{{mergedOutput}}",
 ];
 
-const OUTPUT_LANGUAGE_ZH_CN = "\u7b80\u4f53\u4e2d\u6587";
-const OUTPUT_LANGUAGE_JA = "\u65e5\u672c\u8a9e";
-
-const CHAPTER_TEMPLATE_VARIABLES: string[] = [
+const CHAPTER_EXTRA_CHIPS: string[] = [
   "{{stepName}}",
   "{{chapter_index}}",
   "{{title_zh}}",
   "{{title_en}}",
 ];
 
-const PLANNING_TEMPLATE_VARIABLES: string[] = [
-  "{{title}}",
-  "{{shortTitle}}",
-  "{{authors}}",
-  "{{year}}",
-  "{{abstract}}",
-  "{{doi}}",
-  "{{existingNotes}}",
-  "{{itemTags}}",
-  "{{allTags}}",
-  "{{allCollections}}",
-  "{{previousOutput}}",
-  "{{field.name}}",
-  "{{extra.key}}",
-];
+const DOMAIN_LABEL_KEYS: Record<OutputLanguageDomain, string> = {
+  general: "settings-output-language-domain-general",
+  science: "settings-output-language-domain-science",
+  engineering: "settings-output-language-domain-engineering",
+  arts: "settings-output-language-domain-arts",
+  business: "settings-output-language-domain-business",
+  humanities: "settings-output-language-domain-humanities",
+  medicine: "settings-output-language-domain-medicine",
+  law: "settings-output-language-domain-law",
+};
+
+type GenerationOverrideKey = "temperature" | "maxOutputTokens" | "topP";
 
 function parseCommaList(raw: string): string[] {
   return String(raw || "")
     .split(/[,，\n]+/)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+function readNumericPrefString(
+  key: "temperature" | "maxTokens" | "topP",
+  fallback: string,
+): string {
+  const raw = getPref(key);
+  if (raw === undefined || raw === null) return fallback;
+  const str = String(raw).trim();
+  return str === "" ? fallback : str;
+}
+
+function validateGenerationOverride(
+  key: GenerationOverrideKey,
+  value: number,
+): string | null {
+  if (key === "temperature") {
+    return Number.isFinite(value) && value >= 0 && value <= 2
+      ? null
+      : getString("settings-templates-v2-error-temperature");
+  }
+  if (key === "maxOutputTokens") {
+    return Number.isInteger(value) && value >= 1
+      ? null
+      : getString("settings-templates-v2-error-max-tokens");
+  }
+  return Number.isFinite(value) && value > 0 && value <= 1
+    ? null
+    : getString("settings-templates-v2-error-top-p");
 }
 
 function getAllLibraryCollections(): CollectionNode[] {
@@ -137,51 +165,15 @@ function sanitizeFilenameSegment(raw: string): string {
   return cleaned.slice(0, 60) || "template";
 }
 
-async function notifyTemplateMenusChanged(): Promise<void> {
+function checkRegexError(pattern: string): string | null {
+  const trimmed = pattern.trim();
+  if (!trimmed) return null;
   try {
-    const { refreshTemplateContextMenus } = await import("../../../hooks");
-    refreshTemplateContextMenus();
+    new RegExp(trimmed, "i");
+    return null;
   } catch (error) {
-    ztoolkit.log("[TemplatesSettingsPage] 刷新右键菜单失败:", error);
+    return error instanceof Error ? error.message : String(error);
   }
-}
-
-function buildStepVariableChips(
-  draft: ProcessingTemplate,
-  currentStepIdx: number,
-  target: "prompt" | "planning",
-  mode: TemplateStep["mode"],
-): VariableChipSpec[] {
-  const base: VariableChipSpec[] = (
-    target === "planning"
-      ? PLANNING_TEMPLATE_VARIABLES
-      : BASE_TEMPLATE_VARIABLES
-  ).map((token) => ({ token }));
-
-  const stepRefChips: VariableChipSpec[] = [];
-  draft.steps.forEach((candidate, idx) => {
-    if (idx < currentStepIdx && candidate.id.trim()) {
-      stepRefChips.push({
-        token: `{{steps.${candidate.id}.output}}`,
-        isStepRef: true,
-      });
-    }
-  });
-  if (stepRefChips.length === 0) {
-    stepRefChips.push({
-      token: "{{steps.stepId.output}}",
-      isStepRef: true,
-    });
-  }
-
-  const chapterChips: VariableChipSpec[] =
-    target === "prompt" && mode === "chapter_loop"
-      ? CHAPTER_TEMPLATE_VARIABLES.map((token) => ({ token }))
-      : target === "prompt"
-        ? [{ token: "{{stepName}}" }]
-        : [];
-
-  return [...base, ...stepRefChips, ...chapterChips];
 }
 
 function insertTextAtCursor(
@@ -206,10 +198,44 @@ function insertTextAtCursor(
     textarea.focus();
     textarea.setSelectionRange(nextCursor, nextCursor);
   } catch {
-    // Ignore selection errors in non-focused/headless elements
+    // Ignore selection errors in headless/unfocused environments
   }
   textarea.scrollTop = prevScrollTop;
   onAfterInsert(textarea.value);
+}
+
+async function notifyTemplateMenusChanged(): Promise<void> {
+  try {
+    const { refreshTemplateContextMenus } = await import("../../../hooks");
+    refreshTemplateContextMenus();
+  } catch (error) {
+    ztoolkit.log("[TemplatesSettingsPage] 刷新右键菜单失败:", error);
+  }
+}
+
+function getLanguageDisplayLabel(lang: string): string {
+  const trimmed = lang.trim();
+  if (!trimmed) return getString("settings-templates-v2-inherit-unset");
+  if (trimmed === OUTPUT_LANGUAGE_ZH_CN) {
+    return getString("settings-output-language-preset-zh-cn");
+  }
+  if (trimmed === "English") {
+    return getString("settings-output-language-preset-en");
+  }
+  if (trimmed === OUTPUT_LANGUAGE_JA) {
+    return getString("settings-output-language-preset-ja");
+  }
+  return trimmed;
+}
+
+function getPdfModeDisplayLabel(mode: "base64" | "text" | "mineru"): string {
+  if (mode === "base64") return getString("endpoint-pdf-base64-short");
+  if (mode === "text") return getString("endpoint-pdf-text-short");
+  return "MinerU";
+}
+
+function getPrimaryEndpoint(endpoints: LLMEndpoint[]): LLMEndpoint | null {
+  return endpoints.find((ep) => ep.enabled) || endpoints[0] || null;
 }
 
 export class TemplatesSettingsPage {
@@ -217,25 +243,31 @@ export class TemplatesSettingsPage {
   private readonly doc: Document;
   private selectedTemplateId: string | null = null;
   private draft: ProcessingTemplate | null = null;
-  private savedSnapshot = "";
-  private isNewDraft = false;
-  private activeTab: TemplateEditorTab = "basics";
-  private expandedStepActionIds = new Set<string>();
+  private lastSavedName = "";
   private collectionNodes: CollectionNode[] = [];
 
-  // Live UI references for surgical updates without full re-render
-  private switcherSelectEl: CustomSelectElement | null = null;
-  private switcherMetaEl: HTMLElement | null = null;
-  private tabContentEl: HTMLElement | null = null;
-  private segmentedHandle: SegmentedControlHandle<TemplateEditorTab> | null =
-    null;
-  private saveBarEl: HTMLElement | null = null;
-  private saveStatusIconWrapEl: HTMLElement | null = null;
-  private saveStatusTextEl: HTMLElement | null = null;
-  private discardBtnEl: HTMLButtonElement | null = null;
-  private saveBtnEl: HTMLButtonElement | null = null;
-  private isSwitchingTemplate = false;
+  // UI-only transient disclosure states
+  private skipEditorExpanded = false;
+  private advancedExpanded = false;
+  private customFieldsExpanded = false;
+  private expandedVarsStepIds = new Set<string>();
+  private expandedStepMoreIds = new Set<string>();
+  private expandedActionMoreKeys = new Set<string>();
+
+  // Live DOM handles for targeted in-place updates (preserve focus during typing)
+  private saveIndicator: SaveIndicatorHandle | null = null;
+  private stepsBadgeEl: HTMLElement | null = null;
+  private nameErrorEl: HTMLElement | null = null;
+  private existingNotesErrorEl: HTMLElement | null = null;
+  private skipErrorEls = new Map<number, HTMLElement>();
+  private promptErrorEls = new Map<string, HTMLElement>();
+  private planningErrorEls = new Map<string, HTMLElement>();
+  private generationErrorEls = new Map<GenerationOverrideKey, HTMLElement>();
+  private advancedBarHandle: CollapsedAdvancedBarHandle | null = null;
+  private skipSummaryBtnEl: HTMLButtonElement | null = null;
   private autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingPersist = false;
+  private hasValidationError = false;
 
   constructor(container: HTMLElement) {
     this.container = container;
@@ -243,8 +275,12 @@ export class TemplatesSettingsPage {
   }
 
   public selectTemplate(templateId: string): void {
-    if (!templateId || templateId === this.selectedTemplateId) return;
-    this.commitLoadedState(TemplateStore.getTemplate(templateId), false);
+    const trimmed = templateId.trim();
+    if (!trimmed || trimmed === this.selectedTemplateId) return;
+    this.flushPendingSave();
+    const next = TemplateStore.getTemplate(trimmed);
+    this.loadTemplateState(next);
+    this.resetTransientUiState();
     this.render();
   }
 
@@ -253,34 +289,81 @@ export class TemplatesSettingsPage {
       clearTimeout(this.autoSaveTimer);
       this.autoSaveTimer = null;
     }
-    if (this.isDirty()) this.handleSave();
+    if (this.pendingPersist) {
+      this.persistDraft();
+    }
   }
 
   public isDirty(): boolean {
-    if (!this.draft) return false;
-    if (this.isNewDraft) return true;
-    return JSON.stringify(this.draft) !== this.savedSnapshot;
+    return this.hasValidationError;
   }
 
   public async canLeave(): Promise<boolean> {
     this.flushPendingSave();
-    if (!this.isDirty()) return true;
-    const name =
-      this.draft?.name?.trim() ||
-      getString("settings-templates-default-new-name");
+    if (!this.hasValidationError) return true;
     const confirmed = await openConfirmSheet({
-      title: getString("settings-templates-unsaved-leave-title"),
-      message: getString("settings-templates-unsaved-leave-message", {
-        args: { name },
-      }),
-      confirmLabel: getString("settings-templates-unsaved-confirm-discard"),
-      cancelLabel: getString("ui-confirm-cancel"),
+      title: getString("settings-templates-v2-error-leave-title"),
+      message: getString("settings-templates-v2-error-leave-message"),
+      confirmLabel: getString("settings-templates-v2-error-leave-confirm"),
       danger: true,
       doc: this.doc,
     });
     if (!confirmed) return false;
-    this.discardDraftChanges();
+    this.hasValidationError = false;
+    if (this.selectedTemplateId) {
+      const persisted = TemplateStore.getTemplate(this.selectedTemplateId);
+      this.loadTemplateState(persisted);
+    }
     return true;
+  }
+
+  private resetTransientUiState(): void {
+    this.skipEditorExpanded = false;
+    this.advancedExpanded = false;
+    this.customFieldsExpanded = false;
+    this.expandedVarsStepIds.clear();
+    this.expandedStepMoreIds.clear();
+    this.expandedActionMoreKeys.clear();
+  }
+
+  private loadTemplateState(template: ProcessingTemplate | null): void {
+    this.draft = template ? cloneProcessingTemplate(template) : null;
+    this.selectedTemplateId = template ? template.id : null;
+    this.lastSavedName = template?.name || "";
+    this.pendingPersist = false;
+    this.hasValidationError = false;
+    if (this.autoSaveTimer) {
+      clearTimeout(this.autoSaveTimer);
+      this.autoSaveTimer = null;
+    }
+  }
+
+  private clearLiveRefs(): void {
+    this.saveIndicator = null;
+    this.stepsBadgeEl = null;
+    this.nameErrorEl = null;
+    this.existingNotesErrorEl = null;
+    this.skipErrorEls.clear();
+    this.promptErrorEls.clear();
+    this.planningErrorEls.clear();
+    this.generationErrorEls.clear();
+    this.advancedBarHandle = null;
+    this.skipSummaryBtnEl = null;
+  }
+
+  private dispatchTemplatesChanged(activeTemplateId?: string): void {
+    try {
+      const view = this.doc.defaultView as (Window & typeof globalThis) | null;
+      const EventCtor = view?.CustomEvent || CustomEvent;
+      if (typeof EventCtor !== "function") return;
+      const event = new EventCtor(TEMPLATES_CHANGED_EVENT, {
+        bubbles: true,
+        detail: { activeTemplateId },
+      });
+      this.doc.dispatchEvent?.(event);
+    } catch {
+      // Ignore dispatch failures in restricted environments
+    }
   }
 
   private showToast(
@@ -289,184 +372,3168 @@ export class TemplatesSettingsPage {
   ): void {
     new ztoolkit.ProgressWindow(getString("settings-templates-title"), {
       closeOnClick: true,
-      closeTime: 2600,
+      closeTime: 2400,
     })
       .createLine({ text, type })
       .show();
   }
 
-  private commitLoadedState(
-    template: ProcessingTemplate | null,
-    isNew: boolean = false,
+  private setInlineError(
+    el: HTMLElement | null | undefined,
+    message: string | null,
   ): void {
-    this.draft = template ? cloneProcessingTemplate(template) : null;
-    this.selectedTemplateId = template ? template.id : null;
-    this.isNewDraft = isNew;
-    this.savedSnapshot =
-      template && !isNew && this.draft ? JSON.stringify(this.draft) : "";
+    if (!el) return;
+    if (message) {
+      el.textContent = message;
+      el.hidden = false;
+    } else {
+      el.textContent = "";
+      el.hidden = true;
+    }
   }
 
-  private discardDraftChanges(): void {
-    if (!this.draft) return;
-    if (this.isNewDraft) {
-      const templates = TemplateStore.listTemplates();
-      this.commitLoadedState(templates.length > 0 ? templates[0] : null, false);
-      return;
+  private validateAndDisplayErrors(draft: ProcessingTemplate): boolean {
+    let valid = true;
+
+    if (!draft.name.trim()) {
+      this.setInlineError(
+        this.nameErrorEl,
+        getString("settings-templates-v2-error-empty-name"),
+      );
+      valid = false;
+    } else {
+      this.setInlineError(this.nameErrorEl, null);
     }
-    if (this.savedSnapshot) {
-      try {
-        const restored = JSON.parse(this.savedSnapshot) as ProcessingTemplate;
-        this.commitLoadedState(restored, false);
-        return;
-      } catch {
-        // Fallback to store lookup below
+
+    const existing = draft.inputs.existingNotes;
+    if (existing?.enabled && existing.matchMode === "regex") {
+      const regexErr = checkRegexError(existing.titlePattern || "");
+      this.setInlineError(
+        this.existingNotesErrorEl,
+        regexErr
+          ? getString("settings-templates-v2-error-invalid-regex", {
+              args: { message: regexErr },
+            })
+          : null,
+      );
+      if (regexErr) valid = false;
+    } else {
+      this.setInlineError(this.existingNotesErrorEl, null);
+    }
+
+    draft.skipRules.conditions.forEach((cond, idx) => {
+      const errEl = this.skipErrorEls.get(idx);
+      if (cond.type === "noteTitleMatch" && cond.matchMode === "regex") {
+        const regexErr = checkRegexError(cond.pattern || "");
+        this.setInlineError(
+          errEl,
+          regexErr
+            ? getString("settings-templates-v2-error-invalid-regex", {
+                args: { message: regexErr },
+              })
+            : null,
+        );
+        if (regexErr) valid = false;
+      } else {
+        this.setInlineError(errEl, null);
+      }
+    });
+
+    for (const step of draft.steps) {
+      const promptErrEl = this.promptErrorEls.get(step.id);
+      if (!step.promptTemplate.trim()) {
+        this.setInlineError(
+          promptErrEl,
+          getString("settings-templates-v2-error-empty-prompt"),
+        );
+        valid = false;
+      } else {
+        this.setInlineError(promptErrEl, null);
+      }
+
+      const planErrEl = this.planningErrorEls.get(step.id);
+      if (step.mode === "chapter_loop") {
+        if (!step.chapterConfig?.planningPrompt?.trim()) {
+          this.setInlineError(
+            planErrEl,
+            getString("settings-templates-v2-error-empty-planning"),
+          );
+          valid = false;
+        } else {
+          this.setInlineError(planErrEl, null);
+        }
+      } else {
+        this.setInlineError(planErrEl, null);
       }
     }
-    const found = this.selectedTemplateId
-      ? TemplateStore.listTemplates().find(
-          (t) => t.id === this.selectedTemplateId,
-        )
-      : null;
-    this.commitLoadedState(found || null, false);
+
+    if (draft.generationOverrides) {
+      for (const key of [
+        "temperature",
+        "maxOutputTokens",
+        "topP",
+      ] as GenerationOverrideKey[]) {
+        const val = draft.generationOverrides[key];
+        const errEl = this.generationErrorEls.get(key);
+        if (val !== undefined) {
+          const msg = validateGenerationOverride(key, val);
+          this.setInlineError(errEl, msg);
+          if (msg) valid = false;
+        } else {
+          this.setInlineError(errEl, null);
+        }
+      }
+    } else {
+      for (const errEl of this.generationErrorEls.values()) {
+        this.setInlineError(errEl, null);
+      }
+    }
+
+    if (valid) {
+      const errors = validateProcessingTemplate(draft);
+      if (errors.length > 0) {
+        valid = false;
+      }
+    }
+
+    this.hasValidationError = !valid;
+    return valid;
   }
 
-  private markDirty(): void {
-    this.syncSaveBar();
-    this.refreshSwitcherMeta();
-    this.scheduleAutoSave();
+  private persistDraft(): boolean {
+    if (!this.draft) return false;
+    if (this.autoSaveTimer) {
+      clearTimeout(this.autoSaveTimer);
+      this.autoSaveTimer = null;
+    }
+
+    const isValid = this.validateAndDisplayErrors(this.draft);
+    if (!isValid) {
+      this.pendingPersist = false;
+      this.hasValidationError = true;
+      this.saveIndicator?.setState(
+        "unsaved",
+        getString("settings-templates-v2-validation-pending"),
+      );
+      return false;
+    }
+
+    try {
+      const saved = TemplateStore.saveTemplate(this.draft);
+      this.lastSavedName = saved.name;
+      this.draft.builtin = saved.builtin;
+      this.pendingPersist = false;
+      this.hasValidationError = false;
+      try {
+        syncTemplateStatusColumns();
+      } catch {
+        // Ignore in headless environments
+      }
+      void notifyTemplateMenusChanged();
+      this.dispatchTemplatesChanged(saved.id);
+      this.saveIndicator?.showSaved();
+      return true;
+    } catch (error: unknown) {
+      this.pendingPersist = false;
+      this.hasValidationError = true;
+      const message = error instanceof Error ? error.message : String(error);
+      this.saveIndicator?.setState(
+        "unsaved",
+        getString("settings-templates-v2-save-error", { args: { message } }),
+      );
+      return false;
+    }
   }
 
-  private scheduleAutoSave(): void {
+  private saveImmediately(): void {
+    this.updateDynamicSummaries();
+    this.persistDraft();
+  }
+
+  private scheduleDebouncedSave(): void {
     if (!this.draft) return;
-    if (this.autoSaveTimer) clearTimeout(this.autoSaveTimer);
+    this.updateDynamicSummaries();
+    this.pendingPersist = true;
+    this.saveIndicator?.setState("saving");
+    if (this.autoSaveTimer) {
+      clearTimeout(this.autoSaveTimer);
+    }
     this.autoSaveTimer = setTimeout(() => {
       this.autoSaveTimer = null;
-      if (this.isDirty()) this.handleSave();
-    }, 600);
+      this.persistDraft();
+    }, AUTOSAVE_DEBOUNCE_MS);
   }
 
-  private syncSaveBar(): void {
-    if (
-      !this.saveBarEl ||
-      !this.saveStatusTextEl ||
-      !this.saveStatusIconWrapEl
-    ) {
-      return;
+  private updateDynamicSummaries(): void {
+    if (!this.draft) return;
+    if (this.advancedBarHandle) {
+      this.advancedBarHandle.setSummary(this.buildAdvancedSummary(this.draft));
     }
-    const dirty = this.isDirty();
-    this.saveBarEl.classList.toggle("is-dirty", dirty);
+    if (this.skipSummaryBtnEl) {
+      this.skipSummaryBtnEl.textContent = this.formatSkipSummaryText(
+        this.draft,
+      );
+      this.skipSummaryBtnEl.classList.toggle(
+        "is-muted",
+        this.draft.skipRules.conditions.length === 0,
+      );
+    }
+  }
 
-    this.saveStatusIconWrapEl.textContent = "";
-    this.saveStatusIconWrapEl.appendChild(
-      createIcon(dirty ? "alert-circle" : "check-circle", {
-        size: 14,
-        doc: this.doc,
-      }),
+  private buildAdvancedSummary(draft: ProcessingTemplate): string {
+    const overrides = draft.generationOverrides;
+    const hasCustomSampling = Boolean(
+      overrides &&
+      (overrides.temperature !== undefined ||
+        overrides.topP !== undefined ||
+        overrides.maxOutputTokens !== undefined),
     );
+    const sampling = getString(
+      hasCustomSampling
+        ? "settings-templates-v2-adv-sampling-custom"
+        : "settings-templates-v2-adv-sampling-auto",
+    );
+    const pdf = draft.pdfModeOverride
+      ? getPdfModeDisplayLabel(draft.pdfModeOverride)
+      : getString("settings-templates-v2-adv-pdf-follow");
+    const column = getString(
+      draft.registerStatusColumn
+        ? "settings-templates-v2-adv-col-on"
+        : "settings-templates-v2-adv-col-off",
+    );
+    return getString("settings-templates-v2-adv-summary", {
+      args: { sampling, pdf, column },
+    });
+  }
 
-    if (this.isNewDraft) {
-      this.saveStatusTextEl.textContent = getString(
-        "settings-templates-savebar-new",
-      );
-    } else if (dirty) {
-      this.saveStatusTextEl.textContent = getString(
-        "settings-templates-savebar-dirty",
-      );
-    } else {
-      this.saveStatusTextEl.textContent = getString(
-        "settings-templates-savebar-clean",
-      );
+  private formatSkipSummaryText(draft: ProcessingTemplate): string {
+    const conditions = draft.skipRules.conditions;
+    if (conditions.length === 0) {
+      return getString("settings-templates-v2-skip-none");
     }
-
-    if (this.discardBtnEl) {
-      this.discardBtnEl.disabled = !dirty;
+    if (conditions.length === 1) {
+      const cond = conditions[0];
+      if (cond.type === "noteTitleMatch") {
+        return getString(
+          cond.matchMode === "regex"
+            ? "settings-templates-v2-skip-summary-note-regex"
+            : "settings-templates-v2-skip-summary-note-template",
+          { args: { pattern: cond.pattern || "" } },
+        );
+      }
+      if (cond.type === "fieldNotEmpty") {
+        return getString("settings-templates-v2-skip-summary-field", {
+          args: { field: cond.fieldName || "..." },
+        });
+      }
+      if (cond.type === "hasNonEmptyTags") {
+        return getString("settings-templates-v2-skip-summary-tags");
+      }
+      return getString("settings-templates-v2-skip-summary-collections");
     }
-    if (this.saveBtnEl) {
-      this.saveBtnEl.disabled = !dirty;
-    }
+    const logic = getString(
+      draft.skipRules.logic === "AND"
+        ? "settings-templates-v2-skip-logic-and-short"
+        : "settings-templates-v2-skip-logic-or-short",
+    );
+    return getString("settings-templates-v2-skip-summary-multi", {
+      args: { count: conditions.length, logic },
+    });
   }
 
   private createPill(
     text: string,
-    tone: "default" | "success" | "warn" | "info" | "error" = "default",
-    withDot?: "enabled" | "disabled",
+    tone: "default" | "info" | "indigo" | "success" = "default",
+    extraClass?: string,
   ): HTMLElement {
-    const className =
-      tone === "default" ? "ai-pill" : `ai-pill ai-pill--${tone}`;
-    const pill = createHtmlElement(this.doc, "span", { className });
-    if (withDot) {
-      pill.appendChild(
+    const classes = ["ai-pill"];
+    if (tone !== "default") {
+      classes.push(`ai-pill--${tone}`);
+    }
+    if (extraClass) {
+      classes.push(extraClass);
+    }
+    return createHtmlElement(this.doc, "span", {
+      className: classes.join(" "),
+      textContent: text,
+    });
+  }
+
+  public render(): void {
+    this.container.innerHTML = "";
+    this.clearLiveRefs();
+    this.collectionNodes = getAllLibraryCollections();
+
+    const templates = TemplateStore.listTemplates();
+    if (!this.selectedTemplateId && templates.length > 0) {
+      this.loadTemplateState(templates[0]);
+    } else if (this.selectedTemplateId) {
+      const found = templates.find((t) => t.id === this.selectedTemplateId);
+      if (found) {
+        if (!this.draft || this.draft.id !== this.selectedTemplateId) {
+          this.loadTemplateState(found);
+        }
+      } else if (templates.length > 0) {
+        this.loadTemplateState(templates[0]);
+      } else {
+        this.loadTemplateState(null);
+      }
+    }
+
+    const page = createHtmlElement(this.doc, "div", {
+      className: "ai-page ai-settings-page ai-tpl-v2-page",
+    });
+
+    const draft = this.draft;
+    if (!draft) {
+      page.appendChild(
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-empty-state",
+          textContent: getString("settings-templates-switcher-empty"),
+        }),
+      );
+      this.container.appendChild(page);
+      return;
+    }
+
+    page.appendChild(this.renderHeader(draft));
+    page.appendChild(this.renderInputCard(draft));
+    page.appendChild(this.renderAnalyzeCard(draft));
+    page.appendChild(this.renderOutputCard(draft));
+
+    this.container.appendChild(page);
+    this.validateAndDisplayErrors(draft);
+  }
+
+  /* =====================================================================
+   * Header: Title + Builtin/Steps pills | SaveIndicator + Toggle + More
+   * ===================================================================== */
+
+  private renderHeader(draft: ProcessingTemplate): HTMLElement {
+    const header = createHtmlElement(this.doc, "header", {
+      className: "ai-tpl-v2-header",
+    });
+
+    const titleInput = createHtmlElement(this.doc, "input", {
+      id: "setting-tpl-name",
+      className: "ai-tpl-v2-title-input",
+      attributes: {
+        type: "text",
+        placeholder: getString("settings-templates-name-placeholder"),
+        "aria-label": getString("settings-templates-name-label"),
+      },
+    });
+    titleInput.value = draft.name;
+    titleInput.addEventListener("input", () => {
+      draft.name = titleInput.value;
+      this.scheduleDebouncedSave();
+    });
+    titleInput.addEventListener("blur", () => {
+      if (!draft.name.trim()) {
+        const fallback =
+          this.lastSavedName.trim() ||
+          getString("settings-templates-default-new-name");
+        draft.name = fallback;
+        titleInput.value = fallback;
+        this.setInlineError(this.nameErrorEl, null);
+      }
+      this.flushPendingSave();
+    });
+
+    const left = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-header__left",
+      children: [titleInput],
+    });
+
+    if (draft.builtin) {
+      left.appendChild(
+        this.createPill(getString("settings-templates-badge-builtin"), "info"),
+      );
+    }
+
+    if (draft.steps.length > 1) {
+      this.stepsBadgeEl = this.createPill(
+        getString("settings-templates-v2-steps-badge", {
+          args: { count: draft.steps.length },
+        }),
+        "indigo",
+      );
+      left.appendChild(this.stepsBadgeEl);
+    }
+
+    this.saveIndicator = createSaveIndicator(this.doc);
+
+    const enabledToggle = createToggleSwitch({
+      id: "setting-tpl-enabled",
+      checked: draft.enabled,
+      doc: this.doc,
+      onChange: (checked) => {
+        draft.enabled = checked;
+        this.saveImmediately();
+      },
+    });
+
+    const enableWrap = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-enable-wrap",
+      children: [
         createHtmlElement(this.doc, "span", {
-          className:
-            withDot === "enabled"
-              ? "ai-tpl-dot is-enabled"
-              : "ai-tpl-dot is-disabled",
+          className: "ai-tpl-v2-enable-label",
+          textContent: getString("settings-templates-v2-enable"),
+        }),
+        enabledToggle,
+      ],
+    });
+
+    const moreBtn = createButton({
+      icon: "more-horizontal",
+      iconOnly: true,
+      label: getString("settings-templates-v2-more"),
+      variant: "subtle",
+      size: "sm",
+      doc: this.doc,
+      onClick: () => this.openMoreMenu(moreBtn, draft),
+    });
+
+    const right = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-header__right",
+      children: [this.saveIndicator.element, enableWrap, moreBtn],
+    });
+
+    const topRow = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-header__top",
+      children: [left, right],
+    });
+
+    this.nameErrorEl = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-inline-error",
+      attributes: { role: "alert" },
+    });
+    this.nameErrorEl.hidden = true;
+
+    const descInput = createHtmlElement(this.doc, "input", {
+      id: "setting-tpl-desc",
+      className: "ai-tpl-v2-desc-input",
+      attributes: {
+        type: "text",
+        placeholder: getString("settings-templates-v2-desc-placeholder"),
+        "aria-label": getString("settings-templates-desc-label"),
+      },
+    });
+    descInput.value = draft.description || "";
+    descInput.addEventListener("input", () => {
+      draft.description = descInput.value;
+      this.scheduleDebouncedSave();
+    });
+
+    header.append(topRow, this.nameErrorEl, descInput);
+    return header;
+  }
+
+  private openMoreMenu(
+    anchor: HTMLButtonElement,
+    draft: ProcessingTemplate,
+  ): void {
+    const items: PopoverMenuItem[] = [
+      {
+        label: getString("settings-templates-duplicate"),
+        icon: "copy",
+        onClick: () => this.handleDuplicate(),
+      },
+      {
+        label: getString("settings-templates-export-single"),
+        icon: "download",
+        onClick: () => this.handleExportSingle(draft),
+      },
+      { separator: true },
+    ];
+
+    if (draft.builtin) {
+      items.push({
+        label: getString("settings-templates-reset-builtin"),
+        icon: "rotate-ccw",
+        onClick: () => void this.handleResetBuiltin(),
+      });
+    } else {
+      items.push({
+        label: getString("settings-templates-delete"),
+        icon: "trash",
+        danger: true,
+        onClick: () => void this.handleDelete(),
+      });
+    }
+
+    createPopoverMenu(anchor, items, this.doc);
+  }
+
+  private handleDuplicate(): void {
+    if (!this.draft) return;
+    this.flushPendingSave();
+    const oldId = this.draft.id;
+    const oldNoteTag = getTemplateNoteTag(oldId);
+    const id = `tpl-${Date.now().toString(36)}`;
+    const newNoteTag = getTemplateNoteTag(id);
+    const copy = cloneProcessingTemplate(this.draft);
+    copy.id = id;
+    copy.name = `${copy.name} ${getString("settings-templates-copy-suffix")}`;
+    delete copy.builtin;
+
+    const rewriteNoteTags = (actions?: TemplateAction[]) => {
+      if (!actions) return;
+      for (const action of actions) {
+        if (action.type === "writeNote" && Array.isArray(action.noteTags)) {
+          action.noteTags = action.noteTags.map((tag) =>
+            tag === oldNoteTag ? newNoteTag : tag,
+          );
+        }
+      }
+    };
+    rewriteNoteTags(copy.finalActions);
+    for (const step of copy.steps) {
+      rewriteNoteTags(step.actions);
+    }
+
+    try {
+      const saved = TemplateStore.saveTemplate(copy);
+      this.loadTemplateState(saved);
+      this.resetTransientUiState();
+      try {
+        syncTemplateStatusColumns();
+      } catch {
+        // Ignore in headless environments
+      }
+      void notifyTemplateMenusChanged();
+      this.dispatchTemplatesChanged(saved.id);
+      this.showToast(
+        getString("settings-templates-duplicate-success"),
+        "success",
+      );
+      this.render();
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.showToast(
+        getString("settings-templates-save-failed", { args: { message } }),
+        "error",
+      );
+    }
+  }
+
+  private handleExportSingle(draft: ProcessingTemplate): void {
+    this.flushPendingSave();
+    let json = TemplateStore.exportTemplate(draft.id);
+    if (!json) {
+      try {
+        json = exportTemplateJson(draft);
+      } catch {
+        json = JSON.stringify(draft, null, 2);
+      }
+    }
+    const slug = sanitizeFilenameSegment(draft.name || draft.id);
+    this.openJsonModal(
+      getString("settings-templates-export-single-title", {
+        args: { name: draft.name },
+      }),
+      json,
+      `zotero-aiuto-template-${slug}.json`,
+    );
+  }
+
+  private async handleDelete(): Promise<void> {
+    if (!this.draft || this.draft.builtin) return;
+    const ok = await openConfirmSheet({
+      title: getString("settings-templates-delete-title"),
+      message: getString("settings-templates-delete-confirm", {
+        args: { name: this.draft.name },
+      }),
+      confirmLabel: getString("settings-templates-delete"),
+      cancelLabel: getString("ui-confirm-cancel"),
+      danger: true,
+      doc: this.doc,
+    });
+    if (!ok) return;
+
+    TemplateStore.deleteTemplate(this.draft.id);
+    try {
+      syncTemplateStatusColumns();
+    } catch {
+      // Ignore in headless environments
+    }
+    void notifyTemplateMenusChanged();
+    const remaining = TemplateStore.listTemplates();
+    const next = remaining[0] || null;
+    this.loadTemplateState(next);
+    this.resetTransientUiState();
+    this.dispatchTemplatesChanged(next?.id);
+    this.showToast(getString("settings-templates-delete-success"), "success");
+    this.render();
+  }
+
+  private async handleResetBuiltin(): Promise<void> {
+    if (!this.draft?.builtin) return;
+    if (!getBuiltinProcessingTemplateById(this.draft.id)) return;
+    const ok = await openConfirmSheet({
+      title: getString("settings-templates-reset-builtin-title"),
+      message: getString("settings-templates-reset-builtin-confirm", {
+        args: { name: this.draft.name },
+      }),
+      confirmLabel: getString("settings-templates-reset-builtin"),
+      cancelLabel: getString("ui-confirm-cancel"),
+      danger: true,
+      doc: this.doc,
+    });
+    if (!ok) return;
+
+    const restored = TemplateStore.resetBuiltinTemplate(this.draft.id);
+    this.loadTemplateState(restored);
+    this.resetTransientUiState();
+    try {
+      syncTemplateStatusColumns();
+    } catch {
+      // Ignore in headless environments
+    }
+    void notifyTemplateMenusChanged();
+    this.dispatchTemplatesChanged(restored.id);
+    this.showToast(
+      getString("settings-templates-reset-builtin-success"),
+      "success",
+    );
+    this.render();
+  }
+
+  /* =====================================================================
+   * Card 1 · 1 读什么
+   * ===================================================================== */
+
+  private renderInputCard(draft: ProcessingTemplate): HTMLElement {
+    const card = createHtmlElement(this.doc, "section", {
+      className: "ai-tpl-v2-card",
+    });
+
+    const head = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-card__head",
+      children: [
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-card__head-left",
+          children: [
+            this.createPill("1", "info", "ai-tpl-v2-card__num"),
+            createHtmlElement(this.doc, "h3", {
+              className: "ai-tpl-v2-card__title",
+              textContent: getString("settings-templates-v2-step1-title"),
+            }),
+          ],
+        }),
+      ],
+    });
+
+    const ensureExistingNotes = () => {
+      if (!draft.inputs.existingNotes) {
+        draft.inputs.existingNotes = {
+          enabled: false,
+          titlePattern: "",
+          matchMode: "template",
+          maxChars: 12000,
+        };
+      }
+      return draft.inputs.existingNotes;
+    };
+
+    const existingNotesRow = this.renderExistingNotesRow(draft);
+    const hasCustomFields =
+      draft.inputs.itemFields.length > 0 || draft.inputs.extraKeys.length > 0;
+    const customFieldsSubRow = this.renderCustomFieldsSubRow(draft);
+    customFieldsSubRow.hidden = !(hasCustomFields || this.customFieldsExpanded);
+
+    const taxonomyChip = createToggleChip({
+      label: getString("settings-templates-v2-chip-library-taxonomy"),
+      checked: Boolean(
+        draft.inputs.libraryAllTags || draft.inputs.libraryAllCollections,
+      ),
+      doc: this.doc,
+      onChange: (checked) => {
+        draft.inputs.libraryAllTags = checked;
+        draft.inputs.libraryAllCollections = checked;
+        taxonomySubRow.hidden = !checked;
+        const tagsCb = taxonomySubRow.querySelector(
+          "#setting-tpl-input-all-tags",
+        ) as HTMLInputElement | null;
+        const colsCb = taxonomySubRow.querySelector(
+          "#setting-tpl-input-all-collections",
+        ) as HTMLInputElement | null;
+        if (tagsCb) tagsCb.checked = checked;
+        if (colsCb) colsCb.checked = checked;
+        this.saveImmediately();
+      },
+    });
+    const taxonomySubRow = this.renderTaxonomySubRow(draft, () => {
+      taxonomyChip.setChecked(
+        Boolean(
+          draft.inputs.libraryAllTags || draft.inputs.libraryAllCollections,
+        ),
+        false,
+      );
+    });
+
+    const customFieldsChip = createToggleChip({
+      label: getString("settings-templates-v2-chip-custom-fields"),
+      checked: hasCustomFields || this.customFieldsExpanded,
+      doc: this.doc,
+      onChange: (checked) => {
+        this.customFieldsExpanded = checked;
+        customFieldsSubRow.hidden = !checked;
+      },
+    });
+
+    const chipRow = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-chip-row",
+      children: [
+        createToggleChip({
+          label: getString("settings-templates-input-metadata"),
+          checked: draft.inputs.metadataAndAbstract,
+          doc: this.doc,
+          onChange: (checked) => {
+            draft.inputs.metadataAndAbstract = checked;
+            this.saveImmediately();
+          },
+        }),
+        createToggleChip({
+          label: getString("settings-templates-v2-chip-pdf"),
+          checked: draft.inputs.attachmentFulltext,
+          doc: this.doc,
+          onChange: (checked) => {
+            draft.inputs.attachmentFulltext = checked;
+            this.saveImmediately();
+          },
+        }),
+        createToggleChip({
+          label: getString("settings-templates-v2-chip-item-tags"),
+          checked: draft.inputs.itemTags,
+          doc: this.doc,
+          onChange: (checked) => {
+            draft.inputs.itemTags = checked;
+            this.saveImmediately();
+          },
+        }),
+        createToggleChip({
+          label: getString("settings-templates-v2-chip-existing-notes"),
+          checked: Boolean(draft.inputs.existingNotes?.enabled),
+          doc: this.doc,
+          onChange: (checked) => {
+            ensureExistingNotes().enabled = checked;
+            existingNotesRow.hidden = !checked;
+            this.saveImmediately();
+          },
+        }),
+        taxonomyChip,
+        customFieldsChip,
+      ],
+    });
+
+    const body = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-card__body",
+      children: [head, chipRow],
+    });
+
+    card.appendChild(body);
+    card.appendChild(taxonomySubRow);
+    card.appendChild(customFieldsSubRow);
+
+    card.appendChild(existingNotesRow);
+    card.appendChild(this.renderSkipBar(draft));
+
+    return card;
+  }
+
+  private renderTaxonomySubRow(
+    draft: ProcessingTemplate,
+    onSyncParentChip?: () => void,
+  ): HTMLElement {
+    const row = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-subrow",
+    });
+    row.hidden = !(
+      draft.inputs.libraryAllTags || draft.inputs.libraryAllCollections
+    );
+
+    const tagsCb = createHtmlElement(this.doc, "input", {
+      id: "setting-tpl-input-all-tags",
+      attributes: { type: "checkbox" },
+    });
+    tagsCb.checked = draft.inputs.libraryAllTags;
+    tagsCb.addEventListener("change", () => {
+      draft.inputs.libraryAllTags = tagsCb.checked;
+      onSyncParentChip?.();
+      this.saveImmediately();
+    });
+
+    const colsCb = createHtmlElement(this.doc, "input", {
+      id: "setting-tpl-input-all-collections",
+      attributes: { type: "checkbox" },
+    });
+    colsCb.checked = draft.inputs.libraryAllCollections;
+    colsCb.addEventListener("change", () => {
+      draft.inputs.libraryAllCollections = colsCb.checked;
+      onSyncParentChip?.();
+      this.saveImmediately();
+    });
+
+    const line = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-subrow__line",
+      children: [
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-taxonomy-sub",
+          children: [
+            createHtmlElement(this.doc, "label", {
+              className: "ai-tpl-v2-mini-check",
+              children: [
+                tagsCb,
+                createHtmlElement(this.doc, "span", {
+                  textContent: getString(
+                    "settings-templates-v2-chip-library-tags",
+                  ),
+                }),
+              ],
+            }),
+            createHtmlElement(this.doc, "label", {
+              className: "ai-tpl-v2-mini-check",
+              children: [
+                colsCb,
+                createHtmlElement(this.doc, "span", {
+                  textContent: getString(
+                    "settings-templates-v2-chip-library-collections",
+                  ),
+                }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    });
+    row.appendChild(line);
+    return row;
+  }
+
+  private renderCustomFieldsSubRow(draft: ProcessingTemplate): HTMLElement {
+    const row = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-subrow",
+    });
+
+    const fieldsInput = createInput(
+      "tpl-item-fields",
+      "text",
+      draft.inputs.itemFields.join(", "),
+      "shortTitle, publicationTitle",
+      this.doc,
+    );
+    fieldsInput.addEventListener("input", () => {
+      draft.inputs.itemFields = parseCommaList(fieldsInput.value);
+      this.scheduleDebouncedSave();
+    });
+
+    const extraInput = createInput(
+      "tpl-extra-keys",
+      "text",
+      draft.inputs.extraKeys.join(", "),
+      "Citation Key, arXiv",
+      this.doc,
+    );
+    extraInput.addEventListener("input", () => {
+      draft.inputs.extraKeys = parseCommaList(extraInput.value);
+      this.scheduleDebouncedSave();
+    });
+
+    row.appendChild(
+      createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-fields-inline",
+        children: [
+          createHtmlElement(this.doc, "div", {
+            className: "ai-tpl-v2-fields-inline__item",
+            children: [
+              createHtmlElement(this.doc, "span", {
+                className: "ai-tpl-v2-subrow__label",
+                textContent: getString(
+                  "settings-templates-v2-input-fields-short",
+                ),
+              }),
+              fieldsInput,
+            ],
+          }),
+          createHtmlElement(this.doc, "div", {
+            className: "ai-tpl-v2-fields-inline__item",
+            children: [
+              createHtmlElement(this.doc, "span", {
+                className: "ai-tpl-v2-subrow__label",
+                textContent: getString(
+                  "settings-templates-v2-input-extra-short",
+                ),
+              }),
+              extraInput,
+            ],
+          }),
+        ],
+      }),
+    );
+
+    return row;
+  }
+
+  private renderExistingNotesRow(draft: ProcessingTemplate): HTMLElement {
+    const existing = draft.inputs.existingNotes;
+    const ensureExistingNotes = () => {
+      if (!draft.inputs.existingNotes) {
+        draft.inputs.existingNotes = {
+          enabled: false,
+          titlePattern: "",
+          matchMode: "template",
+          maxChars: 12000,
+        };
+      }
+      return draft.inputs.existingNotes;
+    };
+
+    const row = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-subrow ai-tpl-v2-in-notes",
+    });
+    row.hidden = !existing?.enabled;
+
+    const patternInput = createInput(
+      "tpl-existing-note-pattern",
+      "text",
+      existing?.titlePattern || "",
+      getString("settings-templates-input-existing-pattern-placeholder"),
+      this.doc,
+    );
+    patternInput.classList.add("ai-tpl-v2-subrow__pattern");
+    patternInput.addEventListener("input", () => {
+      ensureExistingNotes().titlePattern = patternInput.value;
+      this.scheduleDebouncedSave();
+    });
+
+    const modeSelect = createSelect(
+      "tpl-existing-note-mode",
+      [
+        {
+          value: "template",
+          label: getString("settings-templates-v2-notes-match-contains"),
+        },
+        {
+          value: "regex",
+          label: getString("settings-templates-v2-notes-match-regex"),
+        },
+      ],
+      existing?.matchMode === "regex" ? "regex" : "template",
+      (val) => {
+        ensureExistingNotes().matchMode =
+          val === "regex" ? "regex" : "template";
+        this.saveImmediately();
+      },
+      this.doc,
+    );
+    modeSelect.classList.add("ai-tpl-v2-subrow__select");
+
+    const maxCharsInput = createInput(
+      "tpl-existing-note-max-chars",
+      "number",
+      String(existing?.maxChars || 12000),
+      "12000",
+      this.doc,
+    );
+    maxCharsInput.classList.add("ai-tpl-v2-subrow__max-input");
+    maxCharsInput.min = "100";
+    maxCharsInput.addEventListener("input", () => {
+      const n = parseInt(maxCharsInput.value, 10);
+      ensureExistingNotes().maxChars =
+        Number.isFinite(n) && n > 0 ? n : undefined;
+      this.scheduleDebouncedSave();
+    });
+
+    const maxWrap = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-subrow__max-wrap",
+      children: [
+        createHtmlElement(this.doc, "span", {
+          textContent: getString("settings-templates-v2-notes-max-prefix"),
+        }),
+        maxCharsInput,
+        createHtmlElement(this.doc, "span", {
+          textContent: getString("settings-templates-v2-notes-max-unit"),
+        }),
+      ],
+    });
+
+    const line = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-subrow__line",
+      children: [
+        createHtmlElement(this.doc, "span", {
+          className: "ai-tpl-v2-subrow__label",
+          textContent: getString("settings-templates-v2-notes-inject-label"),
+        }),
+        patternInput,
+        modeSelect,
+        maxWrap,
+      ],
+    });
+
+    this.existingNotesErrorEl = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-inline-error",
+      attributes: { role: "alert" },
+    });
+    this.existingNotesErrorEl.hidden = true;
+
+    row.append(line, this.existingNotesErrorEl);
+    return row;
+  }
+
+  private renderSkipBar(draft: ProcessingTemplate): HTMLElement {
+    const bar = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-skip-bar",
+    });
+
+    const editor = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-skip-editor",
+    });
+    editor.hidden =
+      !this.skipEditorExpanded || draft.skipRules.conditions.length === 0;
+
+    const refreshSkipEditor = () => {
+      this.skipErrorEls.clear();
+      editor.textContent = "";
+      const conditions = draft.skipRules.conditions;
+      if (conditions.length === 0 || !this.skipEditorExpanded) {
+        editor.hidden = true;
+        this.updateDynamicSummaries();
+        return;
+      }
+      editor.hidden = false;
+
+      if (conditions.length >= 2) {
+        const logicRow = createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-skip-logic-row",
+          children: [
+            createHtmlElement(this.doc, "span", {
+              textContent: getString("settings-templates-skip-logic-label"),
+            }),
+            createSelect(
+              "tpl-skip-logic",
+              [
+                {
+                  value: "OR",
+                  label: getString("settings-templates-v2-skip-logic-or-short"),
+                },
+                {
+                  value: "AND",
+                  label: getString(
+                    "settings-templates-v2-skip-logic-and-short",
+                  ),
+                },
+              ],
+              draft.skipRules.logic,
+              (val) => {
+                draft.skipRules.logic = val === "AND" ? "AND" : "OR";
+                this.saveImmediately();
+              },
+              this.doc,
+            ),
+          ],
+        });
+        editor.appendChild(logicRow);
+      }
+
+      conditions.forEach((cond, idx) => {
+        editor.appendChild(
+          this.renderSkipConditionRow(draft, cond, idx, refreshSkipEditor),
+        );
+      });
+
+      this.updateDynamicSummaries();
+      this.validateAndDisplayErrors(draft);
+    };
+
+    const enabledCb = createHtmlElement(this.doc, "input", {
+      id: "setting-tpl-skip-enabled",
+      className: "ai-tpl-v2-skip-checkbox",
+      attributes: {
+        type: "checkbox",
+        "aria-label": getString("settings-templates-skip-enabled"),
+      },
+    });
+    enabledCb.checked = draft.skipRules.enabled;
+    enabledCb.addEventListener("change", () => {
+      draft.skipRules.enabled = enabledCb.checked;
+      this.saveImmediately();
+    });
+
+    const summaryBtn = createHtmlElement(this.doc, "button", {
+      className:
+        draft.skipRules.conditions.length === 0
+          ? "ai-tpl-v2-skip-summary is-muted"
+          : "ai-tpl-v2-skip-summary",
+      textContent: this.formatSkipSummaryText(draft),
+      title:
+        draft.skipRules.conditions.length > 0
+          ? getString("settings-templates-v2-skip-edit-hint")
+          : undefined,
+      attributes: { type: "button" },
+    });
+    summaryBtn.addEventListener("click", () => {
+      if (draft.skipRules.conditions.length === 0) return;
+      this.skipEditorExpanded = !this.skipEditorExpanded;
+      refreshSkipEditor();
+    });
+    this.skipSummaryBtnEl = summaryBtn;
+
+    const addCondition = (cond: SkipCondition) => {
+      draft.skipRules.conditions.push(cond);
+      draft.skipRules.enabled = true;
+      enabledCb.checked = true;
+      this.skipEditorExpanded = true;
+      refreshSkipEditor();
+      this.saveImmediately();
+    };
+
+    const addBtn = createButton({
+      label: getString("settings-templates-v2-skip-add"),
+      variant: "subtle",
+      size: "sm",
+      doc: this.doc,
+      onClick: () => {
+        createPopoverMenu(
+          addBtn,
+          [
+            {
+              label: getString("settings-templates-skip-type-note"),
+              onClick: () =>
+                addCondition({
+                  type: "noteTitleMatch",
+                  pattern: "[AI] {{title}}",
+                  matchMode: "template",
+                  enabled: true,
+                }),
+            },
+            {
+              label: getString("settings-templates-skip-type-field"),
+              onClick: () =>
+                addCondition({
+                  type: "fieldNotEmpty",
+                  targetType: "extraKey",
+                  fieldName: "",
+                  enabled: true,
+                }),
+            },
+            {
+              label: getString("settings-templates-skip-type-tags"),
+              onClick: () =>
+                addCondition({
+                  type: "hasNonEmptyTags",
+                  ignorePrefixes: ["AI-"],
+                  enabled: true,
+                }),
+            },
+            {
+              label: getString("settings-templates-skip-type-collections"),
+              onClick: () =>
+                addCondition({
+                  type: "inTargetCollections",
+                  collectionIds: [],
+                  enabled: true,
+                }),
+            },
+          ],
+          this.doc,
+        );
+      },
+    });
+
+    const row = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-skip-bar__row",
+      children: [
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-skip-bar__left",
+          children: [
+            enabledCb,
+            createHtmlElement(this.doc, "span", {
+              className: "ai-tpl-v2-skip-prefix",
+              textContent: getString("settings-templates-v2-skip-prefix"),
+            }),
+            summaryBtn,
+          ],
+        }),
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-skip-bar__right",
+          children: [addBtn],
+        }),
+      ],
+    });
+
+    bar.append(row, editor);
+    refreshSkipEditor();
+    return bar;
+  }
+
+  private renderSkipConditionRow(
+    draft: ProcessingTemplate,
+    cond: SkipCondition,
+    idx: number,
+    onListChanged: () => void,
+  ): HTMLElement {
+    const item = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-skip-item",
+    });
+
+    const condCb = createHtmlElement(this.doc, "input", {
+      id: `setting-skip-enabled-${idx}`,
+      className: "ai-tpl-v2-skip-checkbox",
+      attributes: { type: "checkbox" },
+    });
+    condCb.checked = cond.enabled;
+    condCb.addEventListener("change", () => {
+      cond.enabled = condCb.checked;
+      this.saveImmediately();
+    });
+
+    const fieldsWrap = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-skip-item__fields",
+    });
+
+    const errorEl = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-inline-error",
+      attributes: { role: "alert" },
+    });
+    errorEl.hidden = true;
+    this.skipErrorEls.set(idx, errorEl);
+
+    if (cond.type === "noteTitleMatch") {
+      fieldsWrap.appendChild(
+        createSelect(
+          `skip-note-mode-${idx}`,
+          [
+            {
+              value: "template",
+              label: getString("settings-templates-v2-notes-match-contains"),
+            },
+            {
+              value: "regex",
+              label: getString("settings-templates-v2-notes-match-regex"),
+            },
+          ],
+          cond.matchMode,
+          (val) => {
+            cond.matchMode = val === "regex" ? "regex" : "template";
+            this.saveImmediately();
+          },
+          this.doc,
+        ),
+      );
+      const patInput = createInput(
+        `skip-note-pat-${idx}`,
+        "text",
+        cond.pattern,
+        getString("settings-templates-input-existing-pattern-placeholder"),
+        this.doc,
+      );
+      patInput.addEventListener("input", () => {
+        cond.pattern = patInput.value;
+        this.scheduleDebouncedSave();
+      });
+      fieldsWrap.appendChild(patInput);
+    } else if (cond.type === "fieldNotEmpty") {
+      fieldsWrap.appendChild(
+        createSelect(
+          `skip-field-target-${idx}`,
+          [
+            {
+              value: "standardField",
+              label: getString("settings-templates-target-standard-field"),
+            },
+            {
+              value: "extraKey",
+              label: getString("settings-templates-target-extra-key"),
+            },
+          ],
+          cond.targetType,
+          (val) => {
+            cond.targetType = val === "extraKey" ? "extraKey" : "standardField";
+            this.saveImmediately();
+          },
+          this.doc,
+        ),
+      );
+      const nameInput = createInput(
+        `skip-field-name-${idx}`,
+        "text",
+        cond.fieldName,
+        "abstractNote / Rating",
+        this.doc,
+      );
+      nameInput.addEventListener("input", () => {
+        cond.fieldName = nameInput.value;
+        this.scheduleDebouncedSave();
+      });
+      fieldsWrap.appendChild(nameInput);
+    } else if (cond.type === "hasNonEmptyTags") {
+      const prefixInput = createInput(
+        `skip-tag-prefixes-${idx}`,
+        "text",
+        (cond.ignorePrefixes || []).join(", "),
+        "AI-",
+        this.doc,
+      );
+      prefixInput.addEventListener("input", () => {
+        cond.ignorePrefixes = parseCommaList(prefixInput.value);
+        this.scheduleDebouncedSave();
+      });
+      fieldsWrap.append(
+        createHtmlElement(this.doc, "span", {
+          className: "ai-tpl-v2-subrow__label",
+          textContent: getString("settings-templates-skip-ignore-prefixes"),
+        }),
+        prefixInput,
+      );
+    } else if (cond.type === "inTargetCollections") {
+      const rootOptions = [
+        { value: "", label: getString("settings-templates-no-root-limit") },
+        ...this.collectionNodes.map((n) => ({
+          value: String(n.id),
+          label: n.path,
+        })),
+      ];
+      fieldsWrap.appendChild(
+        createSelect(
+          `skip-col-root-${idx}`,
+          rootOptions,
+          cond.rootCollectionId ? String(cond.rootCollectionId) : "",
+          (val) => {
+            const num = parseInt(val, 10);
+            cond.rootCollectionId =
+              Number.isInteger(num) && num > 0 ? num : undefined;
+            this.saveImmediately();
+          },
+          this.doc,
+        ),
+      );
+    }
+
+    const deleteBtn = createButton({
+      icon: "trash",
+      iconOnly: true,
+      label: getString("settings-templates-skip-delete-label"),
+      variant: "subtle",
+      size: "sm",
+      doc: this.doc,
+      onClick: () => {
+        draft.skipRules.conditions.splice(idx, 1);
+        onListChanged();
+        this.saveImmediately();
+      },
+    });
+
+    item.appendChild(
+      createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-skip-item__top",
+        children: [condCb, fieldsWrap, deleteBtn],
+      }),
+    );
+
+    if (cond.type === "inTargetCollections") {
+      item.appendChild(
+        this.createCollectionMultiPicker(cond.collectionIds || [], (ids) => {
+          cond.collectionIds = ids;
         }),
       );
     }
-    pill.appendChild(
-      createHtmlElement(this.doc, "span", { textContent: text }),
-    );
-    return pill;
+
+    item.appendChild(errorEl);
+    return item;
   }
 
-  private formatTemplateOptionLabel(tpl: ProcessingTemplate): string {
-    if (tpl.builtin && !tpl.enabled) {
-      return getString("settings-templates-option-builtin-disabled", {
-        args: { name: tpl.name },
-      });
-    }
-    if (tpl.builtin) {
-      return getString("settings-templates-option-builtin", {
-        args: { name: tpl.name },
-      });
-    }
-    if (!tpl.enabled) {
-      return getString("settings-templates-option-disabled", {
-        args: { name: tpl.name },
-      });
-    }
-    return tpl.name;
-  }
+  /* =====================================================================
+   * Card 2 · 2 怎么分析
+   * ===================================================================== */
 
-  private refreshSwitcherMeta(): void {
-    if (!this.switcherMetaEl) return;
-    this.switcherMetaEl.textContent = "";
-    const draft = this.draft;
-    if (!draft) return;
+  private renderAnalyzeCard(draft: ProcessingTemplate): HTMLElement {
+    const card = createHtmlElement(this.doc, "section", {
+      className: "ai-tpl-v2-card",
+    });
 
-    this.switcherMetaEl.appendChild(
-      this.createPill(
-        getString(
-          draft.enabled
-            ? "settings-templates-badge-enabled"
-            : "settings-templates-badge-disabled",
-        ),
-        draft.enabled ? "success" : "default",
-        draft.enabled ? "enabled" : "disabled",
+    const isMultiStep = draft.steps.length > 1;
+    const addStepBtn = createButton({
+      label: getString(
+        isMultiStep
+          ? "settings-templates-step-add"
+          : "settings-templates-v2-add-followup-step",
       ),
-    );
+      variant: isMultiStep ? "secondary" : "subtle",
+      size: "sm",
+      doc: this.doc,
+      onClick: () => {
+        const stepId = `step_${draft.steps.length + 1}_${Date.now().toString(36).slice(-3)}`;
+        draft.steps.push({
+          id: stepId,
+          name: getString("settings-templates-default-step-name"),
+          mode: "single",
+          sectionTitleTemplate: "## {{stepName}}",
+          includeInMergedOutput: true,
+          promptTemplate: "{{previousOutput}}",
+        });
+        this.saveImmediately();
+        this.render();
+      },
+    });
 
-    this.switcherMetaEl.appendChild(
-      this.createPill(
-        getString(
-          draft.builtin
-            ? "settings-templates-badge-builtin"
-            : "settings-templates-badge-custom",
-        ),
-        draft.builtin ? "info" : "default",
-      ),
-    );
-
-    this.switcherMetaEl.appendChild(
-      this.createPill(
-        getString("settings-templates-step-count", {
-          args: { count: draft.steps.length },
+    const head = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-card__head",
+      children: [
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-card__head-left",
+          children: [
+            this.createPill("2", "info", "ai-tpl-v2-card__num"),
+            createHtmlElement(this.doc, "h3", {
+              className: "ai-tpl-v2-card__title",
+              textContent: getString("settings-templates-v2-step2-title"),
+            }),
+          ],
         }),
-        "default",
+        addStepBtn,
+      ],
+    });
+
+    const body = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-card__body",
+      children: [head, this.renderInheritGrid(draft)],
+    });
+
+    const isSingleMinimal =
+      draft.steps.length === 1 && draft.steps[0].mode === "single";
+
+    if (isSingleMinimal) {
+      body.appendChild(this.renderMinimalPrompt(draft, draft.steps[0], 0));
+    } else {
+      const stepsList = createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-steps-list",
+      });
+      draft.steps.forEach((step, idx) => {
+        stepsList.appendChild(this.renderStepCard(draft, step, idx));
+      });
+      body.appendChild(stepsList);
+    }
+
+    const advContent = this.renderAdvancedContent(draft, isSingleMinimal);
+    this.advancedBarHandle = createCollapsedAdvancedBar({
+      title: getString("settings-templates-v2-adv-title"),
+      summary: this.buildAdvancedSummary(draft),
+      expanded: this.advancedExpanded,
+      content: advContent,
+      doc: this.doc,
+      onToggle: (expanded) => {
+        this.advancedExpanded = expanded;
+      },
+    });
+    this.advancedBarHandle.root.classList.add("ai-tpl-v2-adv-bar");
+
+    card.append(body, this.advancedBarHandle.root);
+    return card;
+  }
+
+  private renderInheritGrid(draft: ProcessingTemplate): HTMLElement {
+    const grid = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-inherit-grid",
+    });
+
+    // 1. Model / Endpoint
+    const endpoints = LLMEndpointManager.getEndpoints();
+    const primaryEp = getPrimaryEndpoint(endpoints);
+    const primaryLabel = primaryEp
+      ? getString("settings-templates-v2-follow-model", {
+          args: { name: primaryEp.name },
+        })
+      : getString("settings-templates-endpoint-global");
+
+    const endpointOptions = [
+      { value: "", label: primaryLabel },
+      ...endpoints.map((ep) => ({
+        value: ep.id,
+        label: ep.enabled
+          ? `${ep.name} (${ep.model || ep.providerType})`
+          : `${ep.name} (${ep.model || ep.providerType}) [${getString("endpoint-disabled")}]`,
+      })),
+    ];
+    const boundEndpointId = draft.endpointId?.trim() || "";
+    if (boundEndpointId && !endpoints.some((ep) => ep.id === boundEndpointId)) {
+      endpointOptions.push({
+        value: boundEndpointId,
+        label: getString("settings-templates-endpoint-missing", {
+          args: { id: boundEndpointId },
+        }),
+      });
+    }
+
+    const modelSelect = createSelect(
+      "tpl-endpoint",
+      endpointOptions,
+      boundEndpointId,
+      (val) => {
+        draft.endpointId = val || undefined;
+        this.saveImmediately();
+      },
+      this.doc,
+    );
+
+    const modelField = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-field",
+      children: [
+        createHtmlElement(this.doc, "label", {
+          className: "ai-tpl-v2-field__label",
+          textContent: getString("settings-templates-v2-field-model"),
+        }),
+        modelSelect,
+      ],
+    });
+
+    // 2. Output Language
+    const globalLang = String(getPref("outputLanguage") || "").trim();
+    const followLangLabel = getString(
+      "settings-templates-v2-follow-global-val",
+      {
+        args: { value: getLanguageDisplayLabel(globalLang) },
+      },
+    );
+
+    const language = draft.outputLanguage?.trim() || "";
+    const presets = new Set([
+      "",
+      OUTPUT_LANGUAGE_ZH_CN,
+      "English",
+      OUTPUT_LANGUAGE_JA,
+    ]);
+    const languagePreset = presets.has(language) ? language : "__custom__";
+
+    const customLangInput = createInput(
+      "tpl-output-language-custom",
+      "text",
+      languagePreset === "__custom__" ? language : "",
+      getString("settings-output-language-placeholder"),
+      this.doc,
+    );
+    customLangInput.hidden = languagePreset !== "__custom__";
+
+    const langSelect = createSelect(
+      "tpl-output-language",
+      [
+        { value: "", label: followLangLabel },
+        {
+          value: OUTPUT_LANGUAGE_ZH_CN,
+          label: getString("settings-output-language-preset-zh-cn"),
+        },
+        {
+          value: "English",
+          label: getString("settings-output-language-preset-en"),
+        },
+        {
+          value: OUTPUT_LANGUAGE_JA,
+          label: getString("settings-output-language-preset-ja"),
+        },
+        {
+          value: "__custom__",
+          label: getString("settings-output-language-preset-custom"),
+        },
+      ],
+      languagePreset,
+      (value) => {
+        if (value === "__custom__") {
+          customLangInput.hidden = false;
+          customLangInput.focus();
+          draft.outputLanguage = customLangInput.value.trim() || undefined;
+        } else {
+          customLangInput.hidden = true;
+          customLangInput.value = "";
+          draft.outputLanguage = value || undefined;
+        }
+        this.saveImmediately();
+      },
+      this.doc,
+    );
+    customLangInput.addEventListener("input", () => {
+      if (langSelect.getValue() === "__custom__") {
+        draft.outputLanguage = customLangInput.value.trim() || undefined;
+        this.scheduleDebouncedSave();
+      }
+    });
+
+    const langField = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-field",
+      children: [
+        createHtmlElement(this.doc, "label", {
+          className: "ai-tpl-v2-field__label",
+          textContent: getString("settings-templates-v2-field-language"),
+        }),
+        langSelect,
+        customLangInput,
+      ],
+    });
+
+    // 3. Output Language Domain
+    const globalDomainRaw = String(
+      getPref("outputLanguageDomain") || "general",
+    ).trim();
+    const globalDomainKey =
+      DOMAIN_LABEL_KEYS[globalDomainRaw as OutputLanguageDomain] ||
+      DOMAIN_LABEL_KEYS.general;
+    const followDomainLabel = getString(
+      "settings-templates-v2-follow-global-val",
+      { args: { value: getString(globalDomainKey) } },
+    );
+
+    const domainSelect = createSelect(
+      "tpl-output-language-domain",
+      [
+        { value: "", label: followDomainLabel },
+        ...OUTPUT_LANGUAGE_DOMAINS.map((domain) => ({
+          value: domain,
+          label: getString(DOMAIN_LABEL_KEYS[domain]),
+        })),
+      ],
+      draft.outputLanguageDomain || "",
+      (value) => {
+        draft.outputLanguageDomain = (value || undefined) as
+          OutputLanguageDomain | undefined;
+        this.saveImmediately();
+      },
+      this.doc,
+    );
+
+    const domainField = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-field",
+      children: [
+        createHtmlElement(this.doc, "label", {
+          className: "ai-tpl-v2-field__label",
+          textContent: getString("settings-templates-v2-field-domain"),
+        }),
+        domainSelect,
+      ],
+    });
+
+    grid.append(modelField, langField, domainField);
+    return grid;
+  }
+
+  private renderVariableChipsRow(
+    draft: ProcessingTemplate,
+    step: TemplateStep,
+    stepIdx: number,
+    textarea: HTMLTextAreaElement,
+    onInserted: (nextValue: string) => void,
+  ): HTMLElement {
+    const row = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-vars-row",
+    });
+
+    const isExpanded = this.expandedVarsStepIds.has(step.id);
+
+    const renderChips = () => {
+      row.textContent = "";
+      row.appendChild(
+        createHtmlElement(this.doc, "span", {
+          className: "ai-tpl-v2-vars-label",
+          textContent: getString("settings-templates-v2-vars-label"),
+        }),
+      );
+
+      const primaryTokens = [...PRIMARY_VARIABLE_CHIPS];
+      const extraTokens = [...EXTRA_VARIABLE_CHIPS];
+      if (step.mode === "chapter_loop") {
+        extraTokens.unshift(...CHAPTER_EXTRA_CHIPS);
+      }
+
+      const prevSteps: string[] = [];
+      draft.steps.forEach((candidate, idx) => {
+        if (idx < stepIdx && candidate.id.trim()) {
+          prevSteps.push(`{{steps.${candidate.id}.output}}`);
+        }
+      });
+
+      const addChip = (token: string, isStepRef = false) => {
+        const btn = createHtmlElement(this.doc, "button", {
+          className: isStepRef
+            ? "ai-tpl-var-chip ai-tpl-var-chip--step"
+            : "ai-tpl-var-chip",
+          textContent: token,
+          title: token,
+          attributes: { type: "button" },
+        });
+        btn.addEventListener("click", () => {
+          insertTextAtCursor(textarea, token, onInserted);
+        });
+        row.appendChild(btn);
+      };
+
+      primaryTokens.forEach((token) => addChip(token));
+      if (this.expandedVarsStepIds.has(step.id)) {
+        extraTokens.forEach((token) => addChip(token));
+        prevSteps.forEach((token) => addChip(token, true));
+      }
+
+      const toggleBtn = createHtmlElement(this.doc, "button", {
+        className: "ai-tpl-v2-vars-more-btn",
+        textContent: getString(
+          this.expandedVarsStepIds.has(step.id)
+            ? "settings-templates-v2-vars-less"
+            : "settings-templates-v2-vars-more",
+        ),
+        attributes: { type: "button" },
+      });
+      toggleBtn.addEventListener("click", () => {
+        if (this.expandedVarsStepIds.has(step.id)) {
+          this.expandedVarsStepIds.delete(step.id);
+        } else {
+          this.expandedVarsStepIds.add(step.id);
+        }
+        renderChips();
+      });
+      row.appendChild(toggleBtn);
+    };
+
+    if (isExpanded) {
+      this.expandedVarsStepIds.add(step.id);
+    }
+    renderChips();
+    return row;
+  }
+
+  private renderMinimalPrompt(
+    draft: ProcessingTemplate,
+    step: TemplateStep,
+    idx: number,
+  ): HTMLElement {
+    const wrap = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-prompt-wrap",
+    });
+
+    const textarea = createHtmlElement(this.doc, "textarea", {
+      id: `setting-step-prompt-${idx}`,
+      className: "ai-textarea ai-tpl-v2-prompt-ta",
+      attributes: { rows: "6" },
+    });
+    textarea.value = step.promptTemplate;
+    textarea.addEventListener("input", () => {
+      step.promptTemplate = textarea.value;
+      this.scheduleDebouncedSave();
+    });
+
+    const errorEl = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-inline-error",
+      attributes: { role: "alert" },
+    });
+    errorEl.hidden = true;
+    this.promptErrorEls.set(step.id, errorEl);
+
+    const varsRow = this.renderVariableChipsRow(
+      draft,
+      step,
+      idx,
+      textarea,
+      (nextValue) => {
+        step.promptTemplate = nextValue;
+        this.saveImmediately();
+      },
+    );
+
+    wrap.append(textarea, errorEl, varsRow);
+    return wrap;
+  }
+
+  private renderStepCard(
+    draft: ProcessingTemplate,
+    step: TemplateStep,
+    idx: number,
+  ): HTMLElement {
+    const isChapter = step.mode === "chapter_loop";
+    const card = createHtmlElement(this.doc, "article", {
+      className: isChapter
+        ? "ai-tpl-v2-step-card is-chapter"
+        : "ai-tpl-v2-step-card",
+    });
+
+    const nameInput = createHtmlElement(this.doc, "input", {
+      id: `setting-step-name-${idx}`,
+      className: "ai-tpl-v2-step-name-input",
+      attributes: {
+        type: "text",
+        "aria-label": getString("settings-templates-step-name-label"),
+      },
+    });
+    nameInput.value = step.name;
+    nameInput.addEventListener("input", () => {
+      step.name = nameInput.value;
+      this.scheduleDebouncedSave();
+    });
+
+    const modeSelect = createSelect(
+      `step-mode-${idx}`,
+      [
+        {
+          value: "single",
+          label: getString("settings-templates-v2-step-mode-single"),
+        },
+        {
+          value: "chapter_loop",
+          label: getString("settings-templates-v2-step-mode-chapter"),
+        },
+      ],
+      step.mode,
+      (val) => {
+        step.mode = val === "chapter_loop" ? "chapter_loop" : "single";
+        if (step.mode === "chapter_loop" && !step.chapterConfig) {
+          step.chapterConfig = {
+            planningPrompt: "{{title}}\n\n{{abstract}}",
+            maxChapters: 12,
+            contextPolicy: "last_round",
+            concurrency: 1,
+          };
+        }
+        this.saveImmediately();
+        this.render();
+      },
+      this.doc,
+    );
+    modeSelect.classList.add("ai-tpl-v2-step-mode-select");
+
+    const controls = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-step-card__right",
+      children: [
+        createButton({
+          icon: "arrow-up",
+          iconOnly: true,
+          label: getString("settings-templates-step-move-up"),
+          variant: "subtle",
+          size: "sm",
+          disabled: idx === 0,
+          doc: this.doc,
+          onClick: () => {
+            [draft.steps[idx - 1], draft.steps[idx]] = [
+              draft.steps[idx],
+              draft.steps[idx - 1],
+            ];
+            this.saveImmediately();
+            this.render();
+          },
+        }),
+        createButton({
+          icon: "arrow-down",
+          iconOnly: true,
+          label: getString("settings-templates-step-move-down"),
+          variant: "subtle",
+          size: "sm",
+          disabled: idx === draft.steps.length - 1,
+          doc: this.doc,
+          onClick: () => {
+            [draft.steps[idx], draft.steps[idx + 1]] = [
+              draft.steps[idx + 1],
+              draft.steps[idx],
+            ];
+            this.saveImmediately();
+            this.render();
+          },
+        }),
+      ],
+    });
+
+    if (draft.steps.length > 1) {
+      controls.appendChild(
+        createButton({
+          icon: "trash",
+          iconOnly: true,
+          label: getString("settings-templates-step-delete"),
+          variant: "subtle",
+          size: "sm",
+          doc: this.doc,
+          onClick: () => {
+            const removedId = step.id;
+            draft.steps.splice(idx, 1);
+            this.expandedStepMoreIds.delete(removedId);
+            const fallbackId = draft.steps[draft.steps.length - 1]?.id || "";
+            const cleanupActions = (list?: TemplateAction[]) => {
+              if (!list) return;
+              for (const act of list) {
+                if (
+                  (act.type === "writeNote" || act.type === "writeField") &&
+                  act.contentSource === "step" &&
+                  act.stepId === removedId
+                ) {
+                  act.stepId = fallbackId || undefined;
+                } else if (
+                  (act.type === "addTags" ||
+                    act.type === "assignCollections") &&
+                  act.sourceStepId === removedId
+                ) {
+                  act.sourceStepId = fallbackId;
+                }
+              }
+            };
+            cleanupActions(draft.finalActions);
+            for (const remainingStep of draft.steps) {
+              cleanupActions(remainingStep.actions);
+            }
+            this.saveImmediately();
+            this.render();
+          },
+        }),
+      );
+    }
+
+    const head = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-step-card__head",
+      children: [
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-step-card__left",
+          children: [
+            this.createPill(
+              getString("settings-templates-v2-step-badge", {
+                args: { index: idx + 1 },
+              }),
+              isChapter ? "indigo" : "info",
+            ),
+            nameInput,
+            modeSelect,
+          ],
+        }),
+        controls,
+      ],
+    });
+    card.appendChild(head);
+
+    if (isChapter) {
+      const ensureCfg = () => {
+        if (!step.chapterConfig) {
+          step.chapterConfig = {
+            planningPrompt: "",
+            maxChapters: 12,
+            contextPolicy: "last_round",
+            concurrency: 1,
+          };
+        }
+        return step.chapterConfig;
+      };
+      const cfg = step.chapterConfig;
+
+      const concInput = createInput(
+        `step-conc-${idx}`,
+        "number",
+        String(cfg?.concurrency || 1),
+        "1",
+        this.doc,
+      );
+      concInput.min = "1";
+      concInput.max = "8";
+      const syncConcState = (policy: string) => {
+        const allowParallel = policy === "none";
+        concInput.disabled = !allowParallel;
+        concInput.title = allowParallel
+          ? ""
+          : getString("settings-templates-step-concurrency-disabled-hint");
+      };
+      syncConcState(cfg?.contextPolicy || "last_round");
+      concInput.addEventListener("input", () => {
+        const n = parseInt(concInput.value, 10);
+        ensureCfg().concurrency =
+          Number.isFinite(n) && n >= 1 ? Math.min(8, n) : 1;
+        this.scheduleDebouncedSave();
+      });
+
+      const maxChInput = createInput(
+        `step-max-ch-${idx}`,
+        "number",
+        String(cfg?.maxChapters || 12),
+        "12",
+        this.doc,
+      );
+      maxChInput.min = "1";
+      maxChInput.max = "24";
+      maxChInput.addEventListener("input", () => {
+        const n = parseInt(maxChInput.value, 10);
+        ensureCfg().maxChapters =
+          Number.isFinite(n) && n >= 1 ? Math.min(24, n) : 12;
+        this.scheduleDebouncedSave();
+      });
+
+      const ctxSelect = createSelect(
+        `step-ctx-${idx}`,
+        [
+          {
+            value: "none",
+            label: getString("settings-templates-v2-ctx-none"),
+          },
+          {
+            value: "last_round",
+            label: getString("settings-templates-v2-ctx-last-round"),
+          },
+          {
+            value: "full_history",
+            label: getString("settings-templates-v2-ctx-full-history"),
+          },
+        ],
+        cfg?.contextPolicy || "last_round",
+        (val) => {
+          const next =
+            val === "none" || val === "full_history" ? val : "last_round";
+          ensureCfg().contextPolicy = next;
+          if (next !== "none") {
+            ensureCfg().concurrency = 1;
+            concInput.value = "1";
+          }
+          syncConcState(next);
+          this.saveImmediately();
+        },
+        this.doc,
+      );
+
+      const chapterBar = createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-chapter-bar",
+        children: [
+          createHtmlElement(this.doc, "div", {
+            className: "ai-tpl-v2-field",
+            children: [
+              createHtmlElement(this.doc, "label", {
+                className: "ai-tpl-v2-field__label",
+                textContent: getString(
+                  "settings-templates-step-context-policy",
+                ),
+              }),
+              ctxSelect,
+            ],
+          }),
+          createHtmlElement(this.doc, "div", {
+            className: "ai-tpl-v2-field",
+            children: [
+              createHtmlElement(this.doc, "label", {
+                className: "ai-tpl-v2-field__label",
+                textContent: getString(
+                  "settings-templates-v2-chapter-max-label",
+                ),
+              }),
+              maxChInput,
+            ],
+          }),
+          createHtmlElement(this.doc, "div", {
+            className: "ai-tpl-v2-field",
+            children: [
+              createHtmlElement(this.doc, "label", {
+                className: "ai-tpl-v2-field__label",
+                textContent: getString(
+                  "settings-templates-v2-chapter-concurrency-label",
+                ),
+              }),
+              concInput,
+            ],
+          }),
+        ],
+      });
+      card.appendChild(chapterBar);
+
+      const planTa = createHtmlElement(this.doc, "textarea", {
+        id: `setting-step-plan-prompt-${idx}`,
+        className: "ai-textarea ai-tpl-v2-prompt-ta ai-tpl-v2-prompt-ta--plan",
+        attributes: { rows: "3" },
+      });
+      planTa.value = cfg?.planningPrompt || "";
+      planTa.addEventListener("input", () => {
+        ensureCfg().planningPrompt = planTa.value;
+        this.scheduleDebouncedSave();
+      });
+
+      const planErr = createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-inline-error",
+        attributes: { role: "alert" },
+      });
+      planErr.hidden = true;
+      this.planningErrorEls.set(step.id, planErr);
+
+      card.appendChild(
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-prompt-wrap",
+          children: [
+            createHtmlElement(this.doc, "label", {
+              className: "ai-tpl-v2-chapter-plan-label",
+              textContent: getString("settings-templates-step-planning-prompt"),
+            }),
+            planTa,
+            planErr,
+          ],
+        }),
+      );
+    }
+
+    const promptTa = createHtmlElement(this.doc, "textarea", {
+      id: `setting-step-prompt-${idx}`,
+      className: "ai-textarea ai-tpl-v2-prompt-ta ai-tpl-v2-prompt-ta--compact",
+      attributes: { rows: isChapter ? "4" : "3" },
+    });
+    promptTa.value = step.promptTemplate;
+    promptTa.addEventListener("input", () => {
+      step.promptTemplate = promptTa.value;
+      this.scheduleDebouncedSave();
+    });
+
+    const promptErr = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-inline-error",
+      attributes: { role: "alert" },
+    });
+    promptErr.hidden = true;
+    this.promptErrorEls.set(step.id, promptErr);
+
+    card.appendChild(
+      createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-prompt-wrap",
+        children: [
+          promptTa,
+          promptErr,
+          this.renderVariableChipsRow(draft, step, idx, promptTa, (val) => {
+            step.promptTemplate = val;
+            this.saveImmediately();
+          }),
+        ],
+      }),
+    );
+
+    // Compact disclosure for section title / merge toggle / step-level actions
+    const moreContent = createHtmlElement(this.doc, "div", {});
+    const secInput = createInput(
+      `step-section-title-${idx}`,
+      "text",
+      step.sectionTitleTemplate || "",
+      "## {{stepName}} / ### {{chapter_index}}. {{title_zh}}",
+      this.doc,
+    );
+    secInput.addEventListener("input", () => {
+      step.sectionTitleTemplate = secInput.value;
+      this.scheduleDebouncedSave();
+    });
+    moreContent.appendChild(
+      createFormGroup(
+        getString("settings-templates-step-section-title-label"),
+        secInput,
+        undefined,
+        this.doc,
       ),
     );
+    moreContent.appendChild(
+      createToggleSwitch({
+        id: `setting-step-include-merged-${idx}`,
+        checked: step.includeInMergedOutput,
+        label: getString("settings-templates-step-include-merged"),
+        doc: this.doc,
+        onChange: (checked) => {
+          step.includeInMergedOutput = checked;
+          this.saveImmediately();
+        },
+      }),
+    );
+
+    const stepMoreWrap = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-step-disclosure",
+      children: [
+        createDisclosure({
+          title: getString("settings-templates-v2-step-more"),
+          content: moreContent,
+          expanded: this.expandedStepMoreIds.has(step.id),
+          doc: this.doc,
+          onToggle: (open) => {
+            if (open) this.expandedStepMoreIds.add(step.id);
+            else this.expandedStepMoreIds.delete(step.id);
+          },
+        }).root,
+      ],
+    });
+    card.appendChild(stepMoreWrap);
+
+    return card;
   }
+
+  private renderAdvancedContent(
+    draft: ProcessingTemplate,
+    isSingleMinimal: boolean,
+  ): HTMLElement {
+    const wrap = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-adv-content",
+    });
+
+    const grid = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-adv-grid",
+    });
+
+    // 1. PDF mode override
+    const endpoints = LLMEndpointManager.getEndpoints();
+    const targetEp =
+      (draft.endpointId
+        ? endpoints.find((e) => e.id === draft.endpointId)
+        : null) || getPrimaryEndpoint(endpoints);
+    const effectiveMode =
+      typeof LLMEndpointManager.getEffectivePdfProcessMode === "function"
+        ? LLMEndpointManager.getEffectivePdfProcessMode(targetEp)
+        : "base64";
+    const pdfFollowLabel = getString(
+      "settings-templates-v2-adv-pdf-follow-val",
+      { args: { mode: getPdfModeDisplayLabel(effectiveMode) } },
+    );
+
+    const pdfSelect = createSelect(
+      "tpl-pdf-mode",
+      [
+        { value: "", label: pdfFollowLabel },
+        { value: "base64", label: getString("endpoint-pdf-base64-short") },
+        { value: "text", label: getString("endpoint-pdf-text-short") },
+        { value: "mineru", label: "MinerU" },
+      ],
+      draft.pdfModeOverride || "",
+      (val) => {
+        draft.pdfModeOverride =
+          val === "base64" || val === "text" || val === "mineru"
+            ? val
+            : undefined;
+        this.saveImmediately();
+      },
+      this.doc,
+    );
+
+    grid.appendChild(
+      createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-field",
+        children: [
+          createHtmlElement(this.doc, "label", {
+            className: "ai-tpl-v2-field__label",
+            textContent: getString("settings-templates-v2-adv-pdf-label"),
+          }),
+          pdfSelect,
+        ],
+      }),
+    );
+
+    // 2-4. Generation overrides (auto vs custom)
+    const buildOverrideSelect = (
+      key: GenerationOverrideKey,
+      label: string,
+      fallbackDefault: string,
+      min: string,
+      max?: string,
+      step?: string,
+    ): HTMLElement => {
+      const currentVal = draft.generationOverrides?.[key];
+      const isCustom = currentVal !== undefined;
+
+      const numInput = createInput(
+        `tpl-generation-${key}`,
+        "number",
+        isCustom ? String(currentVal) : fallbackDefault,
+        fallbackDefault,
+        this.doc,
+      );
+      numInput.classList.add("ai-tpl-v2-adv-custom-input");
+      numInput.min = min;
+      if (max) numInput.max = max;
+      if (step) numInput.step = step;
+      numInput.hidden = !isCustom;
+
+      const errEl = createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-inline-error",
+        attributes: { role: "alert" },
+      });
+      errEl.hidden = true;
+      this.generationErrorEls.set(key, errEl);
+
+      const modeSelect = createSelect(
+        `tpl-generation-${key}-mode`,
+        [
+          {
+            value: "auto",
+            label: getString("settings-templates-v2-adv-auto-option"),
+          },
+          {
+            value: "custom",
+            label: getString("settings-templates-v2-adv-custom-option"),
+          },
+        ],
+        isCustom ? "custom" : "auto",
+        (val) => {
+          if (val === "custom") {
+            const rawTrimmed = numInput.value.trim();
+            const parsed =
+              rawTrimmed === "" ? Number(fallbackDefault) : Number(rawTrimmed);
+            const isValid =
+              Number.isFinite(parsed) &&
+              validateGenerationOverride(key, parsed) === null;
+            const nextNum = isValid ? parsed : Number(fallbackDefault);
+            draft.generationOverrides = {
+              ...(draft.generationOverrides || {}),
+              [key]: nextNum,
+            };
+            numInput.value = String(nextNum);
+            numInput.hidden = false;
+            this.setInlineError(errEl, null);
+          } else {
+            numInput.hidden = true;
+            this.setInlineError(errEl, null);
+            if (draft.generationOverrides) {
+              delete draft.generationOverrides[key];
+              if (Object.keys(draft.generationOverrides).length === 0) {
+                draft.generationOverrides = undefined;
+              }
+            }
+          }
+          this.saveImmediately();
+        },
+        this.doc,
+      );
+
+      numInput.addEventListener("input", () => {
+        if (numInput.hidden) return;
+        const rawTrimmed = numInput.value.trim();
+        if (rawTrimmed === "") return;
+        const parsed = Number(rawTrimmed);
+        const validationMsg = validateGenerationOverride(key, parsed);
+        if (validationMsg) {
+          if (this.autoSaveTimer) {
+            clearTimeout(this.autoSaveTimer);
+            this.autoSaveTimer = null;
+          }
+          this.setInlineError(errEl, validationMsg);
+          this.hasValidationError = true;
+          this.saveIndicator?.setState(
+            "unsaved",
+            getString("settings-templates-v2-validation-pending"),
+          );
+          return;
+        }
+        this.setInlineError(errEl, null);
+        draft.generationOverrides = {
+          ...(draft.generationOverrides || {}),
+          [key]: parsed,
+        };
+        this.scheduleDebouncedSave();
+      });
+
+      numInput.addEventListener("blur", () => {
+        if (numInput.hidden) return;
+        const rawTrimmed = numInput.value.trim();
+        const fallback =
+          draft.generationOverrides?.[key] !== undefined
+            ? String(draft.generationOverrides[key])
+            : fallbackDefault;
+        if (rawTrimmed === "") {
+          numInput.value = fallback;
+          this.setInlineError(errEl, null);
+          this.validateAndDisplayErrors(draft);
+          return;
+        }
+        const parsed = Number(rawTrimmed);
+        if (validateGenerationOverride(key, parsed) !== null) {
+          numInput.value = fallback;
+          this.setInlineError(errEl, null);
+          this.validateAndDisplayErrors(draft);
+        }
+      });
+
+      return createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-field",
+        children: [
+          createHtmlElement(this.doc, "label", {
+            className: "ai-tpl-v2-field__label",
+            textContent: label,
+          }),
+          modeSelect,
+          numInput,
+          errEl,
+        ],
+      });
+    };
+
+    grid.append(
+      buildOverrideSelect(
+        "temperature",
+        "Temperature",
+        readNumericPrefString("temperature", "0.7"),
+        "0",
+        "2",
+        "0.1",
+      ),
+      buildOverrideSelect(
+        "maxOutputTokens",
+        "Max Tokens",
+        readNumericPrefString("maxTokens", "81920"),
+        "1",
+        undefined,
+        "1",
+      ),
+      buildOverrideSelect(
+        "topP",
+        "Top P",
+        readNumericPrefString("topP", "1.0"),
+        "0.05",
+        "1",
+        "0.05",
+      ),
+    );
+
+    wrap.appendChild(grid);
+
+    if (isSingleMinimal) {
+      wrap.appendChild(
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-adv-col-row",
+          children: [
+            createHtmlElement(this.doc, "span", {
+              className: "ai-tpl-v2-adv-col-label",
+              textContent: getString("settings-templates-v2-step-mode-chapter"),
+            }),
+            createButton({
+              label: getString("settings-templates-v2-step-switch-chapter"),
+              variant: "secondary",
+              size: "sm",
+              doc: this.doc,
+              onClick: () => {
+                draft.steps[0].mode = "chapter_loop";
+                if (!draft.steps[0].chapterConfig) {
+                  draft.steps[0].chapterConfig = {
+                    planningPrompt: "{{title}}\n\n{{abstract}}",
+                    maxChapters: 12,
+                    contextPolicy: "last_round",
+                    concurrency: 1,
+                  };
+                }
+                this.saveImmediately();
+                this.render();
+              },
+            }),
+          ],
+        }),
+      );
+    }
+
+    const colToggle = createToggleSwitch({
+      id: "setting-tpl-register-column",
+      checked: Boolean(draft.registerStatusColumn),
+      doc: this.doc,
+      onChange: (checked) => {
+        draft.registerStatusColumn = checked;
+        this.saveImmediately();
+      },
+    });
+
+    wrap.appendChild(
+      createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-adv-col-row",
+        children: [
+          createHtmlElement(this.doc, "span", {
+            className: "ai-tpl-v2-adv-col-label",
+            textContent: getString("settings-templates-v2-adv-column-label"),
+          }),
+          colToggle,
+        ],
+      }),
+    );
+
+    return wrap;
+  }
+
+  /* =====================================================================
+   * Card 3 · 3 写到哪
+   * ===================================================================== */
+
+  private renderOutputCard(draft: ProcessingTemplate): HTMLElement {
+    const card = createHtmlElement(this.doc, "section", {
+      className: "ai-tpl-v2-card",
+    });
+
+    const head = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-card__head",
+      children: [
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-card__head-left",
+          children: [
+            this.createPill("3", "info", "ai-tpl-v2-card__num"),
+            createHtmlElement(this.doc, "h3", {
+              className: "ai-tpl-v2-card__title",
+              textContent: getString("settings-templates-v2-step3-title"),
+            }),
+          ],
+        }),
+      ],
+    });
+
+    const actionsList = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-actions-list",
+    });
+
+    if (draft.finalActions.length === 0) {
+      actionsList.appendChild(
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-action-empty",
+          textContent: getString("settings-templates-v2-output-empty"),
+        }),
+      );
+    } else {
+      draft.finalActions.forEach((action, idx) => {
+        actionsList.appendChild(this.renderActionCard(draft, action, idx));
+      });
+    }
+
+    const body = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-card__body",
+      children: [head, actionsList],
+    });
+
+    const lastStepId = draft.steps[draft.steps.length - 1]?.id || "";
+    const outAdd = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-out-add",
+      children: [
+        createHtmlElement(this.doc, "span", {
+          className: "ai-tpl-v2-out-add__label",
+          textContent: getString("settings-templates-v2-output-add-label"),
+        }),
+        createButton({
+          label: getString("settings-templates-action-add-note"),
+          variant: "secondary",
+          size: "sm",
+          doc: this.doc,
+          onClick: () => {
+            draft.finalActions.push({
+              type: "writeNote",
+              titleTemplate: "[AI] {{title}}",
+              noteTags: [getTemplateNoteTag(draft.id)],
+              writeMode: "overwrite",
+              contentSource: "merged",
+            });
+            this.saveImmediately();
+            this.render();
+          },
+        }),
+        createButton({
+          label: getString("settings-templates-action-add-tags"),
+          variant: "secondary",
+          size: "sm",
+          doc: this.doc,
+          onClick: () => {
+            draft.finalActions.push({
+              type: "addTags",
+              sourceStepId: lastStepId,
+              allowCreateNew: false,
+              preserveExisting: true,
+              excludeTagPrefixes: ["AI-"],
+            });
+            this.saveImmediately();
+            this.render();
+          },
+        }),
+        createButton({
+          label: getString("settings-templates-action-add-collections"),
+          variant: "secondary",
+          size: "sm",
+          doc: this.doc,
+          onClick: () => {
+            draft.finalActions.push({
+              type: "assignCollections",
+              sourceStepId: lastStepId,
+              allowMultiple: true,
+              allowCreateSubcollection: false,
+              maxNewDepth: 1,
+            });
+            this.saveImmediately();
+            this.render();
+          },
+        }),
+        createButton({
+          label: getString("settings-templates-action-add-field"),
+          variant: "secondary",
+          size: "sm",
+          doc: this.doc,
+          onClick: () => {
+            draft.finalActions.push({
+              type: "writeField",
+              targetType: "extraKey",
+              fieldName: "",
+              writeMode: "overwrite",
+              contentSource: "merged",
+            });
+            this.saveImmediately();
+            this.render();
+          },
+        }),
+      ],
+    });
+
+    card.append(body, outAdd);
+    return card;
+  }
+
+  private renderActionCard(
+    draft: ProcessingTemplate,
+    action: TemplateAction,
+    idx: number,
+  ): HTMLElement {
+    const card = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-action-card",
+    });
+
+    const stepOptions = draft.steps.map((s) => ({
+      value: s.id,
+      label: `${s.name} (${s.id})`,
+    }));
+
+    const buildStepSelectOptions = (
+      currentStepId: string | undefined,
+      allowEmpty: boolean,
+    ) => {
+      const opts = [...stepOptions];
+      const trimmed = (currentStepId || "").trim();
+      if (!trimmed && allowEmpty) {
+        opts.unshift({
+          value: "",
+          label: getString("settings-templates-action-step-unselected"),
+        });
+      } else if (trimmed && !opts.some((o) => o.value === trimmed)) {
+        opts.push({
+          value: trimmed,
+          label: getString("settings-templates-action-step-missing", {
+            args: { id: trimmed },
+          }),
+        });
+      }
+      return opts;
+    };
+
+    const makeDeleteBtn = () =>
+      createButton({
+        icon: "trash",
+        iconOnly: true,
+        label: getString("settings-templates-action-delete"),
+        variant: "subtle",
+        size: "sm",
+        doc: this.doc,
+        onClick: () => {
+          draft.finalActions.splice(idx, 1);
+          this.saveImmediately();
+          this.render();
+        },
+      });
+
+    const moreKey = `${draft.id}:${idx}:${action.type}`;
+
+    if (action.type === "writeNote") {
+      const titleInput = createInput(
+        `act-note-title-final-${idx}`,
+        "text",
+        action.titleTemplate,
+        getString("settings-templates-input-existing-pattern-placeholder"),
+        this.doc,
+      );
+      titleInput.addEventListener("input", () => {
+        action.titleTemplate = titleInput.value;
+        this.scheduleDebouncedSave();
+      });
+
+      const modeSelect = createSelect(
+        `act-note-mode-final-${idx}`,
+        [
+          {
+            value: "overwrite",
+            label: getString("settings-templates-v2-mode-overwrite"),
+          },
+          {
+            value: "append",
+            label: getString("settings-templates-v2-mode-append"),
+          },
+          {
+            value: "createNew",
+            label: getString("settings-templates-v2-mode-create-new"),
+          },
+        ],
+        action.writeMode,
+        (val) => {
+          action.writeMode =
+            val === "append" || val === "createNew" ? val : "overwrite";
+          this.saveImmediately();
+        },
+        this.doc,
+      );
+
+      const tagsInput = createInput(
+        `act-note-tags-final-${idx}`,
+        "text",
+        (action.noteTags || []).join(", "),
+        getTemplateNoteTag(draft.id),
+        this.doc,
+      );
+      tagsInput.addEventListener("input", () => {
+        action.noteTags = parseCommaList(tagsInput.value);
+        this.scheduleDebouncedSave();
+      });
+
+      card.appendChild(
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-action-note-grid",
+          children: [
+            this.createPill(
+              getString("settings-templates-v2-action-note-pill"),
+              "info",
+            ),
+            titleInput,
+            modeSelect,
+            tagsInput,
+            makeDeleteBtn(),
+          ],
+        }),
+      );
+
+      const hasChapterLoop = draft.steps.some((s) => s.mode === "chapter_loop");
+      if (hasChapterLoop || action.enableSlotResume) {
+        const slotToggle = createToggleSwitch({
+          id: `setting-act-note-slot-final-${idx}`,
+          checked: Boolean(action.enableSlotResume),
+          doc: this.doc,
+          onChange: (checked) => {
+            action.enableSlotResume = checked;
+            this.saveImmediately();
+          },
+        });
+        card.appendChild(
+          createHtmlElement(this.doc, "div", {
+            className: "ai-tpl-v2-action-subrow",
+            children: [
+              createHtmlElement(this.doc, "span", {
+                className: "ai-tpl-v2-action-subrow__label",
+                textContent: getString(
+                  "settings-templates-v2-slot-resume-short",
+                ),
+              }),
+              slotToggle,
+            ],
+          }),
+        );
+      }
+
+      if (draft.steps.length > 1 || action.contentSource === "step") {
+        const stepSelect = createSelect(
+          `act-note-step-final-${idx}`,
+          buildStepSelectOptions(action.stepId, false),
+          action.stepId || stepOptions[0]?.value || "",
+          (val) => {
+            action.stepId = val;
+            this.saveImmediately();
+          },
+          this.doc,
+        );
+        stepSelect.hidden = action.contentSource !== "step";
+
+        const srcSelect = createSelect(
+          `act-note-src-final-${idx}`,
+          [
+            {
+              value: "merged",
+              label: getString("settings-templates-source-merged"),
+            },
+            {
+              value: "step",
+              label: getString("settings-templates-source-step"),
+            },
+          ],
+          action.contentSource,
+          (val) => {
+            action.contentSource = val === "step" ? "step" : "merged";
+            if (
+              action.contentSource === "step" &&
+              !action.stepId &&
+              stepOptions.length > 0
+            ) {
+              action.stepId = stepOptions[0].value;
+              stepSelect.setValue(action.stepId);
+            }
+            stepSelect.hidden = action.contentSource !== "step";
+            this.saveImmediately();
+          },
+          this.doc,
+        );
+
+        card.appendChild(
+          createHtmlElement(this.doc, "div", {
+            className: "ai-tpl-v2-action-subrow",
+            children: [
+              createHtmlElement(this.doc, "span", {
+                className: "ai-tpl-v2-action-subrow__label",
+                textContent: getString(
+                  "settings-templates-action-content-source",
+                ),
+              }),
+              createHtmlElement(this.doc, "div", {
+                className: "ai-tpl-v2-action-inline-left",
+                children: [srcSelect, stepSelect],
+              }),
+            ],
+          }),
+        );
+      }
+    } else if (action.type === "addTags") {
+      const sourceSelect = createSelect(
+        `act-tag-step-final-${idx}`,
+        buildStepSelectOptions(action.sourceStepId, true),
+        action.sourceStepId || "",
+        (val) => {
+          action.sourceStepId = val;
+          this.saveImmediately();
+        },
+        this.doc,
+      );
+      const allowCreateToggle = createToggleSwitch({
+        id: `setting-act-tag-create-final-${idx}`,
+        checked: action.allowCreateNew,
+        label: getString("settings-templates-action-allow-create-tag"),
+        doc: this.doc,
+        onChange: (checked) => {
+          action.allowCreateNew = checked;
+          this.saveImmediately();
+        },
+      });
+
+      card.appendChild(
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-action-inline-row",
+          children: [
+            createHtmlElement(this.doc, "div", {
+              className: "ai-tpl-v2-action-inline-left",
+              children: [
+                this.createPill(
+                  getString("settings-templates-v2-action-tags-pill"),
+                  "indigo",
+                ),
+                sourceSelect,
+                allowCreateToggle,
+              ],
+            }),
+            makeDeleteBtn(),
+          ],
+        }),
+      );
+
+      const exInput = createInput(
+        `act-tag-ex-final-${idx}`,
+        "text",
+        (action.excludeTagPrefixes || []).join(", "),
+        "AI-",
+        this.doc,
+      );
+      exInput.addEventListener("input", () => {
+        action.excludeTagPrefixes = parseCommaList(exInput.value);
+        this.scheduleDebouncedSave();
+      });
+
+      card.appendChild(
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-action-more",
+          children: [
+            createDisclosure({
+              title: getString("settings-templates-v2-action-more"),
+              content: createFormGroup(
+                getString("settings-templates-skip-ignore-prefixes"),
+                exInput,
+                undefined,
+                this.doc,
+              ),
+              expanded: this.expandedActionMoreKeys.has(moreKey),
+              doc: this.doc,
+              onToggle: (open) => {
+                if (open) this.expandedActionMoreKeys.add(moreKey);
+                else this.expandedActionMoreKeys.delete(moreKey);
+              },
+            }).root,
+          ],
+        }),
+      );
+    } else if (action.type === "assignCollections") {
+      const sourceSelect = createSelect(
+        `act-col-step-final-${idx}`,
+        buildStepSelectOptions(action.sourceStepId, true),
+        action.sourceStepId || "",
+        (val) => {
+          action.sourceStepId = val;
+          this.saveImmediately();
+        },
+        this.doc,
+      );
+      const allowMultipleToggle = createToggleSwitch({
+        id: `setting-act-col-multi-final-${idx}`,
+        checked: action.allowMultiple,
+        label: getString("settings-templates-action-allow-multiple"),
+        doc: this.doc,
+        onChange: (checked) => {
+          action.allowMultiple = checked;
+          this.saveImmediately();
+        },
+      });
+
+      card.appendChild(
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-action-inline-row",
+          children: [
+            createHtmlElement(this.doc, "div", {
+              className: "ai-tpl-v2-action-inline-left",
+              children: [
+                this.createPill(
+                  getString("settings-templates-v2-action-collections-pill"),
+                  "indigo",
+                ),
+                sourceSelect,
+                allowMultipleToggle,
+              ],
+            }),
+            makeDeleteBtn(),
+          ],
+        }),
+      );
+
+      const moreBody = createHtmlElement(this.doc, "div", {});
+      moreBody.appendChild(
+        createFormGroup(
+          getString("settings-templates-action-scope-collections"),
+          this.createCollectionMultiPicker(
+            action.scopeCollectionIds || [],
+            (ids) => {
+              action.scopeCollectionIds = ids;
+            },
+          ),
+          undefined,
+          this.doc,
+        ),
+      );
+      moreBody.appendChild(
+        createFormGroup(
+          getString("settings-templates-action-exclude-collections"),
+          this.createCollectionMultiPicker(
+            action.excludedCollectionIds || [],
+            (ids) => {
+              action.excludedCollectionIds = ids;
+            },
+          ),
+          undefined,
+          this.doc,
+        ),
+      );
+
+      const createSubWrap = createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-conditional-wrap",
+      });
+      createSubWrap.hidden = !action.allowCreateSubcollection;
+      createSubWrap.appendChild(
+        createFormGroup(
+          getString("settings-templates-action-create-parents"),
+          this.createCollectionMultiPicker([], () => {}, {
+            allowRootNull: true,
+            selectedNullableIds: action.createUnderParentIds || [],
+            onChangeNullable: (ids) => {
+              action.createUnderParentIds = ids;
+            },
+          }),
+          undefined,
+          this.doc,
+        ),
+      );
+
+      const depthInput = createInput(
+        `act-col-depth-final-${idx}`,
+        "number",
+        String(action.maxNewDepth || 1),
+        "1",
+        this.doc,
+      );
+      depthInput.min = "1";
+      depthInput.addEventListener("input", () => {
+        const n = parseInt(depthInput.value, 10);
+        action.maxNewDepth = Number.isFinite(n) && n >= 1 ? n : 1;
+        this.scheduleDebouncedSave();
+      });
+      createSubWrap.appendChild(
+        createFormGroup(
+          getString("settings-templates-action-max-depth"),
+          depthInput,
+          undefined,
+          this.doc,
+        ),
+      );
+
+      moreBody.appendChild(
+        createToggleSwitch({
+          id: `setting-act-col-create-sub-final-${idx}`,
+          checked: action.allowCreateSubcollection,
+          label: getString("settings-templates-action-allow-create-sub"),
+          doc: this.doc,
+          onChange: (checked) => {
+            action.allowCreateSubcollection = checked;
+            createSubWrap.hidden = !checked;
+            this.saveImmediately();
+          },
+        }),
+      );
+      moreBody.appendChild(createSubWrap);
+
+      moreBody.appendChild(
+        createFormGroup(
+          getString("settings-templates-action-remove-sources"),
+          this.createCollectionMultiPicker(
+            action.removeFromSourceCollectionIds || [],
+            (ids) => {
+              action.removeFromSourceCollectionIds = ids;
+            },
+          ),
+          undefined,
+          this.doc,
+        ),
+      );
+
+      card.appendChild(
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-action-more",
+          children: [
+            createDisclosure({
+              title: getString("settings-templates-v2-action-more"),
+              content: moreBody,
+              expanded: this.expandedActionMoreKeys.has(moreKey),
+              doc: this.doc,
+              onToggle: (open) => {
+                if (open) this.expandedActionMoreKeys.add(moreKey);
+                else this.expandedActionMoreKeys.delete(moreKey);
+              },
+            }).root,
+          ],
+        }),
+      );
+    } else if (action.type === "writeField") {
+      const targetSelect = createSelect(
+        `act-fld-target-final-${idx}`,
+        [
+          {
+            value: "standardField",
+            label: getString("settings-templates-target-standard-field"),
+          },
+          {
+            value: "extraKey",
+            label: getString("settings-templates-target-extra-key"),
+          },
+        ],
+        action.targetType,
+        (val) => {
+          action.targetType = val === "extraKey" ? "extraKey" : "standardField";
+          this.saveImmediately();
+        },
+        this.doc,
+      );
+      const fldInput = createInput(
+        `act-fld-name-final-${idx}`,
+        "text",
+        action.fieldName,
+        "shortTitle / Summary",
+        this.doc,
+      );
+      fldInput.addEventListener("input", () => {
+        action.fieldName = fldInput.value;
+        this.scheduleDebouncedSave();
+      });
+      const modeSelect = createSelect(
+        `act-fld-mode-final-${idx}`,
+        [
+          {
+            value: "overwrite",
+            label: getString("settings-templates-v2-mode-overwrite"),
+          },
+          {
+            value: "append",
+            label: getString("settings-templates-v2-mode-append"),
+          },
+        ],
+        action.writeMode,
+        (val) => {
+          action.writeMode = val === "append" ? "append" : "overwrite";
+          this.saveImmediately();
+        },
+        this.doc,
+      );
+
+      card.appendChild(
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-action-field-grid",
+          children: [
+            this.createPill(
+              getString("settings-templates-v2-action-field-pill"),
+              "default",
+            ),
+            targetSelect,
+            fldInput,
+            modeSelect,
+            makeDeleteBtn(),
+          ],
+        }),
+      );
+
+      if (draft.steps.length > 1 || action.contentSource === "step") {
+        const stepSelect = createSelect(
+          `act-fld-step-final-${idx}`,
+          buildStepSelectOptions(action.stepId, false),
+          action.stepId || stepOptions[0]?.value || "",
+          (val) => {
+            action.stepId = val;
+            this.saveImmediately();
+          },
+          this.doc,
+        );
+        stepSelect.hidden = action.contentSource !== "step";
+
+        const srcSelect = createSelect(
+          `act-fld-src-final-${idx}`,
+          [
+            {
+              value: "merged",
+              label: getString("settings-templates-source-merged"),
+            },
+            {
+              value: "step",
+              label: getString("settings-templates-source-step"),
+            },
+          ],
+          action.contentSource,
+          (val) => {
+            action.contentSource = val === "step" ? "step" : "merged";
+            if (
+              action.contentSource === "step" &&
+              !action.stepId &&
+              stepOptions.length > 0
+            ) {
+              action.stepId = stepOptions[0].value;
+              stepSelect.setValue(action.stepId);
+            }
+            stepSelect.hidden = action.contentSource !== "step";
+            this.saveImmediately();
+          },
+          this.doc,
+        );
+
+        card.appendChild(
+          createHtmlElement(this.doc, "div", {
+            className: "ai-tpl-v2-action-subrow",
+            children: [
+              createHtmlElement(this.doc, "span", {
+                className: "ai-tpl-v2-action-subrow__label",
+                textContent: getString(
+                  "settings-templates-action-content-source",
+                ),
+              }),
+              createHtmlElement(this.doc, "div", {
+                className: "ai-tpl-v2-action-inline-left",
+                children: [srcSelect, stepSelect],
+              }),
+            ],
+          }),
+        );
+      }
+    }
+
+    return card;
+  }
+
+  /* =====================================================================
+   * Shared helpers: Collection multi-picker & Export JSON modal
+   * ===================================================================== */
 
   private createCollectionMultiPicker(
     selectedIds: number[],
@@ -495,21 +3562,6 @@ export class TemplatesSettingsPage {
       nodeMap.set(node.id, node);
     }
 
-    const header = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-col-picker__header",
-    });
-
-    const searchHandle = createSearchInput({
-      placeholder: getString(
-        "settings-templates-collection-search-placeholder",
-      ),
-      doc: this.doc,
-      onInput: (val) => {
-        searchQuery = val.trim().toLowerCase();
-        renderList();
-      },
-    });
-
     const countPill = this.createPill(
       getString("settings-templates-collection-selected-count", {
         args: { count: 0 },
@@ -532,17 +3584,33 @@ export class TemplatesSettingsPage {
         if (options?.selectedNullableIds) {
           options.selectedNullableIds = [];
         }
-        this.markDirty();
+        this.saveImmediately();
         renderChips();
         renderList();
       },
     });
 
-    const meta = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-col-picker__meta",
-      children: [countPill, clearBtn],
+    const searchHandle = createSearchInput({
+      placeholder: getString(
+        "settings-templates-collection-search-placeholder",
+      ),
+      doc: this.doc,
+      onInput: (val) => {
+        searchQuery = val.trim().toLowerCase();
+        renderList();
+      },
     });
-    header.append(searchHandle.container, meta);
+
+    const header = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-col-picker__header",
+      children: [
+        searchHandle.container,
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-col-picker__meta",
+          children: [countPill, clearBtn],
+        }),
+      ],
+    });
 
     const chipsWrap = createHtmlElement(this.doc, "div", {
       className: "ai-tpl-col-chips",
@@ -553,11 +3621,9 @@ export class TemplatesSettingsPage {
 
     const applyToggle = (id: number | null, checked: boolean) => {
       const next = getSelectedSet();
-      if (checked) {
-        next.add(id);
-      } else {
-        next.delete(id);
-      }
+      if (checked) next.add(id);
+      else next.delete(id);
+
       if (isNullable) {
         const arr = Array.from(next);
         options!.selectedNullableIds = arr;
@@ -569,19 +3635,17 @@ export class TemplatesSettingsPage {
         selectedIds = arr;
         onChange(arr);
       }
-      this.markDirty();
+      this.saveImmediately();
       renderChips();
       renderList();
     };
 
     const renderChips = () => {
       const current = Array.from(getSelectedSet());
-      const countText = getString(
+      countPill.textContent = getString(
         "settings-templates-collection-selected-count",
         { args: { count: current.length } },
       );
-      const countSpan = countPill.querySelector("span") || countPill;
-      countSpan.textContent = countText;
       countPill.className =
         current.length > 0 ? "ai-pill ai-pill--info" : "ai-pill";
       clearBtn.disabled = current.length === 0;
@@ -616,19 +3680,44 @@ export class TemplatesSettingsPage {
           applyToggle(id, false);
         });
 
-        const chip = createHtmlElement(this.doc, "span", {
-          className: "ai-tpl-col-chip",
-          title: labelText,
-          children: [
-            createHtmlElement(this.doc, "span", {
-              className: "ai-tpl-col-chip__label",
-              textContent: labelText,
-            }),
-            removeBtn,
-          ],
-        });
-        chipsWrap.appendChild(chip);
+        chipsWrap.appendChild(
+          createHtmlElement(this.doc, "span", {
+            className: "ai-tpl-col-chip",
+            title: labelText,
+            children: [
+              createHtmlElement(this.doc, "span", {
+                className: "ai-tpl-col-chip__label",
+                textContent: labelText,
+              }),
+              removeBtn,
+            ],
+          }),
+        );
       }
+    };
+
+    const createItemRow = (
+      labelText: string,
+      checked: boolean,
+      onToggle: (nextChecked: boolean) => void,
+    ): HTMLElement => {
+      const row = createHtmlElement(this.doc, "label", {
+        className: "ai-tpl-col-item",
+        title: labelText,
+      });
+      const cb = createHtmlElement(this.doc, "input", {
+        attributes: { type: "checkbox" },
+      });
+      cb.checked = checked;
+      cb.addEventListener("change", () => onToggle(cb.checked));
+      row.append(
+        cb,
+        createHtmlElement(this.doc, "span", {
+          className: "ai-tpl-col-item__label",
+          textContent: labelText,
+        }),
+      );
+      return row;
     };
 
     const renderList = () => {
@@ -680,28 +3769,6 @@ export class TemplatesSettingsPage {
           }),
         );
       }
-    };
-
-    const createItemRow = (
-      labelText: string,
-      checked: boolean,
-      onToggle: (nextChecked: boolean) => void,
-    ): HTMLElement => {
-      const row = createHtmlElement(this.doc, "label", {
-        className: "ai-tpl-col-item",
-        title: labelText,
-      });
-      const cb = createHtmlElement(this.doc, "input", {
-        attributes: { type: "checkbox" },
-      });
-      cb.checked = checked;
-      cb.addEventListener("change", () => onToggle(cb.checked));
-      const text = createHtmlElement(this.doc, "span", {
-        className: "ai-tpl-col-item__label",
-        textContent: labelText,
-      });
-      row.append(cb, text);
-      return row;
     };
 
     picker.append(header, chipsWrap, listWrap);
@@ -876,12 +3943,14 @@ export class TemplatesSettingsPage {
       },
     });
 
-    const toolbar = createHtmlElement(this.doc, "div", {
-      className: "ai-json-modal-toolbar",
-      children: [downloadBtn, copyBtn],
-    });
-
-    body.append(toolbar, textarea, statusEl);
+    body.append(
+      createHtmlElement(this.doc, "div", {
+        className: "ai-json-modal-toolbar",
+        children: [downloadBtn, copyBtn],
+      }),
+      textarea,
+      statusEl,
+    );
 
     const closeBtn = createButton({
       label: getString("settings-data-close"),
@@ -898,3088 +3967,5 @@ export class TemplatesSettingsPage {
     });
 
     closeBtn.addEventListener("click", () => handle.close());
-  }
-
-  private openImportJsonModal(): void {
-    const body = createHtmlElement(this.doc, "div", {
-      className: "ai-json-modal-body",
-    });
-
-    const descEl = createHtmlElement(this.doc, "div", {
-      className: "ai-setting-row__desc",
-      textContent: getString("settings-templates-import-desc"),
-    });
-
-    const fileInput = createHtmlElement(this.doc, "input", {
-      attributes: {
-        type: "file",
-        accept: ".json,application/json",
-      },
-      styles: { display: "none" },
-    });
-
-    const fileNameLabel = createHtmlElement(this.doc, "span", {
-      className: "ai-setting-row__desc",
-    });
-
-    const textarea = createHtmlElement(this.doc, "textarea", {
-      id: "setting-template-json-import",
-      className: "ai-textarea ai-json-textarea",
-      attributes: { spellcheck: "false" },
-    });
-    textarea.placeholder = getString("settings-templates-import-placeholder");
-
-    const statusEl = createHtmlElement(this.doc, "div", {
-      className: "ai-json-status",
-      attributes: { role: "status" },
-    });
-
-    const cancelBtn = createButton({
-      label: getString("dialog-button-cancel"),
-      variant: "secondary",
-      doc: this.doc,
-    });
-    const importBtn = createButton({
-      label: getString("settings-templates-import-confirm"),
-      icon: "upload",
-      variant: "primary",
-      disabled: true,
-      doc: this.doc,
-    });
-
-    const validateJson = (): boolean => {
-      const raw = textarea.value.trim();
-      if (!raw) {
-        statusEl.className = "ai-json-status";
-        statusEl.textContent = getString(
-          "settings-templates-import-status-empty",
-        );
-        importBtn.disabled = true;
-        return false;
-      }
-      try {
-        const parsed = JSON.parse(raw) as unknown;
-        if (!parsed || typeof parsed !== "object") {
-          throw new Error(
-            getString("settings-templates-import-object-or-array-required"),
-          );
-        }
-        statusEl.className = "ai-json-status ai-json-status--ok";
-        if (Array.isArray(parsed)) {
-          statusEl.textContent = getString(
-            "settings-templates-import-status-valid-collection",
-            { args: { count: parsed.length } },
-          );
-        } else {
-          const obj = parsed as Record<string, unknown>;
-          if (
-            obj.schema === PROCESSING_TEMPLATE_COLLECTION_EXPORT_SCHEMA &&
-            Array.isArray(obj.templates)
-          ) {
-            statusEl.textContent = getString(
-              "settings-templates-import-status-valid-collection",
-              { args: { count: obj.templates.length } },
-            );
-          } else if (
-            obj.schema === PROCESSING_TEMPLATE_EXPORT_SCHEMA &&
-            obj.template &&
-            typeof obj.template === "object"
-          ) {
-            const tplName = String(
-              (obj.template as Record<string, unknown>).name || "template",
-            );
-            statusEl.textContent = getString(
-              "settings-templates-import-status-valid-single",
-              { args: { name: tplName } },
-            );
-          } else if (typeof obj.name === "string" && Array.isArray(obj.steps)) {
-            statusEl.textContent = getString(
-              "settings-templates-import-status-valid-single",
-              { args: { name: obj.name } },
-            );
-          } else {
-            statusEl.textContent = getString(
-              "settings-templates-import-status-valid-generic",
-            );
-          }
-        }
-        importBtn.disabled = false;
-        return true;
-      } catch (error: any) {
-        statusEl.className = "ai-json-status ai-json-status--error";
-        statusEl.textContent = getString(
-          "settings-templates-import-status-invalid",
-          { args: { message: error?.message || String(error) } },
-        );
-        importBtn.disabled = true;
-        return false;
-      }
-    };
-
-    const chooseFileBtn = createButton({
-      label: getString("settings-templates-import-choose-file"),
-      icon: "folder-open",
-      variant: "secondary",
-      size: "sm",
-      doc: this.doc,
-      onClick: () => fileInput.click(),
-    });
-
-    fileInput.addEventListener("change", () => {
-      const file = fileInput.files?.[0];
-      if (!file) return;
-      void file
-        .text()
-        .then((content) => {
-          textarea.value = content;
-          fileNameLabel.textContent = getString(
-            "settings-templates-import-file-loaded",
-            { args: { name: file.name } },
-          );
-          validateJson();
-        })
-        .catch((error: any) => {
-          statusEl.className = "ai-json-status ai-json-status--error";
-          statusEl.textContent = getString(
-            "settings-templates-import-file-read-failed",
-            { args: { message: error?.message || String(error) } },
-          );
-        });
-    });
-
-    textarea.addEventListener("input", validateJson);
-
-    const toolbar = createHtmlElement(this.doc, "div", {
-      className: "ai-json-modal-toolbar",
-      children: [chooseFileBtn, fileInput, fileNameLabel],
-    });
-
-    body.append(descEl, toolbar, textarea, statusEl);
-    validateJson();
-
-    const handle = openModalSheet({
-      title: getString("settings-templates-import-title"),
-      body,
-      footer: [cancelBtn, importBtn],
-      width: "680px",
-      doc: this.doc,
-    });
-
-    cancelBtn.addEventListener("click", () => handle.close());
-    importBtn.addEventListener("click", () => {
-      if (!validateJson()) return;
-      const raw = textarea.value.trim();
-      try {
-        const imported = TemplateStore.importTemplates(raw);
-        if (imported.length > 0) {
-          this.commitLoadedState(imported[0], false);
-        }
-        syncTemplateStatusColumns();
-        void notifyTemplateMenusChanged();
-        handle.close();
-        this.showToast(
-          getString("settings-templates-import-success", {
-            args: { count: imported.length },
-          }),
-          "success",
-        );
-        this.render();
-      } catch (error: any) {
-        statusEl.className = "ai-json-status ai-json-status--error";
-        statusEl.textContent = getString("settings-templates-import-failed", {
-          args: { message: error?.message || String(error) },
-        });
-        this.showToast(
-          getString("settings-templates-import-failed", {
-            args: { message: error?.message || String(error) },
-          }),
-          "error",
-        );
-      }
-    });
-  }
-
-  private async confirmDiscardForSwitch(): Promise<boolean> {
-    if (!this.isDirty()) return true;
-    const name =
-      this.draft?.name?.trim() ||
-      getString("settings-templates-default-new-name");
-    return await openConfirmSheet({
-      title: getString("settings-templates-unsaved-switch-title"),
-      message: getString("settings-templates-unsaved-switch-message", {
-        args: { name },
-      }),
-      confirmLabel: getString("settings-templates-unsaved-confirm-discard"),
-      cancelLabel: getString("ui-confirm-cancel"),
-      danger: true,
-      doc: this.doc,
-    });
-  }
-
-  public render(): void {
-    this.container.innerHTML = "";
-    this.collectionNodes = getAllLibraryCollections();
-    this.switcherSelectEl = null;
-    this.switcherMetaEl = null;
-    this.tabContentEl = null;
-    this.segmentedHandle = null;
-    this.saveBarEl = null;
-    this.saveStatusIconWrapEl = null;
-    this.saveStatusTextEl = null;
-    this.discardBtnEl = null;
-    this.saveBtnEl = null;
-
-    const templates = TemplateStore.listTemplates();
-    if (!this.isNewDraft) {
-      if (!this.selectedTemplateId && templates.length > 0) {
-        this.commitLoadedState(templates[0], false);
-      } else if (this.selectedTemplateId) {
-        const found = templates.find((t) => t.id === this.selectedTemplateId);
-        if (found) {
-          if (!this.draft || this.draft.id !== this.selectedTemplateId) {
-            this.commitLoadedState(found, false);
-          } else if (!this.isDirty()) {
-            this.commitLoadedState(found, false);
-          }
-        } else if (templates.length > 0) {
-          this.commitLoadedState(templates[0], false);
-        } else {
-          this.commitLoadedState(null, false);
-        }
-      }
-    }
-
-    const page = createHtmlElement(this.doc, "div", {
-      className: "ai-page ai-settings-page ai-tpl-page",
-    });
-
-    // 页头 + 全局操作按钮
-    const header = createHtmlElement(this.doc, "header", {
-      className: "ai-page__header",
-      children: [
-        createHtmlElement(this.doc, "div", {
-          className: "ai-page__header-main",
-          children: [
-            createHtmlElement(this.doc, "h2", {
-              className: "ai-page__title",
-              textContent: getString("settings-templates-title"),
-            }),
-            createHtmlElement(this.doc, "p", {
-              className: "ai-page__subtitle",
-              textContent: getString("settings-templates-description"),
-            }),
-          ],
-        }),
-        createHtmlElement(this.doc, "div", {
-          className: "ai-page__actions",
-          children: [
-            createButton({
-              label: getString("settings-templates-new"),
-              icon: "plus",
-              variant: "primary",
-              size: "sm",
-              doc: this.doc,
-              onClick: () => void this.handleCreateNew(),
-            }),
-            createButton({
-              label: getString("settings-templates-import"),
-              icon: "upload",
-              variant: "secondary",
-              size: "sm",
-              doc: this.doc,
-              onClick: () => {
-                void (async () => {
-                  if (!(await this.confirmDiscardForSwitch())) return;
-                  this.openImportJsonModal();
-                })();
-              },
-            }),
-            createButton({
-              label: getString("settings-templates-export-all"),
-              icon: "download",
-              variant: "secondary",
-              size: "sm",
-              doc: this.doc,
-              onClick: () =>
-                this.openJsonModal(
-                  getString("settings-templates-export-all-title"),
-                  TemplateStore.exportAllTemplates(),
-                  "zotero-aiuto-templates-all.json",
-                ),
-            }),
-          ],
-        }),
-      ],
-    });
-    page.appendChild(header);
-
-    // 顶部紧凑模板切换工具栏（完全移除左侧二级侧栏）
-    page.appendChild(this.renderSwitcherBar(templates));
-
-    const draft = this.draft;
-    if (!draft) {
-      page.appendChild(
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-empty-state",
-          textContent: getString("settings-templates-switcher-empty"),
-        }),
-      );
-      this.container.appendChild(page);
-      return;
-    }
-
-    // 3 分段子视图切换器
-    const segmentedWrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-segmented-wrap",
-    });
-    this.segmentedHandle = createSegmentedControl<TemplateEditorTab>({
-      options: [
-        {
-          value: "basics",
-          label: getString("settings-templates-tab-basics"),
-          icon: "sliders",
-        },
-        {
-          value: "steps",
-          label: getString("settings-templates-tab-steps"),
-          icon: "layers",
-        },
-        {
-          value: "actions",
-          label: getString("settings-templates-tab-actions"),
-          icon: "wand",
-        },
-      ],
-      value: this.activeTab,
-      ariaLabel: getString("settings-templates-tab-aria"),
-      doc: this.doc,
-      onChange: (nextTab) => {
-        this.activeTab = nextTab;
-        this.renderActiveTab();
-      },
-    });
-    segmentedWrap.appendChild(this.segmentedHandle.element);
-    page.appendChild(segmentedWrap);
-
-    // 当前分段内容容器
-    this.tabContentEl = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-tab-panel",
-    });
-    page.appendChild(this.tabContentEl);
-
-    // 底部毛玻璃显式保存浮动栏
-    page.appendChild(this.renderSaveBar());
-
-    this.container.appendChild(page);
-    this.renderActiveTab();
-    this.syncSaveBar();
-  }
-
-  private renderSwitcherBar(templates: ProcessingTemplate[]): HTMLElement {
-    const bar = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-switcher",
-    });
-
-    const left = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-switcher__left",
-    });
-
-    const selectOptions = templates.map((tpl) => ({
-      value: tpl.id,
-      label: this.formatTemplateOptionLabel(tpl),
-    }));
-
-    if (this.isNewDraft && this.draft) {
-      selectOptions.unshift({
-        value: this.draft.id,
-        label: getString("settings-templates-option-unsaved", {
-          args: {
-            name:
-              this.draft.name.trim() ||
-              getString("settings-templates-default-new-name"),
-          },
-        }),
-      });
-    }
-
-    if (selectOptions.length > 0) {
-      const selectWrap = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-switcher__select-wrap",
-      });
-      const currentVal = this.selectedTemplateId || selectOptions[0].value;
-      const selectEl = createSelect(
-        "tpl-switcher",
-        selectOptions,
-        currentVal,
-        (nextId) => {
-          void this.handleSelectTemplate(nextId);
-        },
-        this.doc,
-      );
-      selectEl.setAttribute(
-        "aria-label",
-        getString("settings-templates-switcher-label"),
-      );
-      this.switcherSelectEl = selectEl;
-      selectWrap.appendChild(selectEl);
-      left.appendChild(selectWrap);
-    }
-
-    this.switcherMetaEl = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-switcher__meta",
-    });
-    left.appendChild(this.switcherMetaEl);
-    this.refreshSwitcherMeta();
-
-    const actions = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-switcher__actions",
-    });
-    const draft = this.draft;
-    if (draft) {
-      actions.appendChild(
-        createButton({
-          label: getString("settings-templates-duplicate"),
-          icon: "copy",
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => void this.handleDuplicate(),
-        }),
-      );
-      actions.appendChild(
-        createButton({
-          label: getString("settings-templates-export-single"),
-          icon: "download",
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => {
-            let json =
-              this.isNewDraft || this.isDirty()
-                ? null
-                : TemplateStore.exportTemplate(draft.id);
-            if (!json) {
-              try {
-                json = exportTemplateJson(draft);
-              } catch {
-                json = JSON.stringify(draft, null, 2);
-              }
-            }
-            const slug = sanitizeFilenameSegment(draft.name || draft.id);
-            this.openJsonModal(
-              getString("settings-templates-export-single-title", {
-                args: { name: draft.name },
-              }),
-              json,
-              `zotero-aiuto-template-${slug}.json`,
-            );
-          },
-        }),
-      );
-      if (draft.builtin) {
-        actions.appendChild(
-          createButton({
-            label: getString("settings-templates-reset-builtin"),
-            icon: "rotate-ccw",
-            variant: "secondary",
-            size: "sm",
-            doc: this.doc,
-            onClick: () => void this.handleResetBuiltin(),
-          }),
-        );
-      } else {
-        actions.appendChild(
-          createButton({
-            label: getString("settings-templates-delete"),
-            icon: "trash",
-            variant: "danger-outline",
-            size: "sm",
-            doc: this.doc,
-            onClick: () => void this.handleDelete(),
-          }),
-        );
-      }
-    }
-
-    bar.append(left, actions);
-    return bar;
-  }
-
-  private renderSaveBar(): HTMLElement {
-    const bar = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-savebar",
-      attributes: { role: "region", "aria-live": "polite" },
-    });
-
-    this.saveStatusIconWrapEl = createHtmlElement(this.doc, "span", {
-      styles: { display: "inline-flex", alignItems: "center" },
-    });
-    this.saveStatusTextEl = createHtmlElement(this.doc, "span", {
-      textContent: getString("settings-templates-savebar-clean"),
-    });
-
-    const status = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-savebar__status",
-      children: [this.saveStatusIconWrapEl, this.saveStatusTextEl],
-    });
-
-    this.discardBtnEl = createButton({
-      label: getString("settings-templates-discard"),
-      icon: "rotate-ccw",
-      variant: "secondary",
-      size: "sm",
-      disabled: true,
-      doc: this.doc,
-      onClick: () => this.handleDiscard(),
-    });
-
-    this.saveBtnEl = createButton({
-      label: getString("settings-templates-save"),
-      icon: "check",
-      variant: "primary",
-      size: "sm",
-      disabled: true,
-      doc: this.doc,
-      onClick: () => this.handleSave(),
-    });
-
-    const actions = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-savebar__actions",
-      children: [this.discardBtnEl, this.saveBtnEl],
-    });
-
-    bar.append(status, actions);
-    this.saveBarEl = bar;
-    return bar;
-  }
-
-  private async handleSelectTemplate(nextId: string): Promise<void> {
-    if (!nextId || nextId === this.selectedTemplateId) return;
-    if (this.isSwitchingTemplate) return;
-    this.isSwitchingTemplate = true;
-    try {
-      const allowed = await this.confirmDiscardForSwitch();
-      if (!allowed) {
-        if (this.selectedTemplateId && this.switcherSelectEl) {
-          this.switcherSelectEl.setValue(this.selectedTemplateId);
-        }
-        return;
-      }
-      const found = TemplateStore.listTemplates().find((t) => t.id === nextId);
-      if (!found) return;
-      this.commitLoadedState(found, false);
-      this.render();
-    } catch (error) {
-      ztoolkit.log("[TemplatesSettingsPage] 切换模板失败:", error);
-    } finally {
-      this.isSwitchingTemplate = false;
-    }
-  }
-
-  private async handleCreateNew(): Promise<void> {
-    const allowed = await this.confirmDiscardForSwitch();
-    if (!allowed) return;
-
-    const id = `tpl-${Date.now().toString(36)}`;
-    const newTemplate: ProcessingTemplate = {
-      id,
-      name: getString("settings-templates-default-new-name"),
-      description: "",
-      enabled: true,
-      builtin: false,
-      inputs: {
-        metadataAndAbstract: true,
-        itemFields: [],
-        extraKeys: [],
-        existingNotes: {
-          enabled: false,
-          titlePattern: "",
-          matchMode: "template",
-          maxChars: 8000,
-        },
-        itemTags: false,
-        libraryAllTags: false,
-        libraryAllCollections: false,
-        attachmentFulltext: true,
-      },
-      skipRules: {
-        enabled: false,
-        logic: "OR",
-        conditions: [],
-      },
-      steps: [
-        {
-          id: "step_1",
-          name: getString("settings-templates-default-step-name"),
-          mode: "single",
-          sectionTitleTemplate: "",
-          includeInMergedOutput: true,
-          promptTemplate: "{{title}}\n\n{{abstract}}",
-        },
-      ],
-      finalActions: [
-        {
-          type: "writeNote",
-          titleTemplate: "[AI] {{title}}",
-          noteTags: [getTemplateNoteTag(id)],
-          writeMode: "overwrite",
-          contentSource: "merged",
-        },
-      ],
-      registerStatusColumn: false,
-    };
-    this.commitLoadedState(newTemplate, true);
-    this.render();
-  }
-
-  private handleDiscard(): void {
-    if (!this.isDirty()) return;
-    this.discardDraftChanges();
-    this.showToast(getString("settings-templates-discard-success"), "info");
-    this.render();
-  }
-
-  private handleSave(): void {
-    if (!this.draft) return;
-    try {
-      const saved = TemplateStore.saveTemplate(this.draft);
-      this.commitLoadedState(saved, false);
-      syncTemplateStatusColumns();
-      void notifyTemplateMenusChanged();
-      this.showToast(getString("settings-templates-save-success"), "success");
-      this.render();
-    } catch (error: any) {
-      this.showToast(
-        getString("settings-templates-save-failed", {
-          args: { message: error?.message || String(error) },
-        }),
-        "error",
-      );
-    }
-  }
-
-  private async handleDuplicate(): Promise<void> {
-    if (!this.draft) return;
-    if (this.isDirty()) {
-      const allowed = await this.confirmDiscardForSwitch();
-      if (!allowed) return;
-      this.discardDraftChanges();
-      if (!this.draft) return;
-    }
-    const oldId = this.draft.id;
-    const oldNoteTag = getTemplateNoteTag(oldId);
-    const id = `tpl-${Date.now().toString(36)}`;
-    const newNoteTag = getTemplateNoteTag(id);
-    const copy = cloneProcessingTemplate(this.draft);
-    copy.id = id;
-    copy.name = `${copy.name} ${getString("settings-templates-copy-suffix")}`;
-    copy.builtin = false;
-    const rewriteNoteTags = (actions?: TemplateAction[]) => {
-      if (!actions) return;
-      for (const action of actions) {
-        if (action.type === "writeNote" && Array.isArray(action.noteTags)) {
-          action.noteTags = action.noteTags.map((tag) =>
-            tag === oldNoteTag ? newNoteTag : tag,
-          );
-        }
-      }
-    };
-    rewriteNoteTags(copy.finalActions);
-    for (const step of copy.steps) {
-      rewriteNoteTags(step.actions);
-    }
-    try {
-      const saved = TemplateStore.saveTemplate(copy);
-      this.commitLoadedState(saved, false);
-      syncTemplateStatusColumns();
-      void notifyTemplateMenusChanged();
-      this.showToast(
-        getString("settings-templates-duplicate-success"),
-        "success",
-      );
-      this.render();
-    } catch (error: any) {
-      this.showToast(
-        getString("settings-templates-save-failed", {
-          args: { message: error?.message || String(error) },
-        }),
-        "error",
-      );
-    }
-  }
-
-  private async handleDelete(): Promise<void> {
-    if (!this.draft || this.draft.builtin) return;
-    const ok = await openConfirmSheet({
-      title: getString("settings-templates-delete-title"),
-      message: getString("settings-templates-delete-confirm", {
-        args: { name: this.draft.name },
-      }),
-      confirmLabel: getString("settings-templates-delete"),
-      cancelLabel: getString("ui-confirm-cancel"),
-      danger: true,
-      doc: this.doc,
-    });
-    if (!ok) return;
-
-    if (!this.isNewDraft) {
-      TemplateStore.deleteTemplate(this.draft.id);
-      syncTemplateStatusColumns();
-      void notifyTemplateMenusChanged();
-    }
-    this.commitLoadedState(null, false);
-    this.showToast(getString("settings-templates-delete-success"), "success");
-    this.render();
-  }
-
-  private async handleResetBuiltin(): Promise<void> {
-    if (!this.draft?.builtin) return;
-    const builtin = getBuiltinProcessingTemplateById(this.draft.id);
-    if (!builtin) return;
-    const ok = await openConfirmSheet({
-      title: getString("settings-templates-reset-builtin-title"),
-      message: getString("settings-templates-reset-builtin-confirm", {
-        args: { name: this.draft.name },
-      }),
-      confirmLabel: getString("settings-templates-reset-builtin"),
-      cancelLabel: getString("ui-confirm-cancel"),
-      danger: true,
-      doc: this.doc,
-    });
-    if (!ok) return;
-
-    const restored = TemplateStore.resetBuiltinTemplate(this.draft.id);
-    this.commitLoadedState(restored, false);
-    syncTemplateStatusColumns();
-    void notifyTemplateMenusChanged();
-    this.showToast(
-      getString("settings-templates-reset-builtin-success"),
-      "success",
-    );
-    this.render();
-  }
-
-  private renderActiveTab(): void {
-    if (!this.tabContentEl || !this.draft) return;
-    this.tabContentEl.textContent = "";
-
-    try {
-      if (this.activeTab === "basics") {
-        this.tabContentEl.appendChild(this.renderBasicGroup(this.draft));
-        this.tabContentEl.appendChild(
-          this.renderTemplateOverridesGroup(this.draft),
-        );
-        this.tabContentEl.appendChild(this.renderInputsGroup(this.draft));
-        this.tabContentEl.appendChild(this.renderSkipRulesGroup(this.draft));
-      } else if (this.activeTab === "steps") {
-        this.tabContentEl.appendChild(this.renderStepsTab(this.draft));
-      } else {
-        this.tabContentEl.appendChild(this.renderFinalActionsTab(this.draft));
-      }
-    } catch (error) {
-      ztoolkit.log(
-        `[TemplatesSettingsPage] 渲染模板标签页失败 (${this.activeTab}):`,
-        error,
-      );
-    }
-  }
-
-  /* =====================================================================
-   * Tab 1: 基础与触发（基础配置 + 输入源 + 跳过规则）
-   * ===================================================================== */
-
-  private renderBasicGroup(draft: ProcessingTemplate): HTMLElement {
-    const group = createInsetGroup({
-      title: getString("settings-templates-section-basic"),
-      doc: this.doc,
-    });
-
-    const nameInput = createInput(
-      "tpl-name",
-      "text",
-      draft.name,
-      getString("settings-templates-name-placeholder"),
-      this.doc,
-    );
-    nameInput.classList.add("ai-settings-control-w-lg");
-    nameInput.addEventListener("input", () => {
-      draft.name = nameInput.value;
-      this.markDirty();
-    });
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-templates-name-label"),
-        control: nameInput,
-        doc: this.doc,
-      }),
-    );
-
-    const descInput = createInput(
-      "tpl-desc",
-      "text",
-      draft.description || "",
-      getString("settings-templates-desc-placeholder"),
-      this.doc,
-    );
-    descInput.classList.add("ai-settings-control-w-lg");
-    descInput.addEventListener("input", () => {
-      draft.description = descInput.value;
-      this.markDirty();
-    });
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-templates-desc-label"),
-        control: descInput,
-        doc: this.doc,
-      }),
-    );
-
-    const enabledToggle = createToggleSwitch({
-      id: "setting-tpl-enabled",
-      checked: draft.enabled,
-      doc: this.doc,
-      onChange: (checked) => {
-        draft.enabled = checked;
-        this.markDirty();
-      },
-    });
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-templates-enabled-label"),
-        description: getString("settings-templates-enabled-help"),
-        control: enabledToggle,
-        doc: this.doc,
-      }),
-    );
-
-    const endpoints = LLMEndpointManager.getEndpoints();
-    const endpointOptions = [
-      { value: "", label: getString("settings-templates-endpoint-global") },
-      ...endpoints.map((ep) => ({
-        value: ep.id,
-        label: ep.enabled
-          ? `${ep.name} (${ep.model || ep.providerType})`
-          : `${ep.name} (${ep.model || ep.providerType}) [${getString("endpoint-disabled")}]`,
-      })),
-    ];
-    const boundEndpointId = draft.endpointId?.trim() || "";
-    if (boundEndpointId && !endpoints.some((ep) => ep.id === boundEndpointId)) {
-      endpointOptions.push({
-        value: boundEndpointId,
-        label: getString("settings-templates-endpoint-missing", {
-          args: { id: boundEndpointId },
-        }),
-      });
-    }
-    const endpointSelect = createSelect(
-      "tpl-endpoint",
-      endpointOptions,
-      boundEndpointId,
-      (val) => {
-        draft.endpointId = val || undefined;
-        this.markDirty();
-      },
-      this.doc,
-    );
-    endpointSelect.classList.add("ai-settings-control-w-lg");
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-templates-endpoint-label"),
-        description: getString("settings-templates-endpoint-help"),
-        control: endpointSelect,
-        doc: this.doc,
-      }),
-    );
-
-    const colToggle = createToggleSwitch({
-      id: "setting-tpl-register-column",
-      checked: Boolean(draft.registerStatusColumn),
-      doc: this.doc,
-      onChange: (checked) => {
-        draft.registerStatusColumn = checked;
-        this.markDirty();
-      },
-    });
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-templates-register-column-label"),
-        description: getString("settings-templates-register-column-help"),
-        control: colToggle,
-        doc: this.doc,
-      }),
-    );
-
-    return group.root;
-  }
-
-  private renderTemplateOverridesGroup(draft: ProcessingTemplate): HTMLElement {
-    const group = createInsetGroup({
-      title: getString("settings-templates-section-overrides"),
-      description: getString("settings-templates-section-overrides-desc"),
-      doc: this.doc,
-    });
-
-    const language = draft.outputLanguage?.trim() || "";
-    const languagePresetValues = new Set([
-      "",
-      OUTPUT_LANGUAGE_ZH_CN,
-      "English",
-      OUTPUT_LANGUAGE_JA,
-    ]);
-    const languagePreset = languagePresetValues.has(language)
-      ? language
-      : "__custom__";
-    const customLanguageInput = createInput(
-      "tpl-output-language-custom",
-      "text",
-      languagePreset === "__custom__" ? language : "",
-      getString("settings-output-language-placeholder"),
-      this.doc,
-    );
-    customLanguageInput.classList.add("ai-settings-control-w-lg");
-    const customLanguageRow = createSettingRow({
-      label: getString("settings-output-language-custom-label"),
-      control: customLanguageInput,
-      doc: this.doc,
-    });
-    customLanguageRow.hidden = languagePreset !== "__custom__";
-
-    const languageSelect = createSelect(
-      "tpl-output-language",
-      [
-        {
-          value: "",
-          label: getString("settings-templates-output-language-follow"),
-        },
-        {
-          value: OUTPUT_LANGUAGE_ZH_CN,
-          label: getString("settings-output-language-preset-zh-cn"),
-        },
-        {
-          value: "English",
-          label: getString("settings-output-language-preset-en"),
-        },
-        {
-          value: OUTPUT_LANGUAGE_JA,
-          label: getString("settings-output-language-preset-ja"),
-        },
-        {
-          value: "__custom__",
-          label: getString("settings-output-language-preset-custom"),
-        },
-      ],
-      languagePreset,
-      (value) => {
-        if (value === "__custom__") {
-          customLanguageRow.hidden = false;
-          customLanguageInput.focus();
-          draft.outputLanguage = customLanguageInput.value.trim() || undefined;
-        } else {
-          customLanguageRow.hidden = true;
-          draft.outputLanguage = value || undefined;
-          customLanguageInput.value = "";
-        }
-        this.markDirty();
-      },
-      this.doc,
-    );
-    languageSelect.classList.add("ai-settings-control-w-lg");
-    customLanguageInput.addEventListener("input", () => {
-      if (languageSelect.getValue() === "__custom__") {
-        draft.outputLanguage = customLanguageInput.value.trim() || undefined;
-        this.markDirty();
-      }
-    });
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-output-language-label"),
-        description: getString("settings-output-language-help"),
-        control: languageSelect,
-        doc: this.doc,
-      }),
-    );
-    group.appendRow(customLanguageRow);
-
-    const domainLabels: Record<OutputLanguageDomain, string> = {
-      general: "settings-output-language-domain-general",
-      science: "settings-output-language-domain-science",
-      engineering: "settings-output-language-domain-engineering",
-      arts: "settings-output-language-domain-arts",
-      business: "settings-output-language-domain-business",
-      humanities: "settings-output-language-domain-humanities",
-      medicine: "settings-output-language-domain-medicine",
-      law: "settings-output-language-domain-law",
-    };
-    const domainSelect = createSelect(
-      "tpl-output-language-domain",
-      [
-        {
-          value: "",
-          label: getString("settings-templates-output-language-domain-follow"),
-        },
-        ...OUTPUT_LANGUAGE_DOMAINS.map((domain) => ({
-          value: domain,
-          label: getString(domainLabels[domain]),
-        })),
-      ],
-      draft.outputLanguageDomain || "",
-      (value) => {
-        draft.outputLanguageDomain = (value || undefined) as
-          OutputLanguageDomain | undefined;
-        this.markDirty();
-      },
-      this.doc,
-    );
-    domainSelect.classList.add("ai-settings-control-w-lg");
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-output-language-domain-label"),
-        description: getString("settings-output-language-domain-help"),
-        control: domainSelect,
-        doc: this.doc,
-      }),
-    );
-
-    const pdfModeSelect = createSelect(
-      "tpl-pdf-mode",
-      [
-        { value: "", label: getString("settings-templates-pdf-mode-follow") },
-        { value: "base64", label: getString("settings-api-pdf-mode-base64") },
-        { value: "text", label: getString("settings-api-pdf-mode-text") },
-        { value: "mineru", label: getString("settings-api-pdf-mode-mineru") },
-      ],
-      draft.pdfModeOverride || "",
-      (value) => {
-        draft.pdfModeOverride =
-          value === "base64" || value === "text" || value === "mineru"
-            ? value
-            : undefined;
-        this.markDirty();
-      },
-      this.doc,
-    );
-    pdfModeSelect.classList.add("ai-settings-control-w-lg");
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-api-pdf-mode-label"),
-        description: getString("settings-api-pdf-mode-help"),
-        control: pdfModeSelect,
-        doc: this.doc,
-      }),
-    );
-
-    const overrides = draft.generationOverrides || {};
-    const overrideField = (
-      key: "temperature" | "topP" | "maxOutputTokens",
-      labelId: string,
-      helpId: string,
-      fallback: string,
-      inputType: "number",
-      min: string,
-      max?: string,
-      step?: string,
-    ) => {
-      const input = createInput(
-        `tpl-generation-${key}`,
-        inputType,
-        overrides[key] === undefined ? "" : String(overrides[key]),
-        fallback,
-        this.doc,
-      );
-      input.classList.add("ai-settings-control-w-sm");
-      input.min = min;
-      if (max) input.max = max;
-      if (step) input.step = step;
-      const toggle = createToggleSwitch({
-        id: `tpl-generation-${key}-enabled`,
-        checked: overrides[key] !== undefined,
-        doc: this.doc,
-        onChange: (checked) => {
-          if (!checked) {
-            if (draft.generationOverrides) {
-              delete draft.generationOverrides[key];
-              if (Object.keys(draft.generationOverrides).length === 0) {
-                draft.generationOverrides = undefined;
-              }
-            }
-          } else {
-            const parsed = Number(input.value || fallback);
-            draft.generationOverrides = {
-              ...(draft.generationOverrides || {}),
-              [key]: Number.isFinite(parsed) ? parsed : Number(fallback),
-            };
-            input.value = String(draft.generationOverrides[key]);
-          }
-          input.disabled = !checked;
-          this.markDirty();
-        },
-      });
-      input.disabled = overrides[key] === undefined;
-      input.addEventListener("input", () => {
-        if (input.disabled) return;
-        const parsed = Number(input.value);
-        if (!Number.isFinite(parsed)) return;
-        draft.generationOverrides = {
-          ...(draft.generationOverrides || {}),
-          [key]: parsed,
-        };
-        this.markDirty();
-      });
-      return createSettingRow({
-        label: getString(labelId),
-        description: `${getString(helpId)} ${getString("settings-templates-generation-override-enable")}`,
-        control: createHtmlElement(this.doc, "div", {
-          className: "ai-settings-inline",
-          children: [toggle, input],
-        }),
-        doc: this.doc,
-      });
-    };
-
-    const generationGroup = createInsetGroup({
-      title: getString("settings-api-group-generation"),
-      description: getString("settings-templates-section-overrides-desc"),
-      doc: this.doc,
-    });
-    generationGroup.appendRow(
-      overrideField(
-        "temperature",
-        "settings-api-temperature-label",
-        "settings-api-temperature-help",
-        String(getPref("temperature") || "0.7"),
-        "number",
-        "0",
-        "2",
-        "0.1",
-      ),
-    );
-    generationGroup.appendRow(
-      overrideField(
-        "topP",
-        "settings-api-top-p-label",
-        "settings-api-top-p-help",
-        String(getPref("topP") || "1.0"),
-        "number",
-        "0",
-        "1",
-        "0.05",
-      ),
-    );
-    generationGroup.appendRow(
-      overrideField(
-        "maxOutputTokens",
-        "settings-api-max-tokens-label",
-        "settings-api-max-tokens-help",
-        String(getPref("maxTokens") || "81920"),
-        "number",
-        "1",
-        undefined,
-        "1",
-      ),
-    );
-    group.card.appendChild(generationGroup.root);
-    return group.root;
-  }
-
-  private renderInputsGroup(draft: ProcessingTemplate): HTMLElement {
-    const group = createInsetGroup({
-      title: getString("settings-templates-section-inputs"),
-      doc: this.doc,
-    });
-
-    const toggleItems: Array<{
-      id: string;
-      label: string;
-      checked: boolean;
-      onChange: (v: boolean) => void;
-    }> = [
-      {
-        id: "tpl-input-metadata",
-        label: getString("settings-templates-input-metadata"),
-        checked: draft.inputs.metadataAndAbstract,
-        onChange: (v) => {
-          draft.inputs.metadataAndAbstract = v;
-          this.markDirty();
-        },
-      },
-      {
-        id: "tpl-input-attachment",
-        label: getString("settings-templates-input-attachment"),
-        checked: draft.inputs.attachmentFulltext,
-        onChange: (v) => {
-          draft.inputs.attachmentFulltext = v;
-          this.markDirty();
-        },
-      },
-      {
-        id: "tpl-input-item-tags",
-        label: getString("settings-templates-input-item-tags"),
-        checked: draft.inputs.itemTags,
-        onChange: (v) => {
-          draft.inputs.itemTags = v;
-          this.markDirty();
-        },
-      },
-      {
-        id: "tpl-input-all-tags",
-        label: getString("settings-templates-input-all-tags"),
-        checked: draft.inputs.libraryAllTags,
-        onChange: (v) => {
-          draft.inputs.libraryAllTags = v;
-          this.markDirty();
-        },
-      },
-      {
-        id: "tpl-input-all-collections",
-        label: getString("settings-templates-input-all-collections"),
-        checked: draft.inputs.libraryAllCollections,
-        onChange: (v) => {
-          draft.inputs.libraryAllCollections = v;
-          this.markDirty();
-        },
-      },
-    ];
-
-    for (const item of toggleItems) {
-      group.appendRow(
-        createSettingRow({
-          label: item.label,
-          control: createToggleSwitch({
-            id: `setting-${item.id}`,
-            checked: item.checked,
-            doc: this.doc,
-            onChange: item.onChange,
-          }),
-          doc: this.doc,
-        }),
-      );
-    }
-
-    const fieldsInput = createInput(
-      "tpl-item-fields",
-      "text",
-      draft.inputs.itemFields.join(", "),
-      "shortTitle, publicationTitle, archive",
-      this.doc,
-    );
-    fieldsInput.addEventListener("input", () => {
-      draft.inputs.itemFields = parseCommaList(fieldsInput.value);
-      this.markDirty();
-    });
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-templates-input-fields-label"),
-        control: fieldsInput,
-        stacked: true,
-        doc: this.doc,
-      }),
-    );
-
-    const extraInput = createInput(
-      "tpl-extra-keys",
-      "text",
-      draft.inputs.extraKeys.join(", "),
-      "Citation Key, arXiv, Rating",
-      this.doc,
-    );
-    extraInput.addEventListener("input", () => {
-      draft.inputs.extraKeys = parseCommaList(extraInput.value);
-      this.markDirty();
-    });
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-templates-input-extra-label"),
-        control: extraInput,
-        stacked: true,
-        doc: this.doc,
-      }),
-    );
-
-    const initialExisting = draft.inputs.existingNotes;
-    const ensureExistingNotes = () => {
-      if (!draft.inputs.existingNotes) {
-        draft.inputs.existingNotes = {
-          enabled: false,
-          titlePattern: "",
-          matchMode: "template",
-          maxChars: 8000,
-        };
-      }
-      return draft.inputs.existingNotes;
-    };
-
-    const existingFieldsWrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-nested-fields",
-    });
-    existingFieldsWrap.hidden = !initialExisting?.enabled;
-
-    const notesGrid = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-inline-grid-3",
-    });
-    const matchModeSelect = createSelect(
-      "tpl-existing-note-mode",
-      [
-        {
-          value: "template",
-          label: getString("settings-templates-mode-template"),
-        },
-        {
-          value: "regex",
-          label: getString("settings-templates-mode-regex"),
-        },
-      ],
-      initialExisting?.matchMode === "regex" ? "regex" : "template",
-      (val) => {
-        ensureExistingNotes().matchMode =
-          val === "regex" ? "regex" : "template";
-        this.markDirty();
-      },
-      this.doc,
-    );
-    const patInput = createInput(
-      "tpl-existing-note-pattern",
-      "text",
-      initialExisting?.titlePattern || "",
-      getString("settings-templates-input-existing-pattern-placeholder"),
-      this.doc,
-    );
-    patInput.addEventListener("input", () => {
-      ensureExistingNotes().titlePattern = patInput.value;
-      this.markDirty();
-    });
-    const maxCharsInput = createInput(
-      "tpl-existing-note-max-chars",
-      "number",
-      String(initialExisting?.maxChars || 8000),
-      "8000",
-      this.doc,
-    );
-    maxCharsInput.addEventListener("input", () => {
-      const n = parseInt(maxCharsInput.value, 10);
-      ensureExistingNotes().maxChars =
-        Number.isFinite(n) && n > 0 ? n : undefined;
-      this.markDirty();
-    });
-    notesGrid.append(
-      createFormGroup(
-        getString("settings-templates-input-existing-mode-label"),
-        matchModeSelect,
-        undefined,
-        this.doc,
-      ),
-      createFormGroup(
-        getString("settings-templates-input-existing-pattern-label"),
-        patInput,
-        undefined,
-        this.doc,
-      ),
-      createFormGroup(
-        getString("settings-templates-input-existing-maxchars-label"),
-        maxCharsInput,
-        undefined,
-        this.doc,
-      ),
-    );
-    existingFieldsWrap.appendChild(notesGrid);
-
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-templates-input-existing-notes"),
-        control: createToggleSwitch({
-          id: "setting-tpl-existing-notes-enabled",
-          checked: Boolean(initialExisting?.enabled),
-          doc: this.doc,
-          onChange: (checked) => {
-            ensureExistingNotes().enabled = checked;
-            existingFieldsWrap.hidden = !checked;
-            this.markDirty();
-          },
-        }),
-        doc: this.doc,
-      }),
-    );
-    group.appendRow(existingFieldsWrap);
-
-    return group.root;
-  }
-
-  private renderSkipRulesGroup(draft: ProcessingTemplate): HTMLElement {
-    const countPill = this.createPill(
-      getString("settings-templates-skip-count", {
-        args: { count: draft.skipRules.conditions.length },
-      }),
-      draft.skipRules.conditions.length > 0 ? "info" : "default",
-    );
-
-    const group = createInsetGroup({
-      title: getString("settings-templates-section-skip-rules"),
-      headerAction: countPill,
-      doc: this.doc,
-    });
-
-    const bodyWrap = createHtmlElement(this.doc, "div", {
-      className: draft.skipRules.enabled
-        ? "ai-tpl-group-body"
-        : "ai-tpl-group-body is-muted",
-    });
-
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-templates-skip-enabled"),
-        control: createToggleSwitch({
-          id: "setting-tpl-skip-enabled",
-          checked: draft.skipRules.enabled,
-          doc: this.doc,
-          onChange: (checked) => {
-            draft.skipRules.enabled = checked;
-            bodyWrap.classList.toggle("is-muted", !checked);
-            this.markDirty();
-          },
-        }),
-        doc: this.doc,
-      }),
-    );
-
-    const logicSelect = createSelect(
-      "tpl-skip-logic",
-      [
-        { value: "OR", label: getString("settings-templates-skip-logic-or") },
-        { value: "AND", label: getString("settings-templates-skip-logic-and") },
-      ],
-      draft.skipRules.logic,
-      (val) => {
-        draft.skipRules.logic = val === "AND" ? "AND" : "OR";
-        this.markDirty();
-      },
-      this.doc,
-    );
-    logicSelect.classList.add("ai-settings-control-w-md");
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-templates-skip-logic-label"),
-        control: logicSelect,
-        doc: this.doc,
-      }),
-    );
-
-    const listWrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-subcard-list",
-    });
-
-    const updateCount = () => {
-      const n = draft.skipRules.conditions.length;
-      const span = countPill.querySelector("span") || countPill;
-      span.textContent = getString("settings-templates-skip-count", {
-        args: { count: n },
-      });
-      countPill.className = n > 0 ? "ai-pill ai-pill--info" : "ai-pill";
-    };
-
-    const renderConditionList = () => {
-      listWrap.textContent = "";
-      updateCount();
-      if (draft.skipRules.conditions.length === 0) {
-        listWrap.appendChild(
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-empty-state",
-            textContent: getString("settings-templates-skip-empty"),
-          }),
-        );
-        return;
-      }
-      draft.skipRules.conditions.forEach((cond, idx) => {
-        listWrap.appendChild(
-          this.renderSkipConditionCard(draft, cond, idx, renderConditionList),
-        );
-      });
-    };
-
-    renderConditionList();
-    bodyWrap.appendChild(listWrap);
-
-    const addCondition = (cond: SkipCondition) => {
-      draft.skipRules.conditions.push(cond);
-      this.markDirty();
-      renderConditionList();
-    };
-
-    const addBar = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-add-bar",
-      children: [
-        createHtmlElement(this.doc, "span", {
-          className: "ai-tpl-add-bar__label",
-          textContent: getString("settings-templates-skip-add-label"),
-        }),
-        createButton({
-          label: getString("settings-templates-skip-add-field"),
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () =>
-            addCondition({
-              type: "fieldNotEmpty",
-              targetType: "extraKey",
-              fieldName: "",
-              enabled: true,
-            }),
-        }),
-        createButton({
-          label: getString("settings-templates-skip-add-note"),
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () =>
-            addCondition({
-              type: "noteTitleMatch",
-              pattern: "[AI] {{title}}",
-              matchMode: "template",
-              enabled: true,
-            }),
-        }),
-        createButton({
-          label: getString("settings-templates-skip-add-tags"),
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () =>
-            addCondition({
-              type: "hasNonEmptyTags",
-              ignorePrefixes: ["AI-"],
-              enabled: true,
-            }),
-        }),
-        createButton({
-          label: getString("settings-templates-skip-add-collections"),
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () =>
-            addCondition({
-              type: "inTargetCollections",
-              collectionIds: [],
-              enabled: true,
-            }),
-        }),
-      ],
-    });
-    bodyWrap.appendChild(addBar);
-    group.appendRow(bodyWrap);
-
-    return group.root;
-  }
-
-  private renderSkipConditionCard(
-    draft: ProcessingTemplate,
-    cond: SkipCondition,
-    idx: number,
-    onListChanged: () => void,
-  ): HTMLElement {
-    const card = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-subcard",
-    });
-
-    const labelKey =
-      cond.type === "fieldNotEmpty"
-        ? "settings-templates-skip-type-field"
-        : cond.type === "noteTitleMatch"
-          ? "settings-templates-skip-type-note"
-          : cond.type === "hasNonEmptyTags"
-            ? "settings-templates-skip-type-tags"
-            : "settings-templates-skip-type-collections";
-
-    const header = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-subcard__header",
-      children: [
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-subcard__title-wrap",
-          children: [
-            createToggleSwitch({
-              id: `setting-skip-enabled-${idx}`,
-              checked: cond.enabled,
-              doc: this.doc,
-              onChange: (checked) => {
-                cond.enabled = checked;
-                this.markDirty();
-              },
-            }),
-            createHtmlElement(this.doc, "strong", {
-              styles: { fontSize: "13px" },
-              textContent: getString(labelKey),
-            }),
-          ],
-        }),
-        createButton({
-          icon: "trash",
-          iconOnly: true,
-          label: getString("settings-templates-skip-delete-label"),
-          variant: "danger-outline",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => {
-            draft.skipRules.conditions.splice(idx, 1);
-            this.markDirty();
-            onListChanged();
-          },
-        }),
-      ],
-    });
-    card.appendChild(header);
-
-    if (cond.type === "fieldNotEmpty") {
-      const row = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-inline-grid-2--asymmetric",
-      });
-      row.appendChild(
-        createSelect(
-          `skip-field-target-${idx}`,
-          [
-            {
-              value: "standardField",
-              label: getString("settings-templates-target-standard-field"),
-            },
-            {
-              value: "extraKey",
-              label: getString("settings-templates-target-extra-key"),
-            },
-          ],
-          cond.targetType,
-          (val) => {
-            cond.targetType = val === "extraKey" ? "extraKey" : "standardField";
-            this.markDirty();
-          },
-          this.doc,
-        ),
-      );
-      const nameInput = createInput(
-        `skip-field-name-${idx}`,
-        "text",
-        cond.fieldName,
-        "abstractNote / Rating",
-        this.doc,
-      );
-      nameInput.addEventListener("input", () => {
-        cond.fieldName = nameInput.value;
-        this.markDirty();
-      });
-      row.appendChild(nameInput);
-      card.appendChild(row);
-    } else if (cond.type === "noteTitleMatch") {
-      const row = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-inline-grid-2--asymmetric",
-      });
-      row.appendChild(
-        createSelect(
-          `skip-note-mode-${idx}`,
-          [
-            {
-              value: "template",
-              label: getString("settings-templates-mode-template"),
-            },
-            {
-              value: "regex",
-              label: getString("settings-templates-mode-regex"),
-            },
-          ],
-          cond.matchMode,
-          (val) => {
-            cond.matchMode = val === "regex" ? "regex" : "template";
-            this.markDirty();
-          },
-          this.doc,
-        ),
-      );
-      const patInput = createInput(
-        `skip-note-pat-${idx}`,
-        "text",
-        cond.pattern,
-        getString("settings-templates-input-existing-pattern-placeholder"),
-        this.doc,
-      );
-      patInput.addEventListener("input", () => {
-        cond.pattern = patInput.value;
-        this.markDirty();
-      });
-      row.appendChild(patInput);
-      card.appendChild(row);
-    } else if (cond.type === "hasNonEmptyTags") {
-      const prefixInput = createInput(
-        `skip-tag-prefixes-${idx}`,
-        "text",
-        (cond.ignorePrefixes || []).join(", "),
-        "AI-",
-        this.doc,
-      );
-      prefixInput.addEventListener("input", () => {
-        cond.ignorePrefixes = parseCommaList(prefixInput.value);
-        this.markDirty();
-      });
-      card.appendChild(
-        createFormGroup(
-          getString("settings-templates-skip-ignore-prefixes"),
-          prefixInput,
-          undefined,
-          this.doc,
-        ),
-      );
-    } else if (cond.type === "inTargetCollections") {
-      const rootOptions = [
-        { value: "", label: getString("settings-templates-no-root-limit") },
-        ...this.collectionNodes.map((n) => ({
-          value: String(n.id),
-          label: n.path,
-        })),
-      ];
-      card.appendChild(
-        createFormGroup(
-          getString("settings-templates-skip-root-collection"),
-          createSelect(
-            `skip-col-root-${idx}`,
-            rootOptions,
-            cond.rootCollectionId ? String(cond.rootCollectionId) : "",
-            (val) => {
-              const num = parseInt(val, 10);
-              cond.rootCollectionId =
-                Number.isInteger(num) && num > 0 ? num : undefined;
-              this.markDirty();
-            },
-            this.doc,
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-      card.appendChild(
-        createFormGroup(
-          getString("settings-templates-skip-target-collections"),
-          this.createCollectionMultiPicker(cond.collectionIds || [], (ids) => {
-            cond.collectionIds = ids;
-          }),
-          undefined,
-          this.doc,
-        ),
-      );
-    }
-
-    return card;
-  }
-
-  /* =====================================================================
-   * Tab 2: 步骤流水线
-   * ===================================================================== */
-
-  private renderVariableChipBar(
-    draft: ProcessingTemplate,
-    stepIdx: number,
-    target: "prompt" | "planning",
-    mode: TemplateStep["mode"],
-    textarea: HTMLTextAreaElement,
-    onInserted: (nextValue: string) => void,
-  ): HTMLElement {
-    const bar = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-vars-bar",
-    });
-    bar.appendChild(
-      createHtmlElement(this.doc, "span", {
-        className: "ai-tpl-vars-bar__label",
-        textContent: getString("settings-templates-step-vars-label"),
-      }),
-    );
-
-    const chips = buildStepVariableChips(draft, stepIdx, target, mode);
-    for (const chip of chips) {
-      const btn = createHtmlElement(this.doc, "button", {
-        className: chip.isStepRef
-          ? "ai-tpl-var-chip ai-tpl-var-chip--step"
-          : "ai-tpl-var-chip",
-        textContent: chip.token,
-        title: chip.token,
-        attributes: { type: "button" },
-      });
-      btn.addEventListener("click", () => {
-        insertTextAtCursor(textarea, chip.token, onInserted);
-      });
-      bar.appendChild(btn);
-    }
-    return bar;
-  }
-
-  private renderStepsTab(draft: ProcessingTemplate): HTMLElement {
-    const wrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-tab-panel",
-    });
-
-    const summaryPill = this.createPill(
-      getString("settings-templates-steps-summary", {
-        args: { count: draft.steps.length },
-      }),
-      "info",
-    );
-
-    const listWrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-steps-list",
-    });
-
-    const refreshStepsList = () => {
-      listWrap.textContent = "";
-      const span = summaryPill.querySelector("span") || summaryPill;
-      span.textContent = getString("settings-templates-steps-summary", {
-        args: { count: draft.steps.length },
-      });
-      this.refreshSwitcherMeta();
-      draft.steps.forEach((step, idx) => {
-        listWrap.appendChild(
-          this.renderStepCard(draft, step, idx, refreshStepsList),
-        );
-      });
-    };
-
-    const toolbar = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-step-toolbar",
-      children: [
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-step-toolbar__meta",
-          children: [summaryPill],
-        }),
-        createButton({
-          label: getString("settings-templates-step-add"),
-          icon: "plus",
-          variant: "primary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => {
-            const stepId = `step_${draft.steps.length + 1}_${Date.now().toString(36).slice(-3)}`;
-            draft.steps.push({
-              id: stepId,
-              name: getString("settings-templates-default-step-name"),
-              mode: "single",
-              sectionTitleTemplate: "## {{stepName}}",
-              includeInMergedOutput: true,
-              promptTemplate: "{{previousOutput}}",
-            });
-            this.markDirty();
-            refreshStepsList();
-          },
-        }),
-      ],
-    });
-
-    wrap.append(toolbar, listWrap);
-    refreshStepsList();
-    return wrap;
-  }
-
-  private renderStepCard(
-    draft: ProcessingTemplate,
-    step: TemplateStep,
-    idx: number,
-    onListChanged: () => void,
-  ): HTMLElement {
-    const card = createHtmlElement(this.doc, "article", {
-      className: "ai-tpl-step-card",
-    });
-
-    const titleSpan = createHtmlElement(this.doc, "span", {
-      className: "ai-tpl-step-card__title",
-      textContent: step.name || step.id,
-    });
-
-    const modeBadge = this.createPill(
-      getString(
-        step.mode === "chapter_loop"
-          ? "settings-templates-step-mode-chapter-badge"
-          : "settings-templates-step-mode-single-badge",
-      ),
-      step.mode === "chapter_loop" ? "info" : "default",
-    );
-
-    const updateModeBadge = () => {
-      const span = modeBadge.querySelector("span") || modeBadge;
-      span.textContent = getString(
-        step.mode === "chapter_loop"
-          ? "settings-templates-step-mode-chapter-badge"
-          : "settings-templates-step-mode-single-badge",
-      );
-      modeBadge.className =
-        step.mode === "chapter_loop" ? "ai-pill ai-pill--info" : "ai-pill";
-    };
-
-    const header = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-step-card__header",
-      children: [
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-step-card__identity",
-          children: [
-            createHtmlElement(this.doc, "span", {
-              className: "ai-autoscan-order-badge",
-              textContent: `#${idx + 1}`,
-            }),
-            titleSpan,
-            createHtmlElement(this.doc, "span", {
-              className: "ai-tpl-step-card__id",
-              textContent: step.id,
-            }),
-            modeBadge,
-          ],
-        }),
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-step-card__controls",
-          children: [
-            createButton({
-              icon: "arrow-up",
-              iconOnly: true,
-              label: getString("settings-templates-step-move-up"),
-              variant: "subtle",
-              size: "sm",
-              disabled: idx === 0,
-              doc: this.doc,
-              onClick: () => {
-                [draft.steps[idx - 1], draft.steps[idx]] = [
-                  draft.steps[idx],
-                  draft.steps[idx - 1],
-                ];
-                this.markDirty();
-                onListChanged();
-              },
-            }),
-            createButton({
-              icon: "arrow-down",
-              iconOnly: true,
-              label: getString("settings-templates-step-move-down"),
-              variant: "subtle",
-              size: "sm",
-              disabled: idx === draft.steps.length - 1,
-              doc: this.doc,
-              onClick: () => {
-                [draft.steps[idx], draft.steps[idx + 1]] = [
-                  draft.steps[idx + 1],
-                  draft.steps[idx],
-                ];
-                this.markDirty();
-                onListChanged();
-              },
-            }),
-            createButton({
-              icon: "trash",
-              iconOnly: true,
-              label: getString("settings-templates-step-delete"),
-              variant: "danger-outline",
-              size: "sm",
-              disabled: draft.steps.length <= 1,
-              doc: this.doc,
-              onClick: () => {
-                const removedStepId = step.id;
-                draft.steps.splice(idx, 1);
-                this.expandedStepActionIds.delete(removedStepId);
-                const fallbackStepId =
-                  draft.steps[draft.steps.length - 1]?.id || "";
-                const cleanupActions = (list?: TemplateAction[]) => {
-                  if (!list) return;
-                  for (const act of list) {
-                    if (
-                      (act.type === "writeNote" || act.type === "writeField") &&
-                      act.contentSource === "step" &&
-                      act.stepId === removedStepId
-                    ) {
-                      act.stepId = fallbackStepId || undefined;
-                    } else if (
-                      (act.type === "addTags" ||
-                        act.type === "assignCollections") &&
-                      act.sourceStepId === removedStepId
-                    ) {
-                      act.sourceStepId = fallbackStepId;
-                    }
-                  }
-                };
-                cleanupActions(draft.finalActions);
-                for (const remainingStep of draft.steps) {
-                  cleanupActions(remainingStep.actions);
-                }
-                this.markDirty();
-                onListChanged();
-              },
-            }),
-          ],
-        }),
-      ],
-    });
-
-    const body = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-step-card__body",
-    });
-
-    const topGrid = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-inline-grid-2",
-    });
-    const nameInput = createInput(
-      `step-name-${idx}`,
-      "text",
-      step.name,
-      undefined,
-      this.doc,
-    );
-    nameInput.addEventListener("input", () => {
-      step.name = nameInput.value;
-      titleSpan.textContent = step.name || step.id;
-      this.markDirty();
-    });
-    topGrid.appendChild(
-      createFormGroup(
-        getString("settings-templates-step-name-label"),
-        nameInput,
-        undefined,
-        this.doc,
-      ),
-    );
-
-    const chapterBox = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-step-chapter-box",
-    });
-
-    const promptField = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-prompt-field",
-    });
-    const promptTa = createTextarea(
-      `step-prompt-${idx}`,
-      step.promptTemplate,
-      8,
-      undefined,
-      this.doc,
-    );
-    promptTa.addEventListener("input", () => {
-      step.promptTemplate = promptTa.value;
-      this.markDirty();
-    });
-
-    const renderPromptChips = () => {
-      const existingBar = promptField.querySelector(".ai-tpl-vars-bar");
-      const newBar = this.renderVariableChipBar(
-        draft,
-        idx,
-        "prompt",
-        step.mode,
-        promptTa,
-        (nextValue) => {
-          step.promptTemplate = nextValue;
-          this.markDirty();
-        },
-      );
-      if (existingBar) {
-        promptField.replaceChild(newBar, existingBar);
-      } else {
-        promptField.insertBefore(newBar, promptTa);
-      }
-    };
-
-    const renderChapterConfig = () => {
-      chapterBox.textContent = "";
-      chapterBox.hidden = step.mode !== "chapter_loop";
-      if (step.mode !== "chapter_loop") return;
-
-      const initialCfg = step.chapterConfig;
-      const ensureChapterConfig = () => {
-        if (!step.chapterConfig) {
-          step.chapterConfig = {
-            planningPrompt: "",
-            maxChapters: 12,
-            contextPolicy: "last_round",
-            concurrency: 1,
-          };
-        }
-        return step.chapterConfig;
-      };
-
-      chapterBox.appendChild(
-        createHtmlElement(this.doc, "h4", {
-          className: "ai-tpl-step-chapter-box__title",
-          textContent: getString("settings-templates-step-chapter-settings"),
-        }),
-      );
-
-      const planField = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-prompt-field",
-      });
-      planField.appendChild(
-        createHtmlElement(this.doc, "label", {
-          className: "ai-tpl-prompt-field__label",
-          textContent: getString("settings-templates-step-planning-prompt"),
-        }),
-      );
-      const planTa = createTextarea(
-        `step-plan-prompt-${idx}`,
-        initialCfg?.planningPrompt || "",
-        6,
-        undefined,
-        this.doc,
-      );
-      planTa.addEventListener("input", () => {
-        ensureChapterConfig().planningPrompt = planTa.value;
-        this.markDirty();
-      });
-      planField.appendChild(
-        this.renderVariableChipBar(
-          draft,
-          idx,
-          "planning",
-          step.mode,
-          planTa,
-          (nextValue) => {
-            ensureChapterConfig().planningPrompt = nextValue;
-            this.markDirty();
-          },
-        ),
-      );
-      planField.appendChild(planTa);
-      chapterBox.appendChild(planField);
-
-      const chGrid = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-inline-grid-3",
-      });
-      const maxChInput = createInput(
-        `step-max-ch-${idx}`,
-        "number",
-        String(initialCfg?.maxChapters || 12),
-        undefined,
-        this.doc,
-      );
-      maxChInput.addEventListener("input", () => {
-        const n = parseInt(maxChInput.value, 10);
-        ensureChapterConfig().maxChapters =
-          Number.isFinite(n) && n >= 1 ? Math.min(24, n) : 12;
-        this.markDirty();
-      });
-      chGrid.appendChild(
-        createFormGroup(
-          getString("settings-templates-step-max-chapters"),
-          maxChInput,
-          undefined,
-          this.doc,
-        ),
-      );
-      const concInput = createInput(
-        `step-conc-${idx}`,
-        "number",
-        String(initialCfg?.concurrency || 1),
-        undefined,
-        this.doc,
-      );
-      concInput.min = "1";
-      concInput.max = "8";
-      const syncConcurrencyState = (policy: string) => {
-        const allowParallel = policy === "none";
-        concInput.disabled = !allowParallel;
-        concInput.title = allowParallel
-          ? ""
-          : getString("settings-templates-step-concurrency-disabled-hint");
-      };
-      syncConcurrencyState(initialCfg?.contextPolicy || "last_round");
-      concInput.addEventListener("input", () => {
-        const n = parseInt(concInput.value, 10);
-        ensureChapterConfig().concurrency =
-          Number.isFinite(n) && n >= 1 ? Math.min(8, n) : 1;
-        this.markDirty();
-      });
-
-      chGrid.appendChild(
-        createFormGroup(
-          getString("settings-templates-step-context-policy"),
-          createSelect(
-            `step-ctx-${idx}`,
-            [
-              {
-                value: "none",
-                label: getString("settings-templates-ctx-none"),
-              },
-              {
-                value: "last_round",
-                label: getString("settings-templates-ctx-last-round"),
-              },
-              {
-                value: "full_history",
-                label: getString("settings-templates-ctx-full-history"),
-              },
-            ],
-            initialCfg?.contextPolicy || "last_round",
-            (val) => {
-              const nextPolicy =
-                val === "none" || val === "full_history" ? val : "last_round";
-              ensureChapterConfig().contextPolicy = nextPolicy;
-              syncConcurrencyState(nextPolicy);
-              this.markDirty();
-            },
-            this.doc,
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-      chGrid.appendChild(
-        createFormGroup(
-          getString("settings-templates-step-concurrency"),
-          concInput,
-          undefined,
-          this.doc,
-        ),
-      );
-      chapterBox.appendChild(chGrid);
-    };
-
-    topGrid.appendChild(
-      createFormGroup(
-        getString("settings-templates-step-mode-label"),
-        createSelect(
-          `step-mode-${idx}`,
-          [
-            {
-              value: "single",
-              label: getString("settings-templates-step-mode-single"),
-            },
-            {
-              value: "chapter_loop",
-              label: getString("settings-templates-step-mode-chapter"),
-            },
-          ],
-          step.mode,
-          (val) => {
-            step.mode = val === "chapter_loop" ? "chapter_loop" : "single";
-            updateModeBadge();
-            renderChapterConfig();
-            renderPromptChips();
-            this.markDirty();
-          },
-          this.doc,
-        ),
-        undefined,
-        this.doc,
-      ),
-    );
-    body.appendChild(topGrid);
-
-    const secInput = createInput(
-      `step-section-title-${idx}`,
-      "text",
-      step.sectionTitleTemplate || "",
-      "## {{stepName}} / ### {{chapter_index}}. {{title_zh}}",
-      this.doc,
-    );
-    secInput.addEventListener("input", () => {
-      step.sectionTitleTemplate = secInput.value;
-      this.markDirty();
-    });
-    body.appendChild(
-      createFormGroup(
-        getString("settings-templates-step-section-title-label"),
-        secInput,
-        undefined,
-        this.doc,
-      ),
-    );
-
-    body.appendChild(
-      createToggleSwitch({
-        id: `setting-step-include-merged-${idx}`,
-        checked: step.includeInMergedOutput,
-        label: getString("settings-templates-step-include-merged"),
-        doc: this.doc,
-        onChange: (checked) => {
-          step.includeInMergedOutput = checked;
-          this.markDirty();
-        },
-      }),
-    );
-
-    renderChapterConfig();
-    body.appendChild(chapterBox);
-
-    promptField.appendChild(
-      createHtmlElement(this.doc, "label", {
-        className: "ai-tpl-prompt-field__label",
-        textContent: getString("settings-templates-step-prompt-label"),
-      }),
-    );
-    promptField.appendChild(promptTa);
-    renderPromptChips();
-    body.appendChild(promptField);
-
-    // 步骤级即时 actions 使用 createDisclosure 折叠，默认收起（渲染期不修改 draft）
-    const getStepActions = (): TemplateAction[] => step.actions || [];
-    const ensureStepActions = (): TemplateAction[] => {
-      if (!step.actions) {
-        step.actions = [];
-      }
-      return step.actions;
-    };
-    const isExpanded = this.expandedStepActionIds.has(step.id);
-
-    const disclosureWrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-disclosure-wrap",
-    });
-
-    const getStepActionsTitle = () =>
-      getString("settings-templates-step-actions-title", {
-        args: { count: getStepActions().length },
-      });
-
-    let disclosure: ReturnType<typeof createDisclosure> | null = null;
-    const actionsEditorEl = this.renderActionsEditor(
-      draft,
-      getStepActions,
-      ensureStepActions,
-      step.id,
-      () => {
-        const titleEl = disclosure?.root.querySelector(".ai-disclosure__title");
-        if (titleEl) {
-          titleEl.textContent = getStepActionsTitle();
-        }
-      },
-    );
-
-    disclosure = createDisclosure({
-      title: getStepActionsTitle(),
-      content: actionsEditorEl,
-      expanded: isExpanded,
-      doc: this.doc,
-      onToggle: (open) => {
-        if (open) {
-          this.expandedStepActionIds.add(step.id);
-        } else {
-          this.expandedStepActionIds.delete(step.id);
-        }
-      },
-    });
-    disclosureWrap.appendChild(disclosure.root);
-    body.appendChild(disclosureWrap);
-
-    card.append(header, body);
-    return card;
-  }
-
-  /* =====================================================================
-   * Tab 3: 动作与输出
-   * ===================================================================== */
-
-  private renderFinalActionsTab(draft: ProcessingTemplate): HTMLElement {
-    const countPill = this.createPill(
-      getString("settings-templates-actions-count", {
-        args: { count: draft.finalActions.length },
-      }),
-      draft.finalActions.length > 0 ? "info" : "default",
-    );
-
-    const group = createInsetGroup({
-      title: getString("settings-templates-section-final-actions"),
-      headerAction: countPill,
-      doc: this.doc,
-    });
-
-    const body = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-group-body",
-    });
-
-    body.appendChild(
-      this.renderActionsEditor(
-        draft,
-        () => draft.finalActions,
-        () => draft.finalActions,
-        "final",
-        () => {
-          const n = draft.finalActions.length;
-          const span = countPill.querySelector("span") || countPill;
-          span.textContent = getString("settings-templates-actions-count", {
-            args: { count: n },
-          });
-          countPill.className = n > 0 ? "ai-pill ai-pill--info" : "ai-pill";
-        },
-      ),
-    );
-
-    group.appendRow(body);
-    return group.root;
-  }
-
-  private renderActionsEditor(
-    draft: ProcessingTemplate,
-    getActions: () => TemplateAction[],
-    ensureActions: () => TemplateAction[],
-    scopeKey: string,
-    onCountChanged?: () => void,
-  ): HTMLElement {
-    const wrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-actions-list",
-    });
-
-    const cardsWrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-actions-list",
-    });
-
-    const renderList = () => {
-      cardsWrap.textContent = "";
-      onCountChanged?.();
-      const actions = getActions();
-      if (actions.length === 0) {
-        cardsWrap.appendChild(
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-empty-state",
-            textContent: getString("settings-templates-actions-empty"),
-          }),
-        );
-        return;
-      }
-      actions.forEach((action, idx) => {
-        cardsWrap.appendChild(
-          this.renderActionCard(
-            draft,
-            actions,
-            action,
-            idx,
-            scopeKey,
-            renderList,
-          ),
-        );
-      });
-    };
-
-    const lastStepId = draft.steps[draft.steps.length - 1]?.id || "";
-    const addBar = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-add-bar",
-      children: [
-        createButton({
-          label: getString("settings-templates-action-add-note"),
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => {
-            ensureActions().push({
-              type: "writeNote",
-              titleTemplate: "[AI] {{title}}",
-              noteTags: [getTemplateNoteTag(draft.id)],
-              writeMode: "overwrite",
-              contentSource: "merged",
-            });
-            this.markDirty();
-            renderList();
-          },
-        }),
-        createButton({
-          label: getString("settings-templates-action-add-field"),
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => {
-            ensureActions().push({
-              type: "writeField",
-              targetType: "extraKey",
-              fieldName: "",
-              writeMode: "overwrite",
-              contentSource: "merged",
-            });
-            this.markDirty();
-            renderList();
-          },
-        }),
-        createButton({
-          label: getString("settings-templates-action-add-tags"),
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => {
-            ensureActions().push({
-              type: "addTags",
-              sourceStepId: lastStepId,
-              allowCreateNew: false,
-              preserveExisting: true,
-              excludeTagPrefixes: ["AI-"],
-            });
-            this.markDirty();
-            renderList();
-          },
-        }),
-        createButton({
-          label: getString("settings-templates-action-add-collections"),
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => {
-            ensureActions().push({
-              type: "assignCollections",
-              sourceStepId: lastStepId,
-              allowMultiple: true,
-              allowCreateSubcollection: false,
-              maxNewDepth: 1,
-            });
-            this.markDirty();
-            renderList();
-          },
-        }),
-      ],
-    });
-
-    wrap.append(cardsWrap, addBar);
-    renderList();
-    return wrap;
-  }
-
-  private renderActionCard(
-    draft: ProcessingTemplate,
-    actions: TemplateAction[],
-    action: TemplateAction,
-    idx: number,
-    scopeKey: string,
-    onListChanged: () => void,
-  ): HTMLElement {
-    const card = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-action-card",
-    });
-
-    const typeLabel =
-      action.type === "writeNote"
-        ? "settings-templates-action-type-note"
-        : action.type === "writeField"
-          ? "settings-templates-action-type-field"
-          : action.type === "addTags"
-            ? "settings-templates-action-type-tags"
-            : "settings-templates-action-type-collections";
-
-    const header = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-action-card__header",
-      children: [
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-action-card__title-wrap",
-          children: [
-            createHtmlElement(this.doc, "span", {
-              className: "ai-tpl-action-card__title",
-              textContent: getString(typeLabel),
-            }),
-          ],
-        }),
-        createButton({
-          icon: "trash",
-          iconOnly: true,
-          label: getString("settings-templates-action-delete"),
-          variant: "danger-outline",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => {
-            actions.splice(idx, 1);
-            this.markDirty();
-            onListChanged();
-          },
-        }),
-      ],
-    });
-    card.appendChild(header);
-
-    const body = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-action-card__body",
-    });
-
-    const stepOptions = draft.steps.map((s) => ({
-      value: s.id,
-      label: `${s.name} (${s.id})`,
-    }));
-
-    const buildStepSelectOptions = (
-      currentStepId: string | undefined,
-      allowEmptyUnselected: boolean,
-    ) => {
-      const opts = [...stepOptions];
-      const trimmed = (currentStepId || "").trim();
-      if (!trimmed && allowEmptyUnselected) {
-        opts.unshift({
-          value: "",
-          label: getString("settings-templates-action-step-unselected"),
-        });
-      } else if (trimmed && !opts.some((o) => o.value === trimmed)) {
-        opts.push({
-          value: trimmed,
-          label: getString("settings-templates-action-step-missing", {
-            args: { id: trimmed },
-          }),
-        });
-      }
-      return opts;
-    };
-
-    if (action.type === "writeNote") {
-      const titleInput = createInput(
-        `act-note-title-${scopeKey}-${idx}`,
-        "text",
-        action.titleTemplate,
-        getString("settings-templates-input-existing-pattern-placeholder"),
-        this.doc,
-      );
-      titleInput.addEventListener("input", () => {
-        action.titleTemplate = titleInput.value;
-        this.markDirty();
-      });
-      body.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-note-title"),
-          titleInput,
-          undefined,
-          this.doc,
-        ),
-      );
-
-      const tagsInput = createInput(
-        `act-note-tags-${scopeKey}-${idx}`,
-        "text",
-        (action.noteTags || []).join(", "),
-        getTemplateNoteTag(draft.id),
-        this.doc,
-      );
-      tagsInput.addEventListener("input", () => {
-        action.noteTags = parseCommaList(tagsInput.value);
-        this.markDirty();
-      });
-      body.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-note-tags"),
-          tagsInput,
-          undefined,
-          this.doc,
-        ),
-      );
-
-      const stepWrap = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-conditional-wrap",
-      });
-      stepWrap.hidden = !(
-        action.contentSource === "step" && stepOptions.length > 0
-      );
-      let noteStepSelect: CustomSelectElement | null = null;
-      if (stepOptions.length > 0) {
-        noteStepSelect = createSelect(
-          `act-note-step-${scopeKey}-${idx}`,
-          buildStepSelectOptions(action.stepId, false),
-          action.stepId || stepOptions[0].value,
-          (val) => {
-            action.stepId = val;
-            this.markDirty();
-          },
-          this.doc,
-        );
-        stepWrap.appendChild(
-          createFormGroup(
-            getString("settings-templates-action-source-step"),
-            noteStepSelect,
-            undefined,
-            this.doc,
-          ),
-        );
-      }
-
-      const row = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-inline-grid-2",
-      });
-      row.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-write-mode"),
-          createSelect(
-            `act-note-mode-${scopeKey}-${idx}`,
-            [
-              {
-                value: "overwrite",
-                label: getString("settings-ui-policy-overwrite"),
-              },
-              {
-                value: "append",
-                label: getString("settings-ui-policy-append"),
-              },
-              {
-                value: "createNew",
-                label: getString("settings-templates-write-mode-create-new"),
-              },
-            ],
-            action.writeMode,
-            (val) => {
-              action.writeMode =
-                val === "append" || val === "createNew" ? val : "overwrite";
-              this.markDirty();
-            },
-            this.doc,
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-      row.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-content-source"),
-          createSelect(
-            `act-note-src-${scopeKey}-${idx}`,
-            [
-              {
-                value: "merged",
-                label: getString("settings-templates-source-merged"),
-              },
-              {
-                value: "step",
-                label: getString("settings-templates-source-step"),
-              },
-            ],
-            action.contentSource,
-            (val) => {
-              action.contentSource = val === "step" ? "step" : "merged";
-              if (
-                action.contentSource === "step" &&
-                !action.stepId &&
-                stepOptions.length > 0
-              ) {
-                action.stepId = stepOptions[0].value;
-                noteStepSelect?.setValue(action.stepId);
-              }
-              stepWrap.hidden = !(
-                action.contentSource === "step" && stepOptions.length > 0
-              );
-              this.markDirty();
-            },
-            this.doc,
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-      body.append(row, stepWrap);
-
-      body.appendChild(
-        createToggleSwitch({
-          id: `setting-act-note-slot-${scopeKey}-${idx}`,
-          checked: Boolean(action.enableSlotResume),
-          label: getString("settings-templates-action-slot-resume"),
-          doc: this.doc,
-          onChange: (checked) => {
-            action.enableSlotResume = checked;
-            this.markDirty();
-          },
-        }),
-      );
-    } else if (action.type === "writeField") {
-      const row1 = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-inline-grid-2--asymmetric",
-      });
-      row1.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-target-label"),
-          createSelect(
-            `act-fld-target-${scopeKey}-${idx}`,
-            [
-              {
-                value: "standardField",
-                label: getString("settings-templates-target-standard-field"),
-              },
-              {
-                value: "extraKey",
-                label: getString("settings-templates-target-extra-key"),
-              },
-            ],
-            action.targetType,
-            (val) => {
-              action.targetType =
-                val === "extraKey" ? "extraKey" : "standardField";
-              this.markDirty();
-            },
-            this.doc,
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-      const fldInput = createInput(
-        `act-fld-name-${scopeKey}-${idx}`,
-        "text",
-        action.fieldName,
-        "shortTitle / Summary",
-        this.doc,
-      );
-      fldInput.addEventListener("input", () => {
-        action.fieldName = fldInput.value;
-        this.markDirty();
-      });
-      row1.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-field-name-label"),
-          fldInput,
-          undefined,
-          this.doc,
-        ),
-      );
-      body.appendChild(row1);
-
-      const stepWrap = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-conditional-wrap",
-      });
-      stepWrap.hidden = !(
-        action.contentSource === "step" && stepOptions.length > 0
-      );
-      let fldStepSelect: CustomSelectElement | null = null;
-      if (stepOptions.length > 0) {
-        fldStepSelect = createSelect(
-          `act-fld-step-${scopeKey}-${idx}`,
-          buildStepSelectOptions(action.stepId, false),
-          action.stepId || stepOptions[0].value,
-          (val) => {
-            action.stepId = val;
-            this.markDirty();
-          },
-          this.doc,
-        );
-        stepWrap.appendChild(
-          createFormGroup(
-            getString("settings-templates-action-source-step"),
-            fldStepSelect,
-            undefined,
-            this.doc,
-          ),
-        );
-      }
-
-      const row2 = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-inline-grid-2",
-      });
-      row2.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-write-mode"),
-          createSelect(
-            `act-fld-mode-${scopeKey}-${idx}`,
-            [
-              {
-                value: "overwrite",
-                label: getString("settings-ui-policy-overwrite"),
-              },
-              {
-                value: "append",
-                label: getString("settings-ui-policy-append"),
-              },
-            ],
-            action.writeMode,
-            (val) => {
-              action.writeMode = val === "append" ? "append" : "overwrite";
-              this.markDirty();
-            },
-            this.doc,
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-      row2.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-content-source"),
-          createSelect(
-            `act-fld-src-${scopeKey}-${idx}`,
-            [
-              {
-                value: "merged",
-                label: getString("settings-templates-source-merged"),
-              },
-              {
-                value: "step",
-                label: getString("settings-templates-source-step"),
-              },
-            ],
-            action.contentSource,
-            (val) => {
-              action.contentSource = val === "step" ? "step" : "merged";
-              if (
-                action.contentSource === "step" &&
-                !action.stepId &&
-                stepOptions.length > 0
-              ) {
-                action.stepId = stepOptions[0].value;
-                fldStepSelect?.setValue(action.stepId);
-              }
-              stepWrap.hidden = !(
-                action.contentSource === "step" && stepOptions.length > 0
-              );
-              this.markDirty();
-            },
-            this.doc,
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-      body.append(row2, stepWrap);
-    } else if (action.type === "addTags") {
-      if (stepOptions.length > 0) {
-        body.appendChild(
-          createFormGroup(
-            getString("settings-templates-action-source-step"),
-            createSelect(
-              `act-tag-step-${scopeKey}-${idx}`,
-              buildStepSelectOptions(action.sourceStepId, true),
-              action.sourceStepId || "",
-              (val) => {
-                action.sourceStepId = val;
-                this.markDirty();
-              },
-              this.doc,
-            ),
-            undefined,
-            this.doc,
-          ),
-        );
-      }
-      body.appendChild(
-        createToggleSwitch({
-          id: `setting-act-tag-create-${scopeKey}-${idx}`,
-          checked: action.allowCreateNew,
-          label: getString("settings-templates-action-allow-create-tag"),
-          doc: this.doc,
-          onChange: (checked) => {
-            action.allowCreateNew = checked;
-            this.markDirty();
-          },
-        }),
-      );
-      const exInput = createInput(
-        `act-tag-ex-${scopeKey}-${idx}`,
-        "text",
-        (action.excludeTagPrefixes || []).join(", "),
-        "AI-",
-        this.doc,
-      );
-      exInput.addEventListener("input", () => {
-        action.excludeTagPrefixes = parseCommaList(exInput.value);
-        this.markDirty();
-      });
-      body.appendChild(
-        createFormGroup(
-          getString("settings-templates-skip-ignore-prefixes"),
-          exInput,
-          undefined,
-          this.doc,
-        ),
-      );
-    } else if (action.type === "assignCollections") {
-      if (stepOptions.length > 0) {
-        body.appendChild(
-          createFormGroup(
-            getString("settings-templates-action-source-step"),
-            createSelect(
-              `act-col-step-${scopeKey}-${idx}`,
-              buildStepSelectOptions(action.sourceStepId, true),
-              action.sourceStepId || "",
-              (val) => {
-                action.sourceStepId = val;
-                this.markDirty();
-              },
-              this.doc,
-            ),
-            undefined,
-            this.doc,
-          ),
-        );
-      }
-      body.appendChild(
-        createToggleSwitch({
-          id: `setting-act-col-multi-${scopeKey}-${idx}`,
-          checked: action.allowMultiple,
-          label: getString("settings-templates-action-allow-multiple"),
-          doc: this.doc,
-          onChange: (checked) => {
-            action.allowMultiple = checked;
-            this.markDirty();
-          },
-        }),
-      );
-      body.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-scope-collections"),
-          this.createCollectionMultiPicker(
-            action.scopeCollectionIds || [],
-            (ids) => {
-              action.scopeCollectionIds = ids;
-            },
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-      body.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-exclude-collections"),
-          this.createCollectionMultiPicker(
-            action.excludedCollectionIds || [],
-            (ids) => {
-              action.excludedCollectionIds = ids;
-            },
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-
-      const createSubWrap = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-conditional-wrap",
-      });
-      createSubWrap.hidden = !action.allowCreateSubcollection;
-      createSubWrap.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-create-parents"),
-          this.createCollectionMultiPicker([], () => {}, {
-            allowRootNull: true,
-            selectedNullableIds: action.createUnderParentIds || [],
-            onChangeNullable: (ids) => {
-              action.createUnderParentIds = ids;
-            },
-          }),
-          undefined,
-          this.doc,
-        ),
-      );
-      const depthInput = createInput(
-        `act-col-depth-${scopeKey}-${idx}`,
-        "number",
-        String(action.maxNewDepth || 1),
-        undefined,
-        this.doc,
-      );
-      depthInput.addEventListener("input", () => {
-        const n = parseInt(depthInput.value, 10);
-        action.maxNewDepth = Number.isFinite(n) && n >= 1 ? n : 1;
-        this.markDirty();
-      });
-      createSubWrap.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-max-depth"),
-          depthInput,
-          undefined,
-          this.doc,
-        ),
-      );
-
-      body.appendChild(
-        createToggleSwitch({
-          id: `setting-act-col-create-sub-${scopeKey}-${idx}`,
-          checked: action.allowCreateSubcollection,
-          label: getString("settings-templates-action-allow-create-sub"),
-          doc: this.doc,
-          onChange: (checked) => {
-            action.allowCreateSubcollection = checked;
-            createSubWrap.hidden = !checked;
-            this.markDirty();
-          },
-        }),
-      );
-      body.appendChild(createSubWrap);
-
-      body.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-remove-sources"),
-          this.createCollectionMultiPicker(
-            action.removeFromSourceCollectionIds || [],
-            (ids) => {
-              action.removeFromSourceCollectionIds = ids;
-            },
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-    }
-
-    card.appendChild(body);
-    return card;
   }
 }

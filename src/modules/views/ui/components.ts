@@ -573,6 +573,7 @@ export function createSelect(
     const listenDoc = container.ownerDocument || doc;
     const listenWin = listenDoc.defaultView || null;
     closeActiveSelectInDoc(listenDoc);
+    closeActivePopoverInDoc(listenDoc);
 
     isOpen = true;
     container.classList.add("is-open");
@@ -1609,6 +1610,12 @@ export function openModalSheet(options: ModalSheetOptions): ModalSheetHandle {
       return;
     }
     if (options.closeOnEscape !== false && e.key === "Escape") {
+      if (closeActivePopoverInDoc(doc)) {
+        e.preventDefault();
+        e.stopImmediatePropagation?.();
+        e.stopPropagation();
+        return;
+      }
       // 若弹窗内有展开的自定义下拉菜单，优先关闭下拉菜单而非直接关闭整个弹窗
       if (closeActiveSelectInDoc(doc)) {
         e.preventDefault();
@@ -1755,4 +1762,390 @@ export function openConfirmSheet(
       cancelBtn.focus();
     }
   });
+}
+
+/* =====================================================================
+ * v2 通用组件原语（第 1/2/3 阶段共用）
+ * ===================================================================== */
+
+export interface ToggleChipOptions {
+  label: string;
+  checked: boolean;
+  onChange?: (checked: boolean) => void;
+  disabled?: boolean;
+  className?: string;
+  doc?: Document;
+}
+
+export type ToggleChipElement = HTMLButtonElement & {
+  getChecked: () => boolean;
+  setChecked: (checked: boolean, emit?: boolean) => void;
+};
+
+/**
+ * 创建 v2 可点选输入胶囊（Toggle Chip）
+ * 对应 design/v2/components/chips-v2.elyx 的 toggleChip / toggleChipOff
+ */
+export function createToggleChip(
+  options: ToggleChipOptions,
+): ToggleChipElement {
+  const doc = getDefaultDoc(options.doc);
+  let checked = Boolean(options.checked);
+
+  const classes = ["ai-toggle-chip"];
+  if (checked) {
+    classes.push("is-checked");
+  }
+  if (options.className) {
+    classes.push(options.className);
+  }
+
+  const button = createHtmlElement(doc, "button", {
+    className: classes.join(" "),
+    attributes: {
+      type: "button",
+      "aria-pressed": checked ? "true" : "false",
+    },
+  }) as unknown as ToggleChipElement;
+
+  const mark = createHtmlElement(doc, "span", {
+    className: "ai-toggle-chip__mark",
+    attributes: { "aria-hidden": "true" },
+    children: [createIcon("check", { size: 12, strokeWidth: 2.2, doc })],
+  });
+
+  const labelEl = createHtmlElement(doc, "span", {
+    className: "ai-toggle-chip__label",
+    textContent: options.label,
+  });
+
+  button.append(mark, labelEl);
+
+  if (options.disabled) {
+    button.disabled = true;
+  }
+
+  const sync = () => {
+    button.classList.toggle("is-checked", checked);
+    button.setAttribute("aria-pressed", checked ? "true" : "false");
+  };
+
+  button.addEventListener("click", () => {
+    if (button.disabled) return;
+    checked = !checked;
+    sync();
+    options.onChange?.(checked);
+  });
+
+  button.getChecked = () => checked;
+  button.setChecked = (nextChecked: boolean, emit: boolean = false) => {
+    const normalized = Boolean(nextChecked);
+    if (checked === normalized && !emit) return;
+    checked = normalized;
+    sync();
+    if (emit) {
+      options.onChange?.(checked);
+    }
+  };
+
+  return button;
+}
+
+export interface CollapsedAdvancedBarOptions {
+  title: string;
+  summary: string;
+  expanded?: boolean;
+  content: HTMLElement;
+  onToggle?: (expanded: boolean) => void;
+  doc?: Document;
+}
+
+export interface CollapsedAdvancedBarHandle {
+  root: HTMLElement;
+  setSummary: (text: string) => void;
+  setExpanded: (expanded: boolean) => void;
+  isExpanded: () => boolean;
+}
+
+/**
+ * 创建 v2 折叠高级区摘要栏（Collapsed Advanced Bar）
+ * 对应 design/v2/components/chips-v2.elyx 的 collapsedAdvancedBar
+ */
+export function createCollapsedAdvancedBar(
+  options: CollapsedAdvancedBarOptions,
+): CollapsedAdvancedBarHandle {
+  const doc = getDefaultDoc(options.doc);
+  let expanded = Boolean(options.expanded);
+
+  const root = createHtmlElement(doc, "div", {
+    className: expanded ? "ai-advanced-bar is-expanded" : "ai-advanced-bar",
+  });
+
+  const trigger = createHtmlElement(doc, "button", {
+    className: "ai-advanced-bar__trigger",
+    attributes: {
+      type: "button",
+      "aria-expanded": expanded ? "true" : "false",
+    },
+  });
+
+  const leftPart = createHtmlElement(doc, "span", {
+    className: "ai-advanced-bar__left",
+    children: [
+      createHtmlElement(doc, "span", {
+        className: "ai-advanced-bar__chevron",
+        attributes: { "aria-hidden": "true" },
+        children: [createIcon("chevron-right", { size: 13, doc })],
+      }),
+      createHtmlElement(doc, "span", {
+        className: "ai-advanced-bar__title",
+        textContent: options.title,
+      }),
+    ],
+  });
+
+  const summaryEl = createHtmlElement(doc, "span", {
+    className: "ai-advanced-bar__summary",
+    textContent: options.summary,
+  });
+
+  trigger.append(leftPart, summaryEl);
+
+  const body = createHtmlElement(doc, "div", {
+    className: "ai-advanced-bar__body",
+    children: [options.content],
+  });
+
+  const setExpanded = (open: boolean) => {
+    expanded = Boolean(open);
+    root.classList.toggle("is-expanded", expanded);
+    trigger.setAttribute("aria-expanded", expanded ? "true" : "false");
+  };
+
+  trigger.addEventListener("click", () => {
+    setExpanded(!expanded);
+    options.onToggle?.(expanded);
+  });
+
+  root.append(trigger, body);
+
+  return {
+    root,
+    setSummary(text: string) {
+      summaryEl.textContent = text;
+    },
+    setExpanded,
+    isExpanded: () => expanded,
+  };
+}
+
+export interface PopoverMenuItem {
+  label?: string;
+  icon?: IconName;
+  danger?: boolean;
+  disabled?: boolean;
+  separator?: boolean;
+  onClick?: () => void;
+}
+
+export interface PopoverMenuHandle {
+  element: HTMLElement;
+  close: () => void;
+}
+
+const activePopoverCloserByDoc = new WeakMap<Document, () => void>();
+
+function closeActivePopoverInDoc(doc: Document | null | undefined): boolean {
+  if (!doc) return false;
+  const closer = activePopoverCloserByDoc.get(doc);
+  if (!closer) return false;
+  activePopoverCloserByDoc.delete(doc);
+  closer();
+  return true;
+}
+
+/**
+ * 创建轻量 macOS 风格下拉弹出菜单（Popover Menu）
+ * 自动挂载到带主题类的 portal，支持暗色模式、点击外部/Escape 关闭与边界翻转。
+ */
+export function createPopoverMenu(
+  anchor: HTMLElement,
+  items: PopoverMenuItem[],
+  targetDoc?: Document,
+): PopoverMenuHandle {
+  const doc = getDefaultDoc(targetDoc || anchor.ownerDocument || undefined);
+  const win = doc.defaultView || Zotero.getMainWindow();
+  ensureThemeStyles(doc);
+
+  closeActiveSelectInDoc(doc);
+  closeActivePopoverInDoc(doc);
+
+  const menu = createHtmlElement(doc, "div", {
+    className: "ai-popover-menu",
+    attributes: { role: "menu" },
+  });
+
+  let closed = false;
+
+  const detachListeners = () => {
+    doc.removeEventListener("mousedown", handleOutsideClick, true);
+    doc.removeEventListener("keydown", handleKeyDown, true);
+    doc.removeEventListener("scroll", handleViewportChange, true);
+    win?.removeEventListener?.("resize", handleViewportChange);
+  };
+
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (activePopoverCloserByDoc.get(doc) === close) {
+      activePopoverCloserByDoc.delete(doc);
+    }
+    detachListeners();
+    anchor.setAttribute("aria-expanded", "false");
+    if (menu.parentNode) {
+      menu.parentNode.removeChild(menu);
+    }
+  };
+
+  const handleOutsideClick = (e: Event) => {
+    const target = e.target as Node | null;
+    if (target && (menu.contains(target) || anchor.contains(target))) {
+      return;
+    }
+    close();
+  };
+
+  const handleViewportChange = (e: Event) => {
+    const target = e.target as Node | null;
+    if (target && menu.contains(target)) return;
+    close();
+  };
+
+  const actionButtons: HTMLButtonElement[] = [];
+  let focusIndex = -1;
+
+  const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+      anchor.focus?.();
+      return;
+    }
+    if (actionButtons.length === 0) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      focusIndex = (focusIndex + 1) % actionButtons.length;
+      actionButtons[focusIndex]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      focusIndex = focusIndex <= 0 ? actionButtons.length - 1 : focusIndex - 1;
+      actionButtons[focusIndex]?.focus();
+    }
+  };
+
+  for (const item of items) {
+    if (item.separator) {
+      menu.appendChild(
+        createHtmlElement(doc, "div", {
+          className: "ai-popover-menu__separator",
+          attributes: { role: "separator" },
+        }),
+      );
+      continue;
+    }
+
+    const btnClasses = ["ai-popover-menu__item"];
+    if (item.danger) {
+      btnClasses.push("is-danger");
+    }
+
+    const btn = createHtmlElement(doc, "button", {
+      className: btnClasses.join(" "),
+      attributes: {
+        type: "button",
+        role: "menuitem",
+      },
+    });
+
+    if (item.icon) {
+      btn.appendChild(
+        createIcon(item.icon, { size: 14, strokeWidth: 1.6, doc }),
+      );
+    }
+
+    btn.appendChild(
+      createHtmlElement(doc, "span", {
+        className: "ai-popover-menu__label",
+        textContent: item.label || "",
+      }),
+    );
+
+    if (item.disabled) {
+      btn.disabled = true;
+    } else {
+      actionButtons.push(btn);
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        close();
+        item.onClick?.();
+      });
+    }
+
+    menu.appendChild(btn);
+  }
+
+  const portal = getOrCreateSelectPortal(doc, anchor);
+  if (portal) {
+    portal.appendChild(menu);
+  } else {
+    (doc.body || doc.documentElement)?.appendChild(menu);
+  }
+
+  // Position relative to anchor with viewport clamping & flip
+  const rect = anchor.getBoundingClientRect?.();
+  if (rect) {
+    const viewportW =
+      win?.innerWidth || doc.documentElement?.clientWidth || 1024;
+    const viewportH =
+      win?.innerHeight || doc.documentElement?.clientHeight || 768;
+    const menuRect = menu.getBoundingClientRect?.();
+    const menuW = Math.max(menuRect?.width || 0, 176);
+    const menuH = menuRect?.height || 0;
+
+    let left = rect.right - menuW;
+    if (left < 8) {
+      left = Math.min(rect.left, Math.max(8, viewportW - menuW - 8));
+    }
+    if (left + menuW > viewportW - 8) {
+      left = Math.max(8, viewportW - menuW - 8);
+    }
+
+    const gap = 5;
+    let top = rect.bottom + gap;
+    if (menuH > 0 && top + menuH > viewportH - 8) {
+      const aboveTop = rect.top - gap - menuH;
+      if (aboveTop >= 8) {
+        top = aboveTop;
+        menu.classList.add("is-flipped");
+      } else {
+        top = Math.max(8, viewportH - menuH - 8);
+      }
+    }
+
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  }
+
+  anchor.setAttribute("aria-expanded", "true");
+  activePopoverCloserByDoc.set(doc, close);
+  doc.addEventListener("mousedown", handleOutsideClick, true);
+  doc.addEventListener("keydown", handleKeyDown, true);
+  doc.addEventListener("scroll", handleViewportChange, true);
+  win?.addEventListener?.("resize", handleViewportChange);
+
+  return {
+    element: menu,
+    close,
+  };
 }

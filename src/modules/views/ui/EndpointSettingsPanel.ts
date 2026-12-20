@@ -1,8 +1,12 @@
 /**
- * 模型端点配置面板（macOS Sequoia 设计系统）
+ * 模型端点配置面板（v2 设计系统）
  *
- * 支持多端点增删改排序、实时配置就绪状态检测、模型列表搜索过滤、
- * 端点级 PDF 模式局部更新，以及全局路由与容错策略设置。
+ * 严格对照 design/v2/screens/model-services-v2.elyx：
+ * - 单一 insetCard 容器（「大模型端点」+ 数量徽标 + 调用顺序）
+ * - 默认仅展开第 1 张端点卡片，头部显示名称 / Provider 胶囊 / 连接状态 / 开关 / 测试 / ⋯ 菜单
+ * - 正文 3 列网格（API 地址 / 默认模型 / API 密钥）+ 折叠式高级连接选项
+ * - 高级连接选项汇总端点级与原 ApiSettingsPage 的传输/容错/采样默认偏好（超时与冷却以分钟显示）
+ * - 底栏显示上次测试时间与延迟 + 「查看模型」抽屉
  */
 
 import type { FluentMessageId } from "../../../../typings/i10n";
@@ -21,16 +25,19 @@ import type { LLMModelInfo } from "../../llmproviders/types";
 import LLMService from "../../llmService";
 import {
   createButton,
+  createCollapsedAdvancedBar,
   createFormGroup,
   createInput,
-  createInsetGroup,
+  createPopoverMenu,
   createSearchInput,
   createSelect,
   createSettingRow,
+  createSlider,
   createTextarea,
   createToggleSwitch,
   openConfirmSheet,
   openModalSheet,
+  type CollapsedAdvancedBarHandle,
 } from "./components";
 import { createIcon } from "./icons";
 import { createHtmlElement } from "./theme";
@@ -47,11 +54,17 @@ type DraftEndpoint = {
   providerType: LLMEndpointProviderType;
 };
 
+type EndpointTestResult = {
+  ok: boolean;
+  latencyMs: number;
+  timeText: string;
+  details: string;
+};
+
 type EndpointHeaderRefs = {
   card: HTMLElement;
-  subtitle: HTMLElement;
-  modelChip: HTMLElement;
   statusPill: HTMLElement;
+  footText: HTMLElement;
 };
 
 function t(
@@ -59,6 +72,13 @@ function t(
   args?: Record<string, unknown>,
 ): string {
   return getString(key, args ? { args } : {});
+}
+
+function shortProviderLabel(providerType: LLMEndpointProviderType): string {
+  const key = `settings-services-v2-provider-${providerType}`;
+  const label = getString(key);
+  if (label && label !== key) return label;
+  return LLMEndpointManager.providerLabel(providerType);
 }
 
 function endpointProviderOptions(): Array<{ value: string; label: string }> {
@@ -105,15 +125,114 @@ function endpointSupportsReasoningEffort(endpoint: LLMEndpoint): boolean {
   );
 }
 
+function msToMinutes(raw: unknown, fallbackMinutes: number): number {
+  const parsed = Number.parseFloat(String(raw ?? ""));
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallbackMinutes;
+  const mins = parsed / 60000;
+  return Math.max(0.1, Math.round(mins * 10) / 10);
+}
+
+function minutesToMs(raw: string, fallbackMinutes: number): string {
+  const parsed = Number.parseFloat((raw || "").trim());
+  const mins = Number.isFinite(parsed) && parsed > 0 ? parsed : fallbackMinutes;
+  return String(Math.max(6000, Math.round(mins * 60000)));
+}
+
+function parsePositiveMinutes(raw: string): number | null {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return null;
+  const parsed = Number.parseFloat(trimmed);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return Math.max(0.1, Math.round(parsed * 10) / 10);
+}
+
+function readPrefString(key: string, fallback: string): string {
+  const raw = getPref(key as any);
+  if (raw === undefined || raw === null) return fallback;
+  const str = String(raw).trim();
+  return str === "" ? fallback : str;
+}
+
+function formatTestTime(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function buildAdvancedSummary(
+  pendingPrefs?: Map<string, string | boolean>,
+): string {
+  const parts: string[] = [];
+  const streamVal = pendingPrefs?.has("stream")
+    ? pendingPrefs.get("stream")
+    : getPref("stream");
+  if (streamVal !== false) {
+    parts.push(t("settings-services-v2-adv-stream"));
+  }
+  const cacheVal = pendingPrefs?.has("enablePromptCacheOptimization")
+    ? pendingPrefs.get("enablePromptCacheOptimization")
+    : getPref("enablePromptCacheOptimization");
+  if (cacheVal === true) {
+    parts.push(t("settings-services-v2-adv-cache"));
+  }
+  const timeoutRaw = pendingPrefs?.has("requestTimeout")
+    ? pendingPrefs.get("requestTimeout")
+    : getPref("requestTimeout");
+  const timeoutMinutes = msToMinutes(timeoutRaw, 5);
+  parts.push(
+    t("settings-services-v2-adv-timeout-summary", { minutes: timeoutMinutes }),
+  );
+  return parts.join(" · ");
+}
+
+function buildEndpointAdvancedSummary(endpoint: LLMEndpoint): string {
+  const mode = LLMEndpointManager.normalizePdfProcessMode(
+    endpoint.pdfProcessMode,
+  );
+  const modeLabel =
+    mode === "global"
+      ? t("endpoint-pdf-global", {
+          mode: localizedPdfProcessModeLabel(
+            LLMEndpointManager.getGlobalPdfProcessMode(),
+          ),
+        })
+      : localizedPdfProcessModeLabel(mode);
+  const parts = [
+    t("settings-services-v2-adv-ep-summary-pdf", { mode: modeLabel }),
+  ];
+  if (endpoint.customHeaders && endpoint.customHeaders.trim()) {
+    parts.push(t("settings-services-v2-adv-ep-summary-headers"));
+  }
+  return parts.join(" · ");
+}
+
+function normalizeInteger(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max?: number,
+): string {
+  const parsed = Number.parseInt((raw || "").trim(), 10);
+  if (!Number.isFinite(parsed)) return String(fallback);
+  const clamped = Math.max(min, parsed);
+  return String(typeof max === "number" ? Math.min(max, clamped) : clamped);
+}
+
 export class EndpointSettingsPanel {
   private root: HTMLElement;
   private endpoints: LLMEndpoint[];
+  private cardCollapsed = false;
   private expandedEndpointIds = new Set<string>();
-  private options: EndpointPanelOptions;
+  private expandedAdvancedIds = new Set<string>();
+  private globalAdvancedExpanded = false;
+  private testResults = new Map<string, EndpointTestResult>();
   private headerRefs = new Map<string, EndpointHeaderRefs>();
+  private endpointAdvancedBars = new Map<string, CollapsedAdvancedBarHandle>();
+  private globalAdvancedBar: CollapsedAdvancedBarHandle | null = null;
+  private options: EndpointPanelOptions;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
-  private retryTimer: ReturnType<typeof setTimeout> | null = null;
-  private pendingRetryValue: string | null = null;
+  private prefTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingPrefs = new Map<string, string | boolean>();
 
   constructor(options: EndpointPanelOptions = {}) {
     this.options = options;
@@ -121,9 +240,13 @@ export class EndpointSettingsPanel {
       options.modalHost?.ownerDocument || Zotero.getMainWindow().document;
     this.root = createHtmlElement(baseDoc, "section", {
       id: "zotero-aiuto-endpoint-settings-panel",
-      className: "ai-endpoint-panel",
+      className: "ai-v2-card ai-endpoint-panel-v2",
     });
     this.endpoints = LLMEndpointManager.getEndpoints();
+    // 默认仅展开第 1 张端点卡片，保持首屏清爽
+    if (this.endpoints.length > 0) {
+      this.expandedEndpointIds.add(this.endpoints[0].id);
+    }
     this.render();
   }
 
@@ -140,20 +263,26 @@ export class EndpointSettingsPanel {
   }
 
   public flushPendingPersist(): void {
+    let changed = false;
     if (this.persistTimer) {
       clearTimeout(this.persistTimer);
       this.persistTimer = null;
       LLMEndpointManager.saveEndpoints(this.endpoints);
-      this.options.onChange?.();
+      changed = true;
     }
-    if (this.retryTimer) {
-      clearTimeout(this.retryTimer);
-      this.retryTimer = null;
-      const raw = this.pendingRetryValue;
-      this.pendingRetryValue = null;
-      if (raw !== null) {
-        this.commitMaxApiSwitchCount(raw);
+    if (this.prefTimer) {
+      clearTimeout(this.prefTimer);
+      this.prefTimer = null;
+      if (this.pendingPrefs.size > 0) {
+        for (const [k, v] of this.pendingPrefs.entries()) {
+          setPref(k as any, v as any);
+        }
+        this.pendingPrefs.clear();
+        changed = true;
       }
+    }
+    if (changed) {
+      this.options.onChange?.();
     }
   }
 
@@ -162,18 +291,11 @@ export class EndpointSettingsPanel {
       clearTimeout(this.persistTimer);
       this.persistTimer = null;
     }
-    if (this.retryTimer) {
-      clearTimeout(this.retryTimer);
-      this.retryTimer = null;
+    if (this.prefTimer) {
+      clearTimeout(this.prefTimer);
+      this.prefTimer = null;
     }
-    this.pendingRetryValue = null;
-  }
-
-  private commitMaxApiSwitchCount(rawValue: string): number {
-    const value = Math.max(1, parseInt(rawValue || "3", 10) || 3);
-    setPref("maxApiSwitchCount" as any, String(value));
-    this.options.onChange?.();
-    return value;
+    this.pendingPrefs.clear();
   }
 
   private persist(): void {
@@ -194,6 +316,42 @@ export class EndpointSettingsPanel {
       LLMEndpointManager.saveEndpoints(this.endpoints);
       this.options.onChange?.();
     }, delayMs);
+  }
+
+  private commitGlobalPref(key: string, value: string | boolean): void {
+    this.pendingPrefs.delete(key);
+    setPref(key as any, value as any);
+    this.refreshAdvancedSummaries();
+    this.options.onChange?.();
+  }
+
+  private scheduleGlobalPref(
+    key: string,
+    value: string | boolean,
+    delayMs: number = 450,
+  ): void {
+    this.pendingPrefs.set(key, value);
+    if (this.prefTimer) clearTimeout(this.prefTimer);
+    this.prefTimer = setTimeout(() => {
+      this.prefTimer = null;
+      if (this.pendingPrefs.size === 0) return;
+      for (const [k, v] of this.pendingPrefs.entries()) {
+        setPref(k as any, v as any);
+      }
+      this.pendingPrefs.clear();
+      this.refreshAdvancedSummaries();
+      this.options.onChange?.();
+    }, delayMs);
+  }
+
+  private refreshAdvancedSummaries(): void {
+    this.globalAdvancedBar?.setSummary(buildAdvancedSummary(this.pendingPrefs));
+  }
+
+  private refreshEndpointAdvancedSummary(endpoint: LLMEndpoint): void {
+    this.endpointAdvancedBars
+      .get(endpoint.id)
+      ?.setSummary(buildEndpointAdvancedSummary(endpoint));
   }
 
   private rerender(): void {
@@ -221,166 +379,182 @@ export class EndpointSettingsPanel {
     return urlOk && modelOk && keyOk;
   }
 
+  private applyStatusPill(
+    endpoint: LLMEndpoint,
+    statusPill: HTMLElement,
+  ): void {
+    statusPill.className = "ai-pill";
+    const result = this.testResults.get(endpoint.id);
+    if (!endpoint.enabled) {
+      statusPill.textContent = t("settings-services-v2-status-disabled");
+      return;
+    }
+    if (result) {
+      if (result.ok) {
+        statusPill.classList.add("ai-pill--success");
+        statusPill.textContent = t("settings-services-v2-status-connected");
+      } else {
+        statusPill.classList.add("ai-pill--error");
+        statusPill.textContent = t("settings-services-v2-status-failed");
+      }
+      return;
+    }
+    if (this.isEndpointReady(endpoint)) {
+      statusPill.textContent = t("settings-services-v2-status-untested");
+    } else {
+      statusPill.classList.add("ai-pill--warn");
+      statusPill.textContent = t("endpoint-status-incomplete");
+    }
+  }
+
+  private applyFootText(endpoint: LLMEndpoint, footText: HTMLElement): void {
+    const result = this.testResults.get(endpoint.id);
+    if (!result) {
+      footText.className = "ai-v2-ep__foot-text";
+      footText.textContent = t("settings-services-v2-foot-untested");
+      footText.title = "";
+      return;
+    }
+    if (result.ok) {
+      footText.className = "ai-v2-ep__foot-text is-ok";
+      footText.textContent = t("settings-services-v2-foot-ok", {
+        time: result.timeText,
+        ms: result.latencyMs,
+      });
+    } else {
+      footText.className = "ai-v2-ep__foot-text is-error";
+      footText.textContent = t("settings-services-v2-foot-fail", {
+        time: result.timeText,
+        ms: result.latencyMs,
+      });
+    }
+    footText.title = result.details;
+  }
+
   private updateHeaderStatus(endpoint: LLMEndpoint): void {
     const refs = this.headerRefs.get(endpoint.id);
     if (!refs) return;
-
     refs.card.classList.toggle("is-disabled", !endpoint.enabled);
-
-    refs.subtitle.textContent = t("endpoint-card-subtitle", {
-      provider: LLMEndpointManager.providerLabel(endpoint.providerType),
-      pdf: this.describeEndpointPdfMode(endpoint),
-    });
-
-    const modelName = (endpoint.model || "").trim();
-    refs.modelChip.textContent = modelName || t("endpoint-model-badge-empty");
-    refs.modelChip.title = modelName;
-
-    refs.statusPill.className = "ai-pill";
-    if (!endpoint.enabled) {
-      refs.statusPill.textContent = t("endpoint-status-disabled");
-    } else if (this.isEndpointReady(endpoint)) {
-      refs.statusPill.classList.add("ai-pill--success");
-      refs.statusPill.textContent = t("endpoint-status-ready");
-    } else {
-      refs.statusPill.classList.add("ai-pill--warn");
-      refs.statusPill.textContent = t("endpoint-status-incomplete");
-    }
+    this.applyStatusPill(endpoint, refs.statusPill);
+    this.applyFootText(endpoint, refs.footText);
   }
 
   private render(): void {
     const doc = this.getDoc();
     this.root.textContent = "";
     this.headerRefs.clear();
+    this.endpointAdvancedBars.clear();
+    this.globalAdvancedBar = null;
 
-    const showTitle = this.options.showTitle !== false;
-    const showAddButton = this.options.showAddButton !== false;
-
-    if (showTitle || showAddButton) {
-      const header = createHtmlElement(doc, "div", {
-        className: "ai-endpoint-panel__header",
-      });
-
-      if (showTitle) {
-        const titleWrap = createHtmlElement(doc, "div", {
-          children: [
-            createHtmlElement(doc, "h3", {
-              className: "ai-group__title",
-              textContent: t("endpoint-panel-title"),
-            }),
-            createHtmlElement(doc, "p", {
-              className: "ai-group__desc",
-              textContent: t("endpoint-panel-description"),
-            }),
-          ],
-        });
-        header.appendChild(titleWrap);
-      }
-
-      if (showAddButton) {
-        const addButton = createButton({
-          id: "zotero-aiuto-add-endpoint-button",
-          label: t("endpoint-add-btn"),
-          icon: "plus",
-          variant: "primary",
-          size: "sm",
+    // 卡片头：左侧可折叠标题 + 数量蓝胶囊；右侧调用顺序下拉
+    const collapseBtn = createHtmlElement(doc, "button", {
+      className: "ai-v2-card__head-toggle",
+      attributes: {
+        type: "button",
+        "aria-expanded": this.cardCollapsed ? "false" : "true",
+      },
+      children: [
+        createIcon(this.cardCollapsed ? "chevron-right" : "chevron-down", {
+          size: 13,
           doc,
-          onClick: () => this.openAddEndpointDialog(),
-        });
-        header.appendChild(addButton);
-      }
-
-      this.root.appendChild(header);
-    }
-
-    const list = createHtmlElement(doc, "div", {
-      className: "ai-endpoint-list",
+        }),
+        createHtmlElement(doc, "span", {
+          className: "ai-v2-card__title",
+          textContent: t("settings-services-v2-endpoints-title"),
+        }),
+        createHtmlElement(doc, "span", {
+          className: "ai-pill ai-pill--info",
+          textContent: t("settings-services-v2-endpoints-count", {
+            count: this.endpoints.length,
+          }),
+        }),
+      ],
+    });
+    collapseBtn.addEventListener("click", () => {
+      this.cardCollapsed = !this.cardCollapsed;
+      this.render();
     });
 
-    this.endpoints.forEach((endpoint, index) => {
-      list.appendChild(this.renderEndpointCard(endpoint, index));
-    });
-
-    this.root.appendChild(list);
-    this.root.appendChild(this.renderRoutingControls());
-  }
-
-  private renderRoutingControls(): HTMLElement {
-    const doc = this.getDoc();
-    const group = createInsetGroup({
-      title: t("endpoint-routing-section-title"),
-      description: t("endpoint-routing-section-desc"),
-      doc,
-    });
-
-    const strategy = LLMEndpointManager.getRoutingStrategy();
-    const strategySelect = createSelect(
+    const routeSelect = createSelect(
       "llmRoutingStrategy",
       [
-        { value: "priority", label: t("endpoint-routing-priority") },
-        { value: "roundRobin", label: t("endpoint-routing-round-robin") },
+        {
+          value: "priority",
+          label: t("settings-services-v2-routing-priority"),
+        },
+        {
+          value: "roundRobin",
+          label: t("settings-services-v2-routing-round-robin"),
+        },
       ],
-      strategy,
+      LLMEndpointManager.getRoutingStrategy(),
       (value) => {
         LLMEndpointManager.setRoutingStrategy(value as LLMRoutingStrategy);
         this.options.onChange?.();
       },
       doc,
     );
-    strategySelect.classList.add("ai-settings-control-w-lg");
-    group.appendRow(
-      createSettingRow({
-        label: t("endpoint-routing-strategy"),
-        description: t("endpoint-routing-help"),
-        control: strategySelect,
-        doc,
-      }),
-    );
+    routeSelect.classList.add("ai-v2-route-select");
 
-    const retryInput = createInput(
-      "maxApiSwitchCount",
-      "number",
-      String(getPref("maxApiSwitchCount" as any) || "3"),
-      "3",
-      doc,
-    );
-    retryInput.min = "1";
-    retryInput.step = "1";
-    retryInput.classList.add("ai-settings-control-w-sm");
-
-    retryInput.addEventListener("input", () => {
-      this.pendingRetryValue = retryInput.value;
-      if (this.retryTimer) clearTimeout(this.retryTimer);
-      this.retryTimer = setTimeout(() => {
-        this.retryTimer = null;
-        const raw = this.pendingRetryValue ?? retryInput.value;
-        this.pendingRetryValue = null;
-        const value = this.commitMaxApiSwitchCount(raw);
-        if (retryInput.isConnected) {
-          retryInput.value = String(value);
-        }
-      }, 500);
-    });
-    retryInput.addEventListener("change", () => {
-      if (this.retryTimer) {
-        clearTimeout(this.retryTimer);
-        this.retryTimer = null;
-      }
-      this.pendingRetryValue = null;
-      const value = this.commitMaxApiSwitchCount(retryInput.value);
-      retryInput.value = String(value);
+    const headRight = createHtmlElement(doc, "div", {
+      className: "ai-v2-card__head-right",
+      children: [
+        createHtmlElement(doc, "span", {
+          className: "ai-v2-card__head-label",
+          textContent: t("settings-services-v2-routing-label"),
+        }),
+        routeSelect,
+      ],
     });
 
-    group.appendRow(
-      createSettingRow({
-        label: t("endpoint-max-api-switch"),
-        description: t("endpoint-max-api-switch-help"),
-        control: retryInput,
-        doc,
-      }),
-    );
+    if (this.options.showAddButton) {
+      headRight.appendChild(
+        createButton({
+          id: "zotero-aiuto-add-endpoint-button",
+          label: t("settings-services-v2-add-service"),
+          icon: "plus",
+          variant: "primary",
+          size: "sm",
+          doc,
+          onClick: () => this.openAddEndpointDialog(),
+        }),
+      );
+    }
 
-    return group.root;
+    const cardHead = createHtmlElement(doc, "div", {
+      className: "ai-v2-card__head",
+      children: [collapseBtn, headRight],
+    });
+
+    this.root.appendChild(cardHead);
+
+    if (!this.cardCollapsed) {
+      const list = createHtmlElement(doc, "div", {
+        className: "ai-v2-ep-list",
+      });
+      this.endpoints.forEach((endpoint, index) => {
+        list.appendChild(this.renderEndpointCard(endpoint, index));
+      });
+      this.root.appendChild(list);
+
+      const globalAdvBar = createCollapsedAdvancedBar({
+        title: t("settings-services-v2-adv-global-title"),
+        summary: buildAdvancedSummary(this.pendingPrefs),
+        expanded: this.globalAdvancedExpanded,
+        content: this.buildGlobalAdvancedContent(doc),
+        doc,
+        onToggle: (expanded) => {
+          this.globalAdvancedExpanded = expanded;
+        },
+      });
+      this.globalAdvancedBar = globalAdvBar;
+      this.root.appendChild(
+        createHtmlElement(doc, "div", {
+          className: "ai-v2-card__adv-wrap",
+          children: [globalAdvBar.root],
+        }),
+      );
+    }
   }
 
   private renderEndpointCard(
@@ -391,175 +565,208 @@ export class EndpointSettingsPanel {
     const isExpanded = this.expandedEndpointIds.has(endpoint.id);
     const card = createHtmlElement(doc, "article", {
       id: `endpoint-card-${endpoint.id}`,
-      className: `ai-endpoint-card${isExpanded ? " is-expanded" : ""}${
+      className: `ai-v2-ep${isExpanded ? " is-expanded" : ""}${
         endpoint.enabled ? "" : " is-disabled"
       }`,
       attributes: {
         "data-zotero-aiuto-endpoint-name": endpoint.name || "",
       },
-      styles: isExpanded ? { zIndex: String(100 - index) } : undefined,
     });
 
-    const header = createHtmlElement(doc, "div", {
-      className: "ai-endpoint-card__header",
-    });
-    header.addEventListener("click", (event) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest?.("button, input, label, .ai-toggle")) return;
+    const toggleExpand = () => {
       if (isExpanded) this.expandedEndpointIds.delete(endpoint.id);
       else this.expandedEndpointIds.add(endpoint.id);
       this.render();
+    };
+
+    const statusPill = createHtmlElement(doc, "span", {
+      className: "ai-pill",
     });
 
     const identity = createHtmlElement(doc, "div", {
-      className: "ai-endpoint-card__identity",
+      className: "ai-v2-ep__identity",
+      children: [
+        createHtmlElement(doc, "span", {
+          className: "ai-v2-ep__chevron",
+          children: [
+            createIcon(isExpanded ? "chevron-down" : "chevron-right", {
+              size: 13,
+              doc,
+            }),
+          ],
+        }),
+        createHtmlElement(doc, "span", {
+          className: "ai-v2-ep__name",
+          textContent: endpoint.name || t("endpoint-unnamed-provider"),
+          title: endpoint.name || t("endpoint-unnamed-provider"),
+        }),
+        createHtmlElement(doc, "span", {
+          className: "ai-pill",
+          textContent: shortProviderLabel(endpoint.providerType),
+        }),
+        statusPill,
+      ],
     });
 
-    const syncToggleA11y = () => {
-      const stateLabel = endpoint.enabled
-        ? t("endpoint-enabled")
-        : t("endpoint-disabled");
-      toggle.title = stateLabel;
-      toggle.input.setAttribute(
-        "aria-label",
-        `${endpoint.name || t("endpoint-unnamed-provider")} — ${stateLabel}`,
-      );
-    };
     const toggle = createToggleSwitch({
       checked: endpoint.enabled,
       doc,
       onChange: (checked) => {
         endpoint.enabled = checked;
-        syncToggleA11y();
         this.persist();
         this.updateHeaderStatus(endpoint);
       },
     });
-    syncToggleA11y();
-
-    const nameEl = createHtmlElement(doc, "div", {
-      className: "ai-endpoint-card__name",
-      textContent: endpoint.name || t("endpoint-unnamed-provider"),
-      title: endpoint.name || t("endpoint-unnamed-provider"),
-    });
-
-    const modelChip = createHtmlElement(doc, "span", {
-      className: "ai-chip",
-    });
-    const statusPill = createHtmlElement(doc, "span", {
-      className: "ai-pill",
-    });
-
-    const titleRow = createHtmlElement(doc, "div", {
-      className: "ai-endpoint-card__title-row",
-      children: [nameEl, modelChip, statusPill],
-    });
-
-    const subtitle = createHtmlElement(doc, "div", {
-      className: "ai-endpoint-card__subtitle",
-    });
-
-    const meta = createHtmlElement(doc, "div", {
-      className: "ai-endpoint-card__meta",
-      children: [titleRow, subtitle],
-    });
-
-    identity.append(toggle, meta);
-    header.appendChild(identity);
-
-    const actions = createHtmlElement(doc, "div", {
-      className: "ai-endpoint-card__actions",
-    });
-
-    actions.appendChild(
-      createButton({
-        icon: "arrow-up",
-        iconOnly: true,
-        variant: "subtle",
-        size: "sm",
-        label: t("endpoint-move-up"),
-        disabled: index === 0,
-        doc,
-        onClick: (event) => {
-          event.stopPropagation();
-          if (index <= 0) return;
-          const [item] = this.endpoints.splice(index, 1);
-          this.endpoints.splice(index - 1, 0, item);
-          this.persist();
-          this.rerender();
-        },
-      }),
+    toggle.input.setAttribute(
+      "aria-label",
+      `${endpoint.name || t("endpoint-unnamed-provider")} — ${
+        endpoint.enabled ? t("endpoint-enabled") : t("endpoint-disabled")
+      }`,
     );
 
-    actions.appendChild(
-      createButton({
-        icon: "arrow-down",
-        iconOnly: true,
-        variant: "subtle",
-        size: "sm",
-        label: t("endpoint-move-down"),
-        disabled: index === this.endpoints.length - 1,
-        doc,
-        onClick: (event) => {
-          event.stopPropagation();
-          if (index >= this.endpoints.length - 1) return;
-          const [item] = this.endpoints.splice(index, 1);
-          this.endpoints.splice(index + 1, 0, item);
-          this.persist();
-          this.rerender();
-        },
-      }),
-    );
+    const footText = createHtmlElement(doc, "span", {
+      className: "ai-v2-ep__foot-text",
+    });
 
-    const expandButton = createButton({
-      id: `endpoint-expand-${endpoint.id}`,
-      label: isExpanded
-        ? t("endpoint-collapse-details")
-        : t("endpoint-details"),
-      icon: isExpanded ? "chevron-down" : "chevron-right",
-      variant: isExpanded ? "secondary" : "subtle",
+    const testButton = createButton({
+      id: `endpoint-test-button-${endpoint.id}`,
+      label: t("settings-services-v2-test-btn"),
+      variant: "secondary",
       size: "sm",
+      className: "zotero-aiuto-endpoint-test-button",
       doc,
       onClick: (event) => {
         event.stopPropagation();
-        if (isExpanded) this.expandedEndpointIds.delete(endpoint.id);
-        else this.expandedEndpointIds.add(endpoint.id);
-        this.render();
+        void this.testEndpoint(endpoint, testButton);
       },
     });
-    actions.appendChild(expandButton);
 
-    actions.appendChild(
-      createButton({
-        icon: "trash",
-        iconOnly: true,
-        variant: "subtle",
-        size: "sm",
-        label: t("endpoint-delete"),
-        doc,
-        onClick: (event) => {
-          event.stopPropagation();
-          void this.confirmDeleteEndpoint(endpoint);
-        },
-      }),
-    );
+    const moreButton = createButton({
+      icon: "more-horizontal",
+      iconOnly: true,
+      variant: "subtle",
+      size: "sm",
+      label: t("settings-services-v2-more-menu"),
+      doc,
+      onClick: (event) => {
+        event.stopPropagation();
+        this.openEndpointMenu(endpoint, index, moreButton);
+      },
+    });
+    moreButton.setAttribute("aria-haspopup", "menu");
+    moreButton.setAttribute("aria-expanded", "false");
 
-    header.appendChild(actions);
+    const actions = createHtmlElement(doc, "div", {
+      className: "ai-v2-ep__actions",
+      children: [toggle, testButton, moreButton],
+    });
+
+    const header = createHtmlElement(doc, "div", {
+      className: "ai-v2-ep__head",
+      children: [identity, actions],
+    });
+    header.addEventListener("click", (event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.("button, input, label, .ai-toggle")) return;
+      toggleExpand();
+    });
+
     card.appendChild(header);
 
     this.headerRefs.set(endpoint.id, {
       card,
-      subtitle,
-      modelChip,
       statusPill,
+      footText,
     });
     this.updateHeaderStatus(endpoint);
 
     if (isExpanded) {
-      card.appendChild(this.renderEndpointDetails(endpoint));
+      const { body, footer } = this.renderEndpointBodyAndFooter(
+        endpoint,
+        footText,
+      );
+      card.append(body, footer);
     }
 
     return card;
+  }
+
+  private openEndpointMenu(
+    endpoint: LLMEndpoint,
+    index: number,
+    anchor: HTMLButtonElement,
+  ): void {
+    createPopoverMenu(
+      anchor,
+      [
+        {
+          label: t("settings-services-v2-menu-edit"),
+          icon: "sliders",
+          onClick: () => this.openEditEndpointDialog(endpoint),
+        },
+        {
+          label: t("endpoint-move-up"),
+          icon: "arrow-up",
+          disabled: index === 0,
+          onClick: () => {
+            if (index <= 0) return;
+            const [item] = this.endpoints.splice(index, 1);
+            this.endpoints.splice(index - 1, 0, item);
+            this.persist();
+            this.rerender();
+          },
+        },
+        {
+          label: t("endpoint-move-down"),
+          icon: "arrow-down",
+          disabled: index === this.endpoints.length - 1,
+          onClick: () => {
+            if (index >= this.endpoints.length - 1) return;
+            const [item] = this.endpoints.splice(index, 1);
+            this.endpoints.splice(index + 1, 0, item);
+            this.persist();
+            this.rerender();
+          },
+        },
+        {
+          label: t("settings-services-v2-menu-duplicate"),
+          icon: "copy",
+          onClick: () => this.duplicateEndpoint(endpoint),
+        },
+        { separator: true },
+        {
+          label: t("endpoint-delete"),
+          icon: "trash",
+          danger: true,
+          onClick: () => {
+            void this.confirmDeleteEndpoint(endpoint);
+          },
+        },
+      ],
+      this.getDoc(),
+    );
+  }
+
+  private duplicateEndpoint(source: LLMEndpoint): void {
+    const copy = LLMEndpointManager.createEndpoint(source.providerType);
+    const suffix = t("settings-services-v2-copy-suffix");
+    let candidateName = `${source.name} (${suffix})`;
+    let counter = 2;
+    while (!this.isNameUnique(candidateName)) {
+      candidateName = `${source.name} (${suffix} ${counter++})`;
+    }
+    copy.name = candidateName;
+    copy.apiUrl = source.apiUrl;
+    copy.apiKey = source.apiKey;
+    copy.model = source.model;
+    copy.customHeaders = source.customHeaders;
+    copy.reasoningEffort = source.reasoningEffort;
+    copy.pdfProcessMode = source.pdfProcessMode;
+    copy.enabled = source.enabled;
+    this.endpoints.push(copy);
+    this.expandedEndpointIds.add(copy.id);
+    this.persist();
+    this.rerender();
   }
 
   private async confirmDeleteEndpoint(endpoint: LLMEndpoint): Promise<void> {
@@ -587,177 +794,35 @@ export class EndpointSettingsPanel {
     } else {
       this.endpoints = this.endpoints.filter((item) => item.id !== endpoint.id);
       this.expandedEndpointIds.delete(endpoint.id);
+      this.expandedAdvancedIds.delete(endpoint.id);
+      this.testResults.delete(endpoint.id);
     }
     this.persist();
     this.rerender();
   }
 
-  private renderEndpointDetails(endpoint: LLMEndpoint): HTMLElement {
+  private renderEndpointBodyAndFooter(
+    endpoint: LLMEndpoint,
+    footText: HTMLElement,
+  ): { body: HTMLElement; footer: HTMLElement } {
     const doc = this.getDoc();
-    const details = createHtmlElement(doc, "div", {
-      className: "ai-endpoint-card__body",
-    });
 
-    const connSection = createHtmlElement(doc, "div", {
-      className: "ai-endpoint-section",
-      children: [
-        createHtmlElement(doc, "h4", {
-          className: "ai-endpoint-section__title",
-          textContent: t("endpoint-group-connection"),
-        }),
-      ],
-    });
-    connSection.appendChild(this.renderApiUrlField(endpoint));
-    connSection.appendChild(this.renderApiKeyField(endpoint));
-    connSection.appendChild(this.renderModelField(endpoint));
-    details.appendChild(connSection);
-
-    const advSection = createHtmlElement(doc, "div", {
-      className: "ai-endpoint-section",
-      children: [
-        createHtmlElement(doc, "h4", {
-          className: "ai-endpoint-section__title",
-          textContent: t("endpoint-group-advanced"),
-        }),
-      ],
-    });
-    advSection.appendChild(this.renderCustomHeadersField(endpoint));
-    advSection.appendChild(this.renderPdfProcessModeField(endpoint));
-    if (endpointSupportsReasoningEffort(endpoint)) {
-      advSection.appendChild(this.renderReasoningEffortField(endpoint));
-    }
-    advSection.appendChild(this.renderConnectionTest(endpoint));
-    details.appendChild(advSection);
-
-    return details;
-  }
-
-  private renderApiUrlField(endpoint: LLMEndpoint): HTMLElement {
-    const doc = this.getDoc();
-    const stack = createHtmlElement(doc, "div", {
-      className: "ai-settings-stack",
-    });
-
-    const apiUrlInput = createInput(
+    // 1. 三列核心配置网格：API 地址 / 默认模型 / API 密钥
+    const urlInput = createInput(
       `endpoint-${endpoint.id}-url`,
       "text",
       endpoint.apiUrl,
       LLMEndpointManager.providerDefaults(endpoint.providerType).apiUrl,
       doc,
     );
-    apiUrlInput.addEventListener("input", () => {
-      endpoint.apiUrl = apiUrlInput.value;
-      this.updateEndpointPreview(endpoint);
+    urlInput.title = this.buildEndpointPreview(endpoint);
+    urlInput.addEventListener("input", () => {
+      endpoint.apiUrl = urlInput.value;
+      urlInput.title = this.buildEndpointPreview(endpoint);
       this.updateHeaderStatus(endpoint);
       this.schedulePersist();
     });
-    apiUrlInput.addEventListener("blur", () => this.persist());
-
-    if (endpoint.providerType === "openai-compat") {
-      let previousDefault = defaultCompatibleModel(endpoint.apiUrl);
-      apiUrlInput.addEventListener("change", () => {
-        const nextDefault = defaultCompatibleModel(apiUrlInput.value);
-        const field = doc.getElementById(
-          `setting-endpoint-${endpoint.id}-model`,
-        ) as HTMLInputElement | null;
-        if (field) field.placeholder = nextDefault;
-        if (
-          previousDefault !== nextDefault &&
-          endpoint.model === previousDefault
-        ) {
-          endpoint.model = nextDefault;
-          if (field) field.value = nextDefault;
-          this.updateHeaderStatus(endpoint);
-          this.persist();
-        }
-        previousDefault = nextDefault;
-      });
-    }
-
-    const preview = createHtmlElement(doc, "span", {
-      className: "ai-settings-preview-url",
-      attributes: { "data-endpoint-preview": endpoint.id },
-    });
-
-    const hintRow = createHtmlElement(doc, "div", {
-      className: "ai-settings-hint-row",
-      children: [
-        createHtmlElement(doc, "span", {
-          textContent: t("endpoint-required"),
-        }),
-        preview,
-      ],
-    });
-
-    stack.append(apiUrlInput, hintRow);
-    this.updateEndpointPreview(endpoint, preview);
-
-    return createFormGroup(t("endpoint-api-url-label"), stack, undefined, doc);
-  }
-
-  private renderApiKeyField(endpoint: LLMEndpoint): HTMLElement {
-    const doc = this.getDoc();
-    const allowsEmptyKey = LLMEndpointManager.providerAllowsEmptyApiKey(
-      endpoint.providerType,
-    );
-
-    const row = createHtmlElement(doc, "div", {
-      className: "ai-settings-inline ai-settings-inline--grow",
-    });
-
-    const apiKeyInput = createInput(
-      `endpoint-${endpoint.id}-key`,
-      "password",
-      endpoint.apiKey,
-      allowsEmptyKey ? t("endpoint-optional") : "sk-...",
-      doc,
-    );
-    apiKeyInput.addEventListener("input", () => {
-      endpoint.apiKey = apiKeyInput.value;
-      this.updateHeaderStatus(endpoint);
-      this.schedulePersist();
-    });
-    apiKeyInput.addEventListener("blur", () => this.persist());
-
-    const toggleButton = createButton({
-      icon: "eye",
-      iconOnly: true,
-      variant: "secondary",
-      size: "md",
-      label: t("endpoint-toggle-key"),
-      doc,
-      onClick: () => {
-        const isHidden = apiKeyInput.type === "password";
-        apiKeyInput.type = isHidden ? "text" : "password";
-        toggleButton.textContent = "";
-        toggleButton.appendChild(
-          createIcon(isHidden ? "eye-off" : "eye", { size: 15, doc }),
-        );
-      },
-    });
-
-    row.append(apiKeyInput, toggleButton);
-    return createFormGroup(
-      allowsEmptyKey
-        ? t("endpoint-api-key-label")
-        : t("endpoint-api-key-required-label"),
-      row,
-      allowsEmptyKey
-        ? t("endpoint-ollama-key-help")
-        : t("endpoint-api-key-help"),
-      doc,
-    );
-  }
-
-  private renderModelField(endpoint: LLMEndpoint): HTMLElement {
-    const doc = this.getDoc();
-    const stack = createHtmlElement(doc, "div", {
-      className: "ai-settings-stack",
-    });
-
-    const row = createHtmlElement(doc, "div", {
-      className: "ai-settings-inline ai-settings-inline--grow",
-    });
+    urlInput.addEventListener("blur", () => this.persist());
 
     const modelInput = createInput(
       `endpoint-${endpoint.id}-model`,
@@ -770,249 +835,628 @@ export class EndpointSettingsPanel {
     );
     modelInput.addEventListener("input", () => {
       endpoint.model = modelInput.value;
-      this.updateEndpointPreview(endpoint);
+      urlInput.title = this.buildEndpointPreview(endpoint);
       this.updateHeaderStatus(endpoint);
       this.schedulePersist();
     });
     modelInput.addEventListener("blur", () => this.persist());
 
-    const fetchButton = createButton({
-      label: t("endpoint-fetch-models"),
-      icon: "refresh",
-      variant: "secondary",
-      size: "md",
+    if (endpoint.providerType === "openai-compat") {
+      let previousDefault = defaultCompatibleModel(endpoint.apiUrl);
+      urlInput.addEventListener("change", () => {
+        const nextDefault = defaultCompatibleModel(urlInput.value);
+        modelInput.placeholder = nextDefault;
+        if (
+          previousDefault !== nextDefault &&
+          endpoint.model === previousDefault
+        ) {
+          endpoint.model = nextDefault;
+          modelInput.value = nextDefault;
+          this.updateHeaderStatus(endpoint);
+          this.persist();
+        }
+        previousDefault = nextDefault;
+      });
+    }
+
+    const allowsEmptyKey = LLMEndpointManager.providerAllowsEmptyApiKey(
+      endpoint.providerType,
+    );
+    const keyInput = createInput(
+      `endpoint-${endpoint.id}-key`,
+      "password",
+      endpoint.apiKey,
+      allowsEmptyKey ? t("endpoint-optional") : "sk-••••••••",
       doc,
+    );
+    keyInput.addEventListener("input", () => {
+      endpoint.apiKey = keyInput.value;
+      this.updateHeaderStatus(endpoint);
+      this.schedulePersist();
+    });
+    keyInput.addEventListener("blur", () => this.persist());
+
+    const keyEyeBtn = createButton({
+      icon: "eye",
+      iconOnly: true,
+      variant: "subtle",
+      size: "sm",
+      label: t("endpoint-toggle-key"),
+      className: "ai-v2-input-eye-btn",
+      doc,
+      onClick: () => {
+        const isHidden = keyInput.type === "password";
+        keyInput.type = isHidden ? "text" : "password";
+        keyEyeBtn.textContent = "";
+        keyEyeBtn.appendChild(
+          createIcon(isHidden ? "eye-off" : "eye", { size: 14, doc }),
+        );
+      },
     });
 
-    row.append(modelInput, fetchButton);
+    const keyWrap = createHtmlElement(doc, "div", {
+      className: "ai-v2-input-with-action",
+      children: [keyInput, keyEyeBtn],
+    });
 
+    const makeCompactField = (label: string, control: HTMLElement) =>
+      createHtmlElement(doc, "div", {
+        className: "ai-v2-field",
+        children: [
+          createHtmlElement(doc, "label", {
+            className: "ai-v2-field__label",
+            textContent: label,
+          }),
+          control,
+        ],
+      });
+
+    const grid = createHtmlElement(doc, "div", {
+      className: "ai-v2-ep__grid",
+      children: [
+        makeCompactField(t("settings-services-v2-field-url"), urlInput),
+        makeCompactField(t("settings-services-v2-field-model"), modelInput),
+        makeCompactField(t("settings-services-v2-field-key"), keyWrap),
+      ],
+    });
+
+    // 2. 折叠式当前端点高级连接选项（仅含端点专属配置）
+    const advContent = this.buildEndpointAdvancedContent(doc, endpoint);
+    const advBar = createCollapsedAdvancedBar({
+      title: t("settings-services-v2-adv-group-endpoint"),
+      summary: buildEndpointAdvancedSummary(endpoint),
+      expanded: this.expandedAdvancedIds.has(endpoint.id),
+      content: advContent,
+      doc,
+      onToggle: (expanded) => {
+        if (expanded) this.expandedAdvancedIds.add(endpoint.id);
+        else this.expandedAdvancedIds.delete(endpoint.id);
+      },
+    });
+    this.endpointAdvancedBars.set(endpoint.id, advBar);
+
+    // 3. 按需展开的模型列表抽屉
     const modelDrawer = createHtmlElement(doc, "div", {
       className: "ai-endpoint-models",
     });
 
-    fetchButton.addEventListener("click", () => {
-      void this.fetchModels(endpoint, modelDrawer, modelInput, fetchButton);
+    const body = createHtmlElement(doc, "div", {
+      className: "ai-v2-ep__body",
+      children: [grid, advBar.root, modelDrawer],
     });
 
-    stack.append(row, modelDrawer);
-    return createFormGroup(
-      t("endpoint-model-label"),
-      stack,
-      t("endpoint-model-help"),
-      doc,
-    );
-  }
-
-  private renderCustomHeadersField(endpoint: LLMEndpoint): HTMLElement {
-    const doc = this.getDoc();
-    const stack = createHtmlElement(doc, "div", {
-      className: "ai-settings-stack",
+    // 4. 底栏：上次测试结果与延迟 + 复制详情（若有）+ 查看模型
+    const footLeft = createHtmlElement(doc, "div", {
+      className: "ai-v2-ep__foot-left",
+      children: [footText],
     });
 
-    const input = createTextarea(
-      `endpoint-${endpoint.id}-customHeaders`,
-      endpoint.customHeaders || "",
-      3,
-      t("endpoint-custom-headers-placeholder"),
-      doc,
-    );
-    input.spellcheck = false;
-
-    const error = createHtmlElement(doc, "div", {
-      id: `${input.id}-error`,
-      className: "ai-settings-error-text",
-      attributes: { role: "status" },
-    });
-    input.setAttribute("aria-describedby", error.id);
-
-    const validate = () => {
-      try {
-        parseCustomRequestHeaders(input.value);
-        error.textContent = "";
-        input.setAttribute("aria-invalid", "false");
-      } catch (cause) {
-        error.textContent =
-          cause instanceof Error ? cause.message : String(cause);
-        input.setAttribute("aria-invalid", "true");
-      }
-    };
-
-    input.addEventListener("input", () => {
-      endpoint.customHeaders = input.value;
-      validate();
-      this.schedulePersist();
-    });
-    input.addEventListener("blur", () => this.persist());
-    validate();
-
-    stack.append(input, error);
-    const group = createFormGroup(
-      t("endpoint-custom-headers-label"),
-      stack,
-      t("endpoint-custom-headers-help"),
-      doc,
-    );
-    group.querySelector("label")?.setAttribute("for", input.id);
-    return group;
-  }
-
-  private renderPdfProcessModeField(endpoint: LLMEndpoint): HTMLElement {
-    const doc = this.getDoc();
-    const value = LLMEndpointManager.normalizePdfProcessMode(
-      endpoint.pdfProcessMode,
-    );
-    endpoint.pdfProcessMode = value;
-
-    const stack = createHtmlElement(doc, "div", {
-      className: "ai-settings-stack",
-    });
-
-    const status = createHtmlElement(doc, "div", {
-      className: "ai-settings-hint-row",
-    });
-    const badge = createHtmlElement(doc, "span", {
-      className: "ai-pill",
-    });
-    const hint = createHtmlElement(doc, "span");
-    status.append(badge, hint);
-
-    const refreshPdfBadge = () => {
-      const configured = LLMEndpointManager.normalizePdfProcessMode(
-        endpoint.pdfProcessMode,
+    const testResult = this.testResults.get(endpoint.id);
+    if (testResult && !testResult.ok && testResult.details) {
+      footLeft.appendChild(
+        createButton({
+          label: t("endpoint-copy-details"),
+          variant: "subtle",
+          size: "sm",
+          doc,
+          onClick: () => {
+            void this.copyText(testResult.details);
+          },
+        }),
       );
-      const effectiveMode =
-        LLMEndpointManager.getEffectivePdfProcessMode(endpoint);
-      const effectiveLabel = localizedPdfProcessModeLabel(effectiveMode);
-      const supportsBase64 = this.endpointSupportsPdfBase64(endpoint);
-      const unsupported = effectiveMode === "base64" && !supportsBase64;
+    }
 
-      badge.className = unsupported
-        ? "ai-pill ai-pill--warn"
-        : "ai-pill ai-pill--info";
-      badge.textContent = t("endpoint-effective-pdf-mode", {
-        mode: effectiveLabel,
-      });
-
-      if (unsupported) {
-        hint.textContent = t("endpoint-pdf-unsupported");
-      } else if (configured === "global") {
-        hint.textContent = t("endpoint-pdf-global-help");
-      } else {
-        hint.textContent = t("endpoint-pdf-override-help");
+    const browseBtn = createButton({
+      label: t("settings-services-v2-browse-models"),
+      variant: "subtle",
+      size: "sm",
+      doc,
+    });
+    browseBtn.addEventListener("click", () => {
+      if (modelDrawer.classList.contains("is-open")) {
+        modelDrawer.classList.remove("is-open");
+        const span = browseBtn.querySelector("span") || browseBtn;
+        span.textContent = t("settings-services-v2-browse-models");
+        return;
       }
-    };
+      void this.fetchModels(endpoint, modelDrawer, modelInput, browseBtn);
+    });
 
-    const select = createSelect(
+    const footer = createHtmlElement(doc, "div", {
+      className: "ai-v2-ep__foot",
+      children: [footLeft, browseBtn],
+    });
+
+    return { body, footer };
+  }
+
+  private buildEndpointAdvancedContent(
+    doc: Document,
+    endpoint: LLMEndpoint,
+  ): HTMLElement {
+    const epGroup = createHtmlElement(doc, "div", {
+      className: "ai-v2-adv-group",
+    });
+
+    const pdfModeSelect = createSelect(
       `endpoint-${endpoint.id}-pdfProcessMode`,
       pdfProcessModeOptions(),
-      value,
+      LLMEndpointManager.normalizePdfProcessMode(endpoint.pdfProcessMode),
       (newValue) => {
         endpoint.pdfProcessMode =
           LLMEndpointManager.normalizePdfProcessMode(newValue);
-        this.persist();
-        refreshPdfBadge();
-        this.updateHeaderStatus(endpoint);
-      },
-      doc,
-    );
-
-    refreshPdfBadge();
-    stack.append(select, status);
-
-    return createFormGroup(
-      t("endpoint-pdf-mode-label"),
-      stack,
-      t("endpoint-pdf-mode-help"),
-      doc,
-    );
-  }
-
-  private renderReasoningEffortField(endpoint: LLMEndpoint): HTMLElement {
-    const doc = this.getDoc();
-    const defaults = LLMEndpointManager.providerDefaults(endpoint.providerType);
-    const value = normalizeReasoningEffortSetting(
-      endpoint.reasoningEffort,
-      defaults.reasoningEffort || "default",
-    );
-    endpoint.reasoningEffort = value;
-
-    const select = createSelect(
-      `endpoint-${endpoint.id}-reasoningEffort`,
-      reasoningEffortOptions(),
-      value,
-      (newValue) => {
-        endpoint.reasoningEffort = normalizeReasoningEffortSetting(
-          newValue,
-          "default",
-        );
+        this.refreshEndpointAdvancedSummary(endpoint);
         this.persist();
       },
       doc,
     );
+    pdfModeSelect.classList.add("ai-v2-control-w-md");
+    epGroup.appendChild(
+      createSettingRow({
+        label: t("endpoint-pdf-mode-label"),
+        description: this.endpointSupportsPdfBase64(endpoint)
+          ? t("endpoint-pdf-override-help")
+          : t("endpoint-pdf-unsupported"),
+        control: pdfModeSelect,
+        doc,
+      }),
+    );
 
-    return createFormGroup(
-      t("endpoint-reasoning-label"),
-      select,
-      undefined,
+    if (endpointSupportsReasoningEffort(endpoint)) {
+      const defaults = LLMEndpointManager.providerDefaults(
+        endpoint.providerType,
+      );
+      const reasoningSelect = createSelect(
+        `endpoint-${endpoint.id}-reasoningEffort`,
+        reasoningEffortOptions(),
+        normalizeReasoningEffortSetting(
+          endpoint.reasoningEffort,
+          defaults.reasoningEffort || "default",
+        ),
+        (newValue) => {
+          endpoint.reasoningEffort = normalizeReasoningEffortSetting(
+            newValue,
+            "default",
+          );
+          this.persist();
+        },
+        doc,
+      );
+      reasoningSelect.classList.add("ai-v2-control-w-md");
+      epGroup.appendChild(
+        createSettingRow({
+          label: t("endpoint-reasoning-label"),
+          control: reasoningSelect,
+          doc,
+        }),
+      );
+    }
+
+    const headersTextarea = createTextarea(
+      `endpoint-${endpoint.id}-customHeaders`,
+      endpoint.customHeaders || "",
+      2,
+      t("endpoint-custom-headers-placeholder"),
       doc,
     );
+    headersTextarea.spellcheck = false;
+    const headersErr = createHtmlElement(doc, "div", {
+      className: "ai-settings-error-text",
+      attributes: { role: "status" },
+    });
+    const validateHeaders = () => {
+      try {
+        parseCustomRequestHeaders(headersTextarea.value);
+        headersErr.textContent = "";
+        headersTextarea.setAttribute("aria-invalid", "false");
+      } catch (cause) {
+        headersErr.textContent =
+          cause instanceof Error ? cause.message : String(cause);
+        headersTextarea.setAttribute("aria-invalid", "true");
+      }
+    };
+    headersTextarea.addEventListener("input", () => {
+      endpoint.customHeaders = headersTextarea.value;
+      validateHeaders();
+      this.refreshEndpointAdvancedSummary(endpoint);
+      this.schedulePersist();
+    });
+    headersTextarea.addEventListener("blur", () => this.persist());
+    validateHeaders();
+    epGroup.appendChild(
+      createSettingRow({
+        label: t("endpoint-custom-headers-label"),
+        control: createHtmlElement(doc, "div", {
+          className: "ai-settings-stack",
+          children: [headersTextarea, headersErr],
+        }),
+        stacked: true,
+        doc,
+      }),
+    );
+
+    return epGroup;
   }
 
-  private renderConnectionTest(endpoint: LLMEndpoint): HTMLElement {
-    const doc = this.getDoc();
-    const stack = createHtmlElement(doc, "div", {
-      className: "ai-settings-stack",
+  private buildGlobalAdvancedContent(doc: Document): HTMLElement {
+    const root = createHtmlElement(doc, "div", {
+      className: "ai-v2-adv-sections",
     });
 
-    const actions = createHtmlElement(doc, "div", {
-      className: "ai-settings-inline",
+    // --- 组 1：全局传输与容错（卡片底部唯一共享实例，无重复 DOM ID） ---
+    const globalGroup = createHtmlElement(doc, "div", {
+      className: "ai-v2-adv-group",
+      children: [
+        createHtmlElement(doc, "div", {
+          className: "ai-v2-adv-group__title",
+          textContent: t("settings-services-v2-adv-group-global"),
+        }),
+      ],
     });
 
-    const status = createHtmlElement(doc, "pre", {
-      id: `endpoint-status-${endpoint.id}`,
-      className: "ai-code-output",
+    globalGroup.appendChild(
+      createSettingRow({
+        label: t("settings-services-v2-adv-stream"),
+        description: t("settings-services-v2-adv-stream-desc"),
+        control: createToggleSwitch({
+          id: "setting-stream",
+          checked: getPref("stream") !== false,
+          doc,
+          onChange: (checked) => this.commitGlobalPref("stream", checked),
+        }),
+        doc,
+      }),
+    );
+
+    globalGroup.appendChild(
+      createSettingRow({
+        label: t("settings-services-v2-adv-cache-label"),
+        description: t("settings-services-v2-adv-cache-desc"),
+        control: createToggleSwitch({
+          id: "setting-enablePromptCacheOptimization",
+          checked: getPref("enablePromptCacheOptimization") === true,
+          doc,
+          onChange: (checked) =>
+            this.commitGlobalPref("enablePromptCacheOptimization", checked),
+        }),
+        doc,
+      }),
+    );
+
+    const makeUnitNumber = (
+      id: string,
+      value: string,
+      unit: string,
+      opts: { min: string; max?: string; step: string },
+      onInput: (val: string) => void,
+      onChange: (val: string, input: HTMLInputElement) => void,
+      onBlur?: (val: string, input: HTMLInputElement) => void,
+    ) => {
+      const input = createInput(id, "number", value, value, doc);
+      input.min = opts.min;
+      if (opts.max) input.max = opts.max;
+      input.step = opts.step;
+      input.classList.add("ai-v2-unit-input__field");
+      input.addEventListener("input", () => onInput(input.value));
+      input.addEventListener("change", () => onChange(input.value, input));
+      if (onBlur) {
+        input.addEventListener("blur", () => onBlur(input.value, input));
+      }
+      return createHtmlElement(doc, "div", {
+        className: "ai-v2-unit-input",
+        children: [
+          input,
+          createHtmlElement(doc, "span", {
+            className: "ai-v2-unit-input__suffix",
+            textContent: unit,
+          }),
+        ],
+      });
+    };
+
+    const getCurrentValidMinutes = (
+      prefKey: "requestTimeout" | "failedKeyCooldown",
+      fallbackMinutes: number,
+    ): number => {
+      const raw = this.pendingPrefs.has(prefKey)
+        ? this.pendingPrefs.get(prefKey)
+        : getPref(prefKey as any);
+      return msToMinutes(raw, fallbackMinutes);
+    };
+
+    const makeMinutePrefControl = (
+      id: string,
+      prefKey: "requestTimeout" | "failedKeyCooldown",
+      fallbackMinutes: number,
+    ) => {
+      const restoreCurrent = (input: HTMLInputElement) => {
+        input.value = String(getCurrentValidMinutes(prefKey, fallbackMinutes));
+      };
+      return makeUnitNumber(
+        id,
+        String(msToMinutes(getPref(prefKey as any), fallbackMinutes)),
+        t("settings-services-v2-adv-unit-min"),
+        { min: "0.1", step: "0.1" },
+        (val) => {
+          const parsed = parsePositiveMinutes(val);
+          if (parsed === null) return;
+          this.scheduleGlobalPref(
+            prefKey,
+            minutesToMs(String(parsed), fallbackMinutes),
+          );
+          this.refreshAdvancedSummaries();
+        },
+        (val, input) => {
+          const parsed = parsePositiveMinutes(val);
+          if (parsed === null) {
+            restoreCurrent(input);
+            return;
+          }
+          const ms = minutesToMs(String(parsed), fallbackMinutes);
+          input.value = String(msToMinutes(ms, fallbackMinutes));
+          this.commitGlobalPref(prefKey, ms);
+        },
+        (val, input) => {
+          if (parsePositiveMinutes(val) === null) {
+            restoreCurrent(input);
+          }
+        },
+      );
+    };
+
+    globalGroup.appendChild(
+      createSettingRow({
+        label: t("settings-services-v2-adv-timeout-label"),
+        description: t("settings-services-v2-adv-timeout-desc"),
+        control: makeMinutePrefControl(
+          "requestTimeoutMinutes",
+          "requestTimeout",
+          5,
+        ),
+        doc,
+      }),
+    );
+
+    globalGroup.appendChild(
+      createSettingRow({
+        label: t("settings-services-v2-adv-continuation-label"),
+        description: t("settings-services-v2-adv-continuation-desc"),
+        control: makeUnitNumber(
+          "autoContinuationRounds",
+          String(getPref("autoContinuationRounds") ?? "2"),
+          t("settings-services-v2-adv-unit-rounds"),
+          { min: "0", max: "10", step: "1" },
+          (val) =>
+            this.scheduleGlobalPref(
+              "autoContinuationRounds",
+              normalizeInteger(val, 2, 0, 10),
+            ),
+          (val, input) => {
+            const normalized = normalizeInteger(val, 2, 0, 10);
+            input.value = normalized;
+            this.commitGlobalPref("autoContinuationRounds", normalized);
+          },
+        ),
+        doc,
+      }),
+    );
+
+    globalGroup.appendChild(
+      createSettingRow({
+        label: t("settings-services-v2-adv-max-switch-label"),
+        description: t("settings-services-v2-adv-max-switch-desc"),
+        control: makeUnitNumber(
+          "maxApiSwitchCount",
+          readPrefString("maxApiSwitchCount", "3"),
+          t("settings-services-v2-adv-unit-times"),
+          { min: "1", step: "1" },
+          (val) =>
+            this.scheduleGlobalPref(
+              "maxApiSwitchCount",
+              normalizeInteger(val, 3, 1),
+            ),
+          (val, input) => {
+            const normalized = normalizeInteger(val, 3, 1);
+            input.value = normalized;
+            this.commitGlobalPref("maxApiSwitchCount", normalized);
+          },
+        ),
+        doc,
+      }),
+    );
+
+    globalGroup.appendChild(
+      createSettingRow({
+        label: t("settings-services-v2-adv-cooldown-label"),
+        description: t("settings-services-v2-adv-cooldown-desc"),
+        control: makeMinutePrefControl(
+          "failedKeyCooldownMinutes",
+          "failedKeyCooldown",
+          5,
+        ),
+        doc,
+      }),
+    );
+
+    root.appendChild(globalGroup);
+
+    // --- 组 2：全局采样默认值（唯一共享实例，无重复 DOM ID） ---
+    const samplingGroup = createHtmlElement(doc, "div", {
+      className: "ai-v2-adv-group",
+      children: [
+        createHtmlElement(doc, "div", {
+          className: "ai-v2-adv-group__title",
+          textContent: t("settings-services-v2-adv-group-sampling"),
+        }),
+      ],
     });
 
-    const testButton = createButton({
-      id: `endpoint-test-button-${endpoint.id}`,
-      label: t("endpoint-test-connection"),
-      icon: "play",
-      variant: "primary",
-      size: "sm",
-      className: "zotero-aiuto-endpoint-test-button",
-      doc,
-      onClick: () => {
-        void this.testEndpoint(endpoint, status, testButton);
-      },
-    });
-
-    const copyButton = createButton({
-      label: t("endpoint-copy-details"),
-      icon: "copy",
-      variant: "secondary",
-      size: "sm",
-      doc,
-      onClick: () => {
-        void this.copyConnectionDetails(status);
-      },
-    });
-
-    actions.append(testButton, copyButton);
-    stack.append(actions, status);
-
-    return createFormGroup(
-      t("endpoint-connection-test"),
-      stack,
-      t("endpoint-test-help"),
+    const enableTemp = Boolean(getPref("enableTemperature") ?? false);
+    const tempRaw = readPrefString("temperature", "0.7");
+    const tempParsed = Number.parseFloat(tempRaw);
+    const tempSliderWrap = createSlider(
+      "global-temp",
+      0,
+      2,
+      0.1,
+      Number.isFinite(tempParsed) ? tempParsed : 0.7,
       doc,
     );
+    const tempSlider = tempSliderWrap.querySelector(
+      "input",
+    ) as HTMLInputElement | null;
+    if (tempSlider) {
+      tempSlider.disabled = !enableTemp;
+      tempSlider.addEventListener("input", () =>
+        this.scheduleGlobalPref("temperature", tempSlider.value),
+      );
+      tempSlider.addEventListener("change", () =>
+        this.commitGlobalPref("temperature", tempSlider.value),
+      );
+    }
+    samplingGroup.appendChild(
+      createSettingRow({
+        label: t("settings-services-v2-adv-temp-label"),
+        description: t("settings-services-v2-adv-temp-desc"),
+        control: createHtmlElement(doc, "div", {
+          className: "ai-settings-inline",
+          children: [
+            createToggleSwitch({
+              id: "setting-enableTemperature",
+              checked: enableTemp,
+              doc,
+              onChange: (checked) => {
+                if (tempSlider) tempSlider.disabled = !checked;
+                this.commitGlobalPref("enableTemperature", checked);
+              },
+            }),
+            tempSliderWrap,
+          ],
+        }),
+        doc,
+      }),
+    );
+
+    const enableMax = Boolean(getPref("enableMaxTokens") ?? false);
+    const maxInput = createInput(
+      "global-maxTokens",
+      "number",
+      readPrefString("maxTokens", "81920"),
+      "81920",
+      doc,
+    );
+    maxInput.min = "1";
+    maxInput.classList.add("ai-settings-control-w-sm");
+    maxInput.disabled = !enableMax;
+    maxInput.addEventListener("input", () =>
+      this.scheduleGlobalPref(
+        "maxTokens",
+        normalizeInteger(maxInput.value, 81920, 1),
+      ),
+    );
+    maxInput.addEventListener("change", () => {
+      const normalized = normalizeInteger(maxInput.value, 81920, 1);
+      maxInput.value = normalized;
+      this.commitGlobalPref("maxTokens", normalized);
+    });
+    samplingGroup.appendChild(
+      createSettingRow({
+        label: t("settings-services-v2-adv-max-tokens-label"),
+        description: t("settings-services-v2-adv-max-tokens-desc"),
+        control: createHtmlElement(doc, "div", {
+          className: "ai-settings-inline",
+          children: [
+            createToggleSwitch({
+              id: "setting-enableMaxTokens",
+              checked: enableMax,
+              doc,
+              onChange: (checked) => {
+                maxInput.disabled = !checked;
+                this.commitGlobalPref("enableMaxTokens", checked);
+              },
+            }),
+            maxInput,
+          ],
+        }),
+        doc,
+      }),
+    );
+
+    const enableTopP = Boolean(getPref("enableTopP") ?? false);
+    const topPRaw = readPrefString("topP", "1.0");
+    const topPParsed = Number.parseFloat(topPRaw);
+    const topPSliderWrap = createSlider(
+      "global-topP",
+      0,
+      1,
+      0.05,
+      Number.isFinite(topPParsed) ? topPParsed : 1.0,
+      doc,
+    );
+    const topPSlider = topPSliderWrap.querySelector(
+      "input",
+    ) as HTMLInputElement | null;
+    if (topPSlider) {
+      topPSlider.disabled = !enableTopP;
+      topPSlider.addEventListener("input", () =>
+        this.scheduleGlobalPref("topP", topPSlider.value),
+      );
+      topPSlider.addEventListener("change", () =>
+        this.commitGlobalPref("topP", topPSlider.value),
+      );
+    }
+    samplingGroup.appendChild(
+      createSettingRow({
+        label: t("settings-services-v2-adv-top-p-label"),
+        description: t("settings-services-v2-adv-top-p-desc"),
+        control: createHtmlElement(doc, "div", {
+          className: "ai-settings-inline",
+          children: [
+            createToggleSwitch({
+              id: "setting-enableTopP",
+              checked: enableTopP,
+              doc,
+              onChange: (checked) => {
+                if (topPSlider) topPSlider.disabled = !checked;
+                this.commitGlobalPref("enableTopP", checked);
+              },
+            }),
+            topPSliderWrap,
+          ],
+        }),
+        doc,
+      }),
+    );
+
+    root.appendChild(samplingGroup);
+    return root;
   }
 
   private async fetchModels(
     endpoint: LLMEndpoint,
     drawer: HTMLElement,
     modelInput: HTMLInputElement,
-    fetchButton: HTMLButtonElement,
+    browseBtn: HTMLButtonElement,
   ): Promise<void> {
     const doc = this.getDoc();
     drawer.classList.add("is-open");
@@ -1024,7 +1468,9 @@ export class EndpointSettingsPanel {
       }),
     );
 
-    fetchButton.disabled = true;
+    const btnLabel = browseBtn.querySelector("span") || browseBtn;
+    btnLabel.textContent = t("settings-services-v2-hide-models");
+    browseBtn.disabled = true;
     try {
       this.persist();
       const models = await LLMService.listModels(endpoint.providerType, {
@@ -1035,7 +1481,7 @@ export class EndpointSettingsPanel {
         stream: false,
       });
       if (!drawer.isConnected) return;
-      this.renderModelList(models, drawer, endpoint, modelInput);
+      this.renderModelList(models, drawer, endpoint, modelInput, browseBtn);
     } catch (error: any) {
       if (!drawer.isConnected) return;
       drawer.textContent = "";
@@ -1046,8 +1492,8 @@ export class EndpointSettingsPanel {
         }),
       );
     } finally {
-      if (drawer.isConnected && fetchButton.isConnected) {
-        fetchButton.disabled = false;
+      if (drawer.isConnected && browseBtn.isConnected) {
+        browseBtn.disabled = false;
       }
     }
   }
@@ -1057,9 +1503,15 @@ export class EndpointSettingsPanel {
     drawer: HTMLElement,
     endpoint: LLMEndpoint,
     modelInput: HTMLInputElement,
+    browseBtn: HTMLButtonElement,
   ): void {
     const doc = this.getDoc();
     drawer.textContent = "";
+
+    const resetBrowseLabel = () => {
+      const span = browseBtn.querySelector("span") || browseBtn;
+      span.textContent = t("settings-services-v2-browse-models");
+    };
 
     if (models.length === 0) {
       drawer.appendChild(
@@ -1086,6 +1538,7 @@ export class EndpointSettingsPanel {
       doc,
       onClick: () => {
         drawer.classList.remove("is-open");
+        resetBrowseLabel();
       },
     });
     meta.append(countLabel, closeBtn);
@@ -1134,10 +1587,10 @@ export class EndpointSettingsPanel {
         item.addEventListener("click", () => {
           endpoint.model = model.id;
           modelInput.value = model.id;
-          this.updateEndpointPreview(endpoint);
           this.updateHeaderStatus(endpoint);
           this.persist();
           drawer.classList.remove("is-open");
+          resetBrowseLabel();
         });
         listEl.appendChild(item);
       }
@@ -1155,10 +1608,18 @@ export class EndpointSettingsPanel {
   }
 
   public openAddEndpointDialog(): void {
+    this.openEndpointModal();
+  }
+
+  private openEditEndpointDialog(endpoint: LLMEndpoint): void {
+    this.openEndpointModal(endpoint);
+  }
+
+  private openEndpointModal(existing?: LLMEndpoint): void {
     const doc = this.getDoc();
     const draft: DraftEndpoint = {
-      name: "",
-      providerType: "openai-compat",
+      name: existing?.name || "",
+      providerType: existing?.providerType || "openai-compat",
     };
 
     const body = createHtmlElement(doc, "div", {
@@ -1166,9 +1627,9 @@ export class EndpointSettingsPanel {
     });
 
     const nameInput = createInput(
-      "new-endpoint-name",
+      existing ? "edit-endpoint-name" : "new-endpoint-name",
       "text",
-      "",
+      draft.name,
       t("endpoint-provider-name-placeholder"),
       doc,
     );
@@ -1181,7 +1642,7 @@ export class EndpointSettingsPanel {
     nameGroup.style.marginBottom = "10px";
 
     const providerSelect = createSelect(
-      "new-endpoint-provider",
+      existing ? "edit-endpoint-provider" : "new-endpoint-provider",
       endpointProviderOptions(),
       draft.providerType,
       (value) => {
@@ -1210,9 +1671,9 @@ export class EndpointSettingsPanel {
       doc,
     });
     const confirmButton = createButton({
-      label: t("endpoint-ok"),
+      label: existing ? t("settings-services-v2-save") : t("endpoint-ok"),
       variant: "primary",
-      disabled: true,
+      disabled: !existing,
       doc,
     });
 
@@ -1221,7 +1682,7 @@ export class EndpointSettingsPanel {
       let message = "";
       if (!draft.name) {
         message = t("endpoint-name-required");
-      } else if (!this.isNameUnique(draft.name)) {
+      } else if (!this.isNameUnique(draft.name, existing?.id)) {
         message = t("endpoint-name-unique");
       }
       errorEl.textContent = message;
@@ -1229,7 +1690,9 @@ export class EndpointSettingsPanel {
     };
 
     const handle = openModalSheet({
-      title: t("endpoint-add-provider-title"),
+      title: existing
+        ? t("settings-services-v2-edit-title")
+        : t("endpoint-add-provider-title"),
       body,
       footer: [cancelButton, confirmButton],
       width: "440px",
@@ -1239,10 +1702,19 @@ export class EndpointSettingsPanel {
     const submit = () => {
       validate();
       if (confirmButton.disabled) return;
-      const endpoint = LLMEndpointManager.createEndpoint(draft.providerType);
-      endpoint.name = draft.name;
-      this.endpoints.push(endpoint);
-      this.expandedEndpointIds.add(endpoint.id);
+      if (existing) {
+        existing.name = draft.name;
+        if (existing.providerType !== draft.providerType) {
+          existing.providerType = draft.providerType;
+        }
+        existing.updatedAt = new Date().toISOString();
+      } else {
+        const endpoint = LLMEndpointManager.createEndpoint(draft.providerType);
+        endpoint.name = draft.name;
+        this.endpoints.push(endpoint);
+        this.expandedEndpointIds.clear();
+        this.expandedEndpointIds.add(endpoint.id);
+      }
       this.persist();
       handle.close();
       this.rerender();
@@ -1269,56 +1741,46 @@ export class EndpointSettingsPanel {
     }
   }
 
-  private describeEndpointPdfMode(endpoint: LLMEndpoint): string {
-    const configured = LLMEndpointManager.normalizePdfProcessMode(
-      endpoint.pdfProcessMode,
-    );
-    const effective = LLMEndpointManager.getEffectivePdfProcessMode(endpoint);
-    const effectiveLabel = localizedPdfProcessModeLabel(effective);
-    return configured === "global"
-      ? t("endpoint-follow-global", { mode: effectiveLabel })
-      : effectiveLabel;
-  }
-
   private async testEndpoint(
     endpoint: LLMEndpoint,
-    status: HTMLElement,
     testButton: HTMLButtonElement,
   ): Promise<void> {
-    status.className = "ai-code-output";
-    status.textContent = t("endpoint-testing");
+    const labelEl = testButton.querySelector("span") || testButton;
+    labelEl.textContent = t("settings-services-v2-testing");
     testButton.disabled = true;
+    const startedAt = Date.now();
 
     try {
       this.persist();
       const result = await LLMService.testEndpointConnection(endpoint);
-      if (!status.isConnected) return;
-      status.className = "ai-code-output ai-code-output--success";
-      status.textContent = result || t("endpoint-connection-success");
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      this.testResults.set(endpoint.id, {
+        ok: true,
+        latencyMs,
+        timeText: formatTestTime(new Date()),
+        details: result || t("endpoint-connection-success"),
+      });
     } catch (error: any) {
-      if (!status.isConnected) return;
-      status.className = "ai-code-output ai-code-output--error";
-      status.textContent = error?.message || String(error);
+      const latencyMs = Math.max(1, Date.now() - startedAt);
+      this.testResults.set(endpoint.id, {
+        ok: false,
+        latencyMs,
+        timeText: formatTestTime(new Date()),
+        details: error?.message || String(error),
+      });
     } finally {
-      if (status.isConnected && testButton.isConnected) {
+      if (testButton.isConnected) {
         testButton.disabled = false;
+        labelEl.textContent = t("settings-services-v2-test-btn");
+      }
+      if (this.root.isConnected) {
+        if (this.expandedEndpointIds.has(endpoint.id)) {
+          this.render();
+        } else {
+          this.updateHeaderStatus(endpoint);
+        }
       }
     }
-  }
-
-  private updateEndpointPreview(
-    endpoint: LLMEndpoint,
-    target?: HTMLElement | null,
-  ): void {
-    const preview =
-      target ||
-      (this.root.querySelector(
-        `[data-endpoint-preview="${endpoint.id}"]`,
-      ) as HTMLElement | null);
-    if (!preview) return;
-    const endpointUrl = this.buildEndpointPreview(endpoint);
-    preview.textContent = t("endpoint-preview", { url: endpointUrl });
-    preview.title = endpointUrl;
   }
 
   private buildEndpointPreview(endpoint: LLMEndpoint): string {
@@ -1386,21 +1848,8 @@ export class EndpointSettingsPanel {
     return `${base}/api/chat`;
   }
 
-  private async copyConnectionDetails(status: HTMLElement): Promise<void> {
-    const text = (status.textContent || "").trim();
-    if (!text) {
-      new ztoolkit.ProgressWindow(t("endpoint-connection-test"), {
-        closeTime: 1800,
-      })
-        .createLine({ text: t("endpoint-no-test-details"), type: "default" })
-        .show();
-      return;
-    }
-
-    const doc = status.ownerDocument || this.getDoc();
-    const win = doc.defaultView as (Window & typeof globalThis) | null;
-    const clipboard = win?.navigator?.clipboard;
-
+  private async copyText(text: string): Promise<void> {
+    const doc = this.getDoc();
     let copied = false;
     try {
       if (Zotero.Utilities?.Internal?.copyTextToClipboard) {
@@ -1410,52 +1859,24 @@ export class EndpointSettingsPanel {
     } catch {
       copied = false;
     }
-
     if (!copied) {
+      const win = doc.defaultView as (Window & typeof globalThis) | null;
       try {
-        if (clipboard?.writeText) {
-          await clipboard.writeText(text);
+        if (win?.navigator?.clipboard?.writeText) {
+          await win.navigator.clipboard.writeText(text);
           copied = true;
         }
       } catch {
         copied = false;
       }
     }
-
-    if (!copied) {
-      try {
-        const host = doc.body || doc.documentElement;
-        if (!host) throw new Error("document host unavailable");
-        const textarea = createHtmlElement(doc, "textarea", {
-          styles: {
-            position: "fixed",
-            left: "-9999px",
-            top: "0",
-          },
-        });
-        textarea.value = text;
-        host.appendChild(textarea);
-        textarea.select();
-        copied = Boolean(doc.execCommand("copy"));
-        textarea.remove();
-      } catch {
-        copied = false;
-      }
-    }
-
-    if (!copied) {
-      new ztoolkit.ProgressWindow(t("endpoint-connection-test"), {
-        closeTime: 2200,
-      })
-        .createLine({ text: t("endpoint-copy-failed"), type: "fail" })
-        .show();
-      return;
-    }
-
     new ztoolkit.ProgressWindow(t("endpoint-connection-test"), {
-      closeTime: 1500,
+      closeTime: 1600,
     })
-      .createLine({ text: t("endpoint-copy-success"), type: "success" })
+      .createLine({
+        text: copied ? t("endpoint-copy-success") : t("endpoint-copy-failed"),
+        type: copied ? "success" : "fail",
+      })
       .show();
   }
 }

@@ -15,18 +15,22 @@
  */
 
 import { BaseView } from "./BaseView";
+import { LLMEndpointManager } from "../llmEndpointManager";
 import { TaskQueueManager, TaskItem, TaskStatus, TaskType } from "../taskQueue";
 import { TaskArtifacts } from "../taskArtifacts";
 import { TemplateStore } from "../templates/templateStore";
+import { MainWindow } from "./MainWindow";
+import { showSetupWizard } from "./SetupWizard";
 import {
   createButton,
+  createPopoverMenu,
   createSearchInput,
   createSelect,
   openConfirmSheet,
   type CustomSelectElement,
   type SearchInputHandle,
 } from "./ui/components";
-import { createIcon } from "./ui/icons";
+import { createIcon, type IconName } from "./ui/icons";
 import { getString } from "../../utils/locale";
 
 const LEGACY_SUMMARY_FILTER = "__legacy_summary__";
@@ -148,9 +152,13 @@ export class TaskQueueView extends BaseView {
   /** 顶栏状态胶囊引用 */
   private statusPills: Map<TaskStatus | "all", StatusPillRefs> = new Map();
 
+  /** 常规视图头部与列表容器 */
+  private headerWrapperEl: HTMLElement | null = null;
+  private onboardingEl: HTMLElement | null = null;
+
   /** 顶栏批量操作按钮 */
   private retryAllFailedBtn: HTMLButtonElement | null = null;
-  private clearCompletedBtn: HTMLButtonElement | null = null;
+  private moreActionsBtn: HTMLButtonElement | null = null;
 
   /** 搜索框与模板筛选下拉 */
   private searchInputHandle: SearchInputHandle | null = null;
@@ -187,28 +195,182 @@ export class TaskQueueView extends BaseView {
       className: "ai-page ai-task-page",
     });
 
-    const headerWrapper = this.createElement("div", {
+    this.headerWrapperEl = this.createElement("div", {
       id: "task-header-wrapper",
       className: "ai-task-header",
     });
 
-    headerWrapper.appendChild(this.createHeaderTop(doc));
-    headerWrapper.appendChild(this.createStatusPillBar(doc));
-    headerWrapper.appendChild(this.createToolbar(doc));
+    this.headerWrapperEl.appendChild(this.createHeaderTop(doc));
+    this.headerWrapperEl.appendChild(this.createStatusPillBar(doc));
+    this.headerWrapperEl.appendChild(this.createToolbar(doc));
 
     this.taskListContainer = this.createElement("div", {
       id: "task-list-container",
       className: "ai-task-list",
     });
 
-    container.appendChild(headerWrapper);
+    this.onboardingEl = this.createOnboardingView(doc);
+    this.onboardingEl.hidden = true;
+
+    container.appendChild(this.headerWrapperEl);
     container.appendChild(this.taskListContainer);
+    container.appendChild(this.onboardingEl);
 
     this.updateStats();
     this.syncTemplateFilterSelect();
     this.renderTaskList();
+    this.syncOnboardingVisibility();
 
     return container;
+  }
+
+  private hasUsableEndpoint(): boolean {
+    try {
+      const enabled = LLMEndpointManager.getEnabledEndpoints();
+      return enabled.some((ep) => LLMEndpointManager.isEndpointUsable(ep));
+    } catch {
+      return true;
+    }
+  }
+
+  private syncOnboardingVisibility(): void {
+    const showOnboarding = this.tasks.length === 0 && !this.hasUsableEndpoint();
+    if (this.onboardingEl) {
+      this.onboardingEl.hidden = !showOnboarding;
+    }
+    if (this.headerWrapperEl) {
+      this.headerWrapperEl.hidden = showOnboarding;
+    }
+    if (this.taskListContainer) {
+      this.taskListContainer.hidden = showOnboarding;
+    }
+  }
+
+  private createOnboardingView(doc: Document): HTMLElement {
+    const wrap = this.createElement("div", {
+      id: "task-queue-onboarding",
+      className: "ai-onboarding",
+    });
+
+    const hero = this.createElement("section", {
+      className: "ai-onboarding__hero",
+    });
+
+    const iconCircle = this.createElement("div", {
+      className: "ai-onboarding__icon-circle",
+      attributes: { "aria-hidden": "true" },
+    });
+    iconCircle.appendChild(
+      createIcon("sparkles", { size: 24, strokeWidth: 1.6, doc }),
+    );
+
+    const title = this.createElement("h2", {
+      className: "ai-onboarding__title",
+      textContent: getString("task-queue-onboarding-title"),
+    });
+
+    const desc = this.createElement("p", {
+      className: "ai-onboarding__desc",
+      textContent: getString("task-queue-onboarding-desc"),
+    });
+
+    const ctaRow = this.createElement("div", {
+      className: "ai-onboarding__ctas",
+    });
+
+    const wizardBtn = createButton({
+      id: "task-onboarding-wizard-btn",
+      label: getString("task-queue-onboarding-wizard-cta"),
+      icon: "wand",
+      variant: "primary",
+      size: "lg",
+      className: "ai-onboarding__primary-cta",
+      doc,
+      onClick: () => {
+        showSetupWizard(doc, {
+          onApplied: () => {
+            this.syncOnboardingVisibility();
+            this.syncFromManager();
+          },
+        });
+      },
+    });
+
+    const manualBtn = createButton({
+      id: "task-onboarding-manual-btn",
+      label: getString("task-queue-onboarding-manual-cta"),
+      variant: "secondary",
+      size: "lg",
+      className: "ai-onboarding__secondary-cta",
+      doc,
+      onClick: () => {
+        void MainWindow.getInstance().navigateToSettings("modelServices");
+      },
+    });
+
+    ctaRow.appendChild(wizardBtn);
+    ctaRow.appendChild(manualBtn);
+    hero.appendChild(iconCircle);
+    hero.appendChild(title);
+    hero.appendChild(desc);
+    hero.appendChild(ctaRow);
+
+    const previewRow = this.createElement("div", {
+      className: "ai-onboarding__preview-grid",
+    });
+
+    const features: Array<{
+      icon: IconName;
+      tone: "accent" | "indigo" | "success";
+      title: string;
+      desc: string;
+    }> = [
+      {
+        icon: "file-text",
+        tone: "accent",
+        title: getString("task-queue-onboarding-feature-summary-title"),
+        desc: getString("task-queue-onboarding-feature-summary-desc"),
+      },
+      {
+        icon: "layers",
+        tone: "indigo",
+        title: getString("task-queue-onboarding-feature-deepread-title"),
+        desc: getString("task-queue-onboarding-feature-deepread-desc"),
+      },
+      {
+        icon: "autoscan",
+        tone: "success",
+        title: getString("task-queue-onboarding-feature-taxonomy-title"),
+        desc: getString("task-queue-onboarding-feature-taxonomy-desc"),
+      },
+    ];
+
+    for (const feature of features) {
+      const card = this.createElement("article", {
+        className: "ai-onboarding__feature-card",
+      });
+      const ic = this.createElement("span", {
+        className: `ai-onboarding__feature-icon ai-onboarding__feature-icon--${feature.tone}`,
+        attributes: { "aria-hidden": "true" },
+      });
+      ic.appendChild(createIcon(feature.icon, { size: 16, doc }));
+      const cardTitle = this.createElement("h3", {
+        className: "ai-onboarding__feature-title",
+        textContent: feature.title,
+      });
+      const cardDesc = this.createElement("p", {
+        className: "ai-onboarding__feature-desc",
+        textContent: feature.desc,
+      });
+      card.appendChild(ic);
+      card.appendChild(cardTitle);
+      card.appendChild(cardDesc);
+      previewRow.appendChild(card);
+    }
+
+    wrap.appendChild(hero);
+    wrap.appendChild(previewRow);
+    return wrap;
   }
 
   private createHeaderTop(doc: Document): HTMLElement {
@@ -226,7 +388,7 @@ export class TaskQueueView extends BaseView {
     });
 
     this.retryAllFailedBtn = createButton({
-      label: getString("task-queue-retry-all-failed"),
+      label: getString("task-queue-retry-failed-short"),
       icon: "rotate-ccw",
       variant: "secondary",
       size: "sm",
@@ -237,20 +399,24 @@ export class TaskQueueView extends BaseView {
       },
     });
 
-    this.clearCompletedBtn = createButton({
-      label: getString("task-queue-clear-completed-label"),
-      icon: "trash",
+    this.moreActionsBtn = createButton({
+      id: "task-queue-more-btn",
+      label: getString("task-queue-more-actions"),
+      icon: "more-horizontal",
+      iconOnly: true,
       variant: "secondary",
       size: "sm",
-      disabled: true,
+      className: "ai-task-header__more-btn",
       doc,
       onClick: () => {
-        void this.confirmClearCompletedTasks();
+        this.openQueueMoreMenu();
       },
     });
+    this.moreActionsBtn.setAttribute("aria-haspopup", "menu");
+    this.moreActionsBtn.setAttribute("aria-expanded", "false");
 
     actions.appendChild(this.retryAllFailedBtn);
-    actions.appendChild(this.clearCompletedBtn);
+    actions.appendChild(this.moreActionsBtn);
     top.appendChild(title);
     top.appendChild(actions);
 
@@ -744,6 +910,7 @@ export class TaskQueueView extends BaseView {
       attributes: {
         "data-task-id": task.id,
         "data-item-id": String(task.itemId),
+        "data-status": task.status,
       },
     });
 
@@ -1057,6 +1224,7 @@ export class TaskQueueView extends BaseView {
     const nextTooltip = this.buildTaskStageTooltip(task);
 
     if (refs.lastStatus !== task.status) {
+      refs.root.dataset.status = task.status;
       refs.statusDot.className = `ai-status-dot ai-status-dot--${task.status}`;
       refs.statusBadge.className = this.getStatusPillClass(task.status);
       refs.lastStatus = task.status;
@@ -1320,6 +1488,96 @@ export class TaskQueueView extends BaseView {
     this.deleteTask(task.id);
   }
 
+  private openQueueMoreMenu(): void {
+    if (!this.moreActionsBtn) return;
+    const completedCount = this.tasks.filter(
+      (t) => t.status === TaskStatus.COMPLETED,
+    ).length;
+    const failedCount = this.tasks.filter(
+      (t) => t.status === TaskStatus.FAILED,
+    ).length;
+    const totalCount = this.tasks.length;
+
+    createPopoverMenu(
+      this.moreActionsBtn,
+      [
+        {
+          label: getString("task-queue-clear-completed-label"),
+          icon: "check-circle",
+          disabled: completedCount === 0,
+          onClick: () => {
+            void this.confirmClearCompletedTasks();
+          },
+        },
+        {
+          label: getString("task-queue-clear-failed-label"),
+          icon: "alert-circle",
+          disabled: failedCount === 0,
+          onClick: () => {
+            void this.confirmClearFailedTasks();
+          },
+        },
+        { separator: true },
+        {
+          label: getString("task-queue-clear-all-label"),
+          icon: "trash",
+          danger: true,
+          disabled: totalCount === 0,
+          onClick: () => {
+            void this.confirmClearAllTasks();
+          },
+        },
+      ],
+      this.getDoc(),
+    );
+  }
+
+  private async confirmClearFailedTasks(): Promise<void> {
+    const failedTasks = this.tasks.filter(
+      (t) => t.status === TaskStatus.FAILED,
+    );
+    if (failedTasks.length === 0) return;
+
+    const confirmed = await openConfirmSheet({
+      title: getString("task-queue-clear-failed-confirm-title"),
+      message: getString("task-queue-clear-failed-confirm-message", {
+        args: { count: failedTasks.length },
+      }),
+      confirmLabel: getString("task-queue-clear-failed-label"),
+      danger: true,
+      doc: this.getDoc(),
+    });
+    if (!confirmed) return;
+
+    if (this.manager) {
+      for (const task of failedTasks) {
+        await this.manager.removeTask(task.id);
+      }
+    }
+    this.syncFromManager();
+  }
+
+  private async confirmClearAllTasks(): Promise<void> {
+    const totalCount = this.tasks.length;
+    if (totalCount === 0) return;
+
+    const confirmed = await openConfirmSheet({
+      title: getString("task-queue-clear-all-confirm-title"),
+      message: getString("task-queue-clear-all-confirm-message", {
+        args: { count: totalCount },
+      }),
+      confirmLabel: getString("task-queue-clear-all-label"),
+      danger: true,
+      doc: this.getDoc(),
+    });
+    if (!confirmed) return;
+
+    if (this.manager) {
+      await this.manager.clearAll();
+    }
+    this.syncFromManager();
+  }
+
   private async confirmClearCompletedTasks(): Promise<void> {
     const completedCount = this.tasks.filter(
       (t) => t.status === TaskStatus.COMPLETED,
@@ -1478,9 +1736,7 @@ export class TaskQueueView extends BaseView {
     if (this.retryAllFailedBtn) {
       this.retryAllFailedBtn.disabled = counts[TaskStatus.FAILED] === 0;
     }
-    if (this.clearCompletedBtn) {
-      this.clearCompletedBtn.disabled = counts[TaskStatus.COMPLETED] === 0;
-    }
+    this.syncOnboardingVisibility();
   }
 
   /**
@@ -1714,6 +1970,19 @@ export class TaskQueueView extends BaseView {
     this.applyTheme();
   }
 
+  /**
+   * 视图隐藏时清理兜底轮询定时器，避免后台无谓刷新
+   *
+   * @protected
+   */
+  protected onHide(): void {
+    this.syncScheduled = false;
+    if (this.refreshTimerId) {
+      clearInterval(this.refreshTimerId);
+      this.refreshTimerId = null;
+    }
+  }
+
   /** 手动刷新任务列表（供外部在入队后立即触发） */
   public refresh(): void {
     if (!this.manager) {
@@ -1860,8 +2129,10 @@ export class TaskQueueView extends BaseView {
     this.taskListContainer = null;
     this.emptyStateEl = null;
     this.lastEmptyMode = "none";
+    this.headerWrapperEl = null;
+    this.onboardingEl = null;
     this.retryAllFailedBtn = null;
-    this.clearCompletedBtn = null;
+    this.moreActionsBtn = null;
     this.searchInputHandle = null;
     super.onDestroy();
   }

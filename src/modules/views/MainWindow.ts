@@ -10,24 +10,42 @@
  * @module MainWindow
  */
 
+import { config, version } from "../../../package.json";
 import { TaskQueueView } from "./TaskQueueView";
 import { SettingsView, type SettingCategory } from "./SettingsView";
 import { LibraryScannerView } from "./LibraryScannerView";
+import { AboutPage } from "./settings/AboutPage";
 import { BaseView } from "./BaseView";
 import type { AiNoteKind } from "../aiNoteService";
+import { syncTemplateStatusColumns } from "../libraryStatusColumn";
 import { TaskQueueManager } from "../taskQueue";
 import { getString } from "../../utils/locale";
-import { TemplateStore } from "../templates/templateStore";
+import {
+  exportAllTemplatesJson,
+  importTemplatesFromJson,
+  TemplateStore,
+} from "../templates/templateStore";
+import { getBuiltinProcessingTemplates } from "../templates/builtinTemplates";
+import type { ProcessingTemplate } from "../templates/types";
 import {
   createUnifiedWindowScaffold,
   type SidebarSectionDescriptor,
   type UnifiedWindowScaffoldRefs,
 } from "./layout/windowScaffold";
 import {
+  createButton,
+  createPopoverMenu,
+  openConfirmSheet,
+  openModalSheet,
+} from "./ui/components";
+import {
   applyThemeToElement,
+  createHtmlElement,
   ensureThemeStyles,
   THEME_COMPACT_CLASS,
 } from "./ui/theme";
+
+export const TEMPLATES_CHANGED_EVENT = "zotero-aiuto:templates-changed";
 
 /**
  * 顶层视图类型（保持向后兼容）
@@ -89,7 +107,9 @@ export class MainWindow {
   private useCompactLayout: boolean = false;
 
   private activeTab: TabType = "tasks";
-  private activeSettingsCategory: SettingCategory = "modelPlatform";
+  private activeSettingsCategory: SettingCategory = "modelServices";
+  private activeTemplateId: string | null = null;
+  private templatesCollapsed: boolean = false;
   private isNavigating: boolean = false;
 
   private navigationListeners = new Set<() => void>();
@@ -98,6 +118,7 @@ export class MainWindow {
   private scaffold: UnifiedWindowScaffoldRefs<NavRoute> | null = null;
 
   private resizeCleanup: (() => void) | null = null;
+  private eventCleanup: (() => void) | null = null;
   private queueUnsubscribers: Array<() => void> = [];
 
   private views: Map<TabType, BaseView> = new Map();
@@ -137,8 +158,26 @@ export class MainWindow {
     }
   }
 
-  private getCurrentRoute(): NavRoute {
+  public getCurrentRoute(): NavRoute {
     if (this.activeTab === "settings") {
+      if (this.activeSettingsCategory === "templates") {
+        const resolvedTemplateId =
+          this.activeTemplateId || TemplateStore.listTemplates()[0]?.id || "";
+        if (resolvedTemplateId) {
+          this.activeTemplateId = resolvedTemplateId;
+          return `template:${resolvedTemplateId}`;
+        }
+        return "settings:templates";
+      }
+      if (this.activeSettingsCategory === "modelPlatform") {
+        return "settings:modelServices";
+      }
+      if (this.activeSettingsCategory === "autoScan") {
+        return "settings:automation";
+      }
+      if (this.activeSettingsCategory === "generalData") {
+        return "settings:general";
+      }
       return `settings:${this.activeSettingsCategory}`;
     }
     return this.activeTab;
@@ -356,9 +395,16 @@ export class MainWindow {
       const root = win?.document.getElementById(
         "zotero-aiuto-main-window",
       ) as HTMLElement | null;
-      if (!root) return;
-      applyThemeToElement(root, win);
-      root.classList.toggle(THEME_COMPACT_CLASS, this.useCompactLayout);
+      if (root) {
+        applyThemeToElement(root, win);
+        root.classList.toggle(THEME_COMPACT_CLASS, this.useCompactLayout);
+      }
+      const portal = win?.document.getElementById(
+        "zotero-aiuto-select-portal",
+      ) as HTMLElement | null;
+      if (portal) {
+        applyThemeToElement(portal, win);
+      }
     } catch (e) {
       ztoolkit.log("[zotero-aiuto] 初始化主题类失败", e);
     }
@@ -397,6 +443,10 @@ export class MainWindow {
       this.resizeCleanup();
       this.resizeCleanup = null;
     }
+    if (this.eventCleanup) {
+      this.eventCleanup();
+      this.eventCleanup = null;
+    }
     for (const unsub of this.queueUnsubscribers) {
       try {
         unsub();
@@ -422,6 +472,7 @@ export class MainWindow {
   }
 
   private buildSidebarSections(): Array<SidebarSectionDescriptor<NavRoute>> {
+    const templates = TemplateStore.listTemplates();
     return [
       {
         id: "workspace",
@@ -442,10 +493,37 @@ export class MainWindow {
       {
         id: "templates",
         label: getString("settings-nav-templates"),
-        items: TemplateStore.listTemplates().map((template) => ({
+        collapsible: true,
+        collapsed: this.templatesCollapsed,
+        toggleLabel: getString("sidebar-templates-toggle"),
+        scrollable: true,
+        emptyText: getString("sidebar-templates-empty"),
+        onToggleCollapse: (collapsed) => {
+          this.templatesCollapsed = collapsed;
+        },
+        headerActions: [
+          {
+            id: "sidebar-templates-add-btn",
+            icon: "plus",
+            title: getString("sidebar-templates-add"),
+            onClick: () => {
+              void this.handleCreateTemplateFromSidebar();
+            },
+          },
+          {
+            id: "sidebar-templates-more-btn",
+            icon: "more-horizontal",
+            title: getString("sidebar-templates-more"),
+            onClick: (_event, button) => {
+              this.openTemplatesMoreMenu(button);
+            },
+          },
+        ],
+        items: templates.map((template) => ({
           id: `template:${template.id}` as NavRoute,
           label: template.name,
-          icon: "templates" as const,
+          statusDot: template.enabled ? "enabled" : "disabled",
+          indented: true,
         })),
       },
       {
@@ -470,6 +548,391 @@ export class MainWindow {
         ],
       },
     ];
+  }
+
+  /**
+   * 刷新侧边栏模板子列表（保留折叠状态并同步高亮）
+   */
+  public refreshSidebarTemplates(activeTemplateId?: string): void {
+    if (activeTemplateId !== undefined) {
+      this.activeTemplateId = activeTemplateId || null;
+    }
+    if (!this.scaffold) return;
+    this.scaffold.updateSections(
+      this.buildSidebarSections(),
+      this.getCurrentRoute(),
+    );
+  }
+
+  /**
+   * 模板变更后统一同步：状态列 + 右键菜单 + 侧边栏
+   */
+  public notifyTemplatesChanged(activeTemplateId?: string): void {
+    this.refreshSidebarTemplates(activeTemplateId);
+    try {
+      syncTemplateStatusColumns();
+    } catch {
+      // Ignore in headless environments
+    }
+    void import("../../hooks")
+      .then(({ refreshTemplateContextMenus }) => {
+        refreshTemplateContextMenus();
+      })
+      .catch((error) => {
+        ztoolkit.log("[zotero-aiuto] 刷新右键菜单失败:", error);
+      });
+  }
+
+  /**
+   * 以模态弹窗打开「关于」页面
+   */
+  public openAboutModal(): void {
+    const doc = this.dialog?.window?.document as Document | undefined;
+    if (!doc) {
+      void this.navigateToSettings("about");
+      return;
+    }
+    const contentHost = createHtmlElement(doc, "div", {
+      className: "ai-about-modal-host",
+    });
+    const aboutPage = new AboutPage(contentHost);
+    aboutPage.render();
+
+    const closeBtn = createButton({
+      label: getString("ui-modal-close"),
+      variant: "secondary",
+      size: "sm",
+      doc,
+      onClick: () => handle.close(),
+    });
+
+    const handle = openModalSheet({
+      title: getString("settings-about-clean-title"),
+      body: contentHost,
+      footer: [closeBtn],
+      width: "680px",
+      doc,
+    });
+  }
+
+  private async handleCreateTemplateFromSidebar(): Promise<void> {
+    if (!(await this.canLeaveActiveView())) return;
+    const existingIds = new Set(TemplateStore.listTemplates().map((t) => t.id));
+    let id = `custom-${Date.now()}`;
+    while (existingIds.has(id)) {
+      id = `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    }
+    const newTemplate: ProcessingTemplate = {
+      id,
+      name: getString("settings-templates-default-new-name"),
+      description: "",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      skipRules: {
+        enabled: false,
+        logic: "OR",
+        conditions: [],
+      },
+      steps: [
+        {
+          id: "step-1",
+          name: getString("settings-templates-default-new-name"),
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "{{title}}\n\n{{abstract}}",
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeNote",
+          titleTemplate: "[AI] {{title}}",
+          writeMode: "overwrite",
+          contentSource: "merged",
+        },
+      ],
+      registerStatusColumn: true,
+    };
+
+    const saved = TemplateStore.saveTemplate(newTemplate);
+    this.activeTemplateId = saved.id;
+    this.settingsView.reloadTemplatesPage(saved.id);
+    this.notifyTemplatesChanged(saved.id);
+    this.commitRoute(`template:${saved.id}`, true);
+  }
+
+  private openTemplatesMoreMenu(anchor: HTMLButtonElement): void {
+    const doc =
+      anchor.ownerDocument || (this.dialog?.window?.document as Document);
+    if (!doc) return;
+    createPopoverMenu(
+      anchor,
+      [
+        {
+          label: getString("settings-templates-import"),
+          icon: "upload",
+          onClick: () => {
+            void this.openSidebarImportTemplatesModal(doc);
+          },
+        },
+        {
+          label: getString("settings-templates-export-all"),
+          icon: "download",
+          onClick: () => {
+            this.openSidebarExportAllTemplatesModal(doc);
+          },
+        },
+        { separator: true },
+        {
+          label: getString("sidebar-templates-restore-builtins"),
+          icon: "rotate-ccw",
+          onClick: () => {
+            void this.confirmRestoreBuiltinTemplates(doc);
+          },
+        },
+      ],
+      doc,
+    );
+  }
+
+  private async openSidebarImportTemplatesModal(doc: Document): Promise<void> {
+    if (!(await this.canLeaveActiveView())) return;
+
+    const body = createHtmlElement(doc, "div", {
+      className: "ai-json-modal-body",
+    });
+    const descEl = createHtmlElement(doc, "p", {
+      className: "ai-json-modal-desc",
+      textContent: getString("settings-templates-import-desc"),
+    });
+    const textarea = createHtmlElement(doc, "textarea", {
+      className: "ai-textarea ai-json-textarea",
+      attributes: {
+        rows: "12",
+        placeholder: getString("settings-templates-import-placeholder"),
+      },
+    });
+    const statusEl = createHtmlElement(doc, "div", {
+      className: "ai-json-status",
+      textContent: getString("settings-templates-import-status-empty"),
+    });
+
+    const fileInput = createHtmlElement(doc, "input", {
+      attributes: {
+        type: "file",
+        accept: ".json,application/json",
+      },
+      styles: { display: "none" },
+    });
+    const fileNameLabel = createHtmlElement(doc, "span", {
+      className: "ai-json-file-name",
+    });
+    const chooseFileBtn = createButton({
+      label: getString("settings-templates-import-choose-file"),
+      icon: "folder-open",
+      variant: "secondary",
+      size: "sm",
+      doc,
+      onClick: () => fileInput.click(),
+    });
+
+    const cancelBtn = createButton({
+      label: getString("ui-confirm-cancel"),
+      variant: "secondary",
+      doc,
+    });
+    const importBtn = createButton({
+      label: getString("settings-templates-import-confirm"),
+      icon: "upload",
+      variant: "primary",
+      disabled: true,
+      doc,
+    });
+
+    const validateJson = (): boolean => {
+      const raw = textarea.value.trim();
+      if (!raw) {
+        statusEl.className = "ai-json-status";
+        statusEl.textContent = getString(
+          "settings-templates-import-status-empty",
+        );
+        importBtn.disabled = true;
+        return false;
+      }
+      try {
+        const parsed = importTemplatesFromJson(raw);
+        statusEl.className = "ai-json-status ai-json-status--ok";
+        statusEl.textContent =
+          parsed.length === 1
+            ? getString("settings-templates-import-status-valid-single", {
+                args: { name: parsed[0].name },
+              })
+            : getString("settings-templates-import-status-valid-collection", {
+                args: { count: parsed.length },
+              });
+        importBtn.disabled = false;
+        return true;
+      } catch (error: any) {
+        statusEl.className = "ai-json-status ai-json-status--error";
+        statusEl.textContent = getString(
+          "settings-templates-import-status-invalid",
+          { args: { message: error?.message || String(error) } },
+        );
+        importBtn.disabled = true;
+        return false;
+      }
+    };
+
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      file
+        .text()
+        .then((text) => {
+          textarea.value = text;
+          fileNameLabel.textContent = getString(
+            "settings-templates-import-file-loaded",
+            { args: { name: file.name } },
+          );
+          validateJson();
+        })
+        .catch((error: any) => {
+          statusEl.className = "ai-json-status ai-json-status--error";
+          statusEl.textContent = getString(
+            "settings-templates-import-file-read-failed",
+            { args: { message: error?.message || String(error) } },
+          );
+        });
+    });
+
+    textarea.addEventListener("input", validateJson);
+
+    const toolbar = createHtmlElement(doc, "div", {
+      className: "ai-json-modal-toolbar",
+      children: [chooseFileBtn, fileInput, fileNameLabel],
+    });
+    body.append(descEl, toolbar, textarea, statusEl);
+
+    const handle = openModalSheet({
+      title: getString("settings-templates-import-title"),
+      body,
+      footer: [cancelBtn, importBtn],
+      width: "640px",
+      doc,
+    });
+
+    cancelBtn.addEventListener("click", () => handle.close());
+    importBtn.addEventListener("click", () => {
+      if (!validateJson()) return;
+      try {
+        const imported = TemplateStore.importTemplates(textarea.value.trim());
+        const targetId = imported[0]?.id;
+        if (targetId) {
+          this.settingsView.reloadTemplatesPage(targetId);
+          this.notifyTemplatesChanged(targetId);
+          this.commitRoute(`template:${targetId}`, true);
+        } else {
+          this.notifyTemplatesChanged();
+        }
+        handle.close();
+        new ztoolkit.ProgressWindow(config.addonName, { closeTime: 2200 })
+          .createLine({
+            text: getString("settings-templates-import-success", {
+              args: { count: imported.length },
+            }),
+            type: "success",
+          })
+          .show();
+      } catch (error: any) {
+        statusEl.className = "ai-json-status ai-json-status--error";
+        statusEl.textContent = getString("settings-templates-import-failed", {
+          args: { message: error?.message || String(error) },
+        });
+      }
+    });
+  }
+
+  private openSidebarExportAllTemplatesModal(doc: Document): void {
+    const json = exportAllTemplatesJson(TemplateStore.listTemplates());
+    const textarea = createHtmlElement(doc, "textarea", {
+      className: "ai-textarea ai-json-textarea",
+      attributes: {
+        rows: "14",
+        readonly: "true",
+      },
+    });
+    textarea.value = json;
+
+    const copyBtn = createButton({
+      label: getString("task-queue-action-copy-error"),
+      icon: "copy",
+      variant: "secondary",
+      doc,
+      onClick: () => {
+        try {
+          Zotero.Utilities.Internal.copyTextToClipboard(json);
+          new ztoolkit.ProgressWindow(config.addonName, { closeTime: 1800 })
+            .createLine({
+              text: getString("library-scanner-copied"),
+              type: "success",
+            })
+            .show();
+        } catch {
+          textarea.select();
+        }
+      },
+    });
+    const closeBtn = createButton({
+      label: getString("ui-modal-close"),
+      variant: "primary",
+      doc,
+      onClick: () => handle.close(),
+    });
+
+    const handle = openModalSheet({
+      title: getString("settings-templates-export-all-title"),
+      body: textarea,
+      footer: [copyBtn, closeBtn],
+      width: "640px",
+      doc,
+    });
+  }
+
+  private async confirmRestoreBuiltinTemplates(doc: Document): Promise<void> {
+    if (!(await this.canLeaveActiveView())) return;
+    const confirmed = await openConfirmSheet({
+      title: getString("sidebar-templates-restore-builtins-title"),
+      message: getString("sidebar-templates-restore-builtins-message"),
+      confirmLabel: getString("sidebar-templates-restore-builtins"),
+      doc,
+    });
+    if (!confirmed) return;
+
+    const builtins = getBuiltinProcessingTemplates();
+    for (const builtin of builtins) {
+      TemplateStore.resetBuiltinTemplate(builtin.id);
+    }
+    const nextId =
+      this.activeTemplateId && TemplateStore.getTemplate(this.activeTemplateId)
+        ? this.activeTemplateId
+        : builtins[0]?.id;
+    this.settingsView.reloadTemplatesPage(nextId);
+    this.notifyTemplatesChanged(nextId);
+    new ztoolkit.ProgressWindow(config.addonName, { closeTime: 2200 })
+      .createLine({
+        text: getString("sidebar-templates-restore-builtins-success", {
+          args: { count: builtins.length },
+        }),
+        type: "success",
+      })
+      .show();
   }
 
   private initializeUI(): void {
@@ -518,8 +981,16 @@ export class MainWindow {
           void this.navigateToRoute(route);
         },
         {
-          brandLabel: getString("main-window-title"),
+          brandLabel: config.addonName,
           brandIcon: "sparkles",
+          footer: {
+            label: `${config.addonName} v${version}`,
+            icon: "about",
+            title: getString("sidebar-footer-about-title", {
+              args: { name: config.addonName },
+            }),
+            onClick: () => this.openAboutModal(),
+          },
         },
       );
       this.viewContainer = this.scaffold.viewPort;
@@ -528,6 +999,7 @@ export class MainWindow {
       this.commitRoute(this.getCurrentRoute(), true);
       this.bindResizeObserver(win, host);
       this.bindTaskQueueBadge();
+      this.bindTemplateEvents(doc);
 
       this.uiInitialized = true;
       this.uiInitializing = false;
@@ -549,6 +1021,21 @@ export class MainWindow {
     };
     win.addEventListener("resize", updateCompact);
     this.resizeCleanup = () => win.removeEventListener("resize", updateCompact);
+  }
+
+  private bindTemplateEvents(doc: Document): void {
+    if (this.eventCleanup) {
+      this.eventCleanup();
+    }
+    const onTemplatesChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ activeTemplateId?: string }>)
+        ?.detail;
+      this.refreshSidebarTemplates(detail?.activeTemplateId);
+    };
+    doc.addEventListener(TEMPLATES_CHANGED_EVENT, onTemplatesChanged);
+    this.eventCleanup = () => {
+      doc.removeEventListener(TEMPLATES_CHANGED_EVENT, onTemplatesChanged);
+    };
   }
 
   private bindTaskQueueBadge(): void {
@@ -639,12 +1126,27 @@ export class MainWindow {
     }
 
     this.activeTab = tab;
-    if (category) {
-      this.activeSettingsCategory = category;
-      this.settingsView.setCategory(category, force);
-    }
     if (route.startsWith("template:")) {
-      this.settingsView.selectTemplate(route.slice("template:".length));
+      this.activeTemplateId = route.slice("template:".length) || null;
+      this.activeSettingsCategory = "templates";
+      if (this.activeTemplateId) {
+        this.settingsView.selectTemplate(this.activeTemplateId);
+      }
+      this.settingsView.setCategory("templates", force);
+    } else if (category) {
+      this.activeSettingsCategory = category;
+      if (category === "templates") {
+        if (!this.activeTemplateId) {
+          this.activeTemplateId = TemplateStore.listTemplates()[0]?.id || null;
+        }
+        if (this.activeTemplateId) {
+          this.settingsView.selectTemplate(this.activeTemplateId);
+        }
+        this.settingsView.setCategory("templates", force);
+      } else {
+        this.activeTemplateId = null;
+        this.settingsView.setCategory(category, force);
+      }
     }
 
     this.scaffold?.setActive(this.getCurrentRoute());

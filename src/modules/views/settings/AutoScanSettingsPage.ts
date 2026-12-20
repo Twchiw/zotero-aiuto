@@ -1,9 +1,10 @@
 /**
- * 自动扫描与编排设置页（macOS Sequoia 设计系统）
+ * 自动运行与调度设置页（v2 设计系统）
  *
- * - 自动扫描总开关（变更后立即保存并重载 AutoScanManager）
- * - 监听合集白名单 / 排除合集黑名单（实时搜索、已选计数、清空、互斥冲突提示）
- * - 全局有序自动模板清单（开关、上下排序、前置依赖芯片选择、失效依赖显式提示）
+ * 严格对照 design/v2/screens/automation-v2.elyx 与 design/v2/components/automation-v2.elyx：
+ * - 卡片 1：自动扫描（开关 + 监听范围 + 排除合集紧凑弹窗/折叠选择器）
+ * - 卡片 2：自动运行流程（20×20 序号徽标步骤行 + 一句话条件 + 上下移动 + 编辑流程面板）
+ * - 卡片 3：队列节奏（每批数量 / 批次间隔 / 失败自动重试，紧凑带单位输入框）
  */
 
 import { getString } from "../../../utils/locale";
@@ -22,9 +23,9 @@ import {
 import {
   createButton,
   createInput,
-  createInsetGroup,
   createSaveIndicator,
   createSearchInput,
+  createSelect,
   createSettingRow,
   createToggleSwitch,
   type SaveIndicatorHandle,
@@ -38,11 +39,6 @@ interface DraftAutoRunRow {
   dependsOnTemplateIds: string[];
 }
 
-interface DroppedDepsNotice {
-  templateName: string;
-  depNames: string[];
-}
-
 function getAllCollections(): CollectionNode[] {
   try {
     return listLibraryCollections(Zotero.Libraries.userLibraryID);
@@ -51,21 +47,59 @@ function getAllCollections(): CollectionNode[] {
   }
 }
 
+function normalizePositiveInt(raw: string, fallback: number, min = 1): number {
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed) || parsed < min) return fallback;
+  return parsed;
+}
+
 export class AutoScanSettingsPage {
   private container: HTMLElement;
   private includeIds = new Set<number>();
   private excludeIds = new Set<number>();
+  private scopeMode: "all" | "selected" = "all";
   private includeSearch = "";
   private excludeSearch = "";
+  private excludePickerOpen = false;
+  private pipelineEditing = false;
+  private scanCollapsed = false;
+  private pipelineCollapsed = false;
+  private scheduleCollapsed = false;
   private rows: DraftAutoRunRow[] = [];
   private autoScanEnabled = false;
   private collections: CollectionNode[] = [];
-  private droppedNotice: DroppedDepsNotice | null = null;
-  private droppedNoticeEl: HTMLElement | null = null;
   private saveIndicator: SaveIndicatorHandle | null = null;
+  private scheduleInputs: Array<{
+    input: HTMLInputElement;
+    prefKey: "batchSize" | "batchInterval" | "maxRetries";
+    fallback: number;
+    min: number;
+  }> = [];
 
   constructor(container: HTMLElement) {
     this.container = container;
+  }
+
+  public flushPendingSave(): void {
+    let changed = false;
+    for (const entry of this.scheduleInputs) {
+      const val = normalizePositiveInt(
+        entry.input.value,
+        entry.fallback,
+        entry.min,
+      );
+      entry.input.value = String(val);
+      const nextRaw = String(val);
+      const currentRaw = String(getPref(entry.prefKey) ?? entry.fallback);
+      if (currentRaw !== nextRaw) {
+        setPref(entry.prefKey, nextRaw);
+        changed = true;
+      }
+    }
+    if (changed) {
+      TaskQueueManager.getInstance().reloadSettings();
+      this.saveIndicator?.showSaved();
+    }
   }
 
   private getDoc(): Document {
@@ -77,7 +111,7 @@ export class AutoScanSettingsPage {
     this.collections = getAllCollections();
     this.includeIds = new Set(TemplateStore.getAutoScanIncludeCollections());
     this.excludeIds = new Set(TemplateStore.getAutoScanExcludeCollections());
-    this.droppedNotice = null;
+    this.scopeMode = this.includeIds.size > 0 ? "selected" : "all";
 
     const templates = TemplateStore.listTemplates();
     const byId = new Map(templates.map((t) => [t.id, t]));
@@ -114,30 +148,14 @@ export class AutoScanSettingsPage {
     }
   }
 
-  private saveOrder(movedTemplateName?: string): void {
+  private saveOrder(): void {
     const entries: AutoRunTemplateEntry[] = [];
     const earlierIds = new Set<string>();
-    const nameById = new Map(
-      this.rows.map((row) => [row.template.id, row.template.name]),
-    );
-    const droppedNotices: DroppedDepsNotice[] = [];
 
     for (const row of this.rows) {
-      const validDeps: string[] = [];
-      const droppedNames: string[] = [];
-      for (const id of row.dependsOnTemplateIds) {
-        if (earlierIds.has(id)) {
-          validDeps.push(id);
-        } else {
-          droppedNames.push(nameById.get(id) || id);
-        }
-      }
-      if (droppedNames.length > 0) {
-        droppedNotices.push({
-          templateName: row.template.name,
-          depNames: droppedNames,
-        });
-      }
+      const validDeps = row.dependsOnTemplateIds.filter((id) =>
+        earlierIds.has(id),
+      );
       row.dependsOnTemplateIds = validDeps;
       entries.push({
         templateId: row.template.id,
@@ -147,78 +165,149 @@ export class AutoScanSettingsPage {
       earlierIds.add(row.template.id);
     }
 
-    if (droppedNotices.length > 0) {
-      const primary =
-        droppedNotices.find((n) => n.templateName === movedTemplateName) ||
-        droppedNotices[0];
-      this.droppedNotice = primary;
-    }
-
     TemplateStore.saveAutoRunTemplateOrder(entries);
     this.reloadManager();
     this.saveIndicator?.showSaved();
   }
 
   private saveFilters(): void {
-    TemplateStore.saveAutoScanIncludeCollections(Array.from(this.includeIds));
+    TemplateStore.saveAutoScanIncludeCollections(
+      this.scopeMode === "all" ? [] : Array.from(this.includeIds),
+    );
     TemplateStore.saveAutoScanExcludeCollections(Array.from(this.excludeIds));
     this.reloadManager();
     this.saveIndicator?.showSaved();
   }
 
-  private getConflictNames(): string[] {
-    const names: string[] = [];
-    for (const node of this.collections) {
-      if (this.includeIds.has(node.id) && this.excludeIds.has(node.id)) {
-        names.push(node.path);
+  private isStrictDependencies(): boolean {
+    const enabledRows = this.rows.filter((r) => r.enabled);
+    if (enabledRows.length < 2) return false;
+    for (let i = 1; i < enabledRows.length; i++) {
+      if (
+        !enabledRows[i].dependsOnTemplateIds.includes(
+          enabledRows[i - 1].template.id,
+        )
+      ) {
+        return false;
       }
     }
-    return names;
+    return true;
   }
 
-  private buildNotice(
+  private setStrictDependencies(enabled: boolean): void {
+    const enabledRows = this.rows.filter((r) => r.enabled);
+    for (let i = 0; i < enabledRows.length; i++) {
+      if (!enabled || i === 0) {
+        enabledRows[i].dependsOnTemplateIds = [];
+      } else {
+        enabledRows[i].dependsOnTemplateIds = [enabledRows[i - 1].template.id];
+      }
+    }
+    this.saveOrder();
+  }
+
+  private getStepSummary(row: DraftAutoRunRow): string {
+    const tpl = row.template;
+    if (row.dependsOnTemplateIds.length > 0) {
+      return getString("settings-auto-v2-meta-depends");
+    }
+    if (
+      tpl.skipRules?.enabled &&
+      tpl.skipRules.conditions.some(
+        (c) => c.enabled && c.type === "noteTitleMatch",
+      )
+    ) {
+      return getString("settings-auto-v2-meta-skip-note");
+    }
+    if (tpl.inputs?.attachmentFulltext) {
+      return getString("settings-auto-v2-meta-needs-pdf");
+    }
+    return getString("settings-auto-v2-meta-metadata");
+  }
+
+  private formatExcludeSummary(): string {
+    if (this.excludeIds.size === 0) {
+      return getString("settings-auto-v2-exclude-empty");
+    }
+    const sep = getString("collection-clean-list-separator");
+    const names: string[] = [];
+    for (const node of this.collections) {
+      if (this.excludeIds.has(node.id)) {
+        const leaf = node.name || node.path;
+        names.push(leaf);
+      }
+    }
+    if (names.length === 0) {
+      return getString("settings-autoscan-selected-count", {
+        args: { count: this.excludeIds.size },
+      });
+    }
+    if (names.length <= 2) return names.join(sep);
+    return `${names.slice(0, 2).join(sep)} ${getString(
+      "settings-auto-v2-exclude-more",
+      { args: { count: names.length - 2 } },
+    )}`;
+  }
+
+  private buildCardHead(
     doc: Document,
-    text: string,
-    type: "warn" | "info" = "warn",
+    title: string,
+    collapsed: boolean,
+    onToggle: () => void,
+    right?: HTMLElement,
   ): HTMLElement {
-    return createHtmlElement(doc, "div", {
-      className: `ai-notice ai-notice--${type}`,
-      attributes: { role: "status" },
-      styles: { marginBottom: "0" },
+    const toggleBtn = createHtmlElement(doc, "button", {
+      className: "ai-v2-card__head-toggle",
+      attributes: {
+        type: "button",
+        "aria-expanded": collapsed ? "false" : "true",
+      },
       children: [
-        createHtmlElement(doc, "span", {
-          className: "ai-notice__icon",
-          attributes: { "aria-hidden": "true" },
-          children: [
-            createIcon(type === "warn" ? "alert-triangle" : "about", {
-              size: 15,
-              doc,
-            }),
-          ],
+        createIcon(collapsed ? "chevron-right" : "chevron-down", {
+          size: 13,
+          doc,
         }),
-        createHtmlElement(doc, "div", {
-          className: "ai-notice__body",
-          textContent: text,
+        createHtmlElement(doc, "span", {
+          className: "ai-v2-card__title",
+          textContent: title,
         }),
       ],
     });
+    toggleBtn.addEventListener("click", onToggle);
+
+    return createHtmlElement(doc, "div", {
+      className: "ai-v2-card__head",
+      children: [toggleBtn, right || null],
+    });
   }
 
-  private renderCollectionColumn(options: {
+  private renderCollectionPicker(options: {
     doc: Document;
-    role: "include" | "exclude";
-    title: string;
-    hint: string;
     selected: Set<number>;
-    otherSet: Set<number>;
     searchValue: string;
     onSearchChange: (val: string) => void;
     onToggle: (id: number, checked: boolean) => void;
     onClear: () => void;
   }): HTMLElement {
-    const { doc, selected, otherSet } = options;
-    const col = createHtmlElement(doc, "div", {
-      className: "ai-autoscan-col",
+    const { doc, selected } = options;
+    const wrap = createHtmlElement(doc, "div", {
+      className: "ai-v2-col-picker",
+    });
+
+    const toolbar = createHtmlElement(doc, "div", {
+      className: "ai-v2-col-picker__bar",
+    });
+
+    const search = createSearchInput({
+      value: options.searchValue,
+      placeholder: getString(
+        "settings-autoscan-search-collections-placeholder",
+      ),
+      doc,
+      onInput: (val) => {
+        options.onSearchChange(val);
+        renderItems(val);
+      },
     });
 
     const countBadge = createHtmlElement(doc, "span", {
@@ -234,40 +323,16 @@ export class AutoScanSettingsPage {
       size: "sm",
       disabled: selected.size === 0,
       doc,
-      onClick: () => {
-        if (selected.size === 0) return;
-        options.onClear();
-      },
+      onClick: () => options.onClear(),
     });
 
-    const header = createHtmlElement(doc, "div", {
-      className: "ai-autoscan-col__header",
-      children: [
-        createHtmlElement(doc, "div", {
-          className: "ai-autoscan-col__title-wrap",
-          children: [
-            createHtmlElement(doc, "span", {
-              className: "ai-autoscan-col__title",
-              textContent: options.title,
-            }),
-            countBadge,
-          ],
-        }),
-        clearBtn,
-      ],
-    });
-
-    const hintEl = createHtmlElement(doc, "div", {
-      className: "ai-autoscan-col__hint",
-      textContent: options.hint,
-    });
+    toolbar.append(search.container, countBadge, clearBtn);
 
     const listEl = createHtmlElement(doc, "div", {
-      className: "ai-autoscan-col__list",
-      attributes: { "data-list-role": options.role },
+      className: "ai-v2-col-picker__list",
     });
 
-    const renderListItems = (query: string) => {
+    const renderItems = (query: string) => {
       listEl.textContent = "";
       if (this.collections.length === 0) {
         listEl.appendChild(
@@ -278,12 +343,10 @@ export class AutoScanSettingsPage {
         );
         return;
       }
-
       const q = query.trim().toLowerCase();
       const filtered = q
-        ? this.collections.filter((node) => node.path.toLowerCase().includes(q))
+        ? this.collections.filter((n) => n.path.toLowerCase().includes(q))
         : this.collections;
-
       if (filtered.length === 0) {
         listEl.appendChild(
           createHtmlElement(doc, "div", {
@@ -295,58 +358,32 @@ export class AutoScanSettingsPage {
         );
         return;
       }
-
       for (const node of filtered) {
-        const isChecked = selected.has(node.id);
-        const isConflict = isChecked && otherSet.has(node.id);
         const row = createHtmlElement(doc, "label", {
-          className: `ai-autoscan-check-item${isConflict ? " is-conflict" : ""}`,
+          className: "ai-autoscan-check-item",
         });
-
         const cb = createHtmlElement(doc, "input", {
           attributes: { type: "checkbox" },
         });
-        cb.checked = isChecked;
-        cb.addEventListener("change", () => {
-          options.onToggle(node.id, cb.checked);
-        });
-
-        const textEl = createHtmlElement(doc, "span", {
-          className: "ai-autoscan-check-item__label",
-          textContent: node.path,
-          title: node.path,
-        });
-
-        row.append(cb, textEl);
-
-        if (isConflict) {
-          row.appendChild(
-            createHtmlElement(doc, "span", {
-              className: "ai-pill ai-pill--warn",
-              textContent: getString("settings-autoscan-conflict-badge"),
-            }),
-          );
-        }
-
+        cb.checked = selected.has(node.id);
+        cb.addEventListener("change", () =>
+          options.onToggle(node.id, cb.checked),
+        );
+        row.append(
+          cb,
+          createHtmlElement(doc, "span", {
+            className: "ai-autoscan-check-item__label",
+            textContent: node.path,
+            title: node.path,
+          }),
+        );
         listEl.appendChild(row);
       }
     };
 
-    const search = createSearchInput({
-      value: options.searchValue,
-      placeholder: getString(
-        "settings-autoscan-search-collections-placeholder",
-      ),
-      doc,
-      onInput: (val) => {
-        options.onSearchChange(val);
-        renderListItems(val);
-      },
-    });
-
-    renderListItems(options.searchValue);
-    col.append(header, hintEl, search.container, listEl);
-    return col;
+    renderItems(options.searchValue);
+    wrap.append(toolbar, listEl);
+    return wrap;
   }
 
   public render(): void {
@@ -356,33 +393,25 @@ export class AutoScanSettingsPage {
 
   private renderView(): void {
     const doc = this.getDoc();
-    const prevIncludeList = this.container.querySelector(
-      '[data-list-role="include"]',
-    ) as HTMLElement | null;
-    const prevExcludeList = this.container.querySelector(
-      '[data-list-role="exclude"]',
-    ) as HTMLElement | null;
-    const savedIncludeScroll = prevIncludeList ? prevIncludeList.scrollTop : 0;
-    const savedExcludeScroll = prevExcludeList ? prevExcludeList.scrollTop : 0;
-    this.droppedNoticeEl = null;
     this.container.textContent = "";
+    this.scheduleInputs = [];
 
     const saveIndicator = createSaveIndicator(doc);
     this.saveIndicator = saveIndicator;
 
     const header = createHtmlElement(doc, "header", {
-      className: "ai-page__header",
+      className: "ai-page__header ai-v2-page-header",
       children: [
         createHtmlElement(doc, "div", {
           className: "ai-page__header-main",
           children: [
             createHtmlElement(doc, "h2", {
               className: "ai-page__title",
-              textContent: getString("settings-autoscan-title"),
+              textContent: getString("settings-auto-v2-title"),
             }),
             createHtmlElement(doc, "p", {
               className: "ai-page__subtitle",
-              textContent: getString("settings-autoscan-description"),
+              textContent: getString("settings-auto-v2-subtitle"),
             }),
           ],
         }),
@@ -394,14 +423,34 @@ export class AutoScanSettingsPage {
     });
 
     const body = createHtmlElement(doc, "div", {
-      className: "ai-page__body",
+      className: "ai-page__body ai-v2-page-body",
     });
 
-    // 1. 自动扫描总开关
-    const masterGroup = createInsetGroup({
-      title: getString("settings-autoscan-section-master"),
-      doc,
+    body.appendChild(this.buildScanCard(doc));
+    body.appendChild(this.buildPipelineCard(doc));
+    body.appendChild(this.buildScheduleCard(doc));
+
+    const page = createHtmlElement(doc, "div", {
+      className: "ai-page ai-settings-page",
+      children: [header, body],
     });
+    this.container.appendChild(page);
+  }
+
+  private buildScanCard(doc: Document): HTMLElement {
+    const card = createHtmlElement(doc, "section", {
+      className: "ai-v2-card",
+    });
+
+    const statusLabel = createHtmlElement(doc, "span", {
+      className: this.autoScanEnabled
+        ? "ai-v2-scan-status is-running"
+        : "ai-v2-scan-status",
+      textContent: this.autoScanEnabled
+        ? getString("settings-auto-v2-status-running")
+        : getString("settings-auto-v2-status-off"),
+    });
+
     const masterToggle = createToggleSwitch({
       id: "setting-autoScan",
       checked: this.autoScanEnabled,
@@ -409,393 +458,427 @@ export class AutoScanSettingsPage {
       onChange: (checked) => {
         this.autoScanEnabled = checked;
         setPref("autoScan", checked);
+        statusLabel.classList.toggle("is-running", checked);
+        statusLabel.textContent = checked
+          ? getString("settings-auto-v2-status-running")
+          : getString("settings-auto-v2-status-off");
         this.reloadManager();
         this.saveIndicator?.showSaved();
       },
     });
-    masterGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-ui-auto-scan"),
-        description: getString("settings-ui-auto-scan-help"),
-        control: masterToggle,
-        doc,
-      }),
-    );
-    body.appendChild(masterGroup.root);
 
-    // 2. 队列调度。调度参数与自动运行放在同一页，便于理解任务如何进入并发队列。
-    const scheduleGroup = createInsetGroup({
-      title: getString("settings-api-group-schedule"),
-      description: getString("settings-api-group-schedule-desc"),
-      doc,
-    });
-    const batchSizeInput = createInput(
-      "batchSize",
-      "number",
-      String(getPref("batchSize") || "1"),
-      "1",
-      doc,
-    );
-    batchSizeInput.min = "1";
-    batchSizeInput.step = "1";
-    batchSizeInput.classList.add("ai-settings-control-w-sm");
-    const batchIntervalInput = createInput(
-      "batchInterval",
-      "number",
-      String(getPref("batchInterval") || "60"),
-      "60",
-      doc,
-    );
-    batchIntervalInput.min = "1";
-    batchIntervalInput.step = "1";
-    batchIntervalInput.classList.add("ai-settings-control-w-sm");
-    const saveSchedule = () => {
-      const batchSize = Number.parseInt(batchSizeInput.value, 10);
-      const batchInterval = Number.parseInt(batchIntervalInput.value, 10);
-      setPref(
-        "batchSize",
-        String(Number.isFinite(batchSize) && batchSize > 0 ? batchSize : 1),
-      );
-      setPref(
-        "batchInterval",
-        String(
-          Number.isFinite(batchInterval) && batchInterval > 0
-            ? batchInterval
-            : 60,
-        ),
-      );
-      TaskQueueManager.getInstance().reloadSettings();
-      this.saveIndicator?.showSaved();
-    };
-    batchSizeInput.addEventListener("change", saveSchedule);
-    batchIntervalInput.addEventListener("change", saveSchedule);
-    scheduleGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-api-batch-size-label"),
-        description: getString("settings-api-batch-size-help"),
-        control: batchSizeInput,
+    card.appendChild(
+      this.buildCardHead(
         doc,
-      }),
-    );
-    scheduleGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-api-batch-interval-label"),
-        description: getString("settings-api-batch-interval-help"),
-        control: batchIntervalInput,
-        doc,
-      }),
-    );
-    body.appendChild(scheduleGroup.root);
-
-    // 3. 合集过滤规则（白名单 / 黑名单）
-    const filterGroup = createInsetGroup({
-      title: getString("settings-autoscan-section-collections"),
-      doc,
-    });
-
-    const conflictNames = this.getConflictNames();
-    if (conflictNames.length > 0) {
-      const noticeWrap = createHtmlElement(doc, "div", {
-        styles: { padding: "12px 16px 0" },
-        children: [
-          this.buildNotice(
-            doc,
-            getString("settings-autoscan-conflict-warning", {
-              args: {
-                names: conflictNames.join(
-                  getString("collection-clean-list-separator"),
-                ),
-              },
-            }),
-            "warn",
-          ),
-        ],
-      });
-      filterGroup.card.appendChild(noticeWrap);
-    }
-
-    const grid = createHtmlElement(doc, "div", {
-      className: "ai-autoscan-grid",
-    });
-    grid.appendChild(
-      this.renderCollectionColumn({
-        doc,
-        role: "include",
-        title: getString("settings-autoscan-include-collections"),
-        hint: getString("settings-autoscan-include-hint"),
-        selected: this.includeIds,
-        otherSet: this.excludeIds,
-        searchValue: this.includeSearch,
-        onSearchChange: (val) => {
-          this.includeSearch = val;
-        },
-        onToggle: (id, checked) => {
-          if (checked) this.includeIds.add(id);
-          else this.includeIds.delete(id);
-          this.saveFilters();
+        getString("settings-auto-v2-card-scan"),
+        this.scanCollapsed,
+        () => {
+          this.scanCollapsed = !this.scanCollapsed;
           this.renderView();
-          this.saveIndicator?.showSaved();
         },
-        onClear: () => {
-          this.includeIds.clear();
-          this.saveFilters();
-          this.renderView();
-          this.saveIndicator?.showSaved();
-        },
-      }),
-    );
-    grid.appendChild(
-      this.renderCollectionColumn({
-        doc,
-        role: "exclude",
-        title: getString("settings-autoscan-exclude-collections"),
-        hint: getString("settings-autoscan-exclude-hint"),
-        selected: this.excludeIds,
-        otherSet: this.includeIds,
-        searchValue: this.excludeSearch,
-        onSearchChange: (val) => {
-          this.excludeSearch = val;
-        },
-        onToggle: (id, checked) => {
-          if (checked) this.excludeIds.add(id);
-          else this.excludeIds.delete(id);
-          this.saveFilters();
-          this.renderView();
-          this.saveIndicator?.showSaved();
-        },
-        onClear: () => {
-          this.excludeIds.clear();
-          this.saveFilters();
-          this.renderView();
-          this.saveIndicator?.showSaved();
-        },
-      }),
-    );
-    filterGroup.card.appendChild(grid);
-    body.appendChild(filterGroup.root);
-
-    // 3. 全局有序自动模板清单与前置依赖
-    const orderGroup = createInsetGroup({
-      title: getString("settings-autoscan-section-order"),
-      description: getString("settings-autoscan-order-desc"),
-      doc,
-    });
-
-    if (this.droppedNotice) {
-      const noticeWrap = createHtmlElement(doc, "div", {
-        styles: { padding: "12px 16px 0" },
-        children: [
-          this.buildNotice(
-            doc,
-            getString("settings-autoscan-deps-dropped-notice", {
-              args: {
-                template: this.droppedNotice.templateName,
-                deps: this.droppedNotice.depNames.join(
-                  getString("collection-clean-list-separator"),
-                ),
-              },
-            }),
-            "warn",
-          ),
-        ],
-      });
-      this.droppedNoticeEl = noticeWrap;
-      orderGroup.card.appendChild(noticeWrap);
-    }
-
-    if (this.rows.length === 0) {
-      orderGroup.card.appendChild(
         createHtmlElement(doc, "div", {
-          className: "ai-endpoint-models__empty",
-          textContent: getString("settings-autoscan-empty-templates"),
+          className: "ai-v2-scan-switch",
+          children: [masterToggle, statusLabel],
+        }),
+      ),
+    );
+
+    if (this.scanCollapsed) return card;
+
+    // 行 1：监听范围
+    const scopeSelect = createSelect(
+      "autoScanScope",
+      [
+        { value: "all", label: getString("settings-auto-v2-scope-all") },
+        {
+          value: "selected",
+          label: getString("settings-auto-v2-scope-selected"),
+        },
+      ],
+      this.scopeMode,
+      (val) => {
+        this.scopeMode = val === "selected" ? "selected" : "all";
+        this.saveFilters();
+        this.renderView();
+      },
+      doc,
+    );
+    scopeSelect.classList.add("ai-v2-control-w-180");
+
+    const row1 = createSettingRow({
+      label: getString("settings-auto-v2-scope-label"),
+      description: getString("settings-auto-v2-scope-desc"),
+      control: scopeSelect,
+      doc,
+    });
+    row1.classList.add("ai-v2-card__row-divided");
+    card.appendChild(row1);
+
+    if (this.scopeMode === "selected") {
+      card.appendChild(
+        this.renderCollectionPicker({
+          doc,
+          selected: this.includeIds,
+          searchValue: this.includeSearch,
+          onSearchChange: (val) => {
+            this.includeSearch = val;
+          },
+          onToggle: (id, checked) => {
+            if (checked) this.includeIds.add(id);
+            else this.includeIds.delete(id);
+            this.saveFilters();
+            this.renderView();
+          },
+          onClear: () => {
+            this.includeIds.clear();
+            this.saveFilters();
+            this.renderView();
+          },
+        }),
+      );
+    }
+
+    // 行 2：排除合集（紧凑可点击摘要，点击展开内联选择器）
+    const excludeBtn = createHtmlElement(doc, "button", {
+      className: `ai-v2-picker-trigger ai-v2-control-w-180${
+        this.excludeIds.size === 0 ? " is-empty" : ""
+      }`,
+      attributes: {
+        type: "button",
+        "aria-expanded": this.excludePickerOpen ? "true" : "false",
+      },
+      children: [
+        createHtmlElement(doc, "span", {
+          className: "ai-v2-picker-trigger__text",
+          textContent: this.formatExcludeSummary(),
+        }),
+        createIcon(this.excludePickerOpen ? "chevron-down" : "chevron-right", {
+          size: 13,
+          doc,
+        }),
+      ],
+    });
+    excludeBtn.addEventListener("click", () => {
+      this.excludePickerOpen = !this.excludePickerOpen;
+      this.renderView();
+    });
+
+    const row2 = createSettingRow({
+      label: getString("settings-auto-v2-exclude-label"),
+      description: getString("settings-auto-v2-exclude-desc"),
+      control: excludeBtn,
+      doc,
+    });
+    row2.classList.add("ai-v2-card__row-divided");
+    card.appendChild(row2);
+
+    if (this.excludePickerOpen) {
+      card.appendChild(
+        this.renderCollectionPicker({
+          doc,
+          selected: this.excludeIds,
+          searchValue: this.excludeSearch,
+          onSearchChange: (val) => {
+            this.excludeSearch = val;
+          },
+          onToggle: (id, checked) => {
+            if (checked) this.excludeIds.add(id);
+            else this.excludeIds.delete(id);
+            this.saveFilters();
+            this.renderView();
+          },
+          onClear: () => {
+            this.excludeIds.clear();
+            this.saveFilters();
+            this.renderView();
+          },
+        }),
+      );
+    }
+
+    return card;
+  }
+
+  private buildPipelineCard(doc: Document): HTMLElement {
+    const card = createHtmlElement(doc, "section", {
+      className: "ai-v2-card",
+    });
+
+    const editBtn = createButton({
+      label: this.pipelineEditing
+        ? getString("settings-auto-v2-done-pipeline")
+        : getString("settings-auto-v2-edit-pipeline"),
+      variant: this.pipelineEditing ? "primary" : "secondary",
+      size: "sm",
+      doc,
+      onClick: () => {
+        this.pipelineCollapsed = false;
+        this.pipelineEditing = !this.pipelineEditing;
+        this.renderView();
+      },
+    });
+
+    card.appendChild(
+      this.buildCardHead(
+        doc,
+        getString("settings-auto-v2-card-pipeline"),
+        this.pipelineCollapsed,
+        () => {
+          this.pipelineCollapsed = !this.pipelineCollapsed;
+          this.renderView();
+        },
+        editBtn,
+      ),
+    );
+
+    if (this.pipelineCollapsed) return card;
+
+    const body = createHtmlElement(doc, "div", {
+      className: "ai-v2-pipeline-body",
+    });
+
+    const enabledRows = this.rows.filter((r) => r.enabled);
+    if (enabledRows.length === 0) {
+      body.appendChild(
+        createHtmlElement(doc, "div", {
+          className: "ai-v2-pipeline-empty",
+          textContent: getString("settings-auto-v2-pipeline-empty"),
         }),
       );
     } else {
-      const orderList = createHtmlElement(doc, "div", {
-        className: "ai-autoscan-order-list",
-      });
+      enabledRows.forEach((row, idx) => {
+        const upDisabled = idx === 0;
+        const downDisabled = idx === enabledRows.length - 1;
 
-      this.rows.forEach((row, index) => {
-        const rowEl = createHtmlElement(doc, "div", {
-          className: `ai-autoscan-order-row${row.enabled ? " is-enabled" : ""}`,
-        });
+        const moveInRows = (direction: -1 | 1) => {
+          const targetRow = enabledRows[idx + direction];
+          if (!targetRow) return;
+          const posA = this.rows.indexOf(row);
+          const posB = this.rows.indexOf(targetRow);
+          if (posA < 0 || posB < 0) return;
+          [this.rows[posA], this.rows[posB]] = [
+            this.rows[posB],
+            this.rows[posA],
+          ];
+          this.saveOrder();
+          this.renderView();
+        };
 
-        const badge = createHtmlElement(doc, "span", {
-          className: "ai-autoscan-order-badge",
-          textContent: `#${index + 1}`,
-        });
-
-        const toggle = createToggleSwitch({
-          checked: row.enabled,
+        const upBtn = createButton({
+          icon: "arrow-up",
+          iconOnly: true,
+          variant: "subtle",
+          size: "sm",
+          label: getString("template-move-up"),
+          disabled: upDisabled,
+          className: "ai-v2-pipeline-step__btn",
           doc,
-          onChange: (checked) => {
-            row.enabled = checked;
-            this.droppedNotice = null;
-            this.saveOrder();
-            this.renderView();
-            this.saveIndicator?.showSaved();
-          },
+          onClick: () => moveInRows(-1),
         });
-        toggle.input.setAttribute("aria-label", row.template.name);
 
-        const titleSuffix = row.template.enabled
-          ? ""
-          : ` (${getString("template-run-dialog-disabled-tag")})`;
-        const info = createHtmlElement(doc, "div", {
-          className: "ai-autoscan-order-row__info",
+        const downBtn = createButton({
+          icon: "arrow-down",
+          iconOnly: true,
+          variant: "subtle",
+          size: "sm",
+          label: getString("template-move-down"),
+          disabled: downDisabled,
+          className: "ai-v2-pipeline-step__btn",
+          doc,
+          onClick: () => moveInRows(1),
+        });
+
+        const stepEl = createHtmlElement(doc, "div", {
+          className: "ai-v2-pipeline-step",
           children: [
-            createHtmlElement(doc, "div", {
-              className: "ai-autoscan-order-row__name",
-              textContent: `${row.template.name}${titleSuffix}`,
+            createHtmlElement(doc, "span", {
+              className: "ai-v2-pipeline-step__idx",
+              textContent: String(idx + 1),
+            }),
+            createHtmlElement(doc, "span", {
+              className: "ai-v2-pipeline-step__name",
+              textContent: row.template.name,
               title: row.template.name,
             }),
-            createHtmlElement(doc, "div", {
-              className: "ai-autoscan-order-row__desc",
-              textContent: row.template.inputs.attachmentFulltext
-                ? getString("settings-autoscan-requires-attachment")
-                : getString("settings-autoscan-metadata-only"),
+            createHtmlElement(doc, "span", {
+              className: "ai-v2-pipeline-step__meta",
+              textContent: this.getStepSummary(row),
             }),
+            upBtn,
+            downBtn,
           ],
         });
 
-        const left = createHtmlElement(doc, "div", {
-          className: "ai-autoscan-order-row__left",
-          children: [badge, toggle, info],
-        });
-
-        const moveActions = createHtmlElement(doc, "div", {
-          className: "ai-autoscan-order-row__actions",
-          children: [
-            createButton({
-              icon: "arrow-up",
-              iconOnly: true,
-              variant: "subtle",
-              size: "sm",
-              label: getString("template-move-up"),
-              disabled: index === 0,
-              doc,
-              onClick: () => {
-                if (index <= 0) return;
-                this.droppedNotice = null;
-                [this.rows[index - 1], this.rows[index]] = [
-                  this.rows[index],
-                  this.rows[index - 1],
-                ];
-                this.saveOrder(row.template.name);
-                this.renderView();
-                this.saveIndicator?.showSaved();
-              },
-            }),
-            createButton({
-              icon: "arrow-down",
-              iconOnly: true,
-              variant: "subtle",
-              size: "sm",
-              label: getString("template-move-down"),
-              disabled: index === this.rows.length - 1,
-              doc,
-              onClick: () => {
-                if (index >= this.rows.length - 1) return;
-                this.droppedNotice = null;
-                [this.rows[index], this.rows[index + 1]] = [
-                  this.rows[index + 1],
-                  this.rows[index],
-                ];
-                this.saveOrder(row.template.name);
-                this.renderView();
-                this.saveIndicator?.showSaved();
-              },
-            }),
-          ],
-        });
-
-        const mainRow = createHtmlElement(doc, "div", {
-          className: "ai-autoscan-order-row__main",
-          children: [left, moveActions],
-        });
-        rowEl.appendChild(mainRow);
-
-        if (index > 0) {
-          const depWrap = createHtmlElement(doc, "div", {
-            className: "ai-autoscan-deps",
-            children: [
-              createHtmlElement(doc, "span", {
-                className: "ai-autoscan-deps__label",
-                textContent: `${getString("settings-autoscan-depends-short")}:`,
-                title: getString("settings-autoscan-depends-label"),
-              }),
-            ],
-          });
-
-          for (const earlier of this.rows.slice(0, index)) {
-            const depId = earlier.template.id;
-            const active = row.dependsOnTemplateIds.includes(depId);
-            const chip = createHtmlElement(doc, "button", {
-              className: `ai-dep-chip${active ? " is-active" : ""}`,
-              attributes: {
-                type: "button",
-                "aria-pressed": active ? "true" : "false",
-              },
-              children: [
-                active
-                  ? createIcon("check", { size: 11, strokeWidth: 2, doc })
-                  : null,
-                createHtmlElement(doc, "span", {
-                  textContent: earlier.template.name,
-                }),
-              ],
-            });
-            chip.addEventListener("click", () => {
-              const next = new Set(row.dependsOnTemplateIds);
-              if (next.has(depId)) next.delete(depId);
-              else next.add(depId);
-              row.dependsOnTemplateIds = Array.from(next);
-              const isNowActive = next.has(depId);
-              chip.classList.toggle("is-active", isNowActive);
-              chip.setAttribute("aria-pressed", isNowActive ? "true" : "false");
-              chip.textContent = "";
-              if (isNowActive) {
-                chip.appendChild(
-                  createIcon("check", { size: 11, strokeWidth: 2, doc }),
-                );
-              }
-              chip.appendChild(
-                createHtmlElement(doc, "span", {
-                  textContent: earlier.template.name,
-                }),
-              );
-              this.droppedNotice = null;
-              this.droppedNoticeEl?.remove();
-              this.droppedNoticeEl = null;
-              this.saveOrder();
-            });
-            depWrap.appendChild(chip);
-          }
-
-          rowEl.appendChild(depWrap);
-        }
-
-        orderList.appendChild(rowEl);
+        body.appendChild(stepEl);
       });
-
-      orderGroup.card.appendChild(orderList);
     }
 
-    body.appendChild(orderGroup.root);
+    if (this.pipelineEditing) {
+      const picker = createHtmlElement(doc, "div", {
+        className: "ai-v2-pipeline-picker",
+      });
+      if (this.rows.length === 0) {
+        picker.appendChild(
+          createHtmlElement(doc, "div", {
+            className: "ai-endpoint-models__empty",
+            textContent: getString("settings-autoscan-empty-templates"),
+          }),
+        );
+      } else {
+        for (const row of this.rows) {
+          const item = createHtmlElement(doc, "label", {
+            className: "ai-autoscan-check-item",
+          });
+          const cb = createHtmlElement(doc, "input", {
+            attributes: { type: "checkbox" },
+          });
+          cb.checked = row.enabled;
+          cb.addEventListener("change", () => {
+            row.enabled = cb.checked;
+            if (!cb.checked) row.dependsOnTemplateIds = [];
+            this.saveOrder();
+            this.renderView();
+          });
+          const suffix = row.template.enabled
+            ? ""
+            : ` (${getString("template-run-dialog-disabled-tag")})`;
+          item.append(
+            cb,
+            createHtmlElement(doc, "span", {
+              className: "ai-autoscan-check-item__label",
+              textContent: `${row.template.name}${suffix}`,
+            }),
+          );
+          picker.appendChild(item);
+        }
+      }
+      body.appendChild(picker);
+    }
 
-    const page = createHtmlElement(doc, "div", {
-      className: "ai-page ai-settings-page",
-      children: [header, body],
+    card.appendChild(body);
+
+    if (enabledRows.length >= 2) {
+      const strictRow = createSettingRow({
+        label: getString("settings-auto-v2-strict-deps-label"),
+        description: getString("settings-auto-v2-strict-deps-desc"),
+        control: createToggleSwitch({
+          id: "setting-autoRunStrictDeps",
+          checked: this.isStrictDependencies(),
+          doc,
+          onChange: (checked) => {
+            this.setStrictDependencies(checked);
+            this.renderView();
+          },
+        }),
+        doc,
+      });
+      strictRow.classList.add("ai-v2-card__row-divided");
+      card.appendChild(strictRow);
+    }
+
+    return card;
+  }
+
+  private buildScheduleCard(doc: Document): HTMLElement {
+    const card = createHtmlElement(doc, "section", {
+      className: "ai-v2-card",
     });
-    this.container.appendChild(page);
 
-    const nextIncludeList = this.container.querySelector(
-      '[data-list-role="include"]',
-    ) as HTMLElement | null;
-    const nextExcludeList = this.container.querySelector(
-      '[data-list-role="exclude"]',
-    ) as HTMLElement | null;
-    if (nextIncludeList) nextIncludeList.scrollTop = savedIncludeScroll;
-    if (nextExcludeList) nextExcludeList.scrollTop = savedExcludeScroll;
+    card.appendChild(
+      this.buildCardHead(
+        doc,
+        getString("settings-auto-v2-card-schedule"),
+        this.scheduleCollapsed,
+        () => {
+          this.scheduleCollapsed = !this.scheduleCollapsed;
+          this.renderView();
+        },
+      ),
+    );
+
+    if (this.scheduleCollapsed) return card;
+
+    const makeCompactNumber = (
+      id: string,
+      prefKey: "batchSize" | "batchInterval" | "maxRetries",
+      fallback: number,
+      min: number,
+      unit: string,
+    ) => {
+      const input = createInput(
+        id,
+        "number",
+        String(getPref(prefKey) ?? fallback),
+        String(fallback),
+        doc,
+      );
+      input.min = String(min);
+      input.step = "1";
+      input.classList.add("ai-v2-unit-input__field");
+      this.scheduleInputs.push({ input, prefKey, fallback, min });
+      input.addEventListener("change", () => {
+        const val = normalizePositiveInt(input.value, fallback, min);
+        input.value = String(val);
+        setPref(prefKey, String(val));
+        TaskQueueManager.getInstance().reloadSettings();
+        this.saveIndicator?.showSaved();
+      });
+
+      return createHtmlElement(doc, "div", {
+        className: "ai-v2-unit-input ai-v2-control-w-100",
+        children: [
+          input,
+          createHtmlElement(doc, "span", {
+            className: "ai-v2-unit-input__suffix",
+            textContent: unit,
+          }),
+        ],
+      });
+    };
+
+    const batchRow = createSettingRow({
+      label: getString("settings-auto-v2-batch-label"),
+      description: getString("settings-auto-v2-batch-desc"),
+      control: makeCompactNumber(
+        "batchSize",
+        "batchSize",
+        1,
+        1,
+        getString("settings-auto-v2-batch-unit"),
+      ),
+      doc,
+    });
+    batchRow.classList.add("ai-v2-card__row-divided");
+
+    const intervalRow = createSettingRow({
+      label: getString("settings-auto-v2-interval-label"),
+      description: getString("settings-auto-v2-interval-desc"),
+      control: makeCompactNumber(
+        "batchInterval",
+        "batchInterval",
+        60,
+        1,
+        getString("settings-auto-v2-interval-unit"),
+      ),
+      doc,
+    });
+    intervalRow.classList.add("ai-v2-card__row-divided");
+
+    const retryRow = createSettingRow({
+      label: getString("settings-auto-v2-retry-label"),
+      description: getString("settings-auto-v2-retry-desc"),
+      control: makeCompactNumber(
+        "maxRetries",
+        "maxRetries",
+        3,
+        0,
+        getString("settings-auto-v2-retry-unit"),
+      ),
+      doc,
+    });
+    retryRow.classList.add("ai-v2-card__row-divided");
+
+    card.append(batchRow, intervalRow, retryRow);
+    return card;
   }
 }
