@@ -12,13 +12,7 @@ export type CollectionAiNoteCleanScope = "summary" | "all";
 export type CollectionAiNoteCleanAction = "delete" | "deleteAndRegenerate";
 
 export type RegeneratableAiNoteType = "summary" | "deepRead" | "template";
-export type CleanableAiNoteType =
-  | RegeneratableAiNoteType
-  | "imageSummary"
-  | "mindmap"
-  | "tableFill"
-  | "chat"
-  | "review";
+export type CleanableAiNoteType = RegeneratableAiNoteType;
 
 export interface CollectionAiNoteRecord {
   noteId: number;
@@ -58,27 +52,16 @@ const REGENERATABLE_NOTE_TYPES: RegeneratableAiNoteType[] = [
   "template",
 ];
 
-// Keep recognizing legacy AI note types and template notes so users can clean them safely.
 const CLEANABLE_NOTE_TYPES: CleanableAiNoteType[] = [
   "template",
   "summary",
   "deepRead",
-  "imageSummary",
-  "mindmap",
-  "tableFill",
-  "chat",
-  "review",
 ];
 
 const EMPTY_COUNTS: Record<CleanableAiNoteType, number> = {
   template: 0,
   summary: 0,
   deepRead: 0,
-  imageSummary: 0,
-  mindmap: 0,
-  tableFill: 0,
-  chat: 0,
-  review: 0,
 };
 
 const EMPTY_REGENERATABLE_COUNTS: Record<RegeneratableAiNoteType, number> = {
@@ -94,11 +77,6 @@ const COLLECTION_CLEAN_TYPE_LABEL_KEYS: Record<
   template: "collection-clean-type-template",
   summary: "collection-clean-type-summary",
   deepRead: "collection-clean-type-deepRead",
-  imageSummary: "collection-clean-type-imageSummary",
-  mindmap: "collection-clean-type-mindmap",
-  tableFill: "collection-clean-type-tableFill",
-  chat: "collection-clean-type-chat",
-  review: "collection-clean-type-review",
 };
 
 function isRegeneratableNoteType(
@@ -110,16 +88,7 @@ function isRegeneratableNoteType(
 function isCleanableNoteType(
   type: ZoteroAiutoNoteType | null,
 ): type is CleanableAiNoteType {
-  return (
-    type === "template" ||
-    type === "summary" ||
-    type === "deepRead" ||
-    type === "imageSummary" ||
-    type === "mindmap" ||
-    type === "tableFill" ||
-    type === "chat" ||
-    type === "review"
-  );
+  return type === "template" || type === "summary" || type === "deepRead";
 }
 
 function getScopeTypes(

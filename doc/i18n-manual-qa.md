@@ -145,7 +145,7 @@ Generate or inspect representative artifacts in both zh-CN and en-US:
 - [ ] Follow-up chat note title and speaker labels are localized.
 - [ ] One-image summary note title, alt text, and description labels are localized.
 - [ ] Auto-export DOCX/Markdown headings and warnings are localized.
-- [ ] Brand names, provider names, model names, API names, and tags remain unchanged, e.g. `zotero-aiuto`, `OpenAI`, `Gemini`, `AI-Generated`.
+- [ ] Brand names, provider names, model names, API names, and tags remain unchanged, e.g. `zotero-aiuto`, `OpenAI`, `Gemini`, `AI-Summary`.
 
 Evidence notes:
 

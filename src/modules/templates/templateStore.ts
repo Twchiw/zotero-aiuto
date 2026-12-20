@@ -142,7 +142,6 @@ function normalizeSkipCondition(raw: unknown): SkipCondition | null {
         type: "noteTitleMatch",
         pattern,
         matchMode,
-        includeLegacyAiNotes: Boolean(raw.includeLegacyAiNotes),
         enabled,
       };
     }
@@ -527,7 +526,6 @@ export function convertLegacyMultiRoundTemplate(
           type: "noteTitleMatch",
           pattern: "[精读] {{title}}",
           matchMode: "template",
-          includeLegacyAiNotes: true,
           enabled: true,
         },
       ],

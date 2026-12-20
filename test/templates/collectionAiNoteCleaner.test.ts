@@ -75,7 +75,7 @@ describe("collectionAiNoteCleaner & aiNoteClassifier regression", function () {
     globals.Zotero = prevZotero;
   });
 
-  it("classifies new AI-Template:* notes and legacy AI-Summary/AI-DeepRead/AI-Butler notes", function () {
+  it("classifies current template and tagged AI notes only", function () {
     expect(
       classifyZoteroAiutoNote(
         [{ tag: "AI-Template:builtin-summary" }, { tag: "AI-Summary" }],
@@ -85,18 +85,21 @@ describe("collectionAiNoteCleaner & aiNoteClassifier regression", function () {
     expect(
       classifyZoteroAiutoNote(
         [{ tag: "AI-Summary" }],
-        "<h1>AI 总结 - Paper</h1><p>Summary</p>",
+        "<h1>[总结] Paper</h1><p>Summary</p>",
       ),
     ).to.equal("summary");
     expect(
       classifyZoteroAiutoNote(
         [{ tag: "AI-DeepRead" }],
-        "<h2>AI 精读 - Paper</h2><p>Deep read</p>",
+        "<h2>[精读] Paper</h2><p>Deep read</p>",
       ),
     ).to.equal("deepRead");
     expect(
-      classifyZoteroAiutoNote([], "<h2>AI Butler - Paper</h2><p>Legacy</p>"),
-    ).to.equal("summary");
+      classifyZoteroAiutoNote(
+        [{ tag: "AI-Generated" }],
+        "<h2>AI Butler - Paper</h2><p>Old note</p>",
+      ),
+    ).to.equal(null);
     expect(
       classifyZoteroAiutoNote(
         [],
@@ -105,22 +108,14 @@ describe("collectionAiNoteCleaner & aiNoteClassifier regression", function () {
     ).to.equal(null);
   });
 
-  it("inspects and cleans template + legacy AI notes while leaving user notes untouched", async function () {
+  it("inspects and cleans current template and tagged AI notes", async function () {
     makeNote(
       101,
       ["AI-Template:custom-tpl-1"],
       "<h1>[自定义] Paper</h1><p>Template output</p>",
     );
-    makeNote(
-      102,
-      ["AI-Summary"],
-      "<h1>AI 总结 - Paper</h1><p>Legacy summary</p>",
-    );
-    makeNote(
-      103,
-      ["AI-DeepRead"],
-      "<h2>AI 精读 - Paper</h2><p>Legacy deep read</p>",
-    );
+    makeNote(102, ["AI-Summary"], "<h1>[总结] Paper</h1><p>Summary</p>");
+    makeNote(103, ["AI-DeepRead"], "<h2>[精读] Paper</h2><p>Deep read</p>");
     makeNote(
       104,
       [],
@@ -145,22 +140,20 @@ describe("collectionAiNoteCleaner & aiNoteClassifier regression", function () {
       collection,
       "summary",
     );
-    expect(summaryPlan.notes.map((n) => n.noteId)).to.deep.equal([102, 104]);
+    expect(summaryPlan.notes.map((n) => n.noteId)).to.deep.equal([102]);
 
     const allPlan = await CollectionAiNoteCleaner.inspectCollection(
       collection,
       "all",
     );
-    expect(allPlan.notes.map((n) => n.noteId)).to.deep.equal([
-      101, 102, 103, 104,
-    ]);
+    expect(allPlan.notes.map((n) => n.noteId)).to.deep.equal([101, 102, 103]);
     expect(allPlan.counts.template).to.equal(1);
-    expect(allPlan.counts.summary).to.equal(2);
+    expect(allPlan.counts.summary).to.equal(1);
     expect(allPlan.counts.deepRead).to.equal(1);
     expect(allPlan.itemPlans[0].templateIds).to.deep.equal(["custom-tpl-1"]);
 
     const result = await CollectionAiNoteCleaner.applyPlan(allPlan, "delete");
-    expect(result.deletedNotes).to.equal(4);
+    expect(result.deletedNotes).to.equal(3);
     expect(result.failedDeletes).to.equal(0);
     expect(clearedCalls).to.have.lengthOf(1);
     expect(clearedCalls[0].types).to.include.members([
@@ -172,7 +165,7 @@ describe("collectionAiNoteCleaner & aiNoteClassifier regression", function () {
     expect(notes.get(101)?.deleted).to.equal(true);
     expect(notes.get(102)?.deleted).to.equal(true);
     expect(notes.get(103)?.deleted).to.equal(true);
-    expect(notes.get(104)?.deleted).to.equal(true);
+    expect(notes.get(104)?.deleted).to.equal(false);
     expect(notes.get(105)?.deleted).to.equal(false);
   });
 });

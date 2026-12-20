@@ -3,7 +3,7 @@ import type { LLMResponse } from "./llmproviders/types";
 import type { LLMTask } from "./llmService";
 
 export interface LLMNoteMetadata {
-  schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK" | "AI_BUTLER_LLM_NOTE_BLOCK";
+  schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK";
   version: 1;
   blockId: string;
   task: LLMTask | "chat";
@@ -26,12 +26,12 @@ export interface ParsedLLMNoteBlock {
   endIndex?: number;
 }
 
-export type ParsedLLMNoteSummaryBlockKind = "metadata" | "legacy";
+export type ParsedLLMNoteSummaryBlockKind = "metadata";
 
 export interface ParsedLLMNoteSummaryBlock {
   kind: ParsedLLMNoteSummaryBlockKind;
   blockId: string;
-  metadata: LLMNoteMetadata | null;
+  metadata: LLMNoteMetadata;
   content: string;
   rawHtml?: string;
   startIndex?: number;
@@ -41,7 +41,6 @@ export interface ParsedLLMNoteSummaryBlock {
 const BEGIN_PREFIX = "ZOTERO_AIUTO_LLM_BLOCK_BEGIN::v1::";
 const META_PREFIX = "ZOTERO_AIUTO_LLM_META_B64URL::v1::";
 const END_PREFIX = "ZOTERO_AIUTO_LLM_BLOCK_END::v1::";
-export const LEGACY_SUMMARY_BLOCK_ID = "__zotero_aiuto_legacy_summary__";
 
 function randomToken(): string {
   return Math.random().toString(36).slice(2, 12);
@@ -176,8 +175,7 @@ function isMetadata(value: unknown): value is LLMNoteMetadata {
   const item = value as Partial<LLMNoteMetadata> | null;
   return (
     !!item &&
-    (item.schema === "ZOTERO_AIUTO_LLM_NOTE_BLOCK" ||
-      item.schema === "AI_BUTLER_LLM_NOTE_BLOCK") &&
+    item.schema === "ZOTERO_AIUTO_LLM_NOTE_BLOCK" &&
     item.version === 1 &&
     typeof item.blockId === "string" &&
     typeof item.providerId === "string" &&
@@ -187,11 +185,11 @@ function isMetadata(value: unknown): value is LLMNoteMetadata {
 }
 
 function metadataBlockRegex(): RegExp {
-  return /<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_BLOCK_BEGIN::v1::([^:\s]+)::[^>]*?-->\s*<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_META_B64URL::v1::([A-Za-z0-9_-]+)\s*-->([\s\S]*?)<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_BLOCK_END::v1::\1::[a-f0-9]+\s*-->/g;
+  return /<!--\s*ZOTERO_AIUTO_LLM_BLOCK_BEGIN::v1::([^:\s]+)::[^>]*?-->\s*<!--\s*ZOTERO_AIUTO_LLM_META_B64URL::v1::([A-Za-z0-9_-]+)\s*-->([\s\S]*?)<!--\s*ZOTERO_AIUTO_LLM_BLOCK_END::v1::\1::[a-f0-9]+\s*-->/g;
 }
 
 function visibleMetadataRegex(): RegExp {
-  return /<([a-z][\w:-]*)\b(?=[^>]*\bdata-(?:zotero-aiuto|ai-butler)-llm-source=(["'])v1\2)([^>]*)>[\s\S]*?<\/\1>/gi;
+  return /<([a-z][\w:-]*)\b(?=[^>]*\bdata-zotero-aiuto-llm-source=(["'])v1\2)([^>]*)>[\s\S]*?<\/\1>/gi;
 }
 
 function visibleMetadataTextRegex(): RegExp {
@@ -202,7 +200,7 @@ function readHtmlAttribute(html: string, name: string): string {
   const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const attributePattern = escapedName.replace(
     /^data-zotero-aiuto-/,
-    "data-(?:zotero-aiuto|ai-butler)-",
+    "data-zotero-aiuto-",
   );
   const match = html.match(
     new RegExp(`\\b${attributePattern}\\s*=\\s*(["'])([\\s\\S]*?)\\1`, "i"),
@@ -222,16 +220,6 @@ function trimStructuralSeparators(html: string): string {
     output = output.replace(edgeSeparator, "").replace(trailingSeparator, "");
   }
   return output.trim();
-}
-
-function hasMeaningfulHtml(html: string): boolean {
-  const normalized = trimStructuralSeparators(html)
-    .replace(/<hr\s*\/?>/gi, "")
-    .replace(/<br\s*\/?>/gi, "")
-    .replace(/<p>\s*(?:&nbsp;|\s|<br\s*\/?>)*<\/p>/gi, "")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/\s+/g, "");
-  return normalized.length > 0;
 }
 
 function compactNoteHtml(html: string): string {
@@ -320,10 +308,7 @@ function inferVisibleMetadata(
   const generatedAtRaw =
     readHtmlAttribute(visibleHtml, "title") ||
     (text.match(/生成时间[:：]\s*(.*?)$/)?.[1] || "").trim();
-  const isChat =
-    /(?:ZOTERO_AIUTO|AI_BUTLER)_CHAT_PAIR_|来自快速追问|<h2>\s*(?:zotero-aiuto|AI\s+管家)\s*-\s*(?:后续追问|Follow-up Chat)\s*-/i.test(
-      blockHtml,
-    );
+  const isChat = /ZOTERO_AIUTO_CHAT_PAIR_|来自快速追问/i.test(blockHtml);
   const blockId =
     readHtmlAttribute(visibleHtml, "data-zotero-aiuto-llm-block-id") ||
     `visible-${isChat ? "chat" : "summary"}-${hashString(blockHtml)}`;
@@ -415,24 +400,9 @@ export class LLMNoteMetadataService {
       visibleBlocks.length > commentBlocks.length
         ? visibleBlocks
         : commentBlocks;
-    const summaryBlocks: ParsedLLMNoteSummaryBlock[] = [];
-    const legacyContent =
-      metadataBlocks.length > 0
-        ? this.extractLegacySummaryContent(html, metadataBlocks)
-        : "";
-
-    if (legacyContent) {
-      summaryBlocks.push({
-        kind: "legacy",
-        blockId: LEGACY_SUMMARY_BLOCK_ID,
-        metadata: null,
-        content: legacyContent,
-      });
-    }
-
-    for (const block of metadataBlocks) {
-      if (block.metadata.task !== "summary") continue;
-      summaryBlocks.push({
+    return metadataBlocks
+      .filter((block) => block.metadata.task === "summary")
+      .map((block) => ({
         kind: "metadata",
         blockId: block.blockId,
         metadata: block.metadata,
@@ -440,22 +410,7 @@ export class LLMNoteMetadataService {
         rawHtml: block.rawHtml,
         startIndex: block.startIndex,
         endIndex: block.endIndex,
-      });
-    }
-
-    if (summaryBlocks.length > 0) return summaryBlocks;
-
-    const stripped = this.stripSidebarMetadata(html);
-    return hasMeaningfulHtml(stripped)
-      ? [
-          {
-            kind: "legacy",
-            blockId: LEGACY_SUMMARY_BLOCK_ID,
-            metadata: null,
-            content: compactNoteHtml(stripped),
-          },
-        ]
-      : [];
+      }));
   }
 
   static replaceBlockContent(
@@ -506,30 +461,10 @@ export class LLMNoteMetadataService {
     blockId: string,
     newContent: string,
   ): string {
-    if (blockId !== LEGACY_SUMMARY_BLOCK_ID) {
-      return this.replaceBlockContent(html, blockId, newContent);
-    }
-
-    const metadataBlocks = this.parseAll(html);
-    if (metadataBlocks.length === 0) {
-      return compactNoteHtml(newContent);
-    }
-
-    const preservedBlocks = metadataBlocks
-      .map((block) => block.rawHtml || "")
-      .filter(Boolean);
-    return compactNoteHtml(
-      [newContent, ...preservedBlocks]
-        .filter((part) => part.trim())
-        .join("\n<hr/>\n"),
-    );
+    return this.replaceBlockContent(html, blockId, newContent);
   }
 
   static removeSummaryBlock(html: string, blockId: string): string {
-    if (blockId === LEGACY_SUMMARY_BLOCK_ID) {
-      return this.removeLegacySummaryContent(html);
-    }
-
     const regex = metadataBlockRegex();
     let removed = false;
     const updated = html.replace(regex, (match, matchedBlockId, encoded) => {
@@ -571,24 +506,18 @@ export class LLMNoteMetadataService {
 
   static stripMetadataComments(html: string): string {
     return html
+      .replace(/<!--\s*ZOTERO_AIUTO_LLM_BLOCK_BEGIN::v1::[^>]*?-->\s*/g, "")
       .replace(
-        /<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_BLOCK_BEGIN::v1::[^>]*?-->\s*/g,
+        /<!--\s*ZOTERO_AIUTO_LLM_META_B64URL::v1::[A-Za-z0-9_-]+\s*-->\s*/g,
         "",
       )
-      .replace(
-        /<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_META_B64URL::v1::[A-Za-z0-9_-]+\s*-->\s*/g,
-        "",
-      )
-      .replace(
-        /\s*<!--\s*(?:ZOTERO_AIUTO|AI_BUTLER)_LLM_BLOCK_END::v1::[^>]*?-->/g,
-        "",
-      );
+      .replace(/\s*<!--\s*ZOTERO_AIUTO_LLM_BLOCK_END::v1::[^>]*?-->/g, "");
   }
 
   static stripVisibleMetadata(html: string): string {
     return html
       .replace(
-        /<([a-z][\w:-]*)\b(?=[^>]*\bdata-(?:zotero-aiuto|ai-butler)-llm-source=(["'])v1\2)[^>]*>[\s\S]*?<\/\1>\s*/gi,
+        /<([a-z][\w:-]*)\b(?=[^>]*\bdata-zotero-aiuto-llm-source=(["'])v1\2)[^>]*>[\s\S]*?<\/\1>\s*/gi,
         "",
       )
       .replace(visibleMetadataTextRegex(), "");
@@ -598,8 +527,7 @@ export class LLMNoteMetadataService {
     return this.stripVisibleMetadata(this.stripMetadataComments(html));
   }
 
-  static formatTooltip(metadata: LLMNoteMetadata | null): string {
-    if (!metadata) return getString("llm-metadata-not-recorded-detail");
+  static formatTooltip(metadata: LLMNoteMetadata): string {
     const generatedText = formatGeneratedAt(metadata.generatedAt);
     return [
       getString("llm-metadata-tooltip-provider", {
@@ -635,15 +563,11 @@ export class LLMNoteMetadataService {
   static formatSummaryBlockSelectorLabel(
     block: ParsedLLMNoteSummaryBlock,
   ): string {
-    return block.metadata
-      ? this.formatSelectorLabel(block.metadata)
-      : getString("llm-metadata-not-recorded");
+    return this.formatSelectorLabel(block.metadata);
   }
 
   static formatSummaryBlockTooltip(block: ParsedLLMNoteSummaryBlock): string {
-    return block.metadata
-      ? this.formatTooltip(block.metadata)
-      : getString("llm-metadata-not-recorded-detail");
+    return this.formatTooltip(block.metadata);
   }
 
   private static parseCommentMetadataBlocks(
@@ -753,39 +677,6 @@ export class LLMNoteMetadataService {
     }
     return compactNoteHtml(
       `${html.slice(0, block.startIndex)}${html.slice(block.endIndex)}`,
-    );
-  }
-
-  private static extractLegacySummaryContent(
-    html: string,
-    metadataBlocks: ParsedLLMNoteBlock[] = this.parseAll(html),
-  ): string {
-    if (metadataBlocks.length === 0) return "";
-
-    const chunks: string[] = [];
-    let cursor = 0;
-    for (const block of metadataBlocks) {
-      const start = block.startIndex ?? cursor;
-      const end = block.endIndex ?? start;
-      chunks.push(html.slice(cursor, start));
-      cursor = end;
-    }
-    chunks.push(html.slice(cursor));
-
-    const legacy = compactNoteHtml(
-      this.stripSidebarMetadata(chunks.join("\n")),
-    );
-    return hasMeaningfulHtml(legacy) ? legacy : "";
-  }
-
-  private static removeLegacySummaryContent(html: string): string {
-    const metadataBlocks = this.parseAll(html);
-    if (metadataBlocks.length === 0) return "";
-    return compactNoteHtml(
-      metadataBlocks
-        .map((block) => block.rawHtml || "")
-        .filter(Boolean)
-        .join("\n<hr/>\n"),
     );
   }
 }

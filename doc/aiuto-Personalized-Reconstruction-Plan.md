@@ -80,9 +80,7 @@
    - 保留 7 类 Provider（`openai`、`openai-compat`、`google`、`anthropic`、`openrouter`、`volcanoark`、`ollama`）、全局优先级/轮询路由、故障转移、Prompt Cache 会话端点固定及自动续写（`autoContinuationRounds`）。
 3. **逐章断点续跑槽位机制（`deepReadEngine.ts`）**：
    - 复用并泛化 `zab:slot` / `zab:deep-read-plan` 骨架笔记与增量写入机制，供模板的 `chapter_loop` 步骤在中断或失败后从半成品恢复续跑。
-4. **旧笔记兼容识别（`aiNoteClassifier.ts`、`llmNoteMetadata.ts`）**：
-   - 保留对历史 `AI-Summary` / `AI-DeepRead` / `AI-Generated` / `AI-Butler` 笔记的识别能力，用于跳过规则匹配和合集笔记清理。
-5. **任务队列底座（`taskQueue.ts`）**：
+4. **任务队列底座（`taskQueue.ts`）**：
    - 保留队列持久化、重启恢复、优先级排序、批次并发控制（`batchSize` / `batchInterval`）、重试与 `AbortController` 取消能力，并升级支持多模板串联。
 
 ---
@@ -148,7 +146,6 @@ export type SkipCondition =
       type: "noteTitleMatch";
       pattern: string; // 支持变量模板展开（如 "[总结] {{title}}"）或正则
       matchMode: "template" | "regex";
-      includeLegacyAiNotes?: boolean; // 兼容识别旧版 AI-Summary / AI-DeepRead 等笔记
       enabled: boolean;
     }
   | {
@@ -264,7 +261,7 @@ export type TemplateAction =
 
 ### 4.4 跳过规则与强制重跑
 
-- 支持 4 类独立可开关条件：属性/Extra 非空、笔记名称模板/正则匹配（可选兼容识别旧版 `AI-Summary`/`AI-DeepRead`/`AI-Butler` 笔记）、已有非空标签、已在目标合集范围。
+- 支持 4 类独立可开关条件：属性/Extra 非空、笔记名称模板/正则匹配、已有非空标签、已在目标合集范围。
 - 多条已开启条件默认按 `OR`（任一命中即跳过），可在模板内切换为 `AND`（全部命中才跳过）。
 - 逐章步骤（`chapter_loop`）若检测到未完成 `zab:slot` 骨架笔记，即使开启跳过规则也优先进入**断点续跑**而非跳过。
 - 手动“强制重跑”时直接忽略跳过规则，严格执行动作配置的 `writeMode`。
@@ -335,7 +332,7 @@ export type TemplateAction =
   - 分隔线下方：列出所有已启用的单个模板，一键直接触发。
 - **合集右键子菜单**：
   - `扫描并运行模板…`（打开 `LibraryScannerView` 并自动预选该合集）
-  - `清理合集 AI 笔记`（适配模板笔记标签与旧版 AI 笔记兼容清理）
+  - `清理合集 AI 笔记`（适配模板笔记标签、AI 总结与 AI 精读）
 - **工具栏按钮**：保留文献库主工具栏按钮（打开精简 `MainWindow`）；移除 PDF 阅读器工具栏按钮。
 
 ### 6.3 主文献列表状态列（`libraryStatusColumn`）
@@ -368,7 +365,7 @@ export type TemplateAction =
 - [x] 定义并持久化 `ProcessingTemplate` 数据模型与存储服务（含模板级 `endpointId` 绑定与 JSON 导入导出）。
 - [x] 实现统一模板执行引擎：上下文输入源采集、变量渲染、步骤流水线（`single` / `chapter_loop` 复用 `zab:slot` 断点续跑 / 标题自定义与结果合并）。
 - [x] 实现 `ItemFieldService`（标准字段 + `Extra` 自定义 `Key: Value` 读写与覆写/追加）。
-- [x] 实现 `writeNote` 动作（自定义名称模板、覆写/追加/新建）与 4 类跳过规则引擎（`OR / AND` 组合、兼容旧 AI 笔记识别）。
+- [x] 实现 `writeNote` 动作（自定义名称模板、覆写/追加/新建）与 4 类跳过规则引擎（`OR / AND` 组合）。
 - **验收**：新增模板引擎、Extra 键值读写、跳过规则单元测试并通过。
 
 ### Phase 3：自动打标签与合集归类动作

@@ -1,9 +1,5 @@
 import { expect } from "chai";
 import {
-  BUILTIN_DEEP_READ_TEMPLATE_ID,
-  BUILTIN_SUMMARY_TEMPLATE_ID,
-} from "../../src/modules/templates/builtinTemplates";
-import {
   evaluateSkipRulesPure,
   extractNoteTitle,
 } from "../../src/modules/templates/skipRuleEngine";
@@ -114,17 +110,17 @@ describe("skipRuleEngine", function () {
     expect(extraRes.matchedConditions).to.have.lengthOf(1);
   });
 
-  it("evaluates noteTitleMatch with template, regex, and legacy AI note compatibility", function () {
-    const legacyCtx = makeContext({
+  it("evaluates noteTitleMatch with template and regex", function () {
+    const ctx = makeContext({
       notes: [
         {
-          html: "<h2>AI 管家 - ResNet</h2><p>Legacy summary</p>",
-          tags: [{ tag: "AI-Generated" }],
+          html: "<h2>[总结] ResNet</h2><p>Summary</p>",
+          tags: [],
         },
       ],
     });
 
-    const noLegacy = evaluateSkipRulesPure(
+    const templateMatch = evaluateSkipRulesPure(
       {
         enabled: true,
         logic: "OR",
@@ -133,32 +129,13 @@ describe("skipRuleEngine", function () {
             type: "noteTitleMatch",
             pattern: "[总结] {{title}}",
             matchMode: "template",
-            includeLegacyAiNotes: false,
             enabled: true,
           },
         ],
       },
-      legacyCtx,
+      ctx,
     );
-    expect(noLegacy.shouldSkip).to.equal(false);
-
-    const withLegacy = evaluateSkipRulesPure(
-      {
-        enabled: true,
-        logic: "OR",
-        conditions: [
-          {
-            type: "noteTitleMatch",
-            pattern: "[总结] {{title}}",
-            matchMode: "template",
-            includeLegacyAiNotes: true,
-            enabled: true,
-          },
-        ],
-      },
-      legacyCtx,
-    );
-    expect(withLegacy.shouldSkip).to.equal(true);
+    expect(templateMatch.shouldSkip).to.equal(true);
 
     const regexMatch = evaluateSkipRulesPure(
       {
@@ -167,15 +144,39 @@ describe("skipRuleEngine", function () {
         conditions: [
           {
             type: "noteTitleMatch",
-            pattern: "^AI\\s*管家.*ResNet$",
+            pattern: "^\\[总结\\].*ResNet$",
             matchMode: "regex",
             enabled: true,
           },
         ],
       },
-      legacyCtx,
+      ctx,
     );
     expect(regexMatch.shouldSkip).to.equal(true);
+
+    const legacyNoteMatch = evaluateSkipRulesPure(
+      {
+        enabled: true,
+        logic: "OR",
+        conditions: [
+          {
+            type: "noteTitleMatch",
+            pattern: "[总结] {{title}}",
+            matchMode: "template",
+            enabled: true,
+          },
+        ],
+      },
+      makeContext({
+        notes: [
+          {
+            html: "<h2>AI 管家 - ResNet</h2><p>Old summary</p>",
+            tags: [{ tag: "AI-Generated" }],
+          },
+        ],
+      }),
+    );
+    expect(legacyNoteMatch.shouldSkip).to.equal(false);
   });
 
   it("evaluates hasNonEmptyTags respecting ignorePrefixes and inTargetCollections including subtree", function () {
@@ -245,113 +246,6 @@ describe("skipRuleEngine", function () {
     ).to.equal(false);
     expect(
       evaluateSkipRulesPure({ enabled: false, logic: "OR", conditions }, ctx)
-        .shouldSkip,
-    ).to.equal(false);
-  });
-
-  it("scopes includeLegacyAiNotes so builtin-summary and builtin-deep-read never skip each other", function () {
-    const summaryNote = {
-      html: "<h1>[总结] ResNet</h1><p>Summary body</p>",
-      tags: [
-        { tag: `AI-Template:${BUILTIN_SUMMARY_TEMPLATE_ID}` },
-        { tag: "AI-Summary" },
-      ],
-    };
-    const deepReadNote = {
-      html: "<h1>[精读] ResNet</h1><p>Deep read body</p>",
-      tags: [
-        { tag: `AI-Template:${BUILTIN_DEEP_READ_TEMPLATE_ID}` },
-        { tag: "AI-DeepRead" },
-      ],
-    };
-    const legacySummaryNote = {
-      html: "<h2>AI总结 - ResNet</h2><p>Legacy summary</p>",
-      tags: [{ tag: "AI-Generated" }],
-    };
-    const legacyDeepReadNote = {
-      html: "<h2>AI精读 - ResNet</h2><p>Legacy deep read</p>",
-      tags: [{ tag: "AI-DeepRead" }],
-    };
-
-    const summarySkipRules = {
-      enabled: true,
-      logic: "OR" as const,
-      conditions: [
-        {
-          type: "noteTitleMatch" as const,
-          pattern: "[总结] {{title}}",
-          matchMode: "template" as const,
-          includeLegacyAiNotes: true,
-          enabled: true,
-        },
-      ],
-    };
-    const deepReadSkipRules = {
-      enabled: true,
-      logic: "OR" as const,
-      conditions: [
-        {
-          type: "noteTitleMatch" as const,
-          pattern: "[精读] {{title}}",
-          matchMode: "template" as const,
-          includeLegacyAiNotes: true,
-          enabled: true,
-        },
-      ],
-    };
-
-    const summaryCtx = (notes: SkipEvaluationContext["notes"]) =>
-      makeContext({
-        notes,
-        templateContext: {
-          ...buildEmptyContextSnapshot(
-            BUILTIN_SUMMARY_TEMPLATE_ID,
-            "Summary",
-            "2026-12-20",
-          ),
-          title: "ResNet",
-        },
-      });
-    const deepReadCtx = (notes: SkipEvaluationContext["notes"]) =>
-      makeContext({
-        notes,
-        templateContext: {
-          ...buildEmptyContextSnapshot(
-            BUILTIN_DEEP_READ_TEMPLATE_ID,
-            "DeepRead",
-            "2026-12-20",
-          ),
-          title: "ResNet",
-        },
-      });
-
-    // builtin-summary note must NOT skip builtin-deep-read, and vice versa
-    expect(
-      evaluateSkipRulesPure(deepReadSkipRules, deepReadCtx([summaryNote]))
-        .shouldSkip,
-    ).to.equal(false);
-    expect(
-      evaluateSkipRulesPure(summarySkipRules, summaryCtx([deepReadNote]))
-        .shouldSkip,
-    ).to.equal(false);
-
-    // Legacy summary skips builtin-summary only; legacy deep-read skips builtin-deep-read only
-    expect(
-      evaluateSkipRulesPure(summarySkipRules, summaryCtx([legacySummaryNote]))
-        .shouldSkip,
-    ).to.equal(true);
-    expect(
-      evaluateSkipRulesPure(deepReadSkipRules, deepReadCtx([legacySummaryNote]))
-        .shouldSkip,
-    ).to.equal(false);
-    expect(
-      evaluateSkipRulesPure(
-        deepReadSkipRules,
-        deepReadCtx([legacyDeepReadNote]),
-      ).shouldSkip,
-    ).to.equal(true);
-    expect(
-      evaluateSkipRulesPure(summarySkipRules, summaryCtx([legacyDeepReadNote]))
         .shouldSkip,
     ).to.equal(false);
   });

@@ -352,13 +352,16 @@ describe("library status column (Phase 4A)", function () {
     expect(hasFailed.status).to.equal("failed");
   });
 
-  it("tracks AI-Template tags alongside legacy AI note tags", function () {
+  it("tracks AI-Template and current AI note tags", function () {
     expect(isAiStatusTrackedNote([], "<p>plain</p>")).to.equal(false);
     expect(
       isAiStatusTrackedNote([{ tag: "AI-Template:custom-1" }], "<p>ok</p>"),
     ).to.equal(true);
     expect(
       isAiStatusTrackedNote([{ tag: "AI-Generated" }], "<p>summary</p>"),
+    ).to.equal(false);
+    expect(
+      isAiStatusTrackedNote([{ tag: "AI-Summary" }], "<p>summary</p>"),
     ).to.equal(true);
     expect(
       isAiStatusTrackedNote([{ tag: "AI-DeepRead" }], "<p>deep</p>"),

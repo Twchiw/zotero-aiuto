@@ -2127,7 +2127,6 @@ export class TemplatesSettingsPage {
               type: "noteTitleMatch",
               pattern: "[AI] {{title}}",
               matchMode: "template",
-              includeLegacyAiNotes: false,
               enabled: true,
             }),
         }),
@@ -2296,19 +2295,6 @@ export class TemplatesSettingsPage {
       });
       row.appendChild(patInput);
       card.appendChild(row);
-
-      card.appendChild(
-        createToggleSwitch({
-          id: `setting-skip-legacy-${idx}`,
-          checked: Boolean(cond.includeLegacyAiNotes),
-          label: getString("settings-templates-skip-legacy-notes"),
-          doc: this.doc,
-          onChange: (checked) => {
-            cond.includeLegacyAiNotes = checked;
-            this.markDirty();
-          },
-        }),
-      );
     } else if (cond.type === "hasNonEmptyTags") {
       const prefixInput = createInput(
         `skip-tag-prefixes-${idx}`,

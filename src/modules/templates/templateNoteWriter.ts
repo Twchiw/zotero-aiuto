@@ -15,9 +15,7 @@ import {
 } from "../aiNoteClassifier";
 import { AiNoteService } from "../aiNoteService";
 import {
-  DEEP_READ_PLAN_META_PREFIX,
   DEEP_READ_SLOT_PREFIX,
-  extractDeepReadChaptersFromHtml,
   fillDeepReadSlot,
   hasDeepReadV2Slots,
   hasRunnableDeepReadSlots,
@@ -183,7 +181,7 @@ export function buildTemplatePlanMetadataComment(
 }
 
 /**
- * 纯函数：从笔记 HTML 读取章节规划元数据（兼容新版 zab:template-plan 与旧版 zab:deep-read-plan）。
+ * 纯函数：从笔记 HTML 读取模板章节规划元数据。
  */
 export function extractTemplatePlanMetadata(
   noteHtml: string,
@@ -204,36 +202,8 @@ export function extractTemplatePlanMetadata(
         };
       }
     } catch {
-      // Fall through to legacy metadata check.
+      return null;
     }
-  }
-
-  const legacyMatch = html.match(
-    new RegExp(`<!-- ${DEEP_READ_PLAN_META_PREFIX}:([\\s\\S]*?) -->`),
-  );
-  if (legacyMatch?.[1]) {
-    try {
-      const parsed = JSON.parse(decodeURIComponent(legacyMatch[1]));
-      if (parsed && Array.isArray(parsed.chapters)) {
-        return {
-          templateId:
-            typeof parsed.templateId === "string" ? parsed.templateId : "",
-          stepId: "",
-          chapters: parsed.chapters,
-        };
-      }
-    } catch {
-      // Fall through to heading parser.
-    }
-  }
-
-  const headingChapters = extractDeepReadChaptersFromHtml(html);
-  if (headingChapters.length > 0) {
-    return {
-      templateId: "",
-      stepId: "",
-      chapters: headingChapters,
-    };
   }
   return null;
 }

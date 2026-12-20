@@ -625,7 +625,7 @@ describe("LLM completion", function () {
       const fake = Zotero as unknown as { Items: unknown; Item: unknown };
       fake.Items = {
         getAsync: async () => [
-          { hasTag: (tag: string) => tag === "AI-Generated", deleted: false },
+          { hasTag: (tag: string) => tag === "AI-Summary", deleted: false },
         ],
       };
       fake.Item = class {
@@ -666,13 +666,13 @@ describe("LLM completion", function () {
       expect(
         isRegularSummaryNote(
           [{ tag: saved[0].tag }],
-          saved[0].html + "<h1>AI 总结</h1>",
+          saved[0].html + "<h1>[总结]</h1>",
         ),
       ).to.equal(false);
       expect(
         isDeepReadNote(
           [{ tag: saved[0].tag }],
-          saved[0].html + "<h1>AI 精读 - Paper</h1>",
+          saved[0].html + "<h1>[精读] Paper</h1>",
         ),
       ).to.equal(false);
       expect(

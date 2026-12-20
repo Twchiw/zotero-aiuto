@@ -75,7 +75,6 @@ import {
   hasIncompleteDeepReadContent,
   isDeepReadSlotDone,
   markDeepReadSlotRunning,
-  migrateLegacyDeepReadHtmlToSlots,
   planDeepReadSlots,
   repairDeepReadSlotMath,
   resetRunningDeepReadSlots,
@@ -590,7 +589,7 @@ export class NoteGenerator {
    *   "深度学习综述",
    *   "## 摘要\n这是一篇综述文章..."
    * );
-   * // 返回: <h2>AI 总结 - 深度学习综述</h2><div>...</div>
+   * // 返回: <h2>[总结] 深度学习综述</h2><div>...</div>
    * ```
    */
   public static formatNoteContent(
@@ -749,12 +748,12 @@ export class NoteGenerator {
    * 1. 实例化一个新的笔记对象
    * 2. 设置父条目 ID (关联到文献)
    * 3. 设置笔记内容 (HTML 格式)
-   * 4. 添加标签 "AI-Generated"
+   * 4. 添加标签 "AI-Summary"
    * 5. 保存到数据库
    *
    * 笔记特性:
    * - 自动关联到父文献条目
-   * - 带有 "AI-Generated" 标签便于筛选
+   * - 带有 "AI-Summary" 标签便于筛选
    * - 内容为 HTML 格式,支持富文本显示
    *
    * @param item 父文献条目对象
@@ -820,13 +819,10 @@ export class NoteGenerator {
     response?: LLMResponse;
   }> {
     const currentTemplate = this.getActiveDeepReadTemplate();
-    const hasExistingDeepReadHtml = !!params.existingHtml?.trim();
     const shouldResume =
       !!params.existing &&
       (hasDeepReadV2Slots(params.existingHtml) ||
         hasIncompleteDeepReadContent(params.existingHtml));
-    const shouldMigrateLegacyResume =
-      shouldResume && !hasDeepReadV2Slots(params.existingHtml);
     const restoredPlan = shouldResume
       ? extractDeepReadPlanMetadata(params.existingHtml)
       : null;
@@ -1053,21 +1049,10 @@ export class NoteGenerator {
     if (shouldResume) {
       const currentHtml = ((note as any).getNote?.() as string) || "";
       const repairedHtml = repairDeepReadSlotMath(currentHtml);
-      const nextHtml = shouldMigrateLegacyResume
-        ? migrateLegacyDeepReadHtmlToSlots(
-            currentHtml || params.existingHtml,
-            template,
-            planned,
-          )
-        : ensureDeepReadSlotsHtml(repairedHtml, planned);
+      const nextHtml = ensureDeepReadSlotsHtml(repairedHtml, planned);
       if (nextHtml !== currentHtml) {
         (note as any).setNote?.(nextHtml);
         await (note as any).saveTx?.();
-      }
-      if (shouldMigrateLegacyResume && hasExistingDeepReadHtml) {
-        ztoolkit.log(
-          `[zotero-aiuto] Deep read legacy note migrated for resume: item=${params.item.id}`,
-        );
       }
     }
 
@@ -1091,7 +1076,6 @@ export class NoteGenerator {
           markdown,
           slot.title,
           status,
-          slot,
         );
         if (nextHtml !== currentHtml) {
           (note as any).setNote?.(nextHtml);
@@ -1114,7 +1098,6 @@ export class NoteGenerator {
           currentHtml,
           slot.id,
           slot.title,
-          slot,
         );
         if (nextHtml !== currentHtml) {
           (note as any).setNote?.(nextHtml);
@@ -1184,7 +1167,7 @@ export class NoteGenerator {
       for (let index = 0; index < planned.sequentialSlots.length; index++) {
         const slot = planned.sequentialSlots[index];
         const currentHtml = ((note as any).getNote?.() as string) || "";
-        if (!shouldRunDeepReadSlot(currentHtml, slot.id, slot)) continue;
+        if (!shouldRunDeepReadSlot(currentHtml, slot.id)) continue;
 
         throwIfAborted(params.abortSignal);
         notifyDeepReadSlotProgress(
@@ -1266,7 +1249,7 @@ export class NoteGenerator {
         streamLive: boolean,
       ) => {
         const currentHtml = ((note as any).getNote?.() as string) || "";
-        if (!shouldRunDeepReadSlot(currentHtml, slot.id, slot)) return;
+        if (!shouldRunDeepReadSlot(currentHtml, slot.id)) return;
 
         throwIfAborted(params.abortSignal);
         notifyDeepReadSlotProgress(
@@ -1410,7 +1393,7 @@ export class NoteGenerator {
         await writeQueue;
         for (const slot of progressSlots) {
           const status = ((note as any).getNote?.() as string) || "";
-          if (shouldRunDeepReadSlot(status, slot.id, slot)) {
+          if (shouldRunDeepReadSlot(status, slot.id)) {
             params.outputWindow?.updateDeepReadProgressSlot?.(
               slot.id,
               slot.title,

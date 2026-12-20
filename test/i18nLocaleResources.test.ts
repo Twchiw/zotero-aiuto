@@ -947,8 +947,6 @@ describe("i18n getString helper", function () {
         "settings-api-key-empty": "(空)",
         "common-unknown-value": "未知",
         "itempane-mindmap-exported-to-desktop": "已保存到桌面: { $filename }",
-        "legacy-ai-note-migration-renamed-count":
-          "已将 { $renamed }/{ $total } 条旧 AI 笔记标记为 AI 总结",
         "preferences-open-main-window-failed": "打开主窗口失败: { $message }",
       },
       () => {
@@ -969,11 +967,6 @@ describe("i18n getString helper", function () {
           }),
         ).to.equal("已保存到桌面: map.png");
         expect(
-          getString("legacy-ai-note-migration-renamed-count", {
-            args: { renamed: 2, total: 3 },
-          }),
-        ).to.equal("已将 2/3 条旧 AI 笔记标记为 AI 总结");
-        expect(
           getString("preferences-open-main-window-failed", {
             args: { message: "boom" },
           }),
@@ -992,8 +985,6 @@ describe("i18n getString helper", function () {
         "common-unknown-value": "Unknown",
         "itempane-mindmap-exported-to-desktop":
           "Saved to desktop: { $filename }",
-        "legacy-ai-note-migration-renamed-count":
-          "Marked { $renamed }/{ $total } legacy AI notes as AI summaries",
         "preferences-open-main-window-failed":
           "Failed to open main window: { $message }",
       },
@@ -1015,11 +1006,6 @@ describe("i18n getString helper", function () {
           }),
         ).to.equal("Saved to desktop: map.png");
         expect(
-          getString("legacy-ai-note-migration-renamed-count", {
-            args: { renamed: 2, total: 3 },
-          }),
-        ).to.equal("Marked 2/3 legacy AI notes as AI summaries");
-        expect(
           getString("preferences-open-main-window-failed", {
             args: { message: "boom" },
           }),
@@ -1033,8 +1019,6 @@ describe("i18n getString helper", function () {
       {
         "itempane-delete-summary-confirm":
           "确定删除当前 AI 总结版本吗？\n\n{ $label }",
-        "legacy-ai-note-migration-confirm-message":
-          "新版 zotero-aiuto 会把笔记分成“AI 总结”和“AI 精读”。{ $examples } { $more }",
         "note-generator-multimodel-loading":
           "正在使用 { $total } 个模型分析「{ $title }」",
         "note-generator-deep-read-slot-followup-complete": "已完成追问",
@@ -1047,13 +1031,6 @@ describe("i18n getString helper", function () {
             args: { label: "模型 A" },
           }),
         ).to.equal("确定删除当前 AI 总结版本吗？\n\n模型 A");
-        expect(
-          getString("legacy-ai-note-migration-confirm-message", {
-            args: { examples: "• Paper", more: "共 1 条旧 AI 笔记。" },
-          }),
-        ).to.equal(
-          "新版 zotero-aiuto 会把笔记分成“AI 总结”和“AI 精读”。• Paper 共 1 条旧 AI 笔记。",
-        );
         expect(
           getString("note-generator-multimodel-loading", {
             args: { total: 2, title: "Paper" },
@@ -1072,8 +1049,6 @@ describe("i18n getString helper", function () {
       {
         "itempane-delete-summary-confirm":
           "Delete the current AI summary version?\n\n{ $label }",
-        "legacy-ai-note-migration-confirm-message":
-          "The new zotero-aiuto separates notes into AI Summary and AI Deep Reading. { $examples } { $more }",
         "note-generator-multimodel-loading":
           "Analyzing “{ $title }” with { $total } models",
         "note-generator-deep-read-slot-followup-complete":
@@ -1087,13 +1062,6 @@ describe("i18n getString helper", function () {
             args: { label: "Model A" },
           }),
         ).to.equal("Delete the current AI summary version?\n\nModel A");
-        expect(
-          getString("legacy-ai-note-migration-confirm-message", {
-            args: { examples: "• Paper", more: "1 legacy AI note." },
-          }),
-        ).to.equal(
-          "The new zotero-aiuto separates notes into AI Summary and AI Deep Reading. • Paper 1 legacy AI note.",
-        );
         expect(
           getString("note-generator-multimodel-loading", {
             args: { total: 2, title: "Paper" },
@@ -1508,7 +1476,7 @@ describe("i18n getString helper", function () {
   it("formats localized generated-note titles and status tooltips", function () {
     withMessages(
       {
-        "deep-read-note-title": "AI 精读 - { $title }",
+        "deep-read-note-title": "[精读] { $title }",
         "deep-read-chapter-list-item": "第{ $index }章：{ $title }",
         "image-note-title-prefix": "zotero-aiuto 一图总结 -",
         "itempane-error-open-dialog-unavailable":
@@ -1522,7 +1490,7 @@ describe("i18n getString helper", function () {
       () => {
         expect(
           getString("deep-read-note-title", { args: { title: "Paper" } }),
-        ).to.equal("AI 精读 - Paper");
+        ).to.equal("[精读] Paper");
         expect(
           getString("deep-read-chapter-list-item", {
             args: { index: 3, title: "Method" },
@@ -1555,7 +1523,7 @@ describe("i18n getString helper", function () {
 
     withMessages(
       {
-        "deep-read-note-title": "AI Deep Reading - { $title }",
+        "deep-read-note-title": "[Deep Reading] { $title }",
         "deep-read-chapter-list-item": "Chapter { $index}: { $title }",
         "image-note-title-prefix": "zotero-aiuto One-Image Summary -",
         "itempane-error-open-dialog-unavailable":
@@ -1570,7 +1538,7 @@ describe("i18n getString helper", function () {
       () => {
         expect(
           getString("deep-read-note-title", { args: { title: "Paper" } }),
-        ).to.equal("AI Deep Reading - Paper");
+        ).to.equal("[Deep Reading] Paper");
         expect(
           getString("deep-read-chapter-list-item", {
             args: { index: 3, title: "Method" },
@@ -2659,7 +2627,7 @@ describe("i18n getString helper", function () {
     );
   });
 
-  it("formats localized mindmap debug, theme, and legacy migration labels", function () {
+  it("formats localized mindmap debug and theme labels", function () {
     withMessages(
       {
         "mindmap-debug-truncated": "...[已截断]",
@@ -2668,8 +2636,6 @@ describe("i18n getString helper", function () {
         "mindmap-debug-error-type": "错误类型: { $type }",
         "theme-redstriking-name": "红印",
         "itempane-image-summary-filename-prefix": "zotero-aiuto_一图总结",
-        "legacy-ai-note-migration-untitled-paper": "未命名文献",
-        "legacy-ai-note-migration-renamed-heading-prefix": "AI 总结 -",
       },
       () => {
         expect(getString("mindmap-debug-truncated")).to.equal("...[已截断]");
@@ -2685,12 +2651,6 @@ describe("i18n getString helper", function () {
         expect(getString("itempane-image-summary-filename-prefix")).to.equal(
           "zotero-aiuto_一图总结",
         );
-        expect(getString("legacy-ai-note-migration-untitled-paper")).to.equal(
-          "未命名文献",
-        );
-        expect(
-          getString("legacy-ai-note-migration-renamed-heading-prefix"),
-        ).to.equal("AI 总结 -");
       },
     );
 
@@ -2703,8 +2663,6 @@ describe("i18n getString helper", function () {
         "theme-redstriking-name": "Redstriking",
         "itempane-image-summary-filename-prefix":
           "zotero-aiuto_One_Image_Summary",
-        "legacy-ai-note-migration-untitled-paper": "Untitled paper",
-        "legacy-ai-note-migration-renamed-heading-prefix": "AI Summary -",
       },
       () => {
         expect(getString("mindmap-debug-truncated")).to.equal("...[truncated]");
@@ -2720,12 +2678,6 @@ describe("i18n getString helper", function () {
         expect(getString("itempane-image-summary-filename-prefix")).to.equal(
           "zotero-aiuto_One_Image_Summary",
         );
-        expect(getString("legacy-ai-note-migration-untitled-paper")).to.equal(
-          "Untitled paper",
-        );
-        expect(
-          getString("legacy-ai-note-migration-renamed-heading-prefix"),
-        ).to.equal("AI Summary -");
       },
     );
   });

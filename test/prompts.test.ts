@@ -218,7 +218,7 @@ describe("multi-round prompt templates v2", function () {
       "q2",
     ]);
     expect(getDeepReadSlotStatus(filled, "chapter_ch1")).to.equal("done");
-    expect(html).to.include("<h1>AI 精读 - Paper</h1>");
+    expect(html).to.include("<h1>[精读] Paper</h1>");
     expect(html).to.include("<h2>章节解析</h2>");
     expect(html).to.include("<p>第1章：引言（Introduction）</p>");
     expect(html).to.not.include("逐章精读 ⓘ");
@@ -229,7 +229,7 @@ describe("multi-round prompt templates v2", function () {
 
   it("detects stripped localized placeholders as incomplete deep-read content", function () {
     const exportedHtml = [
-      "<h1>AI Deep Reading - Paper</h1>",
+      "<h1>[Deep Reading] Paper</h1>",
       "<h2>Chapter Analysis</h2>",
       "<p>Chapter 1: Intro</p>",
       "<h2>Intro</h2>",
@@ -244,24 +244,6 @@ describe("multi-round prompt templates v2", function () {
     expect(
       hasIncompleteDeepReadContent("<h2>Intro</h2><p>Finished analysis.</p>"),
     ).to.equal(false);
-  });
-
-  it("keeps stripped English placeholder sections runnable in legacy slot fallback", function () {
-    const template = v2Template();
-    const planned = planDeepReadSlots(template, DEFAULT_CHAPTER_FALLBACKS);
-    const pendingSlot = planned.sequentialSlots[1];
-    const legacyHtml = [
-      "<h1>AI Deep Reading - Paper</h1>",
-      `<h2>${pendingSlot.title}</h2>`,
-      "<p>⏳ Waiting for generation...</p>",
-    ].join("\n");
-
-    expect(
-      getDeepReadSlotStatus(legacyHtml, pendingSlot.id, pendingSlot),
-    ).to.equal("pending");
-    expect(
-      shouldRunDeepReadSlot(legacyHtml, pendingSlot.id, pendingSlot),
-    ).to.equal(true);
   });
 
   it("persists plan metadata and marks running slots", function () {
@@ -300,7 +282,7 @@ describe("multi-round prompt templates v2", function () {
   it("recovers chapters from English rendered deep-read notes when metadata is missing", function () {
     const template = v2Template();
     const html = [
-      "<h1>AI Deep Reading - Paper</h1>",
+      "<h1>[Deep Reading] Paper</h1>",
       "<h2>Chapter Analysis</h2>",
       "<p>Chapter 1: Introduction</p>",
       "<p>Chapter 2: Simulation vs. Emulation</p>",

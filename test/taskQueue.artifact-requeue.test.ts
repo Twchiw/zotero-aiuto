@@ -415,7 +415,7 @@ describe("TaskQueue artifact-aware requeue", function () {
       ({
         getNote: () =>
           [
-            "<h1>AI 精读 - Paper</h1>",
+            "<h1>[精读] Paper</h1>",
             "<!-- zab:slot:method:done -->",
             "<p>已生成</p>",
             "<!-- zab:slot:method:end -->",

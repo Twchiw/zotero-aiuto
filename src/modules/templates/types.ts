@@ -57,8 +57,6 @@ export type SkipCondition =
       /** 支持变量模板展开（如 "[总结] {{title}}"）或正则 */
       pattern: string;
       matchMode: "template" | "regex";
-      /** 兼容识别旧版 AI-Summary / AI-DeepRead / AI-Generated / AI-Butler 笔记 */
-      includeLegacyAiNotes?: boolean;
       enabled: boolean;
     }
   | {

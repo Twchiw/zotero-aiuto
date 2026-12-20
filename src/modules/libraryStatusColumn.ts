@@ -2,9 +2,9 @@ import { config } from "../../package.json";
 import { getString } from "../utils/locale";
 import {
   getTemplateIdsFromNoteTags,
-  isDeepReadNote,
-  isRegularSummaryNote,
   hasNoteTag,
+  SUMMARY_NOTE_TAG,
+  DEEP_READ_NOTE_TAG,
   type NoteTag,
 } from "./aiNoteClassifier";
 import {
@@ -400,7 +400,7 @@ export function serializeStatusData(data: LibraryStatusColumnData): string {
 
 export function isAiStatusTrackedNote(
   tags: NoteTag[],
-  noteHtml: string,
+  _noteHtml: string,
 ): boolean {
   if (
     tags.some((entry) =>
@@ -412,7 +412,9 @@ export function isAiStatusTrackedNote(
   ) {
     return true;
   }
-  return isRegularSummaryNote(tags, noteHtml) || isDeepReadNote(tags, noteHtml);
+  return (
+    hasNoteTag(tags, SUMMARY_NOTE_TAG) || hasNoteTag(tags, DEEP_READ_NOTE_TAG)
+  );
 }
 
 /**
@@ -925,10 +927,7 @@ function hasTemplateArtifactSync(
   // 若该模板存在未完成 zab:slot 骨架笔记，则视为未完成（优先断点续跑）
   const hasIncompleteSlotNote = notes.some((note) => {
     const tagMatched = hasNoteTag(note.tags, templateTag);
-    const legacyDeepRead =
-      template.id === BUILTIN_DEEP_READ_TEMPLATE_ID &&
-      isDeepReadNote(note.tags, note.html);
-    if (!tagMatched && !legacyDeepRead) return false;
+    if (!tagMatched) return false;
     return (
       (hasDeepReadV2Slots(note.html) && hasRunnableDeepReadSlots(note.html)) ||
       hasIncompleteDeepReadContent(note.html)
@@ -1000,7 +999,7 @@ function hasTemplateArtifactSync(
     }
   }
 
-  // 2. 产物存在判定（针对 writeNote 类模板：命中模板标签/渲染标题/旧版内置笔记）
+  // 2. 产物存在判定（针对 writeNote 类模板：命中模板标签或渲染标题）
   const writeNoteActions = [
     ...template.finalActions.filter((a) => a.type === "writeNote"),
     ...template.steps.flatMap((s) =>
@@ -1033,18 +1032,6 @@ function hasTemplateArtifactSync(
         .trim()
         .toLowerCase();
       if (noteTitle && renderedTitles.includes(noteTitle)) return true;
-      if (
-        template.id === BUILTIN_SUMMARY_TEMPLATE_ID &&
-        isRegularSummaryNote(note.tags, note.html)
-      ) {
-        return true;
-      }
-      if (
-        template.id === BUILTIN_DEEP_READ_TEMPLATE_ID &&
-        isDeepReadNote(note.tags, note.html)
-      ) {
-        return true;
-      }
       return false;
     });
     templateArtifactCache.set(cacheKey, matched);

@@ -28,8 +28,9 @@ import {
   PROMPT_VERSION,
 } from "../../../utils/prompts";
 import {
-  isDeepReadNote,
-  isRegularSummaryNote,
+  DEEP_READ_NOTE_TAG,
+  SUMMARY_NOTE_TAG,
+  hasNoteTag,
   isTemplateNote,
 } from "../../aiNoteClassifier";
 import { AutoScanManager } from "../../autoScanManager";
@@ -1181,8 +1182,8 @@ export class GeneralDataSettingsPage {
           const noteHtml: string = (note as any).getNote?.() || "";
           const isTargetNote =
             isTemplateNote(tags) ||
-            isRegularSummaryNote(tags, noteHtml) ||
-            isDeepReadNote(tags, noteHtml);
+            hasNoteTag(tags, SUMMARY_NOTE_TAG) ||
+            hasNoteTag(tags, DEEP_READ_NOTE_TAG);
           if (!isTargetNote) continue;
           if (/<img\b/i.test(noteHtml)) continue;
 

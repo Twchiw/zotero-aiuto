@@ -1332,7 +1332,7 @@ export async function executeTemplate(
             templateId: template.id,
             note: activeResumeNote,
             updater: (html) =>
-              markDeepReadSlotRunning(html, slot.id, slot.title, slot),
+              markDeepReadSlotRunning(html, slot.id, slot.title),
           });
         }
 
@@ -1377,7 +1377,6 @@ export async function executeTemplate(
                   chapterOutput,
                   slot.title,
                   "done",
-                  slot,
                 ),
             });
           }
@@ -1407,14 +1406,7 @@ export async function executeTemplate(
                 templateId: template.id,
                 note: activeResumeNote,
                 updater: (html) =>
-                  fillDeepReadSlot(
-                    html,
-                    slot.id,
-                    message,
-                    slot.title,
-                    "error",
-                    slot,
-                  ),
+                  fillDeepReadSlot(html, slot.id, message, slot.title, "error"),
               });
             }
           }

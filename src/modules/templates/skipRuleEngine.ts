@@ -3,7 +3,7 @@
  *
  * 支持 4 类独立可开关条件：
  * 1. fieldNotEmpty（标准字段 + Extra 自定义键值）
- * 2. noteTitleMatch（template 变量展开 / regex 正则匹配，可选兼容旧版 AI 笔记）
+ * 2. noteTitleMatch（template 变量展开 / regex 正则匹配）
  * 3. hasNonEmptyTags（支持 ignorePrefixes 忽略系统标签）
  * 4. inTargetCollections（匹配 collectionIds 或位于 rootCollectionId 子树下）
  *
@@ -11,17 +11,7 @@
  */
 
 import { getString } from "../../utils/locale";
-import {
-  classifyZoteroAiutoNote,
-  getTemplateIdsFromNoteTags,
-  isDeepReadNote,
-  isRegularSummaryNote,
-  type NoteTag,
-} from "../aiNoteClassifier";
-import {
-  BUILTIN_DEEP_READ_TEMPLATE_ID,
-  BUILTIN_SUMMARY_TEMPLATE_ID,
-} from "./builtinTemplates";
+import { type NoteTag } from "../aiNoteClassifier";
 import {
   listLibraryCollections,
   matchesTagPrefix,
@@ -78,42 +68,6 @@ export function extractNoteTitle(noteHtml: string): string {
     .map((line) => line.trim())
     .find(Boolean);
   return firstLine || "";
-}
-
-function isLegacyAiNote(
-  note: SkipEvaluationNote,
-  templateId?: string,
-): boolean {
-  const normalizedTemplateId = String(templateId || "")
-    .trim()
-    .toLowerCase();
-  const noteTemplateIds = getTemplateIdsFromNoteTags(note.tags).map((id) =>
-    id.toLowerCase(),
-  );
-  // 若笔记已明确带有其他模板的 AI-Template:<id> 标签，则不视作本模板的旧版兼容笔记，避免内置总结与内置精读互相跳过
-  if (
-    noteTemplateIds.length > 0 &&
-    normalizedTemplateId &&
-    !noteTemplateIds.includes(normalizedTemplateId)
-  ) {
-    return false;
-  }
-
-  if (normalizedTemplateId === BUILTIN_SUMMARY_TEMPLATE_ID) {
-    return isRegularSummaryNote(note.tags, note.html);
-  }
-  if (normalizedTemplateId === BUILTIN_DEEP_READ_TEMPLATE_ID) {
-    return isDeepReadNote(note.tags, note.html);
-  }
-
-  const classified = classifyZoteroAiutoNote(note.tags, note.html);
-  if (classified === "summary" || classified === "deepRead") {
-    return true;
-  }
-  return (
-    isRegularSummaryNote(note.tags, note.html) ||
-    isDeepReadNote(note.tags, note.html)
-  );
 }
 
 function collectSubtreeCollectionIds(
@@ -187,14 +141,7 @@ function evaluateCondition(
         }
         const matched = context.notes.some((note) => {
           const title = (note.title ?? extractNoteTitle(note.html)).trim();
-          if (title && regex.test(title)) return true;
-          if (
-            condition.includeLegacyAiNotes &&
-            isLegacyAiNote(note, context.templateContext.templateId)
-          ) {
-            return true;
-          }
-          return false;
+          return Boolean(title && regex.test(title));
         });
         return { matched, label };
       }
@@ -208,16 +155,7 @@ function evaluateCondition(
         const title = (note.title ?? extractNoteTitle(note.html))
           .trim()
           .toLowerCase();
-        if (normalizedTarget && title && title === normalizedTarget) {
-          return true;
-        }
-        if (
-          condition.includeLegacyAiNotes &&
-          isLegacyAiNote(note, context.templateContext.templateId)
-        ) {
-          return true;
-        }
-        return false;
+        return Boolean(normalizedTarget && title && title === normalizedTarget);
       });
       return { matched, label };
     }

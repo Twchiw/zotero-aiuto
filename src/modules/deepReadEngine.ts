@@ -96,7 +96,7 @@ export function ensureDeepReadSlotsHtml(
   planned: PlannedDeepRead,
 ): string {
   const missingSlots = planned.slots.filter(
-    (slot) => getDeepReadSlotStatus(noteHtml, slot.id, slot) === null,
+    (slot) => getDeepReadSlotStatus(noteHtml, slot.id) === null,
   );
   if (!missingSlots.length) return noteHtml;
 
@@ -111,54 +111,12 @@ export function ensureDeepReadSlotsHtml(
   ].join("\n");
 }
 
-export function migrateLegacyDeepReadHtmlToSlots(
-  noteHtml: string,
-  template: MultiRoundPromptTemplate,
-  planned: PlannedDeepRead,
-): string {
-  const sanitizedHtml = stripStrikethroughHtml(noteHtml);
-  const sections = extractHeadingSections(sanitizedHtml);
-  const matchedSlotIds = new Set<string>();
-  const parts: string[] = [];
-  let cursor = 0;
-
-  for (const section of sections) {
-    parts.push(sanitizedHtml.slice(cursor, section.index));
-    cursor = section.endIndex;
-    const slot = planned.slots.find(
-      (candidate) =>
-        !matchedSlotIds.has(candidate.id) &&
-        getComparableSlotTitles(candidate).some((title) =>
-          titlesMatch(section.title, title),
-        ),
-    );
-    if (!slot) {
-      parts.push(section.html);
-      continue;
-    }
-
-    parts.push(
-      wrapDeepReadSlotHtml(slot.id, section.html, sectionStatus(section.html)),
-    );
-    matchedSlotIds.add(slot.id);
-  }
-
-  parts.push(sanitizedHtml.slice(cursor));
-  const migratedHtml = ensurePlanMetadataHtml(
-    parts.join(""),
-    template,
-    planned,
-  );
-  return ensureDeepReadSlotsHtml(migratedHtml, planned);
-}
-
 export function fillDeepReadSlot(
   noteHtml: string,
   slotId: string,
   markdown: string,
   slotTitle?: string,
   status: "done" | "error" = "done",
-  slot?: DeepReadSlot,
 ): string {
   const headingHtml = shouldPrependSlotHeading(markdown, slotTitle)
     ? `<h2>${escapeHtml(slotTitle || "")}</h2>\n`
@@ -167,14 +125,7 @@ export function fillDeepReadSlot(
     status === "done"
       ? `${headingHtml}${markdownToDeepReadSlotHtml(markdown)}`
       : `${headingHtml}<p>❌ ${escapeHtml(markdown)}</p>`;
-  return replaceDeepReadSlotHtml(
-    noteHtml,
-    slotId,
-    htmlContent,
-    status,
-    slotTitle,
-    slot,
-  );
+  return replaceDeepReadSlotHtml(noteHtml, slotId, htmlContent, status);
 }
 
 function markdownToDeepReadSlotHtml(markdown: string): string {
@@ -230,94 +181,12 @@ function stripHtml(html: string): string {
   return html.replace(/<[^>]+>/g, "");
 }
 
-type HeadingSection = {
-  index: number;
-  endIndex: number;
-  title: string;
-  html: string;
-};
-
-function extractHeadingSections(noteHtml: string): HeadingSection[] {
-  const headingPattern = /<h2\b[^>]*>([\s\S]*?)<\/h2>/gi;
-  const headings: Array<{ index: number; title: string }> = [];
-  let match: RegExpExecArray | null;
-
-  while ((match = headingPattern.exec(noteHtml))) {
-    const title = decodeBasicHtmlEntities(stripHtml(match[1])).trim();
-    if (!title) continue;
-    headings.push({ index: match.index, title });
-  }
-
-  return headings.map((heading, index) => ({
-    index: heading.index,
-    endIndex: headings[index + 1]?.index ?? noteHtml.length,
-    title: heading.title,
-    html: noteHtml.slice(
-      heading.index,
-      headings[index + 1]?.index ?? noteHtml.length,
-    ),
-  }));
-}
-
 function wrapDeepReadSlotHtml(
   slotId: string,
   innerHtml: string,
   status: DeepReadSlotStatus,
 ): string {
   return `<!-- ${DEEP_READ_SLOT_PREFIX}:${slotId}:${status} -->\n${stripStrikethroughHtml(innerHtml)}\n<!-- ${DEEP_READ_SLOT_PREFIX}:${slotId}:end -->`;
-}
-
-function sectionStatus(html: string): DeepReadSlotStatus {
-  return hasGeneratedSectionContent(html) ? "done" : "pending";
-}
-
-function findLegacySlotSection(
-  noteHtml: string,
-  slotTitle: string,
-  slot?: DeepReadSlot,
-): HeadingSection | null {
-  const titles = slot ? getComparableSlotTitles(slot) : [slotTitle];
-  return (
-    extractHeadingSections(noteHtml).find((section) =>
-      titles.some((title) => titlesMatch(section.title, title)),
-    ) || null
-  );
-}
-
-function ensurePlanMetadataHtml(
-  noteHtml: string,
-  template: MultiRoundPromptTemplate,
-  planned: PlannedDeepRead,
-): string {
-  if (noteHtml.includes(`<!-- ${DEEP_READ_PLAN_META_PREFIX}:`)) return noteHtml;
-  return `${buildPlanMetadataComment(template, planned.chapters)}\n${noteHtml}`;
-}
-
-function titlesMatch(left: string, right: string): boolean {
-  const normalize = (value: string) =>
-    value
-      .replace(/^第\s*\d+\s*章(?:精读)?[：:、\s-]*/i, "")
-      .replace(/^(?:AI\s*)?精读[：:、\s-]*/i, "")
-      .replace(/[\s\p{P}\p{S}]+/gu, "")
-      .toLowerCase();
-  const normalizedLeft = normalize(left);
-  const normalizedRight = normalize(right);
-  return (
-    !!normalizedLeft &&
-    !!normalizedRight &&
-    (normalizedLeft === normalizedRight ||
-      normalizedLeft.includes(normalizedRight) ||
-      normalizedRight.includes(normalizedLeft))
-  );
-}
-
-function getComparableSlotTitles(slot: DeepReadSlot): string[] {
-  const titles = [slot.title];
-  const promptHeading = slot.prompt.match(/^\s*#{1,6}\s+(.+?)\s*$/m)?.[1];
-  if (promptHeading) titles.push(promptHeading);
-  const quotedHeading = slot.prompt.match(/#{1,6}\s+([^」\n\r]+)/)?.[1];
-  if (quotedHeading) titles.push(quotedHeading);
-  return titles;
 }
 
 function hasGeneratedSectionContent(html: string): boolean {
@@ -345,8 +214,6 @@ export function replaceDeepReadSlotHtml(
   slotId: string,
   innerHtml: string,
   status: DeepReadSlotStatus,
-  slotTitle?: string,
-  slot?: DeepReadSlot,
 ): string {
   const pattern = new RegExp(
     `<!-- ${DEEP_READ_SLOT_PREFIX}:${escapeRegExp(slotId)}:(?:pending|running|done|error) -->[\\s\\S]*?<!-- ${DEEP_READ_SLOT_PREFIX}:${escapeRegExp(slotId)}:end -->`,
@@ -360,11 +227,7 @@ export function replaceDeepReadSlotHtml(
     return noteHtml.replace(pattern, () => replacement);
   }
 
-  const legacySection = slotTitle
-    ? findLegacySlotSection(noteHtml, slotTitle, slot)
-    : null;
-  if (!legacySection) return noteHtml;
-  return `${noteHtml.slice(0, legacySection.index)}${replacement}${noteHtml.slice(legacySection.endIndex)}`;
+  return noteHtml;
 }
 
 export function repairDeepReadSlotMath(noteHtml: string): string {
@@ -425,7 +288,6 @@ export function repairDeepReadSlotMath(noteHtml: string): string {
 export function getDeepReadSlotStatus(
   noteHtml: string,
   slotId: string,
-  slot?: DeepReadSlot,
 ): DeepReadSlotStatus | null {
   const match = noteHtml.match(
     new RegExp(
@@ -434,19 +296,14 @@ export function getDeepReadSlotStatus(
   );
   const status = (match?.[1] as DeepReadSlotStatus | undefined) || null;
   if (status) return status;
-  if (!slot) return null;
-
-  const legacySection = findLegacySlotSection(noteHtml, slot.title, slot);
-  if (!legacySection) return null;
-  return sectionStatus(legacySection.html);
+  return null;
 }
 
 export function shouldRunDeepReadSlot(
   noteHtml: string,
   slotId: string,
-  slot?: DeepReadSlot,
 ): boolean {
-  const status = getDeepReadSlotStatus(noteHtml, slotId, slot);
+  const status = getDeepReadSlotStatus(noteHtml, slotId);
   return status === "pending" || status === "running" || status === "error";
 }
 
@@ -486,15 +343,12 @@ export function markDeepReadSlotRunning(
   noteHtml: string,
   slotId: string,
   slotTitle?: string,
-  slot?: DeepReadSlot,
 ): string {
   return replaceDeepReadSlotHtml(
     noteHtml,
     slotId,
     `<h2>${escapeHtml(slotTitle || "")}</h2>\n<p>${getString("deep-read-slot-running-placeholder")}</p>`,
     "running",
-    slotTitle,
-    slot,
   );
 }
 
