@@ -1,0 +1,616 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/components/modal.elyx" as modal
+import "design/components/buttons.elyx" as btn
+import "design/components/controls.elyx" as ctrl
+import "design/icons/check.svg" as checkIcon
+import "design/screens/settings-models.elyx" as models
+import "design/icons/external-link.svg" as extIcon
+import "design/icons/eye-off.svg" as eyeOffIcon
+import "design/icons/refresh.svg" as refreshIcon
+
+// 一键初始化配置向导 — Step 2 配置密钥与模型（DeepSeek 预设教程与模型选择器）
+export modalSetupWizardStep2Screen = frame {
+  meta: {code: "src/modules/views/SetupWizard.ts#renderSetupPresetGuideStep"},
+  left: 0px,
+  top: 0px,
+  width: l.lengths.window-width,
+  height: 920px,
+  corner-radius: l.lengths.radius-lg,
+  overflow: .clip,
+  children: [backdropView, scrim, wizardSheet],
+
+  backdropView = frame : models.settingsModelsScreen {
+    left: 0px,
+    top: 0px,
+    height: 920px,
+
+    navSidebar {
+      height: 100%
+    }
+  }
+
+  scrim = frame {
+    left: 0px,
+    top: 0px,
+    width: l.lengths.window-width,
+    height: 920px,
+    fill: c.colors.scrim
+  }
+
+  wizardSheet = frame : modal.modalPanel {
+    left: 190px,
+    top: 52px,
+    width: 760px,
+
+    header {
+      title {
+        contents: "DeepSeek 配置教程"
+      }
+    }
+
+    body {
+      overrides: [
+        insert(stepper, after = .nil),
+        insert(subtitle, after = stepper),
+        insert(guideList, after = subtitle),
+        insert(keyField, after = guideList),
+        insert(modelField, after = keyField)
+      ]
+    }
+
+    footer {
+      overrides: [
+        insert(backBtn, after = .nil),
+        insert(nextBtn, after = backBtn)
+      ]
+    }
+
+    stepper = frame {
+      width: 100%,
+      layout: {stack: {align-items: .center, item-gap: 10px}},
+      fill: c.colors.surface-2,
+      border: c.colors.separator,
+      corner-radius: l.lengths.radius-md,
+      padding: [10px, 14px],
+      children: [st1, conn1, st2, conn2, st3],
+
+      st1 = frame {
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        children: [s1Idx, s1Lb],
+
+        s1Idx = frame {
+          width: 22px,
+          height: 22px,
+          layout: {stack: {justify-content: .center, align-items: .center}},
+          fill: c.colors.accent-tint,
+          border: c.colors.accent-border,
+          corner-radius: l.lengths.radius-pill,
+          children: s1Mark,
+
+          s1Mark = asset {
+            width: 12px,
+            height: 12px,
+            fill: c.colors.info-fg,
+            contents: checkIcon
+          }
+        }
+
+        s1Lb = text {
+          fill: c.colors.info-fg,
+          contents: "选择平台",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+      }
+
+      conn1 = frame {
+        width: 100%,
+        height: 1px,
+        fill: c.colors.accent-border
+      }
+
+      st2 = frame {
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        children: [s2Idx, s2Lb],
+
+        s2Idx = frame {
+          width: 22px,
+          height: 22px,
+          layout: {stack: {justify-content: .center, align-items: .center}},
+          fill: c.colors.accent,
+          corner-radius: l.lengths.radius-pill,
+          children: s2Num,
+
+          s2Num = text {
+            fill: c.colors.accent-contrast,
+            contents: "2",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        s2Lb = text {
+          fill: c.colors.text,
+          contents: "配置密钥与模型",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+      }
+
+      conn2 = frame {
+        width: 100%,
+        height: 1px,
+        fill: c.colors.border-strong
+      }
+
+      st3 = frame {
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        children: [s3Idx, s3Lb],
+
+        s3Idx = frame {
+          width: 22px,
+          height: 22px,
+          layout: {stack: {justify-content: .center, align-items: .center}},
+          fill: c.colors.surface,
+          border: c.colors.border-strong,
+          corner-radius: l.lengths.radius-pill,
+          children: s3Num,
+
+          s3Num = text {
+            fill: c.colors.text-muted,
+            contents: "3",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        s3Lb = text {
+          fill: c.colors.text-muted,
+          contents: "确认并应用",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+      }
+    }
+
+    subtitle = text {
+      width: 100%,
+      fill: c.colors.text-secondary,
+      contents: "只需要完成充值/创建密钥/粘贴密钥这几步，剩下的插件设置会自动处理。",
+      font-size: t.font-sizes.body,
+      font-family: t.font-families.sans,
+      font-style: t.font-styles.regular
+    }
+
+    guideList = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 8px}},
+      children: [g1, g2, g3],
+
+      g1 = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 12px}},
+        fill: c.colors.surface,
+        border: c.colors.border,
+        corner-radius: l.lengths.radius-md,
+        padding: [11px, 13px],
+        children: [g1Num, g1Text, g1Link],
+
+        g1Num = frame {
+          width: 24px,
+          height: 24px,
+          layout: {stack: {justify-content: .center, align-items: .center}},
+          fill: c.colors.accent-tint,
+          border: c.colors.accent-border,
+          corner-radius: l.lengths.radius-pill,
+          children: g1NumT,
+
+          g1NumT = text {
+            fill: c.colors.info-fg,
+            contents: "1",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        g1Text = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: 2px}},
+          children: [g1Title, g1Detail],
+
+          g1Title = text {
+            fill: c.colors.text,
+            contents: "打开 DeepSeek 开放平台",
+            font-size: t.font-sizes.body,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          g1Detail = text {
+            width: 100%,
+            fill: c.colors.text-muted,
+            contents: "登录后进入用量页，确认账户有可用余额。",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+        }
+
+        g1Link = frame {
+          height: 26px,
+          layout: {stack: {align-items: .center, item-gap: 4px}},
+          corner-radius: l.lengths.radius-xs,
+          padding: [0px, 8px],
+          children: [g1LkText, g1LkIc],
+
+          g1LkText = text {
+            fill: c.colors.info-fg,
+            contents: "打开",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+
+          g1LkIc = asset {
+            width: 13px,
+            height: 13px,
+            fill: c.colors.info-fg,
+            contents: extIcon
+          }
+        }
+      }
+
+      g2 = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 12px}},
+        fill: c.colors.surface,
+        border: c.colors.border,
+        corner-radius: l.lengths.radius-md,
+        padding: [11px, 13px],
+        children: [g2Num, g2Text, g2Link],
+
+        g2Num = frame {
+          width: 24px,
+          height: 24px,
+          layout: {stack: {justify-content: .center, align-items: .center}},
+          fill: c.colors.accent-tint,
+          border: c.colors.accent-border,
+          corner-radius: l.lengths.radius-pill,
+          children: g2NumT,
+
+          g2NumT = text {
+            fill: c.colors.info-fg,
+            contents: "2",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        g2Text = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: 2px}},
+          children: [g2Title, g2Detail],
+
+          g2Title = text {
+            fill: c.colors.text,
+            contents: "创建 API Key",
+            font-size: t.font-sizes.body,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          g2Detail = text {
+            width: 100%,
+            fill: c.colors.text-muted,
+            contents: "进入 API Keys 页面，新建密钥并立刻复制；密钥通常只展示一次。",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+        }
+
+        g2Link = frame {
+          height: 26px,
+          layout: {stack: {align-items: .center, item-gap: 4px}},
+          corner-radius: l.lengths.radius-xs,
+          padding: [0px, 8px],
+          children: [g2LkText, g2LkIc],
+
+          g2LkText = text {
+            fill: c.colors.info-fg,
+            contents: "打开",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+
+          g2LkIc = asset {
+            width: 13px,
+            height: 13px,
+            fill: c.colors.info-fg,
+            contents: extIcon
+          }
+        }
+      }
+
+      g3 = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 12px}},
+        fill: c.colors.surface,
+        border: c.colors.border,
+        corner-radius: l.lengths.radius-md,
+        padding: [11px, 13px],
+        children: [g3Num, g3Text],
+
+        g3Num = frame {
+          width: 24px,
+          height: 24px,
+          layout: {stack: {justify-content: .center, align-items: .center}},
+          fill: c.colors.accent-tint,
+          border: c.colors.accent-border,
+          corner-radius: l.lengths.radius-pill,
+          children: g3NumT,
+
+          g3NumT = text {
+            fill: c.colors.info-fg,
+            contents: "3",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        g3Text = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: 2px}},
+          children: [g3Title, g3Detail],
+
+          g3Title = text {
+            fill: c.colors.text,
+            contents: "粘贴 API Key",
+            font-size: t.font-sizes.body,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          g3Detail = text {
+            width: 100%,
+            fill: c.colors.text-muted,
+            contents: "把刚复制的密钥粘贴到下方输入框，然后继续下一步。",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+        }
+      }
+    }
+
+    keyField = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 6px}},
+      children: [keyLabel, keyRow],
+
+      keyLabel = text {
+        fill: c.colors.text,
+        contents: "API 密钥 *",
+        font-size: t.font-sizes.control,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+
+      keyRow = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        children: [keyInput, eyeBtn],
+
+        keyInput = frame : ctrl.textInput {
+          width: 100%,
+
+          valueText {
+            contents: "sk-7f9a2b8c4d1e6f0a••••••8a9f",
+            font-family: t.font-families.mono
+          }
+        }
+
+        eyeBtn = frame : btn.buttonIconSm {
+          width: 32px,
+          height: 32px,
+
+          glyph {
+            contents: eyeOffIcon
+          }
+        }
+      }
+    }
+
+    modelField = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 7px}},
+      children: [modelLabel, modelRow, modelStatus, modelPicker],
+
+      modelLabel = text {
+        fill: c.colors.text,
+        contents: "模型 *",
+        font-size: t.font-sizes.control,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+
+      modelRow = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        children: [modelInput, fetchBtn],
+
+        modelInput = frame : ctrl.textInput {
+          width: 100%,
+
+          valueText {
+            contents: "deepseek-chat",
+            font-family: t.font-families.mono
+          }
+        }
+
+        fetchBtn = frame {
+          height: l.lengths.btn-height-md,
+          layout: {
+            stack: {
+              justify-content: .center,
+              align-items: .center,
+              item-gap: 6px
+            }
+          },
+          fill: c.colors.surface,
+          border: c.colors.border-strong,
+          shadow: {
+            drop-shadow: {
+              color: c.colors.shadow-xs,
+              offset: point(0px, 1px),
+              blur-radius: 2px
+            }
+          },
+          corner-radius: l.lengths.radius-sm,
+          padding: [0px, 14px],
+          children: [fetchIc, fetchLb],
+
+          fetchIc = asset {
+            width: 14px,
+            height: 14px,
+            fill: c.colors.text,
+            contents: refreshIcon
+          }
+
+          fetchLb = text {
+            fill: c.colors.text,
+            contents: "获取模型",
+            font-size: t.font-sizes.body,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+        }
+      }
+
+      modelStatus = text {
+        fill: c.colors.success-fg,
+        contents: "已获取 2 个模型，请选择一个模型。",
+        font-size: t.font-sizes.label,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.medium
+      }
+
+      modelPicker = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 8px}},
+        fill: c.colors.surface,
+        border: c.colors.border,
+        corner-radius: l.lengths.radius-md,
+        padding: 10px,
+        children: [pickerTb, pickerList],
+
+        pickerTb = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 10px}},
+          children: [pickerSearch, pickerCount],
+
+          pickerSearch = frame : ctrl.searchInput {
+            width: 100%,
+            height: 28px,
+
+            placeholder {
+              contents: "搜索模型 ID 或名称…",
+              font-size: t.font-sizes.label
+            }
+          }
+
+          pickerCount = text {
+            fill: c.colors.text-muted,
+            contents: "共 2 个模型",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+        }
+
+        pickerList = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: 3px}},
+          children: [opt1, opt2],
+
+          opt1 = frame {
+            width: 100%,
+            layout: {
+              stack: {justify-content: .space-between, align-items: .center}
+            },
+            fill: c.colors.accent-tint,
+            border: c.colors.accent-border,
+            corner-radius: l.lengths.radius-xs,
+            padding: [7px, 10px],
+            children: [o1Id, o1Meta],
+
+            o1Id = text {
+              fill: c.colors.info-fg,
+              contents: "deepseek-chat",
+              font-size: t.font-sizes.label,
+              font-family: t.font-families.mono,
+              font-style: t.font-styles.regular
+            }
+
+            o1Meta = text {
+              fill: c.colors.info-fg,
+              contents: "DeepSeek V3 · 128,000 ctx",
+              font-size: t.font-sizes.meta,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.regular
+            }
+          }
+
+          opt2 = frame {
+            width: 100%,
+            layout: {
+              stack: {justify-content: .space-between, align-items: .center}
+            },
+            corner-radius: l.lengths.radius-xs,
+            padding: [7px, 10px],
+            children: [o2Id, o2Meta],
+
+            o2Id = text {
+              fill: c.colors.text,
+              contents: "deepseek-reasoner",
+              font-size: t.font-sizes.label,
+              font-family: t.font-families.mono,
+              font-style: t.font-styles.regular
+            }
+
+            o2Meta = text {
+              fill: c.colors.text-muted,
+              contents: "DeepSeek R1 · 128,000 ctx",
+              font-size: t.font-sizes.meta,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.regular
+            }
+          }
+        }
+      }
+    }
+
+    backBtn = frame : btn.buttonSecondary {
+      label {
+        contents: "上一步"
+      }
+    }
+
+    nextBtn = frame : btn.button {
+      label {
+        contents: "下一步"
+      }
+    }
+  }
+}

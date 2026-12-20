@@ -1,0 +1,73 @@
+import "./colors-dark.elyx" as dark
+
+// zotero-aiuto — macOS Sequoia Light Color Tokens
+// Source: addon/content/zotero-aiuto-theme.css
+@variants(dark.colors-dark)
+export colors = tokens {
+  // Surfaces
+  bg: #f5f5f7,
+  sidebar-bg: #f2f2f7c7,
+  sidebar-solid: #ececf1,
+  surface: .white,
+  surface-2: #f2f2f7,
+  surface-elevated: .white,
+  chrome-bg: #f5f5f7d1,
+  scrim: #00000047,
+  hover: #0000000b,
+  active-bg: #00000013,
+  // Text
+  text: #1d1d1f,
+  text-secondary: #1d1d1fbf,
+  text-muted: #1d1d1fa3,
+  text-tertiary: #1d1d1f7a,
+  // Borders & Separators
+  border: #0000001a,
+  border-strong: #00000029,
+  separator: #00000014,
+  // Inputs
+  input-bg: .white,
+  input-border: #00000024,
+  input-text: #1d1d1f,
+  // System Blue Accent
+  accent: #006ce0,
+  accent-hover: #005bc2,
+  accent-tint: #006ce01c,
+  accent-border: #006ce047,
+  accent-contrast: .white,
+  accent-badge-bg: #ffffff3d,
+  focus-ring: #006ce061,
+  // Semantic: Success
+  success: #28cd41,
+  success-bg: #28cd411f,
+  success-border: #28cd4147,
+  success-fg: #1d7f30,
+  // Semantic: Warning
+  warn: #ff9500,
+  warn-bg: #ff95001f,
+  warn-border: #ff95004d,
+  warn-fg: #a15c00,
+  // Semantic: Danger
+  danger: #d92d20,
+  danger-hover: #b42318,
+  danger-bg: #d92d201a,
+  danger-border: #d92d2047,
+  danger-fg: #b42318,
+  // Semantic: Info
+  info: #007aff,
+  info-bg: #007aff17,
+  info-border: #007aff3d,
+  info-fg: #0055b3,
+  // Semantic: Indigo
+  indigo: #5856d6,
+  indigo-bg: #5856d61a,
+  indigo-border: #5856d642,
+  indigo-fg: #3e3cb0,
+  // Shadows
+  shadow-xs: #0000000d,
+  shadow-sm: #00000012,
+  shadow-modal: #00000038,
+  shadow-accent: #007aff52,
+  // Toggle
+  toggle-track-off: #78788052,
+  toggle-thumb: .white
+}

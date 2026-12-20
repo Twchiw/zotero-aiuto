@@ -1,0 +1,26 @@
+{
+  "name": "zotero-aiuto",
+  "git": {
+    "flow": "relaxed"
+  },
+  "files": {
+    "include": ["design"],
+    "tokenDirectoryPatterns": ["**/tokens"]
+  },
+  "assets": {
+    "include": ["design/icons", "design/images"]
+  },
+  "baseAppearance": "light",
+  "color": {
+    "encoding": "hex"
+  },
+  "defaults": {
+    "text": {
+      "font": {
+        "family": "Source Han Sans CN",
+        "style": "Regular"
+      },
+      "fontSize": 13
+    }
+  }
+}

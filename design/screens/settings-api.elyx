@@ -1,0 +1,568 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/components/shell.elyx" as shell
+import "design/components/buttons.elyx" as btn
+import "design/components/controls.elyx" as ctrl
+import "design/icons/chevron-down.svg" as chevronDownIcon
+import "design/components/display.elyx" as disp
+
+// 全局与解析设置页 — 生成参数、队列调度、PDF 解析与 MinerU 展开面板
+export settingsApiScreen = frame : shell.appShell {
+  meta: {code: "src/modules/views/settings/ApiSettingsPage.ts#ApiSettingsPage"},
+  left: 0px,
+  top: 0px,
+  height: 960px,
+
+  mainPane {
+    overrides: [insert(pageScroll, after = .nil)]
+  }
+
+  navSidebar {
+    height: 100%,
+
+    configSection {
+      @with-variant(shell.sidebarItemActive)
+      navApi {}
+    }
+  }
+
+  pageScroll = frame {
+    width: 100%,
+    height: 100%,
+    layout: {stack: {direction: .column, item-gap: 16px}},
+    fill: c.colors.bg,
+    overflow: .clip,
+    padding: [24px, 28px, 32px],
+    children: [pageHeader, genGroup, schedGroup, pdfGroup],
+
+    pageHeader = frame {
+      width: 100%,
+      layout: {stack: {justify-content: .space-between, item-gap: 16px}},
+      children: [phMain, phActs],
+
+      phMain = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 4px}},
+        children: [phTitle, phSub],
+
+        phTitle = text {
+          fill: c.colors.text,
+          contents: "全局与解析",
+          font-size: t.font-sizes.page-title,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        phSub = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "配置模型生成参数、任务队列调度，以及全局 PDF 与 MinerU 解析策略。",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      phActs = frame {
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        children: [savedPill, resetBtn],
+
+        savedPill = frame : disp.saveIndicator {}
+
+        resetBtn = frame : btn.buttonSecondarySm {
+          label {
+            contents: "恢复默认"
+          }
+        }
+      }
+    }
+
+    // Generation parameters
+    genGroup = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 6px}},
+      children: [gTitle, gCard],
+
+      gTitle = text {
+        fill: c.colors.text,
+        contents: "模型生成参数",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+
+      gCard = frame : disp.insetCard {
+        width: 100%,
+        overrides: [
+          insert(rTemp, after = .nil),
+          insert(rStream, after = rTemp),
+          insert(rCache, after = rStream),
+          insert(rTimeout, after = rCache)
+        ],
+
+        rTemp = frame : disp.settingRow {
+          width: 100%,
+          padding-top: 10px,
+          padding-left: 16px,
+          padding-bottom: 10px,
+          padding-right: 16px,
+
+          info {
+            title {
+              contents: "Temperature / Top P / Max Tokens"
+            }
+
+            desc {
+              contents: "留空或关闭开关的参数不会随请求发送，保持目标模型默认行为。"
+            }
+          }
+
+          controlSlot {
+            overrides: [
+              insert(swOff, after = .nil),
+              insert(valBox, after = swOff)
+            ]
+          }
+
+          swOff = frame : ctrl.toggleOff {}
+
+          valBox = frame : ctrl.textInput {
+            width: 84px,
+
+            valueText {
+              fill[0].color: c.colors.text-tertiary,
+              contents: "自动"
+            }
+          }
+        }
+
+        rStream = frame : disp.settingRow {
+          width: 100%,
+          padding-top: 10px,
+          padding-bottom: 10px,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          controlSlot {
+            overrides: [insert(sw1, after = .nil)]
+          }
+
+          info {
+            desc {
+              contents: "启用后将实时显示生成过程。"
+            }
+
+            title {
+              contents: "流式输出"
+            }
+          }
+
+          sw1 = frame : ctrl.toggleSwitch {}
+        }
+
+        rCache = frame : disp.settingRow {
+          width: 100%,
+          padding-top: 10px,
+          padding-bottom: 10px,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          controlSlot {
+            overrides: [insert(sw2, after = .nil)]
+          }
+
+          info {
+            desc {
+              contents: "多轮精读复用服务商上下文缓存，大幅降低 Token 费用。"
+            }
+
+            title {
+              contents: "上下文缓存优化"
+            }
+          }
+
+          sw2 = frame : ctrl.toggleSwitch {}
+        }
+
+        rTimeout = frame : disp.settingRow {
+          width: 100%,
+          padding-top: 10px,
+          padding-bottom: 10px,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          controlSlot {
+            overrides: [insert(tIn, after = .nil), insert(cIn, after = tIn)]
+          }
+
+          info {
+            desc {
+              contents: "流式请求限制首次与连续无数据等待；截断时最多自动续写 2 轮。"
+            }
+
+            title {
+              contents: "请求超时（毫秒） / 自动续写轮数"
+            }
+          }
+
+          tIn = frame : ctrl.textInput {
+            width: 110px,
+
+            valueText {
+              contents: "300000"
+            }
+          }
+
+          cIn = frame : ctrl.textInput {
+            width: 60px,
+
+            valueText {
+              contents: "2"
+            }
+          }
+        }
+      }
+    }
+
+    // Queue scheduling
+    schedGroup = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 6px}},
+      children: [sTitle, sCard],
+
+      sTitle = text {
+        fill: c.colors.text,
+        contents: "队列调度配置",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+
+      sCard = frame : disp.insetCard {
+        width: 100%,
+        overrides: [insert(sr1, after = .nil)],
+
+        sr1 = frame : disp.settingRow {
+          width: 100%,
+          padding-top: 10px,
+          padding-left: 16px,
+          padding-bottom: 10px,
+          padding-right: 16px,
+
+          info {
+            title {
+              contents: "每批次处理论文数量 / 批次间隔（秒）"
+            }
+
+            desc {
+              contents: "控制并发批次规模与批次间隔，避免触发 API 速率限制。"
+            }
+          }
+
+          controlSlot {
+            overrides: [
+              insert(bSize, after = .nil),
+              insert(bGap, after = bSize)
+            ]
+          }
+
+          bSize = frame : ctrl.textInput {
+            width: 68px,
+
+            valueText {
+              contents: "1"
+            }
+          }
+
+          bGap = frame : ctrl.textInput {
+            width: 68px,
+
+            valueText {
+              contents: "3"
+            }
+          }
+        }
+      }
+    }
+
+    // PDF & MinerU
+    pdfGroup = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 6px}},
+      children: [pTitle, pCard, mineruDisc],
+
+      pTitle = text {
+        fill: c.colors.text,
+        contents: "PDF 与附件解析",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+
+      pCard = frame : disp.insetCard {
+        width: 100%,
+        overrides: [
+          insert(pr1, after = .nil),
+          insert(pr2, after = pr1),
+          insert(pr3, after = pr2)
+        ],
+
+        pr1 = frame : disp.settingRow {
+          width: 100%,
+          padding-top: 10px,
+          padding-left: 16px,
+          padding-bottom: 10px,
+          padding-right: 16px,
+
+          info {
+            title {
+              contents: "全局 PDF 处理模式"
+            }
+
+            desc {
+              contents: "可在「模型平台」的单个模型详情中单独覆盖。"
+            }
+          }
+
+          controlSlot {
+            overrides: [insert(pSel, after = .nil)]
+          }
+
+          pSel = frame : ctrl.selectInput {
+            width: 240px,
+
+            valueLabel {
+              contents: "MinerU (高质量排版还原)"
+            }
+          }
+        }
+
+        pr2 = frame : disp.settingRow {
+          width: 100%,
+          padding-top: 10px,
+          padding-bottom: 10px,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          controlSlot {
+            overrides: [insert(mSel, after = .nil)]
+          }
+
+          info {
+            desc {
+              contents: "论文包含多个 PDF 附件时的上传策略。"
+            }
+
+            title {
+              contents: "多 PDF 附件模式"
+            }
+          }
+
+          mSel = frame : ctrl.selectInput {
+            width: 240px,
+
+            valueLabel {
+              contents: "仅默认 PDF (最早添加的附件)"
+            }
+          }
+        }
+
+        pr3 = frame : disp.settingRow {
+          width: 100%,
+          padding-top: 10px,
+          padding-bottom: 10px,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          controlSlot {
+            overrides: [insert(dlSw, after = .nil)]
+          }
+
+          info {
+            desc {
+              contents: "遇到云端已同步但本机未下载的 PDF 时先自动下载。"
+            }
+
+            title {
+              contents: "缺失本地 PDF 时自动从 Zotero 云端下载"
+            }
+          }
+
+          dlSw = frame : ctrl.toggleSwitch {}
+        }
+      }
+
+      // Expanded MinerU disclosure
+      mineruDisc = frame {
+        width: 100%,
+        layout: {stack: {direction: .column}},
+        fill: c.colors.surface,
+        border: c.colors.accent-border,
+        corner-radius: l.lengths.radius-lg,
+        overflow: .clip,
+        children: [mdHead, mdBody],
+
+        mdHead = frame {
+          width: 100%,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          fill: c.colors.surface-2,
+          border: {color: c.colors.separator, sides: .bottom},
+          padding: [11px, 16px],
+          children: [mdLeft, mdPill],
+
+          mdLeft = frame {
+            layout: {stack: {align-items: .center, item-gap: 8px}},
+            children: [mdCh, mdTitle],
+
+            mdCh = asset {
+              width: 14px,
+              height: 14px,
+              fill: c.colors.text-muted,
+              contents: chevronDownIcon
+            }
+
+            mdTitle = text {
+              fill: c.colors.text,
+              contents: "MinerU 解析服务配置",
+              font-size: t.font-sizes.body,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.bold
+            }
+          }
+
+          mdPill = frame : disp.pillSuccess {
+            label {
+              contents: "当前生效"
+            }
+          }
+        }
+
+        mdBody = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: 10px}},
+          padding: [12px, 16px, 14px],
+          children: [mdRow1, mdRow2, mdRow3],
+
+          mdRow1 = frame {
+            width: 100%,
+            layout: {
+              stack: {
+                justify-content: .space-between,
+                align-items: .center,
+                item-gap: 12px
+              }
+            },
+            children: [mdSvcLb, mdSvcSeg],
+
+            mdSvcLb = text {
+              fill: c.colors.text,
+              contents: "MinerU 服务",
+              font-size: t.font-sizes.body,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.medium
+            }
+
+            mdSvcSeg = frame : ctrl.segmentedTrack {
+              overrides: [insert(ms1, after = .nil), insert(ms2, after = ms1)],
+
+              ms1 = frame : ctrl.segmentedItemActive {
+                label {
+                  contents: "官方服务（mineru.net）"
+                }
+              }
+
+              ms2 = frame : ctrl.segmentedItem {
+                label {
+                  contents: "自定义服务器"
+                }
+              }
+            }
+          }
+
+          mdRow2 = frame {
+            width: 100%,
+            layout: {stack: {item-gap: 12px}},
+            children: [mkCol, mvCol],
+
+            mkCol = frame {
+              width: 100%,
+              layout: {stack: {direction: .column, item-gap: 4px}},
+              children: [mkLb, mkIn],
+
+              mkLb = text {
+                fill: c.colors.text-secondary,
+                contents: "官方 MinerU API Key *",
+                font-size: t.font-sizes.label,
+                font-family: t.font-families.sans,
+                font-style: t.font-styles.medium
+              }
+
+              mkIn = frame : ctrl.textInput {
+                width: 100%,
+
+                valueText {
+                  contents: "mn-••••••••••••••••••••9c2a"
+                }
+              }
+            }
+
+            mvCol = frame {
+              width: 240px,
+              layout: {stack: {direction: .column, item-gap: 4px}},
+              children: [mvLb, mvSel],
+
+              mvLb = text {
+                fill: c.colors.text-secondary,
+                contents: "MinerU 模型版本",
+                font-size: t.font-sizes.label,
+                font-family: t.font-families.sans,
+                font-style: t.font-styles.medium
+              }
+
+              mvSel = frame : ctrl.selectInput {
+                width: 100%,
+
+                valueLabel {
+                  contents: "VLM（推荐，高质量解析）"
+                }
+              }
+            }
+          }
+
+          mdRow3 = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 8px}},
+            children: [mdSaveSw, mdSaveLb, mdPathIn, mdBrowse],
+
+            mdSaveSw = frame : ctrl.toggleSwitch {}
+
+            mdSaveLb = text {
+              fill: c.colors.text-secondary,
+              contents: "同步外部目录",
+              font-size: t.font-sizes.label,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.medium
+            }
+
+            mdPathIn = frame : ctrl.textInput {
+              width: 100%,
+
+              valueText {
+                contents: "/Users/duanq/Obsidian/Literature"
+              }
+            }
+
+            mdBrowse = frame : btn.buttonSecondarySm {
+              label {
+                contents: "选择目录"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

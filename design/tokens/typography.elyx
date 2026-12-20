@@ -1,0 +1,24 @@
+// zotero-aiuto — Typography Tokens
+export font-families = tokens {
+  sans: "Source Han Sans CN",
+  mono: "Menlo"
+}
+
+export font-styles = tokens {
+  regular: "Regular",
+  medium: "Medium",
+  bold: "Bold"
+}
+
+export font-sizes = tokens {
+  caption: 11,
+  meta: 11.5,
+  label: 12,
+  control: 12.5,
+  body: 13,
+  card-title: 13.5,
+  section: 14,
+  modal-title: 16,
+  workspace-title: 20,
+  page-title: 22
+}

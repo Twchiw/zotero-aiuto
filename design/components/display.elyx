@@ -1,0 +1,401 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/icons/about.svg" as infoIcon
+import "design/icons/alert-triangle.svg" as warnIcon
+import "design/icons/alert-circle.svg" as errorIcon
+import "design/icons/check-circle.svg" as successIcon
+
+// zotero-aiuto — Display Components (Dots, Pills, Notices, Inset Cards, Setting Rows)
+@variants(
+  dotPending,
+  dotPriority,
+  dotProcessing,
+  dotCompleted,
+  dotFailed,
+  dotBlocked,
+  dotSkipped
+)
+export statusDot = shape {
+  left: 48px,
+  top: 48px,
+  width: 7px,
+  height: 7px,
+  fill: c.colors.accent,
+  type: .ellipse
+}
+
+export dotPending = shape : statusDot {
+  left: 76px,
+  top: 48px,
+  fill[0].color: c.colors.text-muted
+}
+
+export dotPriority = shape : statusDot {
+  left: 104px,
+  top: 48px,
+  fill[0].color: c.colors.warn
+}
+
+export dotProcessing = shape : statusDot {
+  left: 132px,
+  top: 48px,
+  fill[0].color: c.colors.info
+}
+
+export dotCompleted = shape : statusDot {
+  left: 160px,
+  top: 48px,
+  fill[0].color: c.colors.success
+}
+
+export dotFailed = shape : statusDot {
+  left: 188px,
+  top: 48px,
+  fill[0].color: c.colors.danger
+}
+
+export dotBlocked = shape : statusDot {
+  left: 216px,
+  top: 48px,
+  fill[0].color: c.colors.warn
+}
+
+export dotSkipped = shape : statusDot {
+  left: 244px,
+  top: 48px,
+  fill[0].color: c.colors.text-tertiary
+}
+
+@variants(pillInfo, pillSuccess, pillWarn, pillDanger, pillIndigo, pillMuted)
+export pill = frame {
+  left: 48px,
+  top: 112px,
+  layout: {stack: {align-items: .center, item-gap: 4px}},
+  fill: c.colors.surface-2,
+  border: c.colors.border,
+  corner-radius: l.lengths.radius-pill,
+  padding: [2px, 8px],
+  children: label,
+
+  label = text {
+    fill: c.colors.text-secondary,
+    contents: "标签",
+    font-size: t.font-sizes.caption,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.medium
+  }
+}
+
+export pillInfo = frame : pill {
+  left: 140px,
+  top: 112px,
+  border[0].color: c.colors.accent-border,
+  fill[0].color: c.colors.accent-tint,
+
+  label {
+    fill[0].color: c.colors.info-fg,
+    contents: "AI 总结"
+  }
+}
+
+export pillSuccess = frame : pill {
+  left: 248px,
+  top: 112px,
+  border[0].color: c.colors.success-border,
+  fill[0].color: c.colors.success-bg,
+
+  label {
+    fill[0].color: c.colors.success-fg,
+    contents: "就绪"
+  }
+}
+
+export pillWarn = frame : pill {
+  left: 344px,
+  top: 112px,
+  border[0].color: c.colors.warn-border,
+  fill[0].color: c.colors.warn-bg,
+
+  label {
+    fill[0].color: c.colors.warn-fg,
+    contents: "未保存"
+  }
+}
+
+export pillDanger = frame : pill {
+  left: 452px,
+  top: 112px,
+  border[0].color: c.colors.danger-border,
+  fill[0].color: c.colors.danger-bg,
+
+  label {
+    fill[0].color: c.colors.danger-fg,
+    contents: "失败"
+  }
+}
+
+export pillIndigo = frame : pill {
+  left: 548px,
+  top: 112px,
+  border[0].color: c.colors.indigo-border,
+  fill[0].color: c.colors.indigo-bg,
+
+  label {
+    fill[0].color: c.colors.indigo-fg,
+    contents: "1/3"
+  }
+}
+
+export pillMuted = frame : pill {
+  left: 636px,
+  top: 112px,
+  fill[0].color: c.colors.active-bg,
+
+  label {
+    fill[0].color: c.colors.text-muted,
+    contents: "已停用"
+  }
+}
+
+@variants(statusFilterPillActive)
+export statusFilterPill = frame {
+  left: 48px,
+  top: 184px,
+  height: l.lengths.pill-height,
+  layout: {stack: {align-items: .center, item-gap: 6px}},
+  fill: c.colors.surface,
+  border: c.colors.border,
+  shadow: {
+    drop-shadow: {
+      color: c.colors.shadow-xs,
+      offset: point(0px, 1px),
+      blur-radius: 2px
+    }
+  },
+  corner-radius: l.lengths.radius-pill,
+  padding: [0px, 10px],
+  children: [dot, label, countPill],
+
+  dot = shape : statusDot {}
+
+  label = text {
+    fill: c.colors.text-secondary,
+    contents: "处理中",
+    font-size: t.font-sizes.label,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.medium
+  }
+
+  countPill = frame {
+    height: 17px,
+    layout: {stack: {justify-content: .center, align-items: .center}},
+    fill: c.colors.surface-2,
+    corner-radius: l.lengths.radius-pill,
+    padding: [0px, 5px],
+    children: countText,
+
+    countText = text {
+      fill: c.colors.text-secondary,
+      contents: "2",
+      font-size: t.font-sizes.caption,
+      font-family: t.font-families.sans,
+      font-style: t.font-styles.bold
+    }
+  }
+}
+
+export statusFilterPillActive = frame : statusFilterPill {
+  left: 196px,
+  top: 184px,
+  border[0].color: c.colors.accent,
+  fill[0].color: c.colors.accent,
+
+  countPill {
+    fill[0].color: c.colors.accent-badge-bg,
+
+    countText {
+      fill[0].color: c.colors.accent-contrast,
+      contents: "8"
+    }
+  }
+
+  label {
+    fill[0].color: c.colors.accent-contrast,
+    contents: "全部",
+    font-style: t.font-styles.bold
+  }
+
+  dot {
+    fill[0].color: c.colors.accent-contrast
+  }
+}
+
+@variants(noticeWarn, noticeError, noticeSuccess)
+export notice = frame {
+  meta: {code: "src/modules/views/ui/components.ts#createNotice"},
+  left: 48px,
+  top: 264px,
+  width: 520px,
+  layout: {stack: {item-gap: 8px}},
+  fill: c.colors.info-bg,
+  border: c.colors.info-border,
+  corner-radius: l.lengths.radius-sm,
+  padding: [10px, 12px],
+  children: [iconGlyph, bodyText],
+
+  iconGlyph = asset {
+    width: 15px,
+    height: 15px,
+    fill: c.colors.info-fg,
+    contents: infoIcon
+  }
+
+  bodyText = text {
+    width: 100%,
+    fill: c.colors.info-fg,
+    contents: "提示信息说明。",
+    font-size: t.font-sizes.label,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.regular
+  }
+}
+
+export noticeWarn = frame : notice {
+  left: 48px,
+  top: 344px,
+  border[0].color: c.colors.warn-border,
+  fill[0].color: c.colors.warn-bg,
+
+  bodyText {
+    fill[0].color: c.colors.warn-fg,
+    contents: "警示信息说明。"
+  }
+
+  iconGlyph {
+    fill[0].color: c.colors.warn-fg,
+    contents: warnIcon
+  }
+}
+
+export noticeError = frame : notice {
+  left: 48px,
+  top: 424px,
+  border[0].color: c.colors.danger-border,
+  fill[0].color: c.colors.danger-bg,
+
+  bodyText {
+    fill[0].color: c.colors.danger-fg,
+    contents: "错误信息说明。"
+  }
+
+  iconGlyph {
+    fill[0].color: c.colors.danger-fg,
+    contents: errorIcon
+  }
+}
+
+export noticeSuccess = frame : notice {
+  left: 48px,
+  top: 504px,
+  border[0].color: c.colors.success-border,
+  fill[0].color: c.colors.success-bg,
+
+  bodyText {
+    fill[0].color: c.colors.success-fg,
+    contents: "操作成功提示。"
+  }
+
+  iconGlyph {
+    fill[0].color: c.colors.success-fg,
+    contents: successIcon
+  }
+}
+
+export saveIndicator = frame {
+  meta: {code: "src/modules/views/ui/components.ts#createSaveIndicator"},
+  left: 620px,
+  top: 264px,
+  layout: {stack: {align-items: .center, item-gap: 5px}},
+  fill: c.colors.success-bg,
+  corner-radius: l.lengths.radius-pill,
+  padding: [3px, 9px],
+  children: [iconGlyph, label],
+
+  iconGlyph = asset {
+    width: 13px,
+    height: 13px,
+    fill: c.colors.success-fg,
+    contents: successIcon
+  }
+
+  label = text {
+    fill: c.colors.success-fg,
+    contents: "已自动保存",
+    font-size: t.font-sizes.label,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.medium
+  }
+}
+
+export insetCard = frame {
+  meta: {code: "src/modules/views/ui/components.ts#createInsetGroup"},
+  left: 48px,
+  top: 592px,
+  width: 680px,
+  min-height: 44px,
+  layout: {stack: {direction: .column}},
+  fill: c.colors.surface,
+  border: c.colors.border,
+  shadow: {
+    drop-shadow: {
+      color: c.colors.shadow-xs,
+      offset: point(0px, 1px),
+      blur-radius: 2px
+    }
+  },
+  corner-radius: l.lengths.radius-lg
+}
+
+export settingRow = frame {
+  meta: {code: "src/modules/views/ui/components.ts#createSettingRow"},
+  left: 48px,
+  top: 660px,
+  width: 680px,
+  layout: {
+    stack: {
+      justify-content: .space-between,
+      align-items: .center,
+      item-gap: 16px
+    }
+  },
+  padding: [12px, 16px],
+  children: [info, controlSlot],
+
+  info = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: 2px}},
+    children: [title, desc],
+
+    title = text {
+      fill: c.colors.text,
+      contents: "设置项名称",
+      font-size: t.font-sizes.body,
+      font-family: t.font-families.sans,
+      font-style: t.font-styles.medium
+    }
+
+    desc = text {
+      width: 100%,
+      fill: c.colors.text-muted,
+      contents: "设置项的辅助说明文案。",
+      font-size: t.font-sizes.label,
+      font-family: t.font-families.sans,
+      font-style: t.font-styles.regular
+    }
+  }
+
+  controlSlot = frame {
+    layout: {stack: {align-items: .center, item-gap: 8px}}
+  }
+}

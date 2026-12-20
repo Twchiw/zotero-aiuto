@@ -1,0 +1,501 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/components/shell.elyx" as shell
+import "design/components/buttons.elyx" as btn
+import "design/components/controls.elyx" as ctrl
+import "design/components/display.elyx" as disp
+
+// 通用与数据设置页 — 语言与外观 + 统计卡 + 备份恢复 + 危险操作区
+export settingsGeneralScreen = frame : shell.appShell {
+  meta: {
+    code: "src/modules/views/settings/GeneralDataSettingsPage.ts#GeneralDataSettingsPage"
+  },
+  left: 0px,
+  top: 0px,
+  height: 920px,
+
+  mainPane {
+    overrides: [insert(pageScroll, after = .nil)]
+  }
+
+  navSidebar {
+    height: 100%,
+
+    configSection {
+      @with-variant(shell.sidebarItemActive)
+      navGeneral {}
+    }
+  }
+
+  pageScroll = frame {
+    width: 100%,
+    height: 100%,
+    layout: {stack: {direction: .column, item-gap: 18px}},
+    fill: c.colors.bg,
+    overflow: .clip,
+    padding: [24px, 28px, 32px],
+    children: [pageHeader, prefGroup, dataGroup, dangerGroup],
+
+    pageHeader = frame {
+      width: 100%,
+      layout: {stack: {justify-content: .space-between, item-gap: 16px}},
+      children: [phMain, savedPill],
+
+      phMain = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 4px}},
+        children: [phTitle, phSub],
+
+        phTitle = text {
+          fill: c.colors.text,
+          contents: "通用与数据",
+          font-size: t.font-sizes.page-title,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        phSub = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "管理输出语言与学科口径、界面外观主题、入队行为，以及任务队列与全量配置导入导出。",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      savedPill = frame : disp.saveIndicator {}
+    }
+
+    prefGroup = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 8px}},
+      children: [pgTitle, pgCard],
+
+      pgTitle = text {
+        fill: c.colors.text,
+        contents: "语言与外观",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+
+      pgCard = frame : disp.insetCard {
+        width: 100%,
+        overrides: [
+          insert(prTheme, after = .nil),
+          insert(prLang, after = prTheme),
+          insert(prDomain, after = prLang),
+          insert(prOpen, after = prDomain)
+        ],
+
+        prTheme = frame : disp.settingRow {
+          width: 100%,
+
+          info {
+            title {
+              contents: "界面外观主题"
+            }
+
+            desc {
+              contents: "选择插件窗口的浅色或深色外观，或跟随 Zotero 与系统设置自动切换。"
+            }
+          }
+
+          controlSlot {
+            overrides: [insert(thSeg, after = .nil)]
+          }
+
+          thSeg = frame : ctrl.segmentedTrack {
+            overrides: [
+              insert(tAuto, after = .nil),
+              insert(tLight, after = tAuto),
+              insert(tDark, after = tLight)
+            ],
+
+            tAuto = frame : ctrl.segmentedItemActive {
+              label {
+                contents: "跟随系统"
+              }
+            }
+
+            tLight = frame : ctrl.segmentedItem {
+              label {
+                contents: "浅色"
+              }
+            }
+
+            tDark = frame : ctrl.segmentedItem {
+              label {
+                contents: "深色"
+              }
+            }
+          }
+        }
+
+        prLang = frame : disp.settingRow {
+          width: 100%,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          controlSlot {
+            overrides: [insert(langSel, after = .nil)]
+          }
+
+          info {
+            desc {
+              contents: "设置后优先使用此目标语言输出；选择“跟随提示词”则不额外干预。"
+            }
+
+            title {
+              contents: "输出语言 / 默认提示词语言"
+            }
+          }
+
+          langSel = frame : ctrl.selectInput {
+            width: 180px,
+
+            valueLabel {
+              contents: "简体中文"
+            }
+          }
+        }
+
+        prDomain = frame : disp.settingRow {
+          width: 100%,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          controlSlot {
+            overrides: [insert(domSel, after = .nil)]
+          }
+
+          info {
+            desc {
+              contents: "按学科生成更贴合的术语、单位、引用与文体规范。"
+            }
+
+            title {
+              contents: "学科口径"
+            }
+          }
+
+          domSel = frame : ctrl.selectInput {
+            width: 180px,
+
+            valueLabel {
+              contents: "计算机科学 / AI"
+            }
+          }
+        }
+
+        prOpen = frame : disp.settingRow {
+          width: 100%,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          controlSlot {
+            overrides: [insert(opSw, after = .nil)]
+          }
+
+          info {
+            desc {
+              contents: "关闭后，右键召唤 AI 只在右下角提示入队结果。"
+            }
+
+            title {
+              contents: "召唤 AI 后自动打开任务面板"
+            }
+          }
+
+          opSw = frame : ctrl.toggleSwitch {}
+        }
+      }
+    }
+
+    dataGroup = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 10px}},
+      children: [dgTitle, statGrid, backupCard],
+
+      dgTitle = text {
+        fill: c.colors.text,
+        contents: "任务与数据维护",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+
+      statGrid = frame {
+        width: 100%,
+        layout: {stack: {item-gap: 12px}},
+        children: [stTotal, stDone, stFail],
+
+        stTotal = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: 4px}},
+          fill: c.colors.surface,
+          border: c.colors.border,
+          shadow: {
+            drop-shadow: {
+              color: c.colors.shadow-xs,
+              offset: point(0px, 1px),
+              blur-radius: 2px
+            }
+          },
+          corner-radius: l.lengths.radius-lg,
+          padding: [14px, 16px],
+          children: [stTLb, stTVal],
+
+          stTLb = text {
+            fill: c.colors.text-muted,
+            contents: "总任务",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+
+          stTVal = text {
+            fill: c.colors.text,
+            contents: "128",
+            font-size: 24,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        stDone = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: 4px}},
+          fill: c.colors.surface,
+          border: c.colors.border,
+          shadow: {
+            drop-shadow: {
+              color: c.colors.shadow-xs,
+              offset: point(0px, 1px),
+              blur-radius: 2px
+            }
+          },
+          corner-radius: l.lengths.radius-lg,
+          padding: [14px, 16px],
+          children: [stDLb, stDVal],
+
+          stDLb = text {
+            fill: c.colors.text-muted,
+            contents: "已完成",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+
+          stDVal = text {
+            fill: c.colors.success-fg,
+            contents: "121",
+            font-size: 24,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        stFail = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: 4px}},
+          fill: c.colors.surface,
+          border: c.colors.border,
+          shadow: {
+            drop-shadow: {
+              color: c.colors.shadow-xs,
+              offset: point(0px, 1px),
+              blur-radius: 2px
+            }
+          },
+          corner-radius: l.lengths.radius-lg,
+          padding: [14px, 16px],
+          children: [stFLb, stFVal],
+
+          stFLb = text {
+            fill: c.colors.text-muted,
+            contents: "失败",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+
+          stFVal = text {
+            fill: c.colors.danger-fg,
+            contents: "4",
+            font-size: 24,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+      }
+
+      backupCard = frame : disp.insetCard {
+        width: 100%,
+        overrides: [insert(bkRow, after = .nil)],
+
+        bkRow = frame : disp.settingRow {
+          width: 100%,
+
+          info {
+            title {
+              contents: "配置备份与恢复"
+            }
+
+            desc {
+              contents: "将当前偏好设置、模型端点、模板与自动编排导出为 JSON 备份或从备份恢复。"
+            }
+          }
+
+          controlSlot {
+            overrides: [
+              insert(expBtn, after = .nil),
+              insert(impBtn, after = expBtn)
+            ]
+          }
+
+          expBtn = frame : btn.buttonSecondarySm {
+            label {
+              contents: "导出配置"
+            }
+          }
+
+          impBtn = frame : btn.buttonPrimarySm {
+            label {
+              contents: "导入配置"
+            }
+          }
+        }
+      }
+    }
+
+    dangerGroup = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 8px}},
+      children: [dnTitle, dnCard],
+
+      dnTitle = text {
+        fill: c.colors.danger-fg,
+        contents: "危险操作区",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+
+      dnCard = frame : disp.insetCard {
+        width: 100%,
+        border[0].color: c.colors.danger-border,
+        overrides: [
+          insert(dr1, after = .nil),
+          insert(dr2, after = dr1),
+          insert(dr3, after = dr2),
+          insert(dr4, after = dr3)
+        ],
+
+        dr1 = frame : disp.settingRow {
+          width: 100%,
+
+          info {
+            title {
+              contents: "清空已完成任务"
+            }
+
+            desc {
+              contents: "仅移除状态为「已完成」的任务记录，不影响已生成笔记。"
+            }
+          }
+
+          controlSlot {
+            overrides: [insert(b1, after = .nil)]
+          }
+
+          b1 = frame : btn.buttonSecondarySm {
+            label {
+              contents: "清空已完成"
+            }
+          }
+        }
+
+        dr2 = frame : disp.settingRow {
+          width: 100%,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          controlSlot {
+            overrides: [insert(b2, after = .nil)]
+          }
+
+          info {
+            desc {
+              contents: "扫描文献库并清理正文为空的 AI 与模板笔记。"
+            }
+
+            title {
+              contents: "清理空 AI 笔记"
+            }
+          }
+
+          b2 = frame : btn.buttonSecondarySm {
+            label {
+              contents: "开始清理"
+            }
+          }
+        }
+
+        dr3 = frame : disp.settingRow {
+          width: 100%,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          controlSlot {
+            overrides: [insert(b3, after = .nil)]
+          }
+
+          info {
+            desc {
+              contents: "立即清空队列中的全部任务记录（包括待处理与失败任务）。"
+            }
+
+            title {
+              contents: "清空所有任务"
+            }
+          }
+
+          b3 = frame : btn.buttonDangerOutlineSm {
+            label {
+              contents: "清空全部"
+            }
+          }
+        }
+
+        dr4 = frame : disp.settingRow {
+          width: 100%,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          controlSlot {
+            overrides: [insert(b4, after = .nil)]
+          }
+
+          info {
+            desc {
+              contents: "重置全部偏好、模板与自动编排，并清空当前任务队列。"
+            }
+
+            title {
+              contents: "恢复所有默认设置"
+            }
+          }
+
+          b4 = frame : btn.buttonDangerOutlineSm {
+            label {
+              contents: "恢复默认"
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,35 @@
+// zotero-aiuto — Radii, Spacing & Layout Length Tokens
+export lengths = tokens {
+  // Radii
+  radius-xs: 6,
+  radius-sm: 8,
+  radius-md: 10,
+  radius-lg: 12,
+  radius-xl: 14,
+  radius-pill: 999,
+  // Window & Layout
+  window-width: 1140,
+  window-height: 820,
+  sidebar-width: 224,
+  page-max-width: 860,
+  // Spacing
+  space-2xs: 2,
+  space-xs: 4,
+  space-sm: 6,
+  space-md: 8,
+  space-lg: 10,
+  space-xl: 12,
+  space-2xl: 16,
+  space-3xl: 20,
+  space-4xl: 24,
+  space-5xl: 28,
+  // Controls
+  btn-height-sm: 28,
+  btn-height-md: 32,
+  btn-height-lg: 38,
+  sidebar-item-height: 32,
+  pill-height: 28,
+  dot-size: 7,
+  icon-sm: 14,
+  icon-md: 16
+}

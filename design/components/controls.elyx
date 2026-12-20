@@ -1,0 +1,258 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/icons/search.svg" as searchIcon
+import "design/icons/chevron-down.svg" as chevronDownIcon
+import "design/icons/check.svg" as checkIcon
+
+// zotero-aiuto — Form Controls (macOS Sequoia)
+@variants(toggleOff)
+export toggleSwitch = frame {
+  meta: {code: "src/modules/views/ui/components.ts#createToggleSwitch"},
+  left: 48px,
+  top: 48px,
+  width: 36px,
+  height: 21px,
+  fill: c.colors.accent,
+  corner-radius: l.lengths.radius-pill,
+  children: thumb,
+
+  thumb = frame {
+    left: 17px,
+    top: 2px,
+    width: 17px,
+    height: 17px,
+    fill: c.colors.toggle-thumb,
+    shadow: {
+      drop-shadow: {color: #00000033, offset: point(0px, 1px), blur-radius: 2px}
+    },
+    corner-radius: l.lengths.radius-pill
+  }
+}
+
+export toggleOff = frame : toggleSwitch {
+  left: 140px,
+  top: 48px,
+  fill[0].color: c.colors.toggle-track-off,
+
+  thumb {
+    left: 2px
+  }
+}
+
+@variants(checkboxOff)
+export checkboxOn = frame {
+  left: 240px,
+  top: 48px,
+  width: 16px,
+  height: 16px,
+  layout: {stack: {justify-content: .center, align-items: .center}},
+  fill: c.colors.accent,
+  corner-radius: 4px,
+  children: mark,
+
+  mark = asset {
+    width: 11px,
+    height: 11px,
+    fill: c.colors.accent-contrast,
+    contents: checkIcon
+  }
+}
+
+export checkboxOff = frame : checkboxOn {
+  left: 348px,
+  top: 48px,
+  border[0].color: c.colors.border-strong,
+  border[0].width: 1.5px,
+  fill[0].color: c.colors.input-bg,
+
+  mark {
+    display: .none
+  }
+}
+
+export searchInput = frame {
+  meta: {code: "src/modules/views/ui/components.ts#createSearchInput"},
+  left: 48px,
+  top: 128px,
+  width: 320px,
+  height: 32px,
+  layout: {stack: {align-items: .center, item-gap: 7px}},
+  fill: c.colors.input-bg,
+  border: c.colors.input-border,
+  shadow: {
+    drop-shadow: {
+      color: c.colors.shadow-xs,
+      offset: point(0px, 1px),
+      blur-radius: 2px
+    }
+  },
+  corner-radius: l.lengths.radius-sm,
+  padding: [0px, 10px],
+  children: [iconGlyph, placeholder],
+
+  iconGlyph = asset {
+    width: 14px,
+    height: 14px,
+    fill: c.colors.text-tertiary,
+    contents: searchIcon
+  }
+
+  placeholder = text {
+    fill: c.colors.text-tertiary,
+    contents: "搜索标题...",
+    font-size: t.font-sizes.body,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.regular
+  }
+}
+
+export selectInput = frame {
+  meta: {code: "src/modules/views/ui/components.ts#createSelect"},
+  left: 48px,
+  top: 216px,
+  width: 220px,
+  height: 32px,
+  layout: {
+    stack: {
+      justify-content: .space-between,
+      align-items: .center,
+      item-gap: 8px
+    }
+  },
+  fill: c.colors.input-bg,
+  border: c.colors.input-border,
+  shadow: {
+    drop-shadow: {
+      color: c.colors.shadow-xs,
+      offset: point(0px, 1px),
+      blur-radius: 2px
+    }
+  },
+  corner-radius: l.lengths.radius-sm,
+  padding: [0px, 10px],
+  children: [valueLabel, chevron],
+
+  valueLabel = text {
+    fill: c.colors.input-text,
+    contents: "全部模板",
+    font-size: t.font-sizes.body,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.regular
+  }
+
+  chevron = asset {
+    width: 14px,
+    height: 14px,
+    fill: c.colors.text-muted,
+    contents: chevronDownIcon
+  }
+}
+
+export textInput = frame {
+  meta: {code: "src/modules/views/ui/components.ts#createInput"},
+  left: 48px,
+  top: 304px,
+  width: 320px,
+  height: 32px,
+  layout: {stack: {align-items: .center}},
+  fill: c.colors.input-bg,
+  border: c.colors.input-border,
+  shadow: {
+    drop-shadow: {
+      color: c.colors.shadow-xs,
+      offset: point(0px, 1px),
+      blur-radius: 2px
+    }
+  },
+  corner-radius: l.lengths.radius-sm,
+  padding: [0px, 11px],
+  children: valueText,
+
+  valueText = text {
+    fill: c.colors.input-text,
+    contents: "https://api.deepseek.com/v1",
+    font-size: t.font-sizes.body,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.regular
+  }
+}
+
+export textArea = frame {
+  meta: {code: "src/modules/views/ui/components.ts#createTextarea"},
+  left: 48px,
+  top: 392px,
+  width: 440px,
+  height: 96px,
+  layout: {stack: {direction: .column, item-gap: 4px}},
+  fill: c.colors.input-bg,
+  border: c.colors.input-border,
+  shadow: {
+    drop-shadow: {
+      color: c.colors.shadow-xs,
+      offset: point(0px, 1px),
+      blur-radius: 2px
+    }
+  },
+  corner-radius: l.lengths.radius-sm,
+  padding: [9px, 11px],
+  children: bodyText,
+
+  bodyText = text {
+    width: 100%,
+    fill: c.colors.input-text,
+    contents: "你是一名严谨的学术论文阅读助手，请按结构总结研究问题、方法与实验结论。",
+    font-size: t.font-sizes.control,
+    font-family: t.font-families.mono,
+    font-style: t.font-styles.regular
+  }
+}
+
+@variants(segmentedItemActive)
+export segmentedItem = frame {
+  meta: {code: "src/modules/views/ui/components.ts#createSegmentedControl"},
+  left: 48px,
+  top: 544px,
+  height: 26px,
+  layout: {
+    stack: {justify-content: .center, align-items: .center, item-gap: 5px}
+  },
+  fill: .transparent,
+  corner-radius: 6px,
+  padding: [0px, 12px],
+  children: label,
+
+  label = text {
+    fill: c.colors.text-secondary,
+    contents: "选项",
+    font-size: t.font-sizes.control,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.medium
+  }
+}
+
+export segmentedItemActive = frame : segmentedItem {
+  left: 176px,
+  top: 544px,
+  fill[0].color: c.colors.surface-elevated,
+  shadow[0].drop-shadow.blur-radius: 2px,
+  shadow[0].drop-shadow.color: c.colors.shadow-xs,
+  shadow[0].drop-shadow.offset: [0px, 1px],
+
+  label {
+    fill[0].color: c.colors.text,
+    font-style: t.font-styles.bold
+  }
+}
+
+export segmentedTrack = frame {
+  meta: {code: "src/modules/views/ui/components.ts#createSegmentedControl"},
+  left: 360px,
+  top: 540px,
+  height: 32px,
+  min-width: 120px,
+  layout: {stack: {align-items: .center, item-gap: 2px}},
+  fill: c.colors.active-bg,
+  corner-radius: l.lengths.radius-sm,
+  padding: 3px
+}

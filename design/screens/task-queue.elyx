@@ -1,0 +1,871 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/components/shell.elyx" as shell
+import "design/components/buttons.elyx" as btn
+import "design/components/controls.elyx" as ctrl
+import "design/components/display.elyx" as disp
+import "design/icons/copy.svg" as copyIcon
+
+// 任务队列主界面 — 展示进行中、优先等待、失败、已完成与已阻断五类典型任务状态
+export taskQueueScreen = frame : shell.appShell {
+  meta: {code: "src/modules/views/TaskQueueView.ts#TaskQueueView"},
+  left: 0px,
+  top: 0px,
+
+  mainPane {
+    overrides: [insert(taskPage, after = .nil)]
+  }
+
+  navSidebar {
+    workspaceSection {
+      @with-variant(shell.sidebarItemActive)
+      navTasks {}
+    }
+  }
+
+  taskPage = frame {
+    width: 100%,
+    height: 100%,
+    layout: {stack: {direction: .column}},
+    fill: c.colors.bg,
+    overflow: .clip,
+    children: [taskHeader, taskList],
+
+    taskHeader = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 10px}},
+      fill: c.colors.chrome-bg,
+      border: {color: c.colors.separator, sides: .bottom},
+      padding: [16px, 24px, 12px],
+      children: [headerTop, statusBar, toolbar],
+
+      headerTop = frame {
+        width: 100%,
+        layout: {
+          stack: {
+            justify-content: .space-between,
+            align-items: .center,
+            item-gap: 12px
+          }
+        },
+        children: [title, actions],
+
+        title = text {
+          fill: c.colors.text,
+          contents: "任务队列",
+          font-size: t.font-sizes.workspace-title,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        actions = frame {
+          layout: {stack: {align-items: .center, item-gap: 8px}},
+          children: [retryAllBtn, clearDoneBtn],
+
+          retryAllBtn = frame : btn.buttonSecondarySm {
+            label {
+              contents: "重试全部失败"
+            }
+          }
+
+          clearDoneBtn = frame : btn.buttonDangerOutlineSm {
+            label {
+              contents: "清空已完成"
+            }
+          }
+        }
+      }
+
+      statusBar = frame {
+        width: 100%,
+        layout: {
+          stack: {
+            align-items: .center,
+            item-gap: 6px,
+            wrap: .true,
+            line-gap: 6px
+          }
+        },
+        children: [
+          pillAll,
+          pillProc,
+          pillPrio,
+          pillPend,
+          pillDone,
+          pillFail,
+          pillBlock
+        ],
+
+        pillAll = frame : disp.statusFilterPillActive {
+          label {
+            contents: "全部"
+          }
+
+          countPill {
+            countText {
+              contents: "8"
+            }
+          }
+        }
+
+        pillProc = frame : disp.statusFilterPill {
+          countPill {
+            countText {
+              contents: "1"
+            }
+          }
+
+          @with-variant(disp.dotProcessing)
+          dot {}
+        }
+
+        pillPrio = frame : disp.statusFilterPill {
+          countPill {
+            countText {
+              contents: "1"
+            }
+          }
+
+          label {
+            contents: "优先处理"
+          }
+
+          @with-variant(disp.dotPriority)
+          dot {}
+        }
+
+        pillPend = frame : disp.statusFilterPill {
+          countPill {
+            countText {
+              contents: "1"
+            }
+          }
+
+          label {
+            contents: "待处理"
+          }
+
+          @with-variant(disp.dotPending)
+          dot {}
+        }
+
+        pillDone = frame : disp.statusFilterPill {
+          countPill {
+            countText {
+              contents: "3"
+            }
+          }
+
+          label {
+            contents: "已完成"
+          }
+
+          @with-variant(disp.dotCompleted)
+          dot {}
+        }
+
+        pillFail = frame : disp.statusFilterPill {
+          countPill {
+            countText {
+              contents: "1"
+            }
+          }
+
+          label {
+            contents: "失败"
+          }
+
+          @with-variant(disp.dotFailed)
+          dot {}
+        }
+
+        pillBlock = frame : disp.statusFilterPill {
+          countPill {
+            countText {
+              contents: "1"
+            }
+          }
+
+          label {
+            contents: "已阻断"
+          }
+
+          @with-variant(disp.dotBlocked)
+          dot {}
+        }
+      }
+
+      toolbar = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 10px}},
+        children: [searchBox, templateFilter],
+
+        searchBox = frame : ctrl.searchInput {
+          width: 100%,
+
+          placeholder {
+            contents: "搜索标题..."
+          }
+        }
+
+        templateFilter = frame : ctrl.selectInput {
+          width: 220px,
+
+          valueLabel {
+            contents: "全部模板"
+          }
+        }
+      }
+    }
+
+    taskList = frame {
+      width: 100%,
+      height: 100%,
+      layout: {stack: {direction: .column, item-gap: 9px}},
+      padding: [14px, 24px, 28px],
+      children: [
+        cardProcessing,
+        cardPriority,
+        cardFailed,
+        cardCompleted,
+        cardBlocked
+      ],
+
+      // Card 1: Processing
+      cardProcessing = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 9px}},
+        fill: c.colors.surface,
+        border: c.colors.accent-border,
+        shadow: {
+          drop-shadow: {
+            color: c.colors.shadow-sm,
+            offset: point(0px, 1px),
+            blur-radius: 3px
+          }
+        },
+        corner-radius: l.lengths.radius-lg,
+        padding: [13px, 15px],
+        children: [c1Head, c1Prog, c1Details, c1Footer],
+
+        c1Head = frame {
+          width: 100%,
+          layout: {
+            stack: {
+              justify-content: .space-between,
+              align-items: .center,
+              item-gap: 12px
+            }
+          },
+          children: [c1TitleWrap, c1Badges],
+
+          c1TitleWrap = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 9px}},
+            children: [c1Dot, c1Title],
+
+            c1Dot = shape : disp.dotProcessing {}
+
+            c1Title = text {
+              fill: c.colors.text,
+              contents: "Attention Is All You Need",
+              font-size: t.font-sizes.card-title,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.bold
+            }
+          }
+
+          c1Badges = frame {
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            children: [c1Step, c1Tpl],
+
+            c1Step = frame : disp.pillIndigo {
+              label {
+                contents: "1/3"
+              }
+            }
+
+            c1Tpl = frame : disp.pillInfo {
+              label {
+                contents: "论文总结"
+              }
+            }
+          }
+        }
+
+        c1Prog = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: 5px}},
+          children: [c1ProgRow, c1Track],
+
+          c1ProgRow = frame {
+            width: 100%,
+            layout: {
+              stack: {justify-content: .space-between, align-items: .center}
+            },
+            children: [c1Stage, c1Pct],
+
+            c1Stage = text {
+              fill: c.colors.text-muted,
+              contents: "调用大模型中（接收响应中）",
+              font-size: t.font-sizes.meta,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.regular
+            }
+
+            c1Pct = text {
+              fill: c.colors.info-fg,
+              contents: "64%",
+              font-size: t.font-sizes.meta,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.bold
+            }
+          }
+
+          c1Track = frame {
+            width: 100%,
+            height: 4px,
+            fill: c.colors.active-bg,
+            corner-radius: l.lengths.radius-pill,
+            overflow: .clip,
+            children: c1Bar,
+
+            c1Bar = frame {
+              width: 64%,
+              height: 4px,
+              fill: c.colors.accent,
+              corner-radius: l.lengths.radius-pill
+            }
+          }
+        }
+
+        c1Details = text {
+          width: 100%,
+          fill: c.colors.text-secondary,
+          contents: "详情：Provider：deepseek；Endpoint：DeepSeek 官方；Model：deepseek-chat · 已接收 3,420 字符",
+          font-size: t.font-sizes.label,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        c1Footer = frame {
+          width: 100%,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          border: {color: c.colors.separator, sides: .top},
+          padding: [8px, 0px, 0px],
+          children: [c1Meta, c1Acts],
+
+          c1Meta = text {
+            fill: c.colors.text-muted,
+            contents: "创建时间：16:32:08  ·  重试次数：0",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+
+          c1Acts = frame {
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            children: [c1Locate, c1Abort],
+
+            c1Locate = frame : btn.buttonSecondarySm {
+              label {
+                contents: "定位"
+              }
+            }
+
+            c1Abort = frame : btn.buttonDangerOutlineSm {
+              label {
+                contents: "终止"
+              }
+            }
+          }
+        }
+      }
+
+      // Card 2: Priority Waiting
+      cardPriority = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 8px}},
+        fill: c.colors.surface,
+        border: c.colors.border,
+        shadow: {
+          drop-shadow: {
+            color: c.colors.shadow-xs,
+            offset: point(0px, 1px),
+            blur-radius: 2px
+          }
+        },
+        corner-radius: l.lengths.radius-lg,
+        padding: [13px, 15px],
+        children: [c2Head, c2Footer],
+
+        c2Head = frame {
+          width: 100%,
+          layout: {
+            stack: {
+              justify-content: .space-between,
+              align-items: .center,
+              item-gap: 12px
+            }
+          },
+          children: [c2TitleWrap, c2Badges],
+
+          c2TitleWrap = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 9px}},
+            children: [c2Dot, c2Title],
+
+            c2Dot = shape : disp.dotPriority {}
+
+            c2Title = text {
+              fill: c.colors.text,
+              contents: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via RL",
+              font-size: t.font-sizes.card-title,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.bold
+            }
+          }
+
+          c2Badges = frame {
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            children: [c2Prio, c2Step, c2Tpl],
+
+            c2Prio = frame : disp.pillWarn {
+              label {
+                contents: "优先等待"
+              }
+            }
+
+            c2Step = frame : disp.pillIndigo {
+              label {
+                contents: "2/3"
+              }
+            }
+
+            c2Tpl = frame : disp.pillInfo {
+              label {
+                contents: "逐章精读"
+              }
+            }
+          }
+        }
+
+        c2Footer = frame {
+          width: 100%,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          border: {color: c.colors.separator, sides: .top},
+          padding: [8px, 0px, 0px],
+          children: [c2Meta, c2Acts],
+
+          c2Meta = text {
+            fill: c.colors.text-muted,
+            contents: "创建时间：16:33:14  ·  等待前置完成",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+
+          c2Acts = frame {
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            children: [c2Locate, c2Del],
+
+            c2Locate = frame : btn.buttonSecondarySm {
+              label {
+                contents: "定位"
+              }
+            }
+
+            c2Del = frame : btn.buttonSubtleSm {
+              label {
+                contents: "删除"
+              }
+            }
+          }
+        }
+      }
+
+      // Card 3: Failed with mono error block
+      cardFailed = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 9px}},
+        fill: c.colors.surface,
+        border: c.colors.danger-border,
+        shadow: {
+          drop-shadow: {
+            color: c.colors.shadow-xs,
+            offset: point(0px, 1px),
+            blur-radius: 2px
+          }
+        },
+        corner-radius: l.lengths.radius-lg,
+        padding: [13px, 15px],
+        children: [c3Head, c3TrackWrap, c3ErrBox, c3Footer],
+
+        c3Head = frame {
+          width: 100%,
+          layout: {
+            stack: {
+              justify-content: .space-between,
+              align-items: .center,
+              item-gap: 12px
+            }
+          },
+          children: [c3TitleWrap, c3Badges],
+
+          c3TitleWrap = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 9px}},
+            children: [c3Dot, c3Title],
+
+            c3Dot = shape : disp.dotFailed {}
+
+            c3Title = text {
+              fill: c.colors.text,
+              contents: "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+              font-size: t.font-sizes.card-title,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.bold
+            }
+          }
+
+          c3Badges = frame {
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            children: [c3FailBadge, c3Tpl],
+
+            c3FailBadge = frame : disp.pillDanger {
+              label {
+                contents: "失败于 38%"
+              }
+            }
+
+            c3Tpl = frame : disp.pillInfo {
+              label {
+                contents: "论文总结"
+              }
+            }
+          }
+        }
+
+        c3TrackWrap = frame {
+          width: 100%,
+          height: 4px,
+          fill: c.colors.active-bg,
+          corner-radius: l.lengths.radius-pill,
+          overflow: .clip,
+          children: c3Bar,
+
+          c3Bar = frame {
+            width: 38%,
+            height: 4px,
+            fill: c.colors.danger,
+            corner-radius: l.lengths.radius-pill
+          }
+        }
+
+        c3ErrBox = frame {
+          width: 100%,
+          layout: {stack: {justify-content: .space-between, item-gap: 10px}},
+          fill: c.colors.danger-bg,
+          border: c.colors.danger-border,
+          corner-radius: l.lengths.radius-sm,
+          padding: [8px, 11px],
+          children: [c3ErrText, c3CopyIcon],
+
+          c3ErrText = text {
+            width: 100%,
+            fill: c.colors.danger-fg,
+            contents: "HTTP 429 Too Many Requests: Rate limit exceeded for endpoint \"OpenAI Primary\" after 3 attempts.",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.mono,
+            font-style: t.font-styles.regular
+          }
+
+          c3CopyIcon = asset {
+            width: 14px,
+            height: 14px,
+            fill: c.colors.danger-fg,
+            contents: copyIcon
+          }
+        }
+
+        c3Footer = frame {
+          width: 100%,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          border: {color: c.colors.separator, sides: .top},
+          padding: [8px, 0px, 0px],
+          children: [c3Meta, c3Acts],
+
+          c3Meta = text {
+            fill: c.colors.text-muted,
+            contents: "创建时间：16:28:40  ·  重试次数：3",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+
+          c3Acts = frame {
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            children: [c3Copy, c3Locate, c3Retry, c3Del],
+
+            c3Copy = frame : btn.buttonSecondarySm {
+              label {
+                contents: "复制错误"
+              }
+            }
+
+            c3Locate = frame : btn.buttonSecondarySm {
+              label {
+                contents: "定位"
+              }
+            }
+
+            c3Retry = frame : btn.buttonPrimarySm {
+              label {
+                contents: "重试"
+              }
+            }
+
+            c3Del = frame : btn.buttonDangerOutlineSm {
+              label {
+                contents: "删除"
+              }
+            }
+          }
+        }
+      }
+
+      // Card 4: Completed
+      cardCompleted = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 8px}},
+        fill: c.colors.surface,
+        border: c.colors.border,
+        shadow: {
+          drop-shadow: {
+            color: c.colors.shadow-xs,
+            offset: point(0px, 1px),
+            blur-radius: 2px
+          }
+        },
+        corner-radius: l.lengths.radius-lg,
+        padding: [13px, 15px],
+        children: [c4Head, c4Summary, c4Footer],
+
+        c4Head = frame {
+          width: 100%,
+          layout: {
+            stack: {
+              justify-content: .space-between,
+              align-items: .center,
+              item-gap: 12px
+            }
+          },
+          children: [c4TitleWrap, c4Badges],
+
+          c4TitleWrap = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 9px}},
+            children: [c4Dot, c4Title],
+
+            c4Dot = shape : disp.dotCompleted {}
+
+            c4Title = text {
+              fill: c.colors.text,
+              contents: "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models",
+              font-size: t.font-sizes.card-title,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.bold
+            }
+          }
+
+          c4Badges = frame {
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            children: [c4Done, c4Tpl],
+
+            c4Done = frame : disp.pillSuccess {
+              label {
+                contents: "已完成"
+              }
+            }
+
+            c4Tpl = frame : disp.pillInfo {
+              label {
+                contents: "自动标签与归类"
+              }
+            }
+          }
+        }
+
+        c4Summary = text {
+          width: 100%,
+          fill: c.colors.success-fg,
+          contents: "输出摘要：已写入 4 个标签（LLM, CoT, 推理, 提示工程），归入「大模型 / 推理与规划」",
+          font-size: t.font-sizes.label,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        c4Footer = frame {
+          width: 100%,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          border: {color: c.colors.separator, sides: .top},
+          padding: [8px, 0px, 0px],
+          children: [c4Meta, c4Acts],
+
+          c4Meta = text {
+            fill: c.colors.text-muted,
+            contents: "创建时间：16:18:02  ·  完成时间：16:19:15",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+
+          c4Acts = frame {
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            children: [c4Loc, c4Del],
+
+            c4Loc = frame : btn.buttonSecondarySm {
+              label {
+                contents: "定位"
+              }
+            }
+
+            c4Del = frame : btn.buttonSubtleSm {
+              label {
+                contents: "删除"
+              }
+            }
+          }
+        }
+      }
+
+      // Card 5: Blocked
+      cardBlocked = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 8px}},
+        fill: c.colors.surface,
+        border: c.colors.warn-border,
+        shadow: {
+          drop-shadow: {
+            color: c.colors.shadow-xs,
+            offset: point(0px, 1px),
+            blur-radius: 2px
+          }
+        },
+        corner-radius: l.lengths.radius-lg,
+        padding: [13px, 15px],
+        children: [c5Head, c5Warn, c5Footer],
+
+        c5Head = frame {
+          width: 100%,
+          layout: {
+            stack: {
+              justify-content: .space-between,
+              align-items: .center,
+              item-gap: 12px
+            }
+          },
+          children: [c5TitleWrap, c5Badges],
+
+          c5TitleWrap = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 9px}},
+            children: [c5Dot, c5Title],
+
+            c5Dot = shape : disp.dotBlocked {}
+
+            c5Title = text {
+              fill: c.colors.text,
+              contents: "FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning",
+              font-size: t.font-sizes.card-title,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.bold
+            }
+          }
+
+          c5Badges = frame {
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            children: [c5Block, c5Step, c5Tpl],
+
+            c5Block = frame : disp.pillWarn {
+              label {
+                contents: "已阻断"
+              }
+            }
+
+            c5Step = frame : disp.pillIndigo {
+              label {
+                contents: "2/2"
+              }
+            }
+
+            c5Tpl = frame : disp.pillInfo {
+              label {
+                contents: "逐章精读"
+              }
+            }
+          }
+        }
+
+        c5Warn = text {
+          width: 100%,
+          fill: c.colors.warn-fg,
+          contents: "前置阻断：依赖的前置模板「论文总结」执行失败，重试前置任务后将自动恢复。",
+          font-size: t.font-sizes.label,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        c5Footer = frame {
+          width: 100%,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          border: {color: c.colors.separator, sides: .top},
+          padding: [8px, 0px, 0px],
+          children: [c5Meta, c5Acts],
+
+          c5Meta = text {
+            fill: c.colors.text-muted,
+            contents: "创建时间：16:28:41  ·  等待前置依赖",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+
+          c5Acts = frame {
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            children: [c5Loc, c5Retry, c5Del],
+
+            c5Loc = frame : btn.buttonSecondarySm {
+              label {
+                contents: "定位"
+              }
+            }
+
+            c5Retry = frame : btn.buttonSecondarySm {
+              label {
+                contents: "重试"
+              }
+            }
+
+            c5Del = frame : btn.buttonSubtleSm {
+              label {
+                contents: "删除"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

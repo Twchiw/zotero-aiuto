@@ -1,0 +1,349 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/components/modal.elyx" as modal
+import "design/components/buttons.elyx" as btn
+import "design/screens/settings-models.elyx" as models
+import "design/icons/check.svg" as checkIcon
+
+// 一键初始化配置向导 — Step 1 选择平台（叠加在模型平台页面 scrim 上）
+export modalSetupWizardScreen = frame {
+  meta: {code: "src/modules/views/SetupWizard.ts#showSetupWizard"},
+  left: 0px,
+  top: 0px,
+  width: l.lengths.window-width,
+  height: l.lengths.window-height,
+  corner-radius: l.lengths.radius-lg,
+  overflow: .clip,
+  children: [backdropView, scrim, wizardSheet],
+
+  backdropView = frame : models.settingsModelsScreen {
+    left: 0px,
+    top: 0px
+  }
+
+  scrim = frame {
+    left: 0px,
+    top: 0px,
+    width: l.lengths.window-width,
+    height: l.lengths.window-height,
+    fill: c.colors.scrim
+  }
+
+  wizardSheet = frame : modal.modalPanel {
+    left: 190px,
+    top: 150px,
+    width: 760px,
+
+    header {
+      title {
+        contents: "一键初始化配置"
+      }
+    }
+
+    body {
+      overrides: [
+        insert(stepper, after = .nil),
+        insert(subtitle, after = stepper),
+        insert(presetGrid, after = subtitle)
+      ]
+    }
+
+    footer {
+      overrides: [
+        insert(cancelBtn, after = .nil),
+        insert(nextBtn, after = cancelBtn)
+      ]
+    }
+
+    stepper = frame {
+      width: 100%,
+      layout: {stack: {align-items: .center, item-gap: 10px}},
+      fill: c.colors.surface-2,
+      border: c.colors.separator,
+      corner-radius: l.lengths.radius-md,
+      padding: [10px, 14px],
+      children: [st1, conn1, st2, conn2, st3],
+
+      st1 = frame {
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        children: [s1Idx, s1Lb],
+
+        s1Idx = frame {
+          width: 22px,
+          height: 22px,
+          layout: {stack: {justify-content: .center, align-items: .center}},
+          fill: c.colors.accent,
+          corner-radius: l.lengths.radius-pill,
+          children: s1Num,
+
+          s1Num = text {
+            fill: c.colors.accent-contrast,
+            contents: "1",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        s1Lb = text {
+          fill: c.colors.text,
+          contents: "选择平台",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+      }
+
+      conn1 = frame {
+        width: 100%,
+        height: 1px,
+        fill: c.colors.border-strong
+      }
+
+      st2 = frame {
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        children: [s2Idx, s2Lb],
+
+        s2Idx = frame {
+          width: 22px,
+          height: 22px,
+          layout: {stack: {justify-content: .center, align-items: .center}},
+          fill: c.colors.surface,
+          border: c.colors.border-strong,
+          corner-radius: l.lengths.radius-pill,
+          children: s2Num,
+
+          s2Num = text {
+            fill: c.colors.text-muted,
+            contents: "2",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        s2Lb = text {
+          fill: c.colors.text-muted,
+          contents: "配置密钥与模型",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+      }
+
+      conn2 = frame {
+        width: 100%,
+        height: 1px,
+        fill: c.colors.border-strong
+      }
+
+      st3 = frame {
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        children: [s3Idx, s3Lb],
+
+        s3Idx = frame {
+          width: 22px,
+          height: 22px,
+          layout: {stack: {justify-content: .center, align-items: .center}},
+          fill: c.colors.surface,
+          border: c.colors.border-strong,
+          corner-radius: l.lengths.radius-pill,
+          children: s3Num,
+
+          s3Num = text {
+            fill: c.colors.text-muted,
+            contents: "3",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        s3Lb = text {
+          fill: c.colors.text-muted,
+          contents: "确认并应用",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+      }
+    }
+
+    subtitle = text {
+      width: 100%,
+      fill: c.colors.text-secondary,
+      contents: "选择一个适合新安装插件的预设，按教程填入 API Key 后即可自动完成常用设置。",
+      font-size: t.font-sizes.body,
+      font-family: t.font-families.sans,
+      font-style: t.font-styles.regular
+    }
+
+    presetGrid = frame {
+      width: 100%,
+      layout: {
+        grid: {
+          columns: [1fr, 1fr, 1fr],
+          rows: .auto,
+          column-gap: 12px,
+          row-gap: 12px,
+          justify-items: .stretch,
+          align-items: .stretch
+        }
+      },
+      children: [pc1, pc2, pc3],
+
+      pc1 = frame {
+        width: 100%,
+        height: 100%,
+        layout: {stack: {direction: .column, item-gap: 8px}},
+        fill: c.colors.accent-tint,
+        border: {color: c.colors.accent, width: 1.5px},
+        corner-radius: l.lengths.radius-lg,
+        padding: [15px, 16px],
+        children: [pc1Head, pc1Desc],
+
+        pc1Head = frame {
+          width: 100%,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          children: [pc1Title, pc1Chk],
+
+          pc1Title = text {
+            fill: c.colors.text,
+            contents: "DeepSeek",
+            font-size: 15,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          pc1Chk = frame {
+            width: 20px,
+            height: 20px,
+            layout: {stack: {justify-content: .center, align-items: .center}},
+            fill: c.colors.accent,
+            corner-radius: l.lengths.radius-pill,
+            children: pc1Mark,
+
+            pc1Mark = asset {
+              width: 12px,
+              height: 12px,
+              fill: c.colors.accent-contrast,
+              contents: checkIcon
+            }
+          }
+        }
+
+        pc1Desc = text {
+          width: 100%,
+          fill: c.colors.text-secondary,
+          contents: "适合国内网络环境，价格低，作为 OpenAI 兼容端点快速接入。",
+          font-size: t.font-sizes.label,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      pc2 = frame {
+        width: 100%,
+        height: 100%,
+        layout: {stack: {direction: .column, item-gap: 8px}},
+        fill: c.colors.surface,
+        border: {color: c.colors.border, width: 1.5px},
+        corner-radius: l.lengths.radius-lg,
+        padding: [15px, 16px],
+        children: [pc2Head, pc2Desc],
+
+        pc2Head = frame {
+          width: 100%,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          children: [pc2Title, pc2Chk],
+
+          pc2Title = text {
+            fill: c.colors.text,
+            contents: "OpenAI",
+            font-size: 15,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          pc2Chk = frame {
+            width: 20px,
+            height: 20px,
+            fill: c.colors.surface,
+            border: {color: c.colors.border-strong, width: 1.5px},
+            corner-radius: l.lengths.radius-pill
+          }
+        }
+
+        pc2Desc = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "官方 Responses 接口，原生支持多模态 PDF 与高强度推理。",
+          font-size: t.font-sizes.label,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      pc3 = frame {
+        width: 100%,
+        height: 100%,
+        layout: {stack: {direction: .column, item-gap: 8px}},
+        fill: c.colors.surface,
+        border: {color: c.colors.border, width: 1.5px},
+        corner-radius: l.lengths.radius-lg,
+        padding: [15px, 16px],
+        children: [pc3Head, pc3Desc],
+
+        pc3Head = frame {
+          width: 100%,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          children: [pc3Title, pc3Chk],
+
+          pc3Title = text {
+            fill: c.colors.text,
+            contents: "Google Gemini",
+            font-size: 15,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          pc3Chk = frame {
+            width: 20px,
+            height: 20px,
+            fill: c.colors.surface,
+            border: {color: c.colors.border-strong, width: 1.5px},
+            corner-radius: l.lengths.radius-pill
+          }
+        }
+
+        pc3Desc = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "超长上下文窗口，直接上传原始 PDF 进行多轮深度精读。",
+          font-size: t.font-sizes.label,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+    }
+
+    cancelBtn = frame : btn.buttonSecondary {
+      label {
+        contents: "取消"
+      }
+    }
+
+    nextBtn = frame : btn.button {
+      label {
+        contents: "下一步"
+      }
+    }
+  }
+}

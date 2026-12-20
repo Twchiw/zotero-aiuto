@@ -1,0 +1,510 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/components/shell.elyx" as shell
+import "design/icons/sparkles.svg" as sparklesIcon
+import "design/icons/autoscan.svg" as autoscanIcon
+import "design/components/display.elyx" as disp
+import "design/images/logo.png" as appLogo
+import "design/icons/file-text.svg" as fileTextIcon
+import "design/icons/layers.svg" as layersIcon
+import "design/icons/external-link.svg" as extIcon
+
+// 关于页面 — App Hero + 项目简介引用 + 2×2 核心功能网格 + 项目信息表
+export settingsAboutScreen = frame : shell.appShell {
+  meta: {code: "src/modules/views/settings/AboutPage.ts#AboutPage"},
+  left: 0px,
+  top: 0px,
+  height: 980px,
+
+  mainPane {
+    overrides: [insert(pageScroll, after = .nil)]
+  }
+
+  navSidebar {
+    height: 100%,
+
+    configSection {
+      @with-variant(shell.sidebarItemActive)
+      navAbout {}
+    }
+  }
+
+  pageScroll = frame {
+    width: 100%,
+    height: 100%,
+    layout: {stack: {direction: .column, item-gap: 18px}},
+    fill: c.colors.bg,
+    overflow: .clip,
+    padding: [24px, 28px, 32px],
+    children: [pageHeader, heroCard, introGroup, featGroup, infoGroup],
+
+    pageHeader = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 4px}},
+      children: [phTitle, phSub],
+
+      phTitle = text {
+        fill: c.colors.text,
+        contents: "关于",
+        font-size: t.font-sizes.page-title,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+
+      phSub = text {
+        fill: c.colors.text-muted,
+        contents: "您的 Zotero AI 文献阅读与知识整理助手",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.regular
+      }
+    }
+
+    // Hero Card
+    heroCard = frame {
+      width: 100%,
+      layout: {
+        stack: {direction: .column, align-items: .center, item-gap: 10px}
+      },
+      fill: c.colors.surface,
+      border: c.colors.border,
+      shadow: {
+        drop-shadow: {
+          color: c.colors.shadow-xs,
+          offset: point(0px, 1px),
+          blur-radius: 2px
+        }
+      },
+      corner-radius: l.lengths.radius-xl,
+      padding: [24px, 24px, 22px],
+      children: [logoFrame, titleRow, sloganRow],
+
+      logoFrame = frame {
+        width: 68px,
+        height: 68px,
+        fill: {image: {ref: appLogo, sizing: .fit}},
+        shadow: {
+          drop-shadow: {
+            color: c.colors.shadow-sm,
+            offset: point(0px, 2px),
+            blur-radius: 6px
+          }
+        },
+        corner-radius: 16px,
+        overflow: .clip
+      }
+
+      titleRow = frame {
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        children: [appName, verPill],
+
+        appName = text {
+          fill: c.colors.text,
+          contents: "zotero-aiuto",
+          font-size: 22,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        verPill = frame : disp.pillInfo {
+          label {
+            contents: "v5.2.0"
+          }
+        }
+      }
+
+      sloganRow = frame {
+        layout: {stack: {align-items: .center, item-gap: 6px}},
+        children: [slIcon, slText],
+
+        slIcon = asset {
+          width: 14px,
+          height: 14px,
+          fill: c.colors.accent,
+          contents: sparklesIcon
+        }
+
+        slText = text {
+          fill: c.colors.text-secondary,
+          contents: "您只负责思考，zotero-aiuto 负责为您的阅读扫清障碍",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+    }
+
+    // Intro Card
+    introGroup = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 8px}},
+      children: [igTitle, igCard],
+
+      igTitle = text {
+        fill: c.colors.text,
+        contents: "项目简介",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+
+      igCard = frame : disp.insetCard {
+        width: 100%,
+        padding-top: 16px,
+        padding-left: 18px,
+        padding-bottom: 16px,
+        padding-right: 18px,
+        layout.stack.direction: .column,
+        layout.stack.item-gap: 10px,
+        overrides: [
+          insert(quoteBox, after = .nil),
+          insert(introBody, after = quoteBox)
+        ],
+
+        quoteBox = frame {
+          width: 100%,
+          layout: {stack: {direction: .column, item-gap: 3px}},
+          fill: c.colors.accent-tint,
+          border: {color: c.colors.accent, width: 3px, sides: .left},
+          corner-radius: l.lengths.radius-sm,
+          padding: [10px, 14px],
+          children: [q1, q2],
+
+          q1 = text {
+            fill: c.colors.text,
+            contents: "文献下载一时爽，打开阅读火葬场。",
+            font-size: t.font-sizes.card-title,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+
+          q2 = text {
+            fill: c.colors.text,
+            contents: "天书难啃骨头硬，助手嚼碎再喂粮。",
+            font-size: t.font-sizes.card-title,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+        }
+
+        introBody = text {
+          width: 100%,
+          fill: c.colors.text-secondary,
+          contents: "您只管像往常一样把文献丢进 Zotero，剩下的体力活全交给 zotero-aiuto！助手会自动帮您精读论文，将文章揉碎了总结为笔记，让您“十分钟完全了解”这篇论文！",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+    }
+
+    // 2x2 Features Grid
+    featGroup = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 8px}},
+      children: [fgTitle, fgGrid],
+
+      fgTitle = text {
+        fill: c.colors.text,
+        contents: "核心功能",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+
+      fgGrid = frame {
+        width: 100%,
+        layout: {
+          grid: {
+            columns: [1fr, 1fr],
+            rows: .auto,
+            column-gap: 12px,
+            row-gap: 12px,
+            justify-items: .stretch,
+            align-items: .stretch
+          }
+        },
+        children: [fc1, fc2, fc3, fc4],
+
+        fc1 = frame {
+          width: 100%,
+          height: 100%,
+          layout: {stack: {direction: .column, item-gap: 7px}},
+          fill: c.colors.surface,
+          border: c.colors.border,
+          corner-radius: l.lengths.radius-lg,
+          padding: 16px,
+          children: [fc1Ic, fc1T, fc1D],
+
+          fc1Ic = asset {
+            width: 18px,
+            height: 18px,
+            fill: c.colors.accent,
+            contents: autoscanIcon
+          }
+
+          fc1T = text {
+            fill: c.colors.text,
+            contents: "自动扫描与流水线",
+            font-size: t.font-sizes.card-title,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          fc1D = text {
+            width: 100%,
+            fill: c.colors.text-muted,
+            contents: "后台监听新导入或归入目标合集的文献，按自定义顺序串联执行多份处理模板，无需手动逐篇操作。",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+        }
+
+        fc2 = frame {
+          width: 100%,
+          height: 100%,
+          layout: {stack: {direction: .column, item-gap: 7px}},
+          fill: c.colors.surface,
+          border: c.colors.border,
+          corner-radius: l.lengths.radius-lg,
+          padding: 16px,
+          children: [fc2Ic, fc2T, fc2D],
+
+          fc2Ic = asset {
+            width: 18px,
+            height: 18px,
+            fill: c.colors.accent,
+            contents: fileTextIcon
+          }
+
+          fc2T = text {
+            fill: c.colors.text,
+            contents: "统一多模板引擎",
+            font-size: t.font-sizes.card-title,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          fc2D = text {
+            width: 100%,
+            fill: c.colors.text-muted,
+            contents: "内置论文总结、逐章精读（支持断点续跑）与自动标签/合集归类，并支持自定义多步骤提示词与跳过规则。",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+        }
+
+        fc3 = frame {
+          width: 100%,
+          height: 100%,
+          layout: {stack: {direction: .column, item-gap: 7px}},
+          fill: c.colors.surface,
+          border: c.colors.border,
+          corner-radius: l.lengths.radius-lg,
+          padding: 16px,
+          children: [fc3Ic, fc3T, fc3D],
+
+          fc3Ic = asset {
+            width: 18px,
+            height: 18px,
+            fill: c.colors.accent,
+            contents: layersIcon
+          }
+
+          fc3T = text {
+            fill: c.colors.text,
+            contents: "随时待命（右键与批量扫描）",
+            font-size: t.font-sizes.card-title,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          fc3D = text {
+            width: 100%,
+            fill: c.colors.text-muted,
+            contents: "既可在右键菜单一键运行指定模板或组合重跑，也可在批量扫描视图按合集树筛选全库文献统一入队。",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+        }
+
+        fc4 = frame {
+          width: 100%,
+          height: 100%,
+          layout: {stack: {direction: .column, item-gap: 7px}},
+          fill: c.colors.surface,
+          border: c.colors.border,
+          corner-radius: l.lengths.radius-lg,
+          padding: 16px,
+          children: [fc4Ic, fc4T, fc4D],
+
+          fc4Ic = asset {
+            width: 18px,
+            height: 18px,
+            fill: c.colors.accent,
+            contents: sparklesIcon
+          }
+
+          fc4T = text {
+            fill: c.colors.text,
+            contents: "多模型与三模式解析",
+            font-size: t.font-sizes.card-title,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          fc4D = text {
+            width: 100%,
+            fill: c.colors.text-muted,
+            contents: "支持多平台模型路由与模板级独立模型绑定，灵活切换多模态 PDF Base64、文本提取或 MinerU 解析。",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+        }
+      }
+    }
+
+    // Project info table
+    infoGroup = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 8px}},
+      children: [infTitle, infCard],
+
+      infTitle = text {
+        fill: c.colors.text,
+        contents: "项目信息",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+
+      infCard = frame : disp.insetCard {
+        width: 100%,
+        overrides: [
+          insert(ir1, after = .nil),
+          insert(ir2, after = ir1),
+          insert(ir3, after = ir2)
+        ],
+
+        ir1 = frame : disp.settingRow {
+          width: 100%,
+          padding-top: 10px,
+          padding-left: 16px,
+          padding-bottom: 10px,
+          padding-right: 16px,
+
+          info {
+            desc {
+              display: .none
+            }
+
+            title {
+              contents: "名称 / 版本"
+            }
+          }
+
+          controlSlot {
+            overrides: [insert(v1, after = .nil)]
+          }
+
+          v1 = text {
+            fill: c.colors.text-secondary,
+            contents: "zotero-aiuto  ·  v5.2.0",
+            font-size: t.font-sizes.body,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+        }
+
+        ir2 = frame : disp.settingRow {
+          width: 100%,
+          padding-top: 10px,
+          padding-bottom: 10px,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          controlSlot {
+            overrides: [insert(lk1, after = .nil)]
+          }
+
+          info {
+            desc {
+              display: .none
+            }
+
+            title {
+              contents: "GitHub 仓库"
+            }
+          }
+
+          lk1 = frame {
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [lk1T, lk1I],
+
+            lk1T = text {
+              fill: c.colors.info-fg,
+              contents: "https://github.com/Twchiw/zotero-aiuto",
+              font-size: t.font-sizes.body,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.medium
+            }
+
+            lk1I = asset {
+              width: 13px,
+              height: 13px,
+              fill: c.colors.info-fg,
+              contents: extIcon
+            }
+          }
+        }
+
+        ir3 = frame : disp.settingRow {
+          width: 100%,
+          padding-top: 10px,
+          padding-bottom: 10px,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          controlSlot {
+            overrides: [insert(lk2, after = .nil)]
+          }
+
+          info {
+            desc {
+              display: .none
+            }
+
+            title {
+              contents: "问题反馈"
+            }
+          }
+
+          lk2 = frame {
+            layout: {stack: {align-items: .center, item-gap: 5px}},
+            children: [lk2T, lk2I],
+
+            lk2T = text {
+              fill: c.colors.info-fg,
+              contents: "https://github.com/Twchiw/zotero-aiuto/issues",
+              font-size: t.font-sizes.body,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.medium
+            }
+
+            lk2I = asset {
+              width: 13px,
+              height: 13px,
+              fill: c.colors.info-fg,
+              contents: extIcon
+            }
+          }
+        }
+      }
+    }
+  }
+}

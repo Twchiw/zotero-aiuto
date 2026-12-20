@@ -1,0 +1,637 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/components/shell.elyx" as shell
+import "design/components/buttons.elyx" as btn
+import "design/components/controls.elyx" as ctrl
+import "design/components/display.elyx" as disp
+import "design/icons/arrow-up.svg" as arrowUpIcon
+import "design/icons/arrow-down.svg" as arrowDownIcon
+import "design/icons/trash.svg" as trashIcon
+
+// 模板管理设置页 — 模板切换器 + 分段 Tab（基础与触发 / 步骤流水线 / 动作与输出）+ 保存栏
+export settingsTemplatesScreen = frame : shell.appShell {
+  meta: {
+    code: "src/modules/views/settings/TemplatesSettingsPage.ts#TemplatesSettingsPage"
+  },
+  left: 0px,
+  top: 0px,
+  height: 900px,
+
+  mainPane {
+    overrides: [insert(pageScroll, after = .nil)]
+  }
+
+  navSidebar {
+    height: 100%,
+
+    configSection {
+      @with-variant(shell.sidebarItemActive)
+      navTemplates {}
+    }
+  }
+
+  pageScroll = frame {
+    width: 100%,
+    height: 100%,
+    layout: {stack: {direction: .column, item-gap: 14px}},
+    fill: c.colors.bg,
+    overflow: .clip,
+    padding: [24px, 28px, 28px],
+    children: [
+      pageHeader,
+      switcherCard,
+      segWrap,
+      stepGroup,
+      actionGroup,
+      saveBar
+    ],
+
+    pageHeader = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 6px}},
+      children: [phTop, phSub],
+
+      phTop = frame {
+        width: 100%,
+        layout: {
+          stack: {
+            justify-content: .space-between,
+            align-items: .center,
+            item-gap: 16px
+          }
+        },
+        children: [phTitle, phActs],
+
+        phTitle = text {
+          fill: c.colors.text,
+          contents: "模板管理",
+          font-size: t.font-sizes.page-title,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        phActs = frame {
+          layout: {stack: {align-items: .center, item-gap: 6px}},
+          children: [expAllBtn, impBtn, newBtn],
+
+          expAllBtn = frame : btn.buttonSecondarySm {
+            label {
+              contents: "全量导出"
+            }
+          }
+
+          impBtn = frame : btn.buttonSecondarySm {
+            label {
+              contents: "导入 JSON"
+            }
+          }
+
+          newBtn = frame : btn.buttonPrimarySm {
+            label {
+              contents: "新建模板"
+            }
+          }
+        }
+      }
+
+      phSub = text {
+        width: 100%,
+        fill: c.colors.text-muted,
+        contents: "统一管理单轮总结、逐章精读、自动打标签、合集归类及自定义处理模板。保存后自动同步状态列与右键菜单。",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.regular
+      }
+    }
+
+    // Template switcher bar
+    switcherCard = frame {
+      width: 100%,
+      layout: {
+        stack: {
+          justify-content: .space-between,
+          align-items: .center,
+          item-gap: 12px
+        }
+      },
+      fill: c.colors.surface,
+      border: c.colors.border,
+      shadow: {
+        drop-shadow: {
+          color: c.colors.shadow-xs,
+          offset: point(0px, 1px),
+          blur-radius: 2px
+        }
+      },
+      corner-radius: l.lengths.radius-lg,
+      padding: [10px, 14px],
+      children: [swLeft, swRight],
+
+      swLeft = frame {
+        layout: {stack: {align-items: .center, item-gap: 10px}},
+        children: [swDot, swSelect, swMeta],
+
+        swDot = shape : disp.dotCompleted {}
+
+        swSelect = frame : ctrl.selectInput {
+          width: 240px,
+
+          valueLabel {
+            contents: "逐章精读 [内置]"
+          }
+        }
+
+        swMeta = frame {
+          layout: {stack: {align-items: .center, item-gap: 6px}},
+          children: [mBuiltin, mSteps, mDirty],
+
+          mBuiltin = frame : disp.pillInfo {
+            label {
+              contents: "内置"
+            }
+          }
+
+          mSteps = frame : disp.pillIndigo {
+            label {
+              contents: "2 步"
+            }
+          }
+
+          mDirty = frame : disp.pillWarn {
+            label {
+              contents: "未保存"
+            }
+          }
+        }
+      }
+
+      swRight = frame {
+        layout: {stack: {align-items: .center, item-gap: 6px}},
+        children: [dupBtn, expBtn, rstBtn],
+
+        dupBtn = frame : btn.buttonSecondarySm {
+          label {
+            contents: "复制模板"
+          }
+        }
+
+        expBtn = frame : btn.buttonSecondarySm {
+          label {
+            contents: "导出 JSON"
+          }
+        }
+
+        rstBtn = frame : btn.buttonDangerOutlineSm {
+          label {
+            contents: "重置为默认"
+          }
+        }
+      }
+    }
+
+    // Segmented Tabs
+    segWrap = frame {
+      width: 100%,
+      layout: {stack: {justify-content: .space-between, align-items: .center}},
+      children: [tabs, summaryText],
+
+      tabs = frame : ctrl.segmentedTrack {
+        overrides: [
+          insert(tab1, after = .nil),
+          insert(tab2, after = tab1),
+          insert(tab3, after = tab2)
+        ],
+
+        tab1 = frame : ctrl.segmentedItem {
+          label {
+            contents: "基础与触发"
+          }
+        }
+
+        tab2 = frame : ctrl.segmentedItemActive {
+          label {
+            contents: "步骤流水线"
+          }
+        }
+
+        tab3 = frame : ctrl.segmentedItem {
+          label {
+            contents: "动作与输出"
+          }
+        }
+      }
+
+      summaryText = text {
+        fill: c.colors.text-muted,
+        contents: "共 2 个步骤 · 1 个最终输出动作",
+        font-size: t.font-sizes.label,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.regular
+      }
+    }
+
+    // Step Pipeline Group
+    stepGroup = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 10px}},
+      children: [step1, step2],
+
+      // Step 1: Single round overview
+      step1 = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 10px}},
+        fill: c.colors.surface,
+        border: c.colors.border,
+        shadow: {
+          drop-shadow: {
+            color: c.colors.shadow-xs,
+            offset: point(0px, 1px),
+            blur-radius: 2px
+          }
+        },
+        corner-radius: l.lengths.radius-lg,
+        padding: [12px, 14px],
+        children: [s1Head, s1Prompt],
+
+        s1Head = frame {
+          width: 100%,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          children: [s1Left, s1Acts],
+
+          s1Left = frame {
+            layout: {stack: {align-items: .center, item-gap: 8px}},
+            children: [s1Idx, s1Name, s1Mode],
+
+            s1Idx = frame : disp.pillInfo {
+              label {
+                contents: "步骤 1"
+              }
+            }
+
+            s1Name = text {
+              fill: c.colors.text,
+              contents: "全文概览与章节规划",
+              font-size: t.font-sizes.card-title,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.bold
+            }
+
+            s1Mode = frame : disp.pill {
+              label {
+                contents: "单轮执行 (single)"
+              }
+            }
+          }
+
+          s1Acts = frame {
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            children: [s1Up, s1Dn, s1Del],
+
+            s1Up = frame : btn.buttonIconSm {
+              opacity: 0.35,
+
+              glyph {
+                contents: arrowUpIcon
+              }
+            }
+
+            s1Dn = frame : btn.buttonIconSm {
+              glyph {
+                contents: arrowDownIcon
+              }
+            }
+
+            s1Del = frame : btn.buttonIconSm {
+              glyph {
+                fill[0].color: c.colors.danger-fg,
+                contents: trashIcon
+              }
+            }
+          }
+        }
+
+        s1Prompt = frame : ctrl.textArea {
+          width: 100%,
+          height: 62px,
+
+          bodyText {
+            contents: "请通读 {{title}} 并提取完整章节结构，输出严格 JSON 数组用于后续逐章精读循环。"
+          }
+        }
+      }
+
+      // Step 2: Chapter loop (expanded full settings)
+      step2 = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 10px}},
+        fill: c.colors.surface,
+        border: c.colors.accent-border,
+        shadow: {
+          drop-shadow: {
+            color: c.colors.shadow-sm,
+            offset: point(0px, 1px),
+            blur-radius: 3px
+          }
+        },
+        corner-radius: l.lengths.radius-lg,
+        padding: [12px, 14px],
+        children: [s2Head, s2Params, s2PromptLabel, s2Vars, s2Prompt],
+
+        s2Head = frame {
+          width: 100%,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          children: [s2Left, s2Acts],
+
+          s2Left = frame {
+            layout: {stack: {align-items: .center, item-gap: 8px}},
+            children: [s2Idx, s2Name, s2Mode],
+
+            s2Idx = frame : disp.pillIndigo {
+              label {
+                contents: "步骤 2"
+              }
+            }
+
+            s2Name = text {
+              fill: c.colors.text,
+              contents: "逐章深度精读",
+              font-size: t.font-sizes.card-title,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.bold
+            }
+
+            s2Mode = frame : disp.pillIndigo {
+              label {
+                contents: "逐章循环 (chapter_loop)"
+              }
+            }
+          }
+
+          s2Acts = frame {
+            layout: {stack: {align-items: .center, item-gap: 4px}},
+            children: [s2Up, s2Dn, s2Del],
+
+            s2Up = frame : btn.buttonIconSm {
+              glyph {
+                contents: arrowUpIcon
+              }
+            }
+
+            s2Dn = frame : btn.buttonIconSm {
+              opacity: 0.35,
+
+              glyph {
+                contents: arrowDownIcon
+              }
+            }
+
+            s2Del = frame : btn.buttonIconSm {
+              glyph {
+                fill[0].color: c.colors.danger-fg,
+                contents: trashIcon
+              }
+            }
+          }
+        }
+
+        s2Params = frame {
+          width: 100%,
+          layout: {stack: {item-gap: 10px}},
+          fill: c.colors.bg,
+          border: c.colors.separator,
+          corner-radius: l.lengths.radius-sm,
+          padding: [10px, 12px],
+          children: [pMax, pCtx, pConc],
+
+          pMax = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            children: [pMaxLb, pMaxIn],
+
+            pMaxLb = text {
+              fill: c.colors.text-muted,
+              contents: "最大章节数",
+              font-size: t.font-sizes.meta,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.medium
+            }
+
+            pMaxIn = frame : ctrl.textInput {
+              width: 100%,
+
+              valueText {
+                contents: "12"
+              }
+            }
+          }
+
+          pCtx = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            children: [pCtxLb, pCtxSel],
+
+            pCtxLb = text {
+              fill: c.colors.text-muted,
+              contents: "上下文策略",
+              font-size: t.font-sizes.meta,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.medium
+            }
+
+            pCtxSel = frame : ctrl.selectInput {
+              width: 100%,
+
+              valueLabel {
+                contents: "无上下文 (none)"
+              }
+            }
+          }
+
+          pConc = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            children: [pConcLb, pConcIn],
+
+            pConcLb = text {
+              fill: c.colors.text-muted,
+              contents: "章节并发数 (1-8)",
+              font-size: t.font-sizes.meta,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.medium
+            }
+
+            pConcIn = frame : ctrl.textInput {
+              width: 100%,
+
+              valueText {
+                contents: "3"
+              }
+            }
+          }
+        }
+
+        s2PromptLabel = text {
+          fill: c.colors.text-secondary,
+          contents: "提示词模板",
+          font-size: t.font-sizes.label,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+
+        s2Vars = frame {
+          width: 100%,
+          layout: {
+            stack: {
+              align-items: .center,
+              item-gap: 6px,
+              wrap: .true,
+              line-gap: 4px
+            }
+          },
+          children: [vLb, v1, v2, v3, v4],
+
+          vLb = text {
+            fill: c.colors.text-muted,
+            contents: "点击插入变量：",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+
+          v1 = frame : disp.pill {
+            label {
+              contents: "{{title}}"
+            }
+          }
+
+          v2 = frame : disp.pill {
+            label {
+              contents: "{{chapter_title}}"
+            }
+          }
+
+          v3 = frame : disp.pill {
+            label {
+              contents: "{{chapter_focus}}"
+            }
+          }
+
+          v4 = frame : disp.pill {
+            label {
+              contents: "{{output_language}}"
+            }
+          }
+        }
+
+        s2Prompt = frame : ctrl.textArea {
+          width: 100%,
+          height: 82px,
+
+          bodyText {
+            contents: "针对论文《{{title}}》的章节「{{chapter_title}}」，围绕 {{chapter_focus}} 逐段精读，保留关键公式与实验数据，使用 {{output_language}} 输出结构化 Markdown。"
+          }
+        }
+      }
+    }
+
+    // Quick Actions preview strip
+    actionGroup = frame {
+      width: 100%,
+      layout: {
+        stack: {
+          justify-content: .space-between,
+          align-items: .center,
+          item-gap: 12px
+        }
+      },
+      fill: c.colors.surface,
+      border: c.colors.border,
+      corner-radius: l.lengths.radius-lg,
+      padding: [10px, 14px],
+      children: [agLeft, agRight],
+
+      agLeft = frame {
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        children: [agTitle, agBadge],
+
+        agTitle = text {
+          fill: c.colors.text-secondary,
+          contents: "新增步骤或挂载动作",
+          font-size: t.font-sizes.label,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+
+        agBadge = frame : disp.pillSuccess {
+          label {
+            contents: "已启用断点续跑骨架笔记"
+          }
+        }
+      }
+
+      agRight = frame {
+        layout: {stack: {align-items: .center, item-gap: 6px}},
+        children: [addStepBtn, addNoteBtn, addTagBtn],
+
+        addStepBtn = frame : btn.buttonSecondarySm {
+          label {
+            contents: "+ 新增步骤"
+          }
+        }
+
+        addNoteBtn = frame : btn.buttonSecondarySm {
+          label {
+            contents: "+ 写入笔记"
+          }
+        }
+
+        addTagBtn = frame : btn.buttonSecondarySm {
+          label {
+            contents: "+ 自动打标签"
+          }
+        }
+      }
+    }
+
+    // Sticky Save Bar
+    saveBar = frame {
+      width: 100%,
+      layout: {stack: {justify-content: .space-between, align-items: .center}},
+      fill: c.colors.warn-bg,
+      border: c.colors.warn-border,
+      corner-radius: l.lengths.radius-lg,
+      padding: [10px, 14px],
+      children: [sbStatus, sbActs],
+
+      sbStatus = text {
+        fill: c.colors.warn-fg,
+        contents: "当前模板「逐章精读」有未保存的更改",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.medium
+      }
+
+      sbActs = frame {
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        children: [discardBtn, saveBtn],
+
+        discardBtn = frame : btn.buttonSecondarySm {
+          label {
+            contents: "放弃更改"
+          }
+        }
+
+        saveBtn = frame : btn.buttonPrimarySm {
+          label {
+            contents: "保存模板"
+          }
+        }
+      }
+    }
+  }
+}

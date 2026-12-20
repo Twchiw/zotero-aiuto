@@ -1,0 +1,192 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/icons/plus.svg" as plusIcon
+
+// zotero-aiuto — Buttons (macOS Sequoia .ai-btn)
+// Source: src/modules/views/ui/components.ts#createButton
+@variants(
+  buttonSecondary,
+  buttonSubtle,
+  buttonDanger,
+  buttonDangerOutline,
+  buttonPrimarySm,
+  buttonSecondarySm,
+  buttonSubtleSm,
+  buttonDangerOutlineSm
+)
+export button = frame {
+  meta: {code: "src/modules/views/ui/components.ts#createButton"},
+  left: 48px,
+  top: 48px,
+  height: l.lengths.btn-height-md,
+  layout: {
+    stack: {justify-content: .center, align-items: .center, item-gap: 6px}
+  },
+  fill: c.colors.accent,
+  shadow: {
+    drop-shadow: {
+      color: c.colors.shadow-xs,
+      offset: point(0px, 1px),
+      blur-radius: 2px
+    }
+  },
+  corner-radius: l.lengths.radius-sm,
+  padding: [0px, 14px],
+  children: label,
+
+  label = text {
+    fill: c.colors.accent-contrast,
+    contents: "主要按钮",
+    font-size: t.font-sizes.body,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.medium
+  }
+}
+
+export buttonSecondary = frame : button {
+  left: 200px,
+  top: 48px,
+  border[0].color: c.colors.border-strong,
+  fill[0].color: c.colors.surface,
+
+  label {
+    fill[0].color: c.colors.text,
+    contents: "次要按钮"
+  }
+}
+
+export buttonSubtle = frame : button {
+  left: 352px,
+  top: 48px,
+  fill[0].color: .transparent,
+  shadow[0].drop-shadow.blur-radius: 0px,
+  shadow[0].drop-shadow.color: .transparent,
+  shadow[0].drop-shadow.offset: [0px, 0px],
+  shadow[0].drop-shadow.visible: .false,
+
+  label {
+    fill[0].color: c.colors.text-secondary,
+    contents: "轻量按钮"
+  }
+}
+
+export buttonDanger = frame : button {
+  left: 504px,
+  top: 48px,
+  fill[0].color: c.colors.danger,
+
+  label {
+    contents: "危险操作"
+  }
+}
+
+export buttonDangerOutline = frame : button {
+  left: 656px,
+  top: 48px,
+  border[0].color: c.colors.danger-border,
+  fill[0].color: c.colors.danger-bg,
+  shadow[0].drop-shadow.blur-radius: 0px,
+  shadow[0].drop-shadow.color: .transparent,
+  shadow[0].drop-shadow.offset: [0px, 0px],
+  shadow[0].drop-shadow.visible: .false,
+
+  label {
+    fill[0].color: c.colors.danger-fg,
+    contents: "删除"
+  }
+}
+
+export buttonPrimarySm = frame : button {
+  left: 48px,
+  top: 136px,
+  height: l.lengths.btn-height-sm,
+  corner-radius: l.lengths.radius-xs,
+  padding-top: 0px,
+  padding-left: 11px,
+  padding-bottom: 0px,
+  padding-right: 11px,
+
+  label {
+    contents: "新建模板",
+    font-size: t.font-sizes.label
+  }
+}
+
+export buttonSecondarySm = frame : button {
+  left: 200px,
+  top: 136px,
+  height: l.lengths.btn-height-sm,
+  corner-radius: l.lengths.radius-xs,
+  padding-left: 11px,
+  padding-right: 11px,
+  border[0].color: c.colors.border-strong,
+  fill[0].color: c.colors.surface,
+
+  label {
+    fill[0].color: c.colors.text,
+    contents: "导入 JSON",
+    font-size: t.font-sizes.label
+  }
+}
+
+export buttonSubtleSm = frame : button {
+  left: 352px,
+  top: 136px,
+  height: l.lengths.btn-height-sm,
+  corner-radius: l.lengths.radius-xs,
+  padding-left: 10px,
+  padding-right: 10px,
+  fill[0].color: .transparent,
+  shadow[0].drop-shadow.blur-radius: 0px,
+  shadow[0].drop-shadow.color: .transparent,
+  shadow[0].drop-shadow.offset: [0px, 0px],
+  shadow[0].drop-shadow.visible: .false,
+
+  label {
+    fill[0].color: c.colors.text-secondary,
+    contents: "取消",
+    font-size: t.font-sizes.label
+  }
+}
+
+export buttonDangerOutlineSm = frame : button {
+  left: 504px,
+  top: 136px,
+  height: l.lengths.btn-height-sm,
+  corner-radius: l.lengths.radius-xs,
+  padding-left: 11px,
+  padding-right: 11px,
+  border[0].color: c.colors.danger-border,
+  fill[0].color: c.colors.danger-bg,
+  shadow[0].drop-shadow.blur-radius: 0px,
+  shadow[0].drop-shadow.color: .transparent,
+  shadow[0].drop-shadow.offset: [0px, 0px],
+  shadow[0].drop-shadow.visible: .false,
+
+  label {
+    fill[0].color: c.colors.danger-fg,
+    contents: "清空已完成",
+    font-size: t.font-sizes.label
+  }
+}
+
+export buttonIconSm = frame {
+  meta: {code: "src/modules/views/ui/components.ts#createButton"},
+  left: 700px,
+  top: 136px,
+  width: 26px,
+  height: 26px,
+  layout: {stack: {justify-content: .center, align-items: .center}},
+  fill: c.colors.surface,
+  border: c.colors.border-strong,
+  corner-radius: l.lengths.radius-xs,
+  children: glyph,
+
+  glyph = asset {
+    width: 14px,
+    height: 14px,
+    fill: c.colors.text-secondary,
+    contents: plusIcon
+  }
+}

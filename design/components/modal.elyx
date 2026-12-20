@@ -1,0 +1,80 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/icons/x.svg" as closeIcon
+
+// zotero-aiuto — macOS Modal Sheet
+// Source: src/modules/views/ui/components.ts#openModalSheet
+export modalPanel = frame {
+  meta: {code: "src/modules/views/ui/components.ts#openModalSheet"},
+  left: 48px,
+  top: 48px,
+  width: 580px,
+  layout: {stack: {direction: .column}},
+  fill: c.colors.surface-elevated,
+  border: c.colors.border,
+  shadow: {
+    drop-shadow: {
+      color: c.colors.shadow-modal,
+      offset: point(0px, 24px),
+      blur-radius: 60px
+    }
+  },
+  corner-radius: l.lengths.radius-xl,
+  overflow: .clip,
+  children: [header, body, footer],
+
+  header = frame {
+    width: 100%,
+    layout: {
+      stack: {
+        justify-content: .space-between,
+        align-items: .center,
+        item-gap: 12px
+      }
+    },
+    border: {color: c.colors.separator, sides: .bottom},
+    padding: [16px, 20px],
+    children: [title, closeBtn],
+
+    title = text {
+      fill: c.colors.text,
+      contents: "弹窗标题",
+      font-size: t.font-sizes.modal-title,
+      font-family: t.font-families.sans,
+      font-style: t.font-styles.bold
+    }
+
+    closeBtn = frame {
+      width: 26px,
+      height: 26px,
+      layout: {stack: {justify-content: .center, align-items: .center}},
+      fill: .transparent,
+      corner-radius: l.lengths.radius-xs,
+      children: closeGlyph,
+
+      closeGlyph = asset {
+        width: 15px,
+        height: 15px,
+        fill: c.colors.text-muted,
+        contents: closeIcon
+      }
+    }
+  }
+
+  body = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: 14px}},
+    padding: [18px, 20px]
+  }
+
+  footer = frame {
+    width: 100%,
+    layout: {
+      stack: {justify-content: .end, align-items: .center, item-gap: 8px}
+    },
+    fill: c.colors.surface-2,
+    border: {color: c.colors.separator, sides: .top},
+    padding: [14px, 20px]
+  }
+}

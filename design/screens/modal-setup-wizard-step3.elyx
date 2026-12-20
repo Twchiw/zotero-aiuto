@@ -1,0 +1,624 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/components/modal.elyx" as modal
+import "design/components/buttons.elyx" as btn
+import "design/components/display.elyx" as disp
+import "design/screens/settings-models.elyx" as models
+import "design/icons/check.svg" as checkIcon
+
+// 一键初始化配置向导 — Step 3 确认并应用（完整配置变更对照表 + 警告提示）
+export modalSetupWizardStep3Screen = frame {
+  meta: {code: "src/modules/views/SetupWizard.ts#renderSetupPresetConfirmStep"},
+  left: 0px,
+  top: 0px,
+  width: l.lengths.window-width,
+  height: 880px,
+  corner-radius: l.lengths.radius-lg,
+  overflow: .clip,
+  children: [backdropView, scrim, wizardSheet],
+
+  backdropView = frame : models.settingsModelsScreen {
+    left: 0px,
+    top: 0px,
+    height: 880px,
+
+    navSidebar {
+      height: 100%
+    }
+  }
+
+  scrim = frame {
+    left: 0px,
+    top: 0px,
+    width: l.lengths.window-width,
+    height: 880px,
+    fill: c.colors.scrim
+  }
+
+  wizardSheet = frame : modal.modalPanel {
+    left: 190px,
+    top: 56px,
+    width: 760px,
+
+    header {
+      title {
+        contents: "保存并应用配置"
+      }
+    }
+
+    body {
+      overrides: [
+        insert(stepper, after = .nil),
+        insert(subtitle, after = stepper),
+        insert(diffTable, after = subtitle),
+        insert(warnNotice, after = diffTable)
+      ]
+    }
+
+    footer {
+      overrides: [
+        insert(backBtn, after = .nil),
+        insert(applyBtn, after = backBtn)
+      ]
+    }
+
+    stepper = frame {
+      width: 100%,
+      layout: {stack: {align-items: .center, item-gap: 10px}},
+      fill: c.colors.surface-2,
+      border: c.colors.separator,
+      corner-radius: l.lengths.radius-md,
+      padding: [10px, 14px],
+      children: [st1, conn1, st2, conn2, st3],
+
+      st1 = frame {
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        children: [s1Idx, s1Lb],
+
+        s1Idx = frame {
+          width: 22px,
+          height: 22px,
+          layout: {stack: {justify-content: .center, align-items: .center}},
+          fill: c.colors.accent-tint,
+          border: c.colors.accent-border,
+          corner-radius: l.lengths.radius-pill,
+          children: s1Mark,
+
+          s1Mark = asset {
+            width: 12px,
+            height: 12px,
+            fill: c.colors.info-fg,
+            contents: checkIcon
+          }
+        }
+
+        s1Lb = text {
+          fill: c.colors.info-fg,
+          contents: "选择平台",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+      }
+
+      conn1 = frame {
+        width: 100%,
+        height: 1px,
+        fill: c.colors.accent-border
+      }
+
+      st2 = frame {
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        children: [s2Idx, s2Lb],
+
+        s2Idx = frame {
+          width: 22px,
+          height: 22px,
+          layout: {stack: {justify-content: .center, align-items: .center}},
+          fill: c.colors.accent-tint,
+          border: c.colors.accent-border,
+          corner-radius: l.lengths.radius-pill,
+          children: s2Mark,
+
+          s2Mark = asset {
+            width: 12px,
+            height: 12px,
+            fill: c.colors.info-fg,
+            contents: checkIcon
+          }
+        }
+
+        s2Lb = text {
+          fill: c.colors.info-fg,
+          contents: "配置密钥与模型",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+      }
+
+      conn2 = frame {
+        width: 100%,
+        height: 1px,
+        fill: c.colors.accent-border
+      }
+
+      st3 = frame {
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        children: [s3Idx, s3Lb],
+
+        s3Idx = frame {
+          width: 22px,
+          height: 22px,
+          layout: {stack: {justify-content: .center, align-items: .center}},
+          fill: c.colors.accent,
+          corner-radius: l.lengths.radius-pill,
+          children: s3Num,
+
+          s3Num = text {
+            fill: c.colors.accent-contrast,
+            contents: "3",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        s3Lb = text {
+          fill: c.colors.text,
+          contents: "确认并应用",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+      }
+    }
+
+    subtitle = text {
+      width: 100%,
+      fill: c.colors.text-secondary,
+      contents: "请检查即将修改的配置清单。确认后，插件会切换到 DeepSeek 新手推荐配置。",
+      font-size: t.font-sizes.body,
+      font-family: t.font-families.sans,
+      font-style: t.font-styles.regular
+    }
+
+    diffTable = frame {
+      width: 100%,
+      layout: {stack: {direction: .column}},
+      fill: c.colors.surface,
+      border: c.colors.border,
+      corner-radius: l.lengths.radius-md,
+      overflow: .clip,
+      children: [head, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10],
+
+      head = frame {
+        width: 100%,
+        layout: {
+          grid: {columns: [1.05fr, 1fr, 1fr], rows: .auto, column-gap: 10px}
+        },
+        fill: c.colors.surface-2,
+        padding: [9px, 14px],
+        children: [h1, h2, h3],
+
+        h1 = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "设置项",
+          font-size: t.font-sizes.meta,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        h2 = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "当前设置",
+          font-size: t.font-sizes.meta,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        h3 = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "将改为",
+          font-size: t.font-sizes.meta,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+      }
+
+      r1 = frame {
+        width: 100%,
+        layout: {
+          grid: {columns: [1.05fr, 1fr, 1fr], rows: .auto, column-gap: 10px}
+        },
+        border: {color: c.colors.separator, sides: .top},
+        padding: [8px, 14px],
+        children: [r1a, r1b, r1c],
+
+        r1a = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "AI 平台",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        r1b = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "未配置",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        r1c = text {
+          width: 100%,
+          fill: c.colors.info-fg,
+          contents: "DeepSeek（使用 OpenAI 兼容接口）",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+      }
+
+      r2 = frame {
+        width: 100%,
+        layout: {
+          grid: {columns: [1.05fr, 1fr, 1fr], rows: .auto, column-gap: 10px}
+        },
+        border: {color: c.colors.separator, sides: .top},
+        padding: [8px, 14px],
+        children: [r2a, r2b, r2c],
+
+        r2a = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "DeepSeek API 地址",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        r2b = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "空",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        r2c = text {
+          width: 100%,
+          fill: c.colors.info-fg,
+          contents: "https://api.deepseek.com/v1/chat/completions",
+          font-size: t.font-sizes.meta,
+          font-family: t.font-families.mono,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      r3 = frame {
+        width: 100%,
+        layout: {
+          grid: {columns: [1.05fr, 1fr, 1fr], rows: .auto, column-gap: 10px}
+        },
+        border: {color: c.colors.separator, sides: .top},
+        padding: [8px, 14px],
+        children: [r3a, r3b, r3c],
+
+        r3a = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "DeepSeek 模型",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        r3b = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "空",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        r3c = text {
+          width: 100%,
+          fill: c.colors.info-fg,
+          contents: "deepseek-chat",
+          font-size: t.font-sizes.meta,
+          font-family: t.font-families.mono,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      r4 = frame {
+        width: 100%,
+        layout: {
+          grid: {columns: [1.05fr, 1fr, 1fr], rows: .auto, column-gap: 10px}
+        },
+        border: {color: c.colors.separator, sides: .top},
+        padding: [8px, 14px],
+        children: [r4a, r4b, r4c],
+
+        r4a = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "API Key",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        r4b = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "本地已有值会被替换",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        r4c = text {
+          width: 100%,
+          fill: c.colors.info-fg,
+          contents: "sk-7f9...8a9f",
+          font-size: t.font-sizes.meta,
+          font-family: t.font-families.mono,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      r5 = frame {
+        width: 100%,
+        layout: {
+          grid: {columns: [1.05fr, 1fr, 1fr], rows: .auto, column-gap: 10px}
+        },
+        border: {color: c.colors.separator, sides: .top},
+        padding: [8px, 14px],
+        children: [r5a, r5b, r5c],
+
+        r5a = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "模型优先级",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        r5b = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "OpenAI Responses",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        r5c = text {
+          width: 100%,
+          fill: c.colors.info-fg,
+          contents: "DeepSeek 排在第一位",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+      }
+
+      r6 = frame {
+        width: 100%,
+        layout: {
+          grid: {columns: [1.05fr, 1fr, 1fr], rows: .auto, column-gap: 10px}
+        },
+        border: {color: c.colors.separator, sides: .top},
+        padding: [8px, 14px],
+        children: [r6a, r6b, r6c],
+
+        r6a = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "PDF 处理",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        r6b = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "Base64 文件输入",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        r6c = text {
+          width: 100%,
+          fill: c.colors.info-fg,
+          contents: "文本提取",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+      }
+
+      r7 = frame {
+        width: 100%,
+        layout: {
+          grid: {columns: [1.05fr, 1fr, 1fr], rows: .auto, column-gap: 10px}
+        },
+        border: {color: c.colors.separator, sides: .top},
+        padding: [8px, 14px],
+        children: [r7a, r7b, r7c],
+
+        r7a = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "自动扫描",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        r7b = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "已关闭",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        r7c = text {
+          width: 100%,
+          fill: c.colors.info-fg,
+          contents: "开启",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+      }
+
+      r8 = frame {
+        width: 100%,
+        layout: {
+          grid: {columns: [1.05fr, 1fr, 1fr], rows: .auto, column-gap: 10px}
+        },
+        border: {color: c.colors.separator, sides: .top},
+        padding: [8px, 14px],
+        children: [r8a, r8b, r8c],
+
+        r8a = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "随机性参数（Temperature）",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        r8b = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "不发送",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        r8c = text {
+          width: 100%,
+          fill: c.colors.info-fg,
+          contents: "不发送",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+      }
+
+      r9 = frame {
+        width: 100%,
+        layout: {
+          grid: {columns: [1.05fr, 1fr, 1fr], rows: .auto, column-gap: 10px}
+        },
+        border: {color: c.colors.separator, sides: .top},
+        padding: [8px, 14px],
+        children: [r9a, r9b, r9c],
+
+        r9a = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "最大输出长度参数（Max Tokens）",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        r9b = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "不发送",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        r9c = text {
+          width: 100%,
+          fill: c.colors.info-fg,
+          contents: "不发送",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+      }
+
+      r10 = frame {
+        width: 100%,
+        layout: {
+          grid: {columns: [1.05fr, 1fr, 1fr], rows: .auto, column-gap: 10px}
+        },
+        border: {color: c.colors.separator, sides: .top},
+        padding: [8px, 14px],
+        children: [r10a, r10b, r10c],
+
+        r10a = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "采样参数（Top P）",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        r10b = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "不发送",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        r10c = text {
+          width: 100%,
+          fill: c.colors.info-fg,
+          contents: "不发送",
+          font-size: t.font-sizes.control,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+      }
+    }
+
+    warnNotice = frame : disp.noticeWarn {
+      width: 100%,
+
+      bodyText {
+        contents: "确认后会立即保存这些设置，并启动自动扫描。原有其它模型端点会保留在 DeepSeek 后面。"
+      }
+    }
+
+    backBtn = frame : btn.buttonSecondary {
+      label {
+        contents: "上一步"
+      }
+    }
+
+    applyBtn = frame : btn.button {
+      label {
+        contents: "确认并应用"
+      }
+    }
+  }
+}

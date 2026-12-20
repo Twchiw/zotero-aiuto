@@ -1,0 +1,726 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/components/shell.elyx" as shell
+import "design/components/buttons.elyx" as btn
+import "design/components/controls.elyx" as ctrl
+import "design/icons/chevron-down.svg" as chevronDownIcon
+import "design/components/display.elyx" as disp
+import "design/icons/folder.svg" as folderIcon
+import "design/icons/folder-open.svg" as folderOpenIcon
+import "design/icons/file-text.svg" as fileIcon
+import "design/icons/chevron-right.svg" as chevronRightIcon
+import "design/icons/arrow-up.svg" as arrowUpIcon
+import "design/icons/arrow-down.svg" as arrowDownIcon
+
+// 手动扫描与批量运行 — 展示自定义模板顺序与可折叠合集/论文树
+export libraryScannerScreen = frame : shell.appShell {
+  meta: {code: "src/modules/views/LibraryScannerView.ts#LibraryScannerView"},
+  left: 0px,
+  top: 0px,
+
+  mainPane {
+    overrides: [insert(scannerPage, after = .nil)]
+  }
+
+  navSidebar {
+    workspaceSection {
+      @with-variant(shell.sidebarItemActive)
+      navScanner {}
+    }
+  }
+
+  scannerPage = frame {
+    width: 100%,
+    height: 100%,
+    layout: {stack: {direction: .column}},
+    fill: c.colors.bg,
+    overflow: .clip,
+    children: [scannerHeader, scannerToolbar, treeScroll, scannerFooter],
+
+    scannerHeader = frame {
+      width: 100%,
+      layout: {
+        stack: {
+          justify-content: .space-between,
+          align-items: .center,
+          item-gap: 12px
+        }
+      },
+      fill: c.colors.chrome-bg,
+      border: {color: c.colors.separator, sides: .bottom},
+      padding: [16px, 24px, 12px],
+      children: [hMain, rescanBtn],
+
+      hMain = frame {
+        layout: {stack: {direction: .column, item-gap: 3px}},
+        children: [hTitle, hSub],
+
+        hTitle = text {
+          fill: c.colors.text,
+          contents: "批量扫描与运行 · 自定义模板组合",
+          font-size: t.font-sizes.workspace-title,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        hSub = text {
+          fill: c.colors.text-muted,
+          contents: "按合集树筛选文献，勾选模板组合并按顺序批量加入任务队列。",
+          font-size: t.font-sizes.label,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      rescanBtn = frame : btn.buttonSecondarySm {
+        label {
+          contents: "重新扫描"
+        }
+      }
+    }
+
+    scannerToolbar = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 10px}},
+      fill: c.colors.surface,
+      border: {color: c.colors.separator, sides: .bottom},
+      padding: [12px, 24px],
+      children: [tbRow, tplList],
+
+      tbRow = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 10px}},
+        children: [modeSeg, scanSearch, tbRight],
+
+        modeSeg = frame : ctrl.segmentedTrack {
+          overrides: [
+            insert(segAuto, after = .nil),
+            insert(segCustom, after = segAuto)
+          ],
+
+          segAuto = frame : ctrl.segmentedItem {
+            label {
+              contents: "自动模板链"
+            }
+          }
+
+          segCustom = frame : ctrl.segmentedItemActive {
+            label {
+              contents: "自定义模板组合"
+            }
+          }
+        }
+
+        scanSearch = frame : ctrl.searchInput {
+          width: 100%,
+
+          placeholder {
+            contents: "搜索文献或分类…"
+          }
+        }
+
+        tbRight = frame {
+          layout: {stack: {align-items: .center, item-gap: 8px}},
+          children: [expandBtn, selectAllChip],
+
+          expandBtn = frame : btn.buttonSecondarySm {
+            label {
+              contents: "展开全部"
+            }
+          }
+
+          selectAllChip = frame {
+            height: 28px,
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            fill: c.colors.surface,
+            border: c.colors.border-strong,
+            corner-radius: l.lengths.radius-xs,
+            padding: [0px, 10px],
+            children: [saCheck, saText],
+
+            saCheck = frame : ctrl.checkboxOff {}
+
+            saText = text {
+              fill: c.colors.text,
+              contents: "全选",
+              font-size: t.font-sizes.label,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.medium
+            }
+          }
+        }
+      }
+
+      tplList = frame {
+        width: 100%,
+        layout: {stack: {direction: .column}},
+        fill: c.colors.bg,
+        border: c.colors.border,
+        corner-radius: l.lengths.radius-md,
+        overflow: .clip,
+        children: [tr1, tr2, tr3],
+
+        tr1 = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 10px}},
+          padding: [7px, 12px],
+          children: [t1Ord, t1Chk, t1Name, t1Badge, t1Moves],
+
+          t1Ord = text {
+            width: 26px,
+            fill: c.colors.info-fg,
+            contents: "#1",
+            font-size: t.font-sizes.caption,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          t1Chk = frame : ctrl.checkboxOn {}
+
+          t1Name = text {
+            width: 100%,
+            fill: c.colors.text,
+            contents: "论文总结",
+            font-size: t.font-sizes.control,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+
+          t1Badge = frame : disp.pillInfo {
+            label {
+              contents: "1 步"
+            }
+          }
+
+          t1Moves = frame {
+            layout: {stack: {item-gap: 4px}},
+            children: [t1Up, t1Dn],
+
+            t1Up = frame : btn.buttonIconSm {
+              opacity: 0.35,
+
+              glyph {
+                contents: arrowUpIcon
+              }
+            }
+
+            t1Dn = frame : btn.buttonIconSm {
+              glyph {
+                contents: arrowDownIcon
+              }
+            }
+          }
+        }
+
+        tr2 = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 10px}},
+          border: {color: c.colors.separator, sides: .top},
+          padding: [7px, 12px],
+          children: [t2Ord, t2Chk, t2Name, t2Badge, t2Moves],
+
+          t2Ord = text {
+            width: 26px,
+            fill: c.colors.info-fg,
+            contents: "#2",
+            font-size: t.font-sizes.caption,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          t2Chk = frame : ctrl.checkboxOn {}
+
+          t2Name = text {
+            width: 100%,
+            fill: c.colors.text,
+            contents: "逐章精读",
+            font-size: t.font-sizes.control,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+
+          t2Badge = frame : disp.pillIndigo {
+            label {
+              contents: "2 步 · 循环"
+            }
+          }
+
+          t2Moves = frame {
+            layout: {stack: {item-gap: 4px}},
+            children: [t2Up, t2Dn],
+
+            t2Up = frame : btn.buttonIconSm {
+              glyph {
+                contents: arrowUpIcon
+              }
+            }
+
+            t2Dn = frame : btn.buttonIconSm {
+              glyph {
+                contents: arrowDownIcon
+              }
+            }
+          }
+        }
+
+        tr3 = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 10px}},
+          border: {color: c.colors.separator, sides: .top},
+          padding: [7px, 12px],
+          children: [t3Ord, t3Chk, t3Name, t3Badge, t3Moves],
+
+          t3Ord = text {
+            width: 26px,
+            fill: c.colors.text-tertiary,
+            contents: "#3",
+            font-size: t.font-sizes.caption,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          t3Chk = frame : ctrl.checkboxOff {}
+
+          t3Name = text {
+            width: 100%,
+            fill: c.colors.text-muted,
+            contents: "自动标签与归类",
+            font-size: t.font-sizes.control,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+
+          t3Badge = frame : disp.pillMuted {
+            label {
+              contents: "1 步"
+            }
+          }
+
+          t3Moves = frame {
+            layout: {stack: {item-gap: 4px}},
+            children: [t3Up, t3Dn],
+
+            t3Up = frame : btn.buttonIconSm {
+              glyph {
+                contents: arrowUpIcon
+              }
+            }
+
+            t3Dn = frame : btn.buttonIconSm {
+              opacity: 0.35,
+
+              glyph {
+                contents: arrowDownIcon
+              }
+            }
+          }
+        }
+      }
+    }
+
+    treeScroll = frame {
+      width: 100%,
+      height: 100%,
+      layout: {stack: {direction: .column, item-gap: 2px}},
+      fill: c.colors.bg,
+      padding: [12px, 20px, 20px],
+      children: [
+        nCol1,
+        nPaper1,
+        nPaper2,
+        nPaper3,
+        nCol2,
+        nPaper4,
+        nPaper5,
+        nCol3,
+        nCol4
+      ],
+
+      nCol1 = frame {
+        width: 100%,
+        height: 34px,
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        fill: c.colors.hover,
+        corner-radius: l.lengths.radius-xs,
+        padding: [0px, 10px],
+        children: [n1Ch, n1Ck, n1Ic, n1Lb, n1Ct],
+
+        n1Ch = asset {
+          width: 14px,
+          height: 14px,
+          fill: c.colors.text-muted,
+          contents: chevronDownIcon
+        }
+
+        n1Ck = frame : ctrl.checkboxOn {}
+
+        n1Ic = asset {
+          width: 15px,
+          height: 15px,
+          fill: c.colors.accent,
+          contents: folderOpenIcon
+        }
+
+        n1Lb = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "大模型与推理",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        n1Ct = frame : disp.pill {
+          label {
+            contents: "12"
+          }
+        }
+      }
+
+      nPaper1 = frame {
+        width: 100%,
+        height: 32px,
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        fill: c.colors.accent-tint,
+        corner-radius: l.lengths.radius-xs,
+        padding: [0px, 10px, 0px, 46px],
+        children: [p1Ck, p1Ic, p1Lb, p1Yr],
+
+        p1Ck = frame : ctrl.checkboxOn {}
+
+        p1Ic = asset {
+          width: 14px,
+          height: 14px,
+          fill: c.colors.text-muted,
+          contents: fileIcon
+        }
+
+        p1Lb = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "Attention Is All You Need",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        p1Yr = frame : disp.pillInfo {
+          label {
+            contents: "缺精读"
+          }
+        }
+      }
+
+      nPaper2 = frame {
+        width: 100%,
+        height: 32px,
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        fill: c.colors.accent-tint,
+        corner-radius: l.lengths.radius-xs,
+        padding: [0px, 10px, 0px, 46px],
+        children: [p2Ck, p2Ic, p2Lb, p2Yr],
+
+        p2Ck = frame : ctrl.checkboxOn {}
+
+        p2Ic = asset {
+          width: 14px,
+          height: 14px,
+          fill: c.colors.text-muted,
+          contents: fileIcon
+        }
+
+        p2Lb = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via RL",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        p2Yr = frame : disp.pillWarn {
+          label {
+            contents: "缺总结"
+          }
+        }
+      }
+
+      nPaper3 = frame {
+        width: 100%,
+        height: 32px,
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        fill: c.colors.accent-tint,
+        corner-radius: l.lengths.radius-xs,
+        padding: [0px, 10px, 0px, 46px],
+        children: [p3Ck, p3Ic, p3Lb, p3Yr],
+
+        p3Ck = frame : ctrl.checkboxOn {}
+
+        p3Ic = asset {
+          width: 14px,
+          height: 14px,
+          fill: c.colors.text-muted,
+          contents: fileIcon
+        }
+
+        p3Lb = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "Chain-of-Thought Prompting Elicits Reasoning in LLMs",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        p3Yr = frame : disp.pillSuccess {
+          label {
+            contents: "已总结"
+          }
+        }
+      }
+
+      nCol2 = frame {
+        width: 100%,
+        height: 34px,
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        corner-radius: l.lengths.radius-xs,
+        padding: [0px, 10px, 0px, 28px],
+        children: [n2Ch, n2Ck, n2Ic, n2Lb, n2Ct],
+
+        n2Ch = asset {
+          width: 14px,
+          height: 14px,
+          fill: c.colors.text-muted,
+          contents: chevronDownIcon
+        }
+
+        n2Ck = frame : ctrl.checkboxOff {}
+
+        n2Ic = asset {
+          width: 15px,
+          height: 15px,
+          fill: c.colors.accent,
+          contents: folderOpenIcon
+        }
+
+        n2Lb = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "RAG 与知识增强",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+
+        n2Ct = frame : disp.pill {
+          label {
+            contents: "7"
+          }
+        }
+      }
+
+      nPaper4 = frame {
+        width: 100%,
+        height: 32px,
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        corner-radius: l.lengths.radius-xs,
+        padding: [0px, 10px, 0px, 64px],
+        children: [p4Ck, p4Ic, p4Lb],
+
+        p4Ck = frame : ctrl.checkboxOff {}
+
+        p4Ic = asset {
+          width: 14px,
+          height: 14px,
+          fill: c.colors.text-muted,
+          contents: fileIcon
+        }
+
+        p4Lb = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      nPaper5 = frame {
+        width: 100%,
+        height: 32px,
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        corner-radius: l.lengths.radius-xs,
+        padding: [0px, 10px, 0px, 64px],
+        children: [p5Ck, p5Ic, p5Lb],
+
+        p5Ck = frame : ctrl.checkboxOff {}
+
+        p5Ic = asset {
+          width: 14px,
+          height: 14px,
+          fill: c.colors.text-muted,
+          contents: fileIcon
+        }
+
+        p5Lb = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "From Local to Global: A Graph RAG Approach to Query-Focused Summarization",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      nCol3 = frame {
+        width: 100%,
+        height: 34px,
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        corner-radius: l.lengths.radius-xs,
+        padding: [0px, 10px],
+        children: [n3Ch, n3Ck, n3Ic, n3Lb, n3Ct],
+
+        n3Ch = asset {
+          width: 14px,
+          height: 14px,
+          fill: c.colors.text-muted,
+          contents: chevronRightIcon
+        }
+
+        n3Ck = frame : ctrl.checkboxOff {}
+
+        n3Ic = asset {
+          width: 15px,
+          height: 15px,
+          fill: c.colors.accent,
+          contents: folderIcon
+        }
+
+        n3Lb = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "效率与系统优化",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+
+        n3Ct = frame : disp.pill {
+          label {
+            contents: "9"
+          }
+        }
+      }
+
+      nCol4 = frame {
+        width: 100%,
+        height: 34px,
+        layout: {stack: {align-items: .center, item-gap: 7px}},
+        corner-radius: l.lengths.radius-xs,
+        padding: [0px, 10px],
+        children: [n4Ch, n4Ck, n4Ic, n4Lb, n4Ct],
+
+        n4Ch = asset {
+          width: 14px,
+          height: 14px,
+          fill: c.colors.text-muted,
+          contents: chevronRightIcon
+        }
+
+        n4Ck = frame : ctrl.checkboxOff {}
+
+        n4Ic = asset {
+          width: 15px,
+          height: 15px,
+          fill: c.colors.text-muted,
+          contents: folderIcon
+        }
+
+        n4Lb = text {
+          width: 100%,
+          fill: c.colors.text,
+          contents: "未分类文献",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.medium
+        }
+
+        n4Ct = frame : disp.pill {
+          label {
+            contents: "4"
+          }
+        }
+      }
+    }
+
+    scannerFooter = frame {
+      width: 100%,
+      layout: {
+        stack: {
+          justify-content: .space-between,
+          align-items: .center,
+          item-gap: 16px
+        }
+      },
+      fill: c.colors.chrome-bg,
+      border: {color: c.colors.separator, sides: .top},
+      padding: [12px, 24px],
+      children: [footInfo, footActs],
+
+      footInfo = frame {
+        layout: {stack: {align-items: .center, item-gap: 12px}},
+        children: [selCount, selMode],
+
+        selCount = text {
+          fill: c.colors.info-fg,
+          contents: "已选择：3 篇",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        selMode = text {
+          fill: c.colors.text-muted,
+          contents: "模式：2 份所选模板",
+          font-size: t.font-sizes.label,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      footActs = frame {
+        layout: {stack: {align-items: .center, item-gap: 10px}},
+        children: [forceWrap, backBtn, addQueueBtn],
+
+        forceWrap = frame {
+          layout: {stack: {align-items: .center, item-gap: 7px}},
+          children: [forceSw, forceLb],
+
+          forceSw = frame : ctrl.toggleOff {}
+
+          forceLb = text {
+            fill: c.colors.text-secondary,
+            contents: "忽略跳过规则（强制重跑）",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+        }
+
+        backBtn = frame : btn.buttonSecondary {
+          label {
+            contents: "返回"
+          }
+        }
+
+        addQueueBtn = frame : btn.button {
+          label {
+            contents: "添加到队列"
+          }
+        }
+      }
+    }
+  }
+}

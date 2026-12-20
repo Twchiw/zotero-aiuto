@@ -1,0 +1,309 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/icons/sparkles.svg" as sparklesIcon
+import "design/icons/tasks.svg" as tasksIcon
+import "design/icons/scanner.svg" as scannerIcon
+import "design/icons/models.svg" as modelsIcon
+import "design/icons/api.svg" as apiIcon
+import "design/icons/templates.svg" as templatesIcon
+import "design/icons/autoscan.svg" as autoscanIcon
+import "design/icons/general.svg" as generalIcon
+import "design/icons/about.svg" as aboutIcon
+
+// zotero-aiuto — Unified Window Shell & macOS Frosted Sidebar
+// Source: src/modules/views/layout/windowScaffold.ts#createUnifiedWindowScaffold
+@variants(sidebarItemActive)
+export sidebarItem = frame {
+  left: 48px,
+  top: 48px,
+  width: 204px,
+  height: l.lengths.sidebar-item-height,
+  layout: {stack: {align-items: .center, item-gap: 9px}},
+  fill: .transparent,
+  corner-radius: l.lengths.radius-sm,
+  padding: [0px, 10px],
+  children: [iconGlyph, label, badge],
+
+  iconGlyph = asset {
+    width: 16px,
+    height: 16px,
+    fill: c.colors.text-muted,
+    contents: tasksIcon
+  }
+
+  label = text {
+    width: 100%,
+    fill: c.colors.text-secondary,
+    contents: "导航项",
+    font-size: t.font-sizes.body,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.medium
+  }
+
+  badge = frame {
+    height: 18px,
+    min-width: 18px,
+    display: .none,
+    layout: {stack: {justify-content: .center, align-items: .center}},
+    fill: c.colors.active-bg,
+    corner-radius: l.lengths.radius-pill,
+    padding: [0px, 6px],
+    children: badgeText,
+
+    badgeText = text {
+      fill: c.colors.text-secondary,
+      contents: "3",
+      font-size: t.font-sizes.caption,
+      font-family: t.font-families.sans,
+      font-style: t.font-styles.bold
+    }
+  }
+}
+
+export sidebarItemActive = frame : sidebarItem {
+  left: 300px,
+  top: 48px,
+  fill[0].color: c.colors.accent,
+  shadow[0].drop-shadow.blur-radius: 3px,
+  shadow[0].drop-shadow.color: c.colors.shadow-accent,
+  shadow[0].drop-shadow.offset: [0px, 1px],
+
+  badge {
+    fill[0].color: c.colors.accent-badge-bg,
+
+    badgeText {
+      fill[0].color: c.colors.accent-contrast
+    }
+  }
+
+  label {
+    fill[0].color: c.colors.accent-contrast,
+    font-style: t.font-styles.bold
+  }
+
+  iconGlyph {
+    fill[0].color: c.colors.accent-contrast
+  }
+}
+
+export sidebar = frame {
+  meta: {
+    code: "src/modules/views/layout/windowScaffold.ts#createUnifiedWindowScaffold"
+  },
+  left: 48px,
+  top: 128px,
+  width: l.lengths.sidebar-width,
+  height: l.lengths.window-height,
+  layout: {stack: {direction: .column, item-gap: 14px}},
+  fill: c.colors.sidebar-bg,
+  border: {color: c.colors.separator, sides: .right},
+  padding: [14px, 10px],
+  children: [brand, workspaceSection, configSection],
+
+  brand = frame {
+    width: 100%,
+    layout: {stack: {align-items: .center, item-gap: 9px}},
+    padding: [4px, 8px, 6px],
+    children: [brandMark, brandText],
+
+    brandMark = frame {
+      width: 24px,
+      height: 24px,
+      layout: {stack: {justify-content: .center, align-items: .center}},
+      fill: c.colors.accent,
+      shadow: {
+        drop-shadow: {
+          color: c.colors.shadow-accent,
+          offset: point(0px, 1px),
+          blur-radius: 3px
+        }
+      },
+      corner-radius: 7px,
+      children: markIcon,
+
+      markIcon = asset {
+        width: 14px,
+        height: 14px,
+        fill: c.colors.accent-contrast,
+        contents: sparklesIcon
+      }
+    }
+
+    brandText = text {
+      fill: c.colors.text,
+      contents: "zotero-aiuto",
+      font-size: t.font-sizes.card-title,
+      font-family: t.font-families.sans,
+      font-style: t.font-styles.bold
+    }
+  }
+
+  workspaceSection = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: 2px}},
+    children: [wsLabelWrap, navTasks, navScanner],
+
+    wsLabelWrap = frame {
+      width: 100%,
+      layout: {stack: {align-items: .center}},
+      padding: [2px, 10px, 4px],
+      children: wsLabel,
+
+      wsLabel = text {
+        fill: c.colors.text-muted,
+        contents: "工作区",
+        font-size: t.font-sizes.caption,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+    }
+
+    navTasks = frame : sidebarItem {
+      iconGlyph {
+        contents: tasksIcon
+      }
+
+      label {
+        contents: "任务队列"
+      }
+
+      badge {
+        badgeText {
+          contents: "3"
+        }
+
+        display: .visible
+      }
+    }
+
+    navScanner = frame : sidebarItem {
+      iconGlyph {
+        contents: scannerIcon
+      }
+
+      label {
+        contents: "手动扫描"
+      }
+    }
+  }
+
+  configSection = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: 2px}},
+    children: [
+      cfgLabelWrap,
+      navModels,
+      navApi,
+      navTemplates,
+      navAutoscan,
+      navGeneral,
+      navAbout
+    ],
+
+    cfgLabelWrap = frame {
+      width: 100%,
+      layout: {stack: {align-items: .center}},
+      padding: [2px, 10px, 4px],
+      children: cfgLabel,
+
+      cfgLabel = text {
+        fill: c.colors.text-muted,
+        contents: "配置",
+        font-size: t.font-sizes.caption,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+    }
+
+    navModels = frame : sidebarItem {
+      iconGlyph {
+        contents: modelsIcon
+      }
+
+      label {
+        contents: "模型平台"
+      }
+    }
+
+    navApi = frame : sidebarItem {
+      iconGlyph {
+        contents: apiIcon
+      }
+
+      label {
+        contents: "API 与解析"
+      }
+    }
+
+    navTemplates = frame : sidebarItem {
+      iconGlyph {
+        contents: templatesIcon
+      }
+
+      label {
+        contents: "模板管理"
+      }
+    }
+
+    navAutoscan = frame : sidebarItem {
+      iconGlyph {
+        contents: autoscanIcon
+      }
+
+      label {
+        contents: "自动扫描与编排"
+      }
+    }
+
+    navGeneral = frame : sidebarItem {
+      iconGlyph {
+        contents: generalIcon
+      }
+
+      label {
+        contents: "通用与数据"
+      }
+    }
+
+    navAbout = frame : sidebarItem {
+      iconGlyph {
+        contents: aboutIcon
+      }
+
+      label {
+        contents: "关于"
+      }
+    }
+  }
+}
+
+export appShell = frame {
+  meta: {code: "src/modules/views/MainWindow.ts#MainWindow"},
+  left: 340px,
+  top: 128px,
+  width: l.lengths.window-width,
+  height: l.lengths.window-height,
+  layout: {stack: {}},
+  fill: c.colors.bg,
+  border: c.colors.border,
+  shadow: {
+    drop-shadow: {
+      color: c.colors.shadow-modal,
+      offset: point(0px, 12px),
+      blur-radius: 36px
+    }
+  },
+  corner-radius: l.lengths.radius-lg,
+  overflow: .clip,
+  children: [navSidebar, mainPane],
+
+  navSidebar = frame : sidebar {}
+
+  mainPane = frame {
+    width: 100%,
+    height: 100%,
+    layout: {stack: {direction: .column}},
+    fill: c.colors.bg
+  }
+}
