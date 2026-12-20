@@ -9,6 +9,7 @@
 import { getString } from "../../../utils/locale";
 import { getPref, setPref } from "../../../utils/prefs";
 import { AutoScanManager } from "../../autoScanManager";
+import { TaskQueueManager } from "../../taskQueue";
 import { TemplateStore } from "../../templates/templateStore";
 import type {
   AutoRunTemplateEntry,
@@ -20,6 +21,7 @@ import {
 } from "../../zoteroItemTaxonomy";
 import {
   createButton,
+  createInput,
   createInsetGroup,
   createSaveIndicator,
   createSearchInput,
@@ -421,7 +423,71 @@ export class AutoScanSettingsPage {
     );
     body.appendChild(masterGroup.root);
 
-    // 2. 合集过滤规则（白名单 / 黑名单）
+    // 2. 队列调度。调度参数与自动运行放在同一页，便于理解任务如何进入并发队列。
+    const scheduleGroup = createInsetGroup({
+      title: getString("settings-api-group-schedule"),
+      description: getString("settings-api-group-schedule-desc"),
+      doc,
+    });
+    const batchSizeInput = createInput(
+      "batchSize",
+      "number",
+      String(getPref("batchSize") || "1"),
+      "1",
+      doc,
+    );
+    batchSizeInput.min = "1";
+    batchSizeInput.step = "1";
+    batchSizeInput.classList.add("ai-settings-control-w-sm");
+    const batchIntervalInput = createInput(
+      "batchInterval",
+      "number",
+      String(getPref("batchInterval") || "60"),
+      "60",
+      doc,
+    );
+    batchIntervalInput.min = "1";
+    batchIntervalInput.step = "1";
+    batchIntervalInput.classList.add("ai-settings-control-w-sm");
+    const saveSchedule = () => {
+      const batchSize = Number.parseInt(batchSizeInput.value, 10);
+      const batchInterval = Number.parseInt(batchIntervalInput.value, 10);
+      setPref(
+        "batchSize",
+        String(Number.isFinite(batchSize) && batchSize > 0 ? batchSize : 1),
+      );
+      setPref(
+        "batchInterval",
+        String(
+          Number.isFinite(batchInterval) && batchInterval > 0
+            ? batchInterval
+            : 60,
+        ),
+      );
+      TaskQueueManager.getInstance().reloadSettings();
+      this.saveIndicator?.showSaved();
+    };
+    batchSizeInput.addEventListener("change", saveSchedule);
+    batchIntervalInput.addEventListener("change", saveSchedule);
+    scheduleGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-api-batch-size-label"),
+        description: getString("settings-api-batch-size-help"),
+        control: batchSizeInput,
+        doc,
+      }),
+    );
+    scheduleGroup.appendRow(
+      createSettingRow({
+        label: getString("settings-api-batch-interval-label"),
+        description: getString("settings-api-batch-interval-help"),
+        control: batchIntervalInput,
+        doc,
+      }),
+    );
+    body.appendChild(scheduleGroup.root);
+
+    // 3. 合集过滤规则（白名单 / 黑名单）
     const filterGroup = createInsetGroup({
       title: getString("settings-autoscan-section-collections"),
       doc,

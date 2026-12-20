@@ -1,0 +1,97 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/icons/check.svg" as checkIcon
+import "design/icons/chevron-right.svg" as chevronRightIcon
+
+// v2 可点选输入胶囊（替代大段 Checkbox 表单）
+@variants(toggleChipOff)
+export toggleChip = frame {
+  left: 48px,
+  top: 48px,
+  height: 30px,
+  layout: {stack: {align-items: .center, item-gap: 6px}},
+  fill: c.colors.accent-tint,
+  border: c.colors.accent-border,
+  corner-radius: l.lengths.radius-sm,
+  padding: [0px, 11px],
+  children: [mark, label],
+
+  mark = asset {
+    width: 12px,
+    height: 12px,
+    fill: c.colors.info-fg,
+    contents: checkIcon
+  }
+
+  label = text {
+    fill: c.colors.info-fg,
+    contents: "元数据与摘要",
+    font-size: t.font-sizes.label,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.medium
+  }
+}
+
+export toggleChipOff = frame : toggleChip {
+  left: 200px,
+  top: 48px,
+  border[0].color: c.colors.border-strong,
+  fill[0].color: c.colors.surface,
+
+  label {
+    fill[0].color: c.colors.text-muted,
+    font-style: t.font-styles.regular
+  }
+
+  mark {
+    display: .none
+  }
+}
+
+// v2 折叠高级区摘要栏（收起态即可看懂生效默认值）
+export collapsedAdvancedBar = frame {
+  left: 48px,
+  top: 124px,
+  width: 680px,
+  layout: {
+    stack: {
+      justify-content: .space-between,
+      align-items: .center,
+      item-gap: 12px
+    }
+  },
+  fill: c.colors.surface,
+  border: c.colors.border,
+  corner-radius: l.lengths.radius-md,
+  padding: [10px, 14px],
+  children: [leftPart, summary],
+
+  leftPart = frame {
+    layout: {stack: {align-items: .center, item-gap: 7px}},
+    children: [chevron, title],
+
+    chevron = asset {
+      width: 13px,
+      height: 13px,
+      fill: c.colors.text-muted,
+      contents: chevronRightIcon
+    }
+
+    title = text {
+      fill: c.colors.text-secondary,
+      contents: "高级选项",
+      font-size: t.font-sizes.control,
+      font-family: t.font-families.sans,
+      font-style: t.font-styles.medium
+    }
+  }
+
+  summary = text {
+    fill: c.colors.text-tertiary,
+    contents: "采样参数：自动  ·  PDF：跟随端点  ·  状态列：开启",
+    font-size: t.font-sizes.meta,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.regular
+  }
+}

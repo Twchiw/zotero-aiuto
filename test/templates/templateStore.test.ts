@@ -56,6 +56,14 @@ describe("templateStore & builtinTemplates", function () {
       name: "一句话速览",
       enabled: true,
       endpointId: "ep-fast",
+      outputLanguage: "English",
+      outputLanguageDomain: "science",
+      generationOverrides: {
+        temperature: 0.2,
+        topP: 0.8,
+        maxOutputTokens: 4096,
+      },
+      pdfModeOverride: "text",
       inputs: {
         metadataAndAbstract: true,
         itemFields: [],
@@ -89,6 +97,24 @@ describe("templateStore & builtinTemplates", function () {
     expect(TemplateStore.getTemplate("custom-brief")?.endpointId).to.equal(
       "ep-fast",
     );
+    expect(TemplateStore.getTemplate("custom-brief")).to.include({
+      outputLanguage: "English",
+      outputLanguageDomain: "science",
+      pdfModeOverride: "text",
+    });
+    expect(
+      TemplateStore.getTemplate("custom-brief")?.generationOverrides,
+    ).to.deep.equal({
+      temperature: 0.2,
+      topP: 0.8,
+      maxOutputTokens: 4096,
+    });
+    const roundTrip = importTemplatesFromJson(
+      exportTemplateJson(TemplateStore.getTemplate("custom-brief")!),
+    )[0];
+    expect(roundTrip.outputLanguageDomain).to.equal("science");
+    expect(roundTrip.generationOverrides?.maxOutputTokens).to.equal(4096);
+    expect(roundTrip.pdfModeOverride).to.equal("text");
     expect(custom.id).to.equal("custom-brief");
 
     const summary = TemplateStore.getTemplate(BUILTIN_SUMMARY_TEMPLATE_ID)!;

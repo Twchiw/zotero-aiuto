@@ -20,7 +20,15 @@ import { GeneralDataSettingsPage } from "./settings/GeneralDataSettingsPage";
 import { AboutPage } from "./settings/AboutPage";
 
 export type SettingCategory =
-  "modelPlatform" | "api" | "templates" | "autoScan" | "generalData" | "about";
+  | "modelServices"
+  | "automation"
+  | "general"
+  | "templates"
+  | "about"
+  | "modelPlatform"
+  | "api"
+  | "autoScan"
+  | "generalData";
 
 interface SettingsPageLike {
   render?: () => void;
@@ -35,6 +43,7 @@ export class SettingsView extends BaseView {
   private pages: Map<SettingCategory, SettingsPageLike> = new Map();
   private renderedCategory: SettingCategory | null = null;
   private isLeavingCategory = false;
+  private pendingTemplateId: string | null = null;
 
   constructor() {
     super("settings-view");
@@ -51,6 +60,17 @@ export class SettingsView extends BaseView {
 
   public getCategory(): SettingCategory {
     return this.currentCategory;
+  }
+
+  public selectTemplate(templateId: string): void {
+    this.pendingTemplateId = templateId || null;
+    const page = this.pages.get("templates") as
+      | (SettingsPageLike & { selectTemplate?: (id: string) => void })
+      | undefined;
+    if (page?.selectTemplate) {
+      page.selectTemplate(templateId);
+      this.pendingTemplateId = null;
+    }
   }
 
   public override async canLeave(): Promise<boolean> {
@@ -137,6 +157,7 @@ export class SettingsView extends BaseView {
     let page = this.pages.get(category);
     if (!page) {
       switch (category) {
+        case "modelServices":
         case "modelPlatform":
           page = new ModelPlatformSettingsPage(this.settingsContainer);
           break;
@@ -149,6 +170,10 @@ export class SettingsView extends BaseView {
         case "autoScan":
           page = new AutoScanSettingsPage(this.settingsContainer);
           break;
+        case "automation":
+          page = new AutoScanSettingsPage(this.settingsContainer);
+          break;
+        case "general":
         case "generalData":
           page = new GeneralDataSettingsPage(this.settingsContainer);
           break;
@@ -164,6 +189,13 @@ export class SettingsView extends BaseView {
     if (page && typeof page.render === "function") {
       page.render();
       this.renderedCategory = category;
+      if (category === "templates" && this.pendingTemplateId) {
+        const target = this.pendingTemplateId;
+        this.pendingTemplateId = null;
+        (
+          page as SettingsPageLike & { selectTemplate?: (id: string) => void }
+        ).selectTemplate?.(target);
+      }
     }
   }
 
@@ -182,6 +214,7 @@ export class SettingsView extends BaseView {
     this.flushAllPendingSaves();
     this.isLeavingCategory = false;
     this.pages.clear();
+    this.pendingTemplateId = null;
     this.renderedCategory = null;
     this.settingsContainer = null;
     super.onDestroy();

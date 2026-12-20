@@ -1,0 +1,546 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/v2/components/shell-v2.elyx" as shell
+import "design/icons/more-horizontal.svg" as moreIcon
+import "design/v2/components/chips-v2.elyx" as chips
+import "design/components/buttons.elyx" as btn
+import "design/components/controls.elyx" as ctrl
+import "design/components/display.elyx" as disp
+
+// v2 模板 · AI 总结（单步模板极简态：单页“读什么 → 怎么分析 → 写到哪”，自动保存、零多余说明）
+export templateSimpleV2Screen = frame : shell.appShellV2 {
+  left: 0px,
+  top: 0px,
+  height: 860px,
+
+  mainPane {
+    overrides: [insert(pageScroll, after = .nil)]
+  }
+
+  navSidebar {
+    height: 100%,
+
+    navTop {
+      templatesSection {
+        @with-variant(shell.sidebarTemplateItemActive)
+        tplSummary {}
+      }
+    }
+  }
+
+  pageScroll = frame {
+    width: 100%,
+    height: 100%,
+    layout: {stack: {direction: .column, item-gap: 16px}},
+    fill: c.colors.bg,
+    overflow: .clip,
+    padding: [22px, 28px, 28px],
+    children: [header, inputCard, analyzeCard, outputCard],
+
+    // 顶栏：名称 + 内置徽标 + 自动保存 + 启用开关 + 更多菜单（零保存条、零二级下拉框）
+    header = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: 4px}},
+      children: [hTop, hDesc],
+
+      hTop = frame {
+        width: 100%,
+        layout: {
+          stack: {
+            justify-content: .space-between,
+            align-items: .center,
+            item-gap: 12px
+          }
+        },
+        children: [hLeft, hRight],
+
+        hLeft = frame {
+          layout: {stack: {align-items: .center, item-gap: 9px}},
+          children: [hTitle, hBuiltin],
+
+          hTitle = text {
+            fill: c.colors.text,
+            contents: "AI 总结",
+            font-size: t.font-sizes.page-title,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          hBuiltin = frame : disp.pillInfo {
+            label {
+              contents: "内置"
+            }
+          }
+        }
+
+        hRight = frame {
+          layout: {stack: {align-items: .center, item-gap: 10px}},
+          children: [savedPill, enableWrap, moreBtn],
+
+          savedPill = frame : disp.saveIndicator {}
+
+          enableWrap = frame {
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            children: [enLb, enSw],
+
+            enLb = text {
+              fill: c.colors.text-secondary,
+              contents: "启用",
+              font-size: t.font-sizes.label,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.medium
+            }
+
+            enSw = frame : ctrl.toggleSwitch {}
+          }
+
+          moreBtn = frame : btn.buttonIconSm {
+            width: 28px,
+            height: 28px,
+
+            glyph {
+              contents: moreIcon
+            }
+          }
+        }
+      }
+
+      hDesc = text {
+        fill: c.colors.text-muted,
+        contents: "快速提炼研究背景、核心方法、实验结论与局限",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.regular
+      }
+    }
+
+    // 卡片 1 · 读什么（输入源胶囊 + 自然语言跳过句）
+    inputCard = frame : disp.insetCard {
+      width: 100%,
+      overrides: [insert(inTop, after = .nil), insert(inSkip, after = inTop)],
+
+      inTop = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 10px}},
+        padding: [13px, 16px],
+        children: [inHead, chipRow],
+
+        inHead = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 8px}},
+          children: [n1, inTitle],
+
+          n1 = frame : disp.pillInfo {
+            label {
+              contents: "1"
+            }
+          }
+
+          inTitle = text {
+            fill: c.colors.text,
+            contents: "读什么",
+            font-size: t.font-sizes.section,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        chipRow = frame {
+          width: 100%,
+          layout: {
+            stack: {
+              align-items: .center,
+              item-gap: 7px,
+              wrap: .true,
+              line-gap: 7px
+            }
+          },
+          children: [c1, c2, c3, c4, c5],
+
+          c1 = frame : chips.toggleChip {
+            label {
+              contents: "元数据与摘要"
+            }
+          }
+
+          c2 = frame : chips.toggleChip {
+            label {
+              contents: "PDF / 附件全文"
+            }
+          }
+
+          c3 = frame : chips.toggleChipOff {
+            label {
+              contents: "条目标签"
+            }
+          }
+
+          c4 = frame : chips.toggleChipOff {
+            label {
+              contents: "已有笔记"
+            }
+          }
+
+          c5 = frame : chips.toggleChipOff {
+            label {
+              contents: "全库标签与合集"
+            }
+          }
+        }
+      }
+
+      inSkip = frame {
+        width: 100%,
+        layout: {
+          stack: {
+            justify-content: .space-between,
+            align-items: .center,
+            item-gap: 10px
+          }
+        },
+        fill: c.colors.bg,
+        border: {color: c.colors.separator, sides: .top},
+        padding: [9px, 16px],
+        children: [skLeft, skAdd],
+
+        skLeft = frame {
+          layout: {stack: {align-items: .center, item-gap: 8px}},
+          children: [skCk, skPre, skRule],
+
+          skCk = frame : ctrl.checkboxOn {}
+
+          skPre = text {
+            fill: c.colors.text-muted,
+            contents: "跳过条件：",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+
+          skRule = text {
+            fill: c.colors.text,
+            contents: "已有笔记标题含「[总结] {{title}}」时自动跳过",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+        }
+
+        skAdd = frame : btn.buttonSubtleSm {
+          label {
+            contents: "+ 添加条件"
+          }
+        }
+      }
+    }
+
+    // 卡片 2 · 怎么分析（模型/语言/学科三联继承下拉 + 纯净提示词 + 折叠高级摘要栏）
+    analyzeCard = frame : disp.insetCard {
+      width: 100%,
+      overrides: [insert(anBody, after = .nil), insert(anAdv, after = anBody)],
+
+      anBody = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 12px}},
+        padding: [13px, 16px, 14px],
+        children: [anHead, inheritGrid, promptWrap, varsRow],
+
+        anHead = frame {
+          width: 100%,
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          children: [anLeft, addStepLink],
+
+          anLeft = frame {
+            layout: {stack: {align-items: .center, item-gap: 8px}},
+            children: [n2, anTitle],
+
+            n2 = frame : disp.pillInfo {
+              label {
+                contents: "2"
+              }
+            }
+
+            anTitle = text {
+              fill: c.colors.text,
+              contents: "怎么分析",
+              font-size: t.font-sizes.section,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.bold
+            }
+          }
+
+          addStepLink = frame : btn.buttonSubtleSm {
+            label {
+              contents: "+ 添加后续步骤"
+            }
+          }
+        }
+
+        inheritGrid = frame {
+          width: 100%,
+          layout: {
+            grid: {
+              columns: [1.15fr, 1fr, 1fr],
+              rows: .auto,
+              column-gap: 10px,
+              justify-items: .stretch
+            }
+          },
+          children: [fModel, fLang, fDomain],
+
+          fModel = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            children: [fmLb, fmSel],
+
+            fmLb = text {
+              fill: c.colors.text-muted,
+              contents: "模型",
+              font-size: t.font-sizes.meta,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.medium
+            }
+
+            fmSel = frame : ctrl.selectInput {
+              width: 100%,
+
+              valueLabel {
+                contents: "跟随主模型 (DeepSeek)"
+              }
+            }
+          }
+
+          fLang = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            children: [flLb, flSel],
+
+            flLb = text {
+              fill: c.colors.text-muted,
+              contents: "输出语言",
+              font-size: t.font-sizes.meta,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.medium
+            }
+
+            flSel = frame : ctrl.selectInput {
+              width: 100%,
+
+              valueLabel {
+                contents: "跟随全局 (简体中文)"
+              }
+            }
+          }
+
+          fDomain = frame {
+            width: 100%,
+            layout: {stack: {direction: .column, item-gap: 4px}},
+            children: [fdLb, fdSel],
+
+            fdLb = text {
+              fill: c.colors.text-muted,
+              contents: "学科口径",
+              font-size: t.font-sizes.meta,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.medium
+            }
+
+            fdSel = frame : ctrl.selectInput {
+              width: 100%,
+
+              valueLabel {
+                contents: "跟随全局 (通用)"
+              }
+            }
+          }
+        }
+
+        promptWrap = frame : ctrl.textArea {
+          width: 100%,
+          height: 112px,
+
+          bodyText {
+            contents: "你是一名严谨的学术论文助手。请阅读论文《{{title}}》，使用 {{output_language}} 输出结构化笔记：\n1. 核心问题与研究动机\n2. 方法设计与创新点\n3. 关键实验结果与局限性"
+          }
+        }
+
+        varsRow = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 6px, wrap: .true}},
+          children: [vLb, v1, v2, v3, v4],
+
+          vLb = text {
+            fill: c.colors.text-tertiary,
+            contents: "插入变量",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
+          }
+
+          v1 = frame : disp.pill {
+            label {
+              contents: "{{title}}"
+            }
+          }
+
+          v2 = frame : disp.pill {
+            label {
+              contents: "{{authors}}"
+            }
+          }
+
+          v3 = frame : disp.pill {
+            label {
+              contents: "{{abstract}}"
+            }
+          }
+
+          v4 = frame : disp.pill {
+            label {
+              contents: "{{output_language}}"
+            }
+          }
+        }
+      }
+
+      anAdv = frame : chips.collapsedAdvancedBar {
+        width: 100%,
+        corner-radius: 0px,
+        padding-left: 16px,
+        padding-right: 16px,
+        border[0].color: c.colors.separator,
+        border[0].sides: .top,
+        fill[0].color: c.colors.bg,
+
+        summary {
+          contents: "采样参数：自动  ·  PDF 解析：跟随端点  ·  列表状态列：开启"
+        }
+      }
+    }
+
+    // 卡片 3 · 写到哪（仅展开已启用动作，未启用动作收成轻量按钮）
+    outputCard = frame : disp.insetCard {
+      width: 100%,
+      overrides: [
+        insert(outBody, after = .nil),
+        insert(outAdd, after = outBody)
+      ],
+
+      outBody = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 10px}},
+        padding: [13px, 16px],
+        children: [outHead, noteRow],
+
+        outHead = frame {
+          width: 100%,
+          layout: {stack: {align-items: .center, item-gap: 8px}},
+          children: [n3, outTitle],
+
+          n3 = frame : disp.pillInfo {
+            label {
+              contents: "3"
+            }
+          }
+
+          outTitle = text {
+            fill: c.colors.text,
+            contents: "写到哪",
+            font-size: t.font-sizes.section,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        noteRow = frame {
+          width: 100%,
+          layout: {
+            grid: {
+              columns: [86px, 1.3fr, 0.7fr, 0.9fr],
+              rows: .auto,
+              column-gap: 10px,
+              justify-items: .stretch,
+              align-items: .center
+            }
+          },
+          fill: c.colors.bg,
+          border: c.colors.border,
+          corner-radius: l.lengths.radius-md,
+          padding: [10px, 12px],
+          children: [nrTag, nrTitle, nrMode, nrTags],
+
+          nrTag = frame : disp.pillInfo {
+            label {
+              contents: "写入笔记"
+            }
+          }
+
+          nrTitle = frame : ctrl.textInput {
+            width: 100%,
+
+            valueText {
+              contents: "[总结] {{title}}",
+              font-size: t.font-sizes.label,
+              font-family: t.font-families.mono
+            }
+          }
+
+          nrMode = frame : ctrl.selectInput {
+            width: 100%,
+
+            valueLabel {
+              contents: "覆盖"
+            }
+          }
+
+          nrTags = frame : ctrl.textInput {
+            width: 100%,
+
+            valueText {
+              contents: "ai-summary",
+              font-size: t.font-sizes.label,
+              font-family: t.font-families.mono
+            }
+          }
+        }
+      }
+
+      outAdd = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 6px}},
+        border: {color: c.colors.separator, sides: .top},
+        padding: [9px, 16px],
+        children: [oaLb, oa1, oa2, oa3],
+
+        oaLb = text {
+          fill: c.colors.text-tertiary,
+          contents: "添加输出",
+          font-size: t.font-sizes.meta,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+
+        oa1 = frame : btn.buttonSecondarySm {
+          label {
+            contents: "+ 自动打标签"
+          }
+        }
+
+        oa2 = frame : btn.buttonSecondarySm {
+          label {
+            contents: "+ 自动归入合集"
+          }
+        }
+
+        oa3 = frame : btn.buttonSecondarySm {
+          label {
+            contents: "+ 写入字段 / Extra"
+          }
+        }
+      }
+    }
+  }
+}

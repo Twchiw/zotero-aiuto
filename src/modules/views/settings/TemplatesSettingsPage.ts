@@ -9,6 +9,11 @@
  */
 
 import { getString } from "../../../utils/locale";
+import { getPref } from "../../../utils/prefs";
+import {
+  OUTPUT_LANGUAGE_DOMAINS,
+  type OutputLanguageDomain,
+} from "../../../utils/outputLanguage";
 import { LLMEndpointManager } from "../../llmEndpointManager";
 import { syncTemplateStatusColumns } from "../../libraryStatusColumn";
 import {
@@ -80,6 +85,9 @@ const BASE_TEMPLATE_VARIABLES: string[] = [
   "{{previousOutput}}",
   "{{mergedOutput}}",
 ];
+
+const OUTPUT_LANGUAGE_ZH_CN = "\u7b80\u4f53\u4e2d\u6587";
+const OUTPUT_LANGUAGE_JA = "\u65e5\u672c\u8a9e";
 
 const CHAPTER_TEMPLATE_VARIABLES: string[] = [
   "{{stepName}}",
@@ -227,10 +235,25 @@ export class TemplatesSettingsPage {
   private discardBtnEl: HTMLButtonElement | null = null;
   private saveBtnEl: HTMLButtonElement | null = null;
   private isSwitchingTemplate = false;
+  private autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(container: HTMLElement) {
     this.container = container;
     this.doc = container.ownerDocument || Zotero.getMainWindow().document;
+  }
+
+  public selectTemplate(templateId: string): void {
+    if (!templateId || templateId === this.selectedTemplateId) return;
+    this.commitLoadedState(TemplateStore.getTemplate(templateId), false);
+    this.render();
+  }
+
+  public flushPendingSave(): void {
+    if (this.autoSaveTimer) {
+      clearTimeout(this.autoSaveTimer);
+      this.autoSaveTimer = null;
+    }
+    if (this.isDirty()) this.handleSave();
   }
 
   public isDirty(): boolean {
@@ -240,6 +263,7 @@ export class TemplatesSettingsPage {
   }
 
   public async canLeave(): Promise<boolean> {
+    this.flushPendingSave();
     if (!this.isDirty()) return true;
     const name =
       this.draft?.name?.trim() ||
@@ -309,6 +333,16 @@ export class TemplatesSettingsPage {
   private markDirty(): void {
     this.syncSaveBar();
     this.refreshSwitcherMeta();
+    this.scheduleAutoSave();
+  }
+
+  private scheduleAutoSave(): void {
+    if (!this.draft) return;
+    if (this.autoSaveTimer) clearTimeout(this.autoSaveTimer);
+    this.autoSaveTimer = setTimeout(() => {
+      this.autoSaveTimer = null;
+      if (this.isDirty()) this.handleSave();
+    }, 600);
   }
 
   private syncSaveBar(): void {
@@ -1632,6 +1666,9 @@ export class TemplatesSettingsPage {
     try {
       if (this.activeTab === "basics") {
         this.tabContentEl.appendChild(this.renderBasicGroup(this.draft));
+        this.tabContentEl.appendChild(
+          this.renderTemplateOverridesGroup(this.draft),
+        );
         this.tabContentEl.appendChild(this.renderInputsGroup(this.draft));
         this.tabContentEl.appendChild(this.renderSkipRulesGroup(this.draft));
       } else if (this.activeTab === "steps") {
@@ -1772,6 +1809,275 @@ export class TemplatesSettingsPage {
       }),
     );
 
+    return group.root;
+  }
+
+  private renderTemplateOverridesGroup(draft: ProcessingTemplate): HTMLElement {
+    const group = createInsetGroup({
+      title: getString("settings-templates-section-overrides"),
+      description: getString("settings-templates-section-overrides-desc"),
+      doc: this.doc,
+    });
+
+    const language = draft.outputLanguage?.trim() || "";
+    const languagePresetValues = new Set([
+      "",
+      OUTPUT_LANGUAGE_ZH_CN,
+      "English",
+      OUTPUT_LANGUAGE_JA,
+    ]);
+    const languagePreset = languagePresetValues.has(language)
+      ? language
+      : "__custom__";
+    const customLanguageInput = createInput(
+      "tpl-output-language-custom",
+      "text",
+      languagePreset === "__custom__" ? language : "",
+      getString("settings-output-language-placeholder"),
+      this.doc,
+    );
+    customLanguageInput.classList.add("ai-settings-control-w-lg");
+    const customLanguageRow = createSettingRow({
+      label: getString("settings-output-language-custom-label"),
+      control: customLanguageInput,
+      doc: this.doc,
+    });
+    customLanguageRow.hidden = languagePreset !== "__custom__";
+
+    const languageSelect = createSelect(
+      "tpl-output-language",
+      [
+        {
+          value: "",
+          label: getString("settings-templates-output-language-follow"),
+        },
+        {
+          value: OUTPUT_LANGUAGE_ZH_CN,
+          label: getString("settings-output-language-preset-zh-cn"),
+        },
+        {
+          value: "English",
+          label: getString("settings-output-language-preset-en"),
+        },
+        {
+          value: OUTPUT_LANGUAGE_JA,
+          label: getString("settings-output-language-preset-ja"),
+        },
+        {
+          value: "__custom__",
+          label: getString("settings-output-language-preset-custom"),
+        },
+      ],
+      languagePreset,
+      (value) => {
+        if (value === "__custom__") {
+          customLanguageRow.hidden = false;
+          customLanguageInput.focus();
+          draft.outputLanguage = customLanguageInput.value.trim() || undefined;
+        } else {
+          customLanguageRow.hidden = true;
+          draft.outputLanguage = value || undefined;
+          customLanguageInput.value = "";
+        }
+        this.markDirty();
+      },
+      this.doc,
+    );
+    languageSelect.classList.add("ai-settings-control-w-lg");
+    customLanguageInput.addEventListener("input", () => {
+      if (languageSelect.getValue() === "__custom__") {
+        draft.outputLanguage = customLanguageInput.value.trim() || undefined;
+        this.markDirty();
+      }
+    });
+    group.appendRow(
+      createSettingRow({
+        label: getString("settings-output-language-label"),
+        description: getString("settings-output-language-help"),
+        control: languageSelect,
+        doc: this.doc,
+      }),
+    );
+    group.appendRow(customLanguageRow);
+
+    const domainLabels: Record<OutputLanguageDomain, string> = {
+      general: "settings-output-language-domain-general",
+      science: "settings-output-language-domain-science",
+      engineering: "settings-output-language-domain-engineering",
+      arts: "settings-output-language-domain-arts",
+      business: "settings-output-language-domain-business",
+      humanities: "settings-output-language-domain-humanities",
+      medicine: "settings-output-language-domain-medicine",
+      law: "settings-output-language-domain-law",
+    };
+    const domainSelect = createSelect(
+      "tpl-output-language-domain",
+      [
+        {
+          value: "",
+          label: getString("settings-templates-output-language-domain-follow"),
+        },
+        ...OUTPUT_LANGUAGE_DOMAINS.map((domain) => ({
+          value: domain,
+          label: getString(domainLabels[domain]),
+        })),
+      ],
+      draft.outputLanguageDomain || "",
+      (value) => {
+        draft.outputLanguageDomain = (value || undefined) as
+          OutputLanguageDomain | undefined;
+        this.markDirty();
+      },
+      this.doc,
+    );
+    domainSelect.classList.add("ai-settings-control-w-lg");
+    group.appendRow(
+      createSettingRow({
+        label: getString("settings-output-language-domain-label"),
+        description: getString("settings-output-language-domain-help"),
+        control: domainSelect,
+        doc: this.doc,
+      }),
+    );
+
+    const pdfModeSelect = createSelect(
+      "tpl-pdf-mode",
+      [
+        { value: "", label: getString("settings-templates-pdf-mode-follow") },
+        { value: "base64", label: getString("settings-api-pdf-mode-base64") },
+        { value: "text", label: getString("settings-api-pdf-mode-text") },
+        { value: "mineru", label: getString("settings-api-pdf-mode-mineru") },
+      ],
+      draft.pdfModeOverride || "",
+      (value) => {
+        draft.pdfModeOverride =
+          value === "base64" || value === "text" || value === "mineru"
+            ? value
+            : undefined;
+        this.markDirty();
+      },
+      this.doc,
+    );
+    pdfModeSelect.classList.add("ai-settings-control-w-lg");
+    group.appendRow(
+      createSettingRow({
+        label: getString("settings-api-pdf-mode-label"),
+        description: getString("settings-api-pdf-mode-help"),
+        control: pdfModeSelect,
+        doc: this.doc,
+      }),
+    );
+
+    const overrides = draft.generationOverrides || {};
+    const overrideField = (
+      key: "temperature" | "topP" | "maxOutputTokens",
+      labelId: string,
+      helpId: string,
+      fallback: string,
+      inputType: "number",
+      min: string,
+      max?: string,
+      step?: string,
+    ) => {
+      const input = createInput(
+        `tpl-generation-${key}`,
+        inputType,
+        overrides[key] === undefined ? "" : String(overrides[key]),
+        fallback,
+        this.doc,
+      );
+      input.classList.add("ai-settings-control-w-sm");
+      input.min = min;
+      if (max) input.max = max;
+      if (step) input.step = step;
+      const toggle = createToggleSwitch({
+        id: `tpl-generation-${key}-enabled`,
+        checked: overrides[key] !== undefined,
+        doc: this.doc,
+        onChange: (checked) => {
+          if (!checked) {
+            if (draft.generationOverrides) {
+              delete draft.generationOverrides[key];
+              if (Object.keys(draft.generationOverrides).length === 0) {
+                draft.generationOverrides = undefined;
+              }
+            }
+          } else {
+            const parsed = Number(input.value || fallback);
+            draft.generationOverrides = {
+              ...(draft.generationOverrides || {}),
+              [key]: Number.isFinite(parsed) ? parsed : Number(fallback),
+            };
+            input.value = String(draft.generationOverrides[key]);
+          }
+          input.disabled = !checked;
+          this.markDirty();
+        },
+      });
+      input.disabled = overrides[key] === undefined;
+      input.addEventListener("input", () => {
+        if (input.disabled) return;
+        const parsed = Number(input.value);
+        if (!Number.isFinite(parsed)) return;
+        draft.generationOverrides = {
+          ...(draft.generationOverrides || {}),
+          [key]: parsed,
+        };
+        this.markDirty();
+      });
+      return createSettingRow({
+        label: getString(labelId),
+        description: `${getString(helpId)} ${getString("settings-templates-generation-override-enable")}`,
+        control: createHtmlElement(this.doc, "div", {
+          className: "ai-settings-inline",
+          children: [toggle, input],
+        }),
+        doc: this.doc,
+      });
+    };
+
+    const generationGroup = createInsetGroup({
+      title: getString("settings-api-group-generation"),
+      description: getString("settings-templates-section-overrides-desc"),
+      doc: this.doc,
+    });
+    generationGroup.appendRow(
+      overrideField(
+        "temperature",
+        "settings-api-temperature-label",
+        "settings-api-temperature-help",
+        String(getPref("temperature") || "0.7"),
+        "number",
+        "0",
+        "2",
+        "0.1",
+      ),
+    );
+    generationGroup.appendRow(
+      overrideField(
+        "topP",
+        "settings-api-top-p-label",
+        "settings-api-top-p-help",
+        String(getPref("topP") || "1.0"),
+        "number",
+        "0",
+        "1",
+        "0.05",
+      ),
+    );
+    generationGroup.appendRow(
+      overrideField(
+        "maxOutputTokens",
+        "settings-api-max-tokens-label",
+        "settings-api-max-tokens-help",
+        String(getPref("maxTokens") || "81920"),
+        "number",
+        "1",
+        undefined,
+        "1",
+      ),
+    );
+    group.card.appendChild(generationGroup.root);
     return group.root;
   }
 

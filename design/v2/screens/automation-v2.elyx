@@ -1,0 +1,409 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/typography.elyx" as t
+import "design/v2/components/shell-v2.elyx" as shell
+import "design/components/shell.elyx" as baseShell
+import "design/icons/chevron-down.svg" as chevronDownIcon
+import "design/v2/components/automation-v2.elyx" as flow
+import "design/components/buttons.elyx" as btn
+import "design/components/controls.elyx" as ctrl
+import "design/components/display.elyx" as disp
+import "design/icons/arrow-up.svg" as arrowUpIcon
+import "design/icons/arrow-down.svg" as arrowDownIcon
+
+// v2 设置 · 自动运行与调度：什么时候扫描、运行哪些模板、每次跑多少
+export automationV2Screen = frame : shell.appShellV2 {
+  left: 0px,
+  top: 0px,
+
+  mainPane {
+    overrides: [insert(pageScroll, after = .nil)]
+  }
+
+  navSidebar {
+    navTop {
+      settingsSection {
+        @with-variant(baseShell.sidebarItemActive)
+        navAutomation {}
+      }
+    }
+  }
+
+  pageScroll = frame {
+    width: 100%,
+    height: 100%,
+    layout: {stack: {direction: .column, item-gap: 16px}},
+    fill: c.colors.bg,
+    overflow: .clip,
+    padding: [22px, 28px, 28px],
+    children: [pageHeader, scanCard, pipelineCard, scheduleCard],
+
+    pageHeader = frame {
+      width: 100%,
+      layout: {stack: {justify-content: .space-between, align-items: .center}},
+      children: [titleBlock, saved],
+
+      titleBlock = frame {
+        layout: {stack: {direction: .column, item-gap: 4px}},
+        children: [title, subtitle],
+
+        title = text {
+          fill: c.colors.text,
+          contents: "自动运行与调度",
+          font-size: t.font-sizes.page-title,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        subtitle = text {
+          fill: c.colors.text-muted,
+          contents: "决定扫描范围、运行流程与节奏。",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      saved = frame : disp.saveIndicator {}
+    }
+
+    scanCard = frame : disp.insetCard {
+      width: 100%,
+      overrides: [
+        insert(scanHead, after = .nil),
+        insert(scanBody, after = scanHead)
+      ],
+
+      scanHead = frame {
+        width: 100%,
+        layout: {stack: {justify-content: .space-between, align-items: .center}},
+        padding: [14px, 16px, 12px],
+        children: [scanTitle, scanSwitch],
+
+        scanTitle = frame {
+          layout: {stack: {align-items: .center, item-gap: 8px}},
+          children: [scanChevron, scanText],
+
+          scanChevron = asset {
+            width: 13px,
+            height: 13px,
+            fill: c.colors.text-muted,
+            contents: chevronDownIcon
+          }
+
+          scanText = text {
+            fill: c.colors.text,
+            contents: "自动扫描",
+            font-size: t.font-sizes.section,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        scanSwitch = frame {
+          layout: {stack: {align-items: .center, item-gap: 7px}},
+          children: [scanOn, scanOnLabel],
+
+          scanOn = frame : ctrl.toggleSwitch {}
+
+          scanOnLabel = text {
+            fill: c.colors.success-fg,
+            contents: "运行中",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+        }
+      }
+
+      scanBody = frame {
+        width: 100%,
+        layout: {stack: {direction: .column}},
+        children: [scanRow1, scanRow2],
+
+        scanRow1 = frame : disp.settingRow {
+          width: 100%,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          info {
+            desc {
+              contents: "新加入或更新的条目自动进入队列"
+            }
+
+            title {
+              contents: "监听范围"
+            }
+          }
+
+          controlSlot {
+            overrides: [insert(scanRange, after = .nil)]
+          }
+
+          scanRange = frame : ctrl.selectInput {
+            width: 180px,
+
+            valueLabel {
+              contents: "整个文献库"
+            }
+          }
+        }
+
+        scanRow2 = frame : disp.settingRow {
+          width: 100%,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          info {
+            desc {
+              contents: "这些合集中的条目不会自动运行"
+            }
+
+            title {
+              contents: "排除合集"
+            }
+          }
+
+          controlSlot {
+            overrides: [insert(exclude, after = .nil)]
+          }
+
+          exclude = frame : ctrl.textInput {
+            width: 180px,
+
+            valueText {
+              contents: "草稿、已归档"
+            }
+          }
+        }
+      }
+    }
+
+    pipelineCard = frame : disp.insetCard {
+      width: 100%,
+      overrides: [
+        insert(pipelineHead, after = .nil),
+        insert(pipelineBody, after = pipelineHead)
+      ],
+
+      pipelineHead = frame {
+        width: 100%,
+        layout: {stack: {justify-content: .space-between, align-items: .center}},
+        padding: [14px, 16px, 12px],
+        children: [pipelineTitle, pipelineEdit],
+
+        pipelineTitle = frame {
+          layout: {stack: {align-items: .center, item-gap: 8px}},
+          children: [pipelineChevron, pipelineText],
+
+          pipelineChevron = asset {
+            width: 13px,
+            height: 13px,
+            fill: c.colors.text-muted,
+            contents: chevronDownIcon
+          }
+
+          pipelineText = text {
+            fill: c.colors.text,
+            contents: "自动运行流程",
+            font-size: t.font-sizes.section,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        pipelineEdit = frame : btn.buttonSecondarySm {
+          label {
+            contents: "编辑流程"
+          }
+        }
+      }
+
+      pipelineBody = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: 7px}},
+        border: {color: c.colors.separator, sides: .top},
+        padding: [12px, 16px, 14px],
+        children: [step1, step2, step3],
+
+        step1 = frame : flow.pipelineStep {
+          up {
+            opacity: 0.35,
+
+            glyph {
+              contents: arrowUpIcon
+            }
+          }
+
+          down {
+            glyph {
+              contents: arrowDownIcon
+            }
+          }
+
+          idx {
+            idxText {
+              contents: "1"
+            }
+          }
+
+          name {
+            contents: "AI 总结"
+          }
+
+          meta {
+            contents: "已有总结则跳过"
+          }
+        }
+
+        step2 = frame : flow.pipelineStep {
+          down {
+            opacity: 0.35,
+
+            glyph {
+              contents: arrowDownIcon
+            }
+          }
+
+          up {
+            glyph {
+              contents: arrowUpIcon
+            }
+          }
+
+          idx {
+            idxText {
+              contents: "2"
+            }
+          }
+
+          name {
+            contents: "AI 精读"
+          }
+
+          meta {
+            contents: "需要 PDF 全文"
+          }
+        }
+
+        step3 = frame : flow.pipelineStep {
+          up {
+            glyph {
+              contents: arrowUpIcon
+            }
+          }
+
+          down {
+            glyph {
+              contents: arrowDownIcon
+            }
+          }
+
+          idx {
+            idxText {
+              contents: "3"
+            }
+          }
+
+          name {
+            contents: "自动标签与归类"
+          }
+
+          meta {
+            contents: "完成后执行"
+          }
+        }
+      }
+    }
+
+    scheduleCard = frame : disp.insetCard {
+      width: 100%,
+      overrides: [
+        insert(scheduleHead, after = .nil),
+        insert(scheduleBody, after = scheduleHead)
+      ],
+
+      scheduleHead = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        padding: [14px, 16px, 12px],
+        children: [scheduleChevron, scheduleTitle],
+
+        scheduleChevron = asset {
+          width: 13px,
+          height: 13px,
+          fill: c.colors.text-muted,
+          contents: chevronDownIcon
+        }
+
+        scheduleTitle = text {
+          fill: c.colors.text,
+          contents: "队列节奏",
+          font-size: t.font-sizes.section,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+      }
+
+      scheduleBody = frame {
+        width: 100%,
+        layout: {stack: {direction: .column}},
+        border: {color: c.colors.separator, sides: .top},
+        children: [batchRow, intervalRow],
+
+        batchRow = frame : disp.settingRow {
+          width: 100%,
+
+          info {
+            title {
+              contents: "每批数量"
+            }
+
+            desc {
+              contents: "一次发送多少个任务"
+            }
+          }
+
+          controlSlot {
+            overrides: [insert(batchInput, after = .nil)]
+          }
+
+          batchInput = frame : ctrl.textInput {
+            width: 100px,
+
+            valueText {
+              contents: "3 个"
+            }
+          }
+        }
+
+        intervalRow = frame : disp.settingRow {
+          width: 100%,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          info {
+            desc {
+              contents: "避免连续请求过快"
+            }
+
+            title {
+              contents: "批次间隔"
+            }
+          }
+
+          controlSlot {
+            overrides: [insert(intervalInput, after = .nil)]
+          }
+
+          intervalInput = frame : ctrl.textInput {
+            width: 100px,
+
+            valueText {
+              contents: "10 秒"
+            }
+          }
+        }
+      }
+    }
+  }
+}

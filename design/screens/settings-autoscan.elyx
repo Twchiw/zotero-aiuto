@@ -1,572 +1,405 @@
 import "design/tokens/colors.elyx" as c
-import "design/tokens/lengths.elyx" as l
 import "design/tokens/typography.elyx" as t
-import "design/components/shell.elyx" as shell
+import "design/v2/components/shell-v2.elyx" as shell
+import "design/components/shell.elyx" as baseShell
+import "design/icons/chevron-down.svg" as chevronDownIcon
+import "design/v2/components/automation-v2.elyx" as flow
 import "design/components/buttons.elyx" as btn
 import "design/components/controls.elyx" as ctrl
 import "design/components/display.elyx" as disp
 import "design/icons/arrow-up.svg" as arrowUpIcon
 import "design/icons/arrow-down.svg" as arrowDownIcon
-import "design/icons/x.svg" as xIcon
 
-// 自动扫描与编排设置页 — 总开关 + 合集白/黑名单 + 有序自动模板链与前置依赖
-export settingsAutoscanScreen = frame : shell.appShell {
-  meta: {
-    code: "src/modules/views/settings/AutoScanSettingsPage.ts#AutoScanSettingsPage"
-  },
+// v2 设置 · 自动运行与调度：什么时候扫描、运行哪些模板、每次跑多少
+export automationV2Screen = frame : shell.appShellV2 {
   left: 0px,
   top: 0px,
-  height: 860px,
 
   mainPane {
     overrides: [insert(pageScroll, after = .nil)]
   }
 
   navSidebar {
-    height: 100%,
-
-    configSection {
-      @with-variant(shell.sidebarItemActive)
-      navAutoscan {}
+    navTop {
+      settingsSection {
+        @with-variant(baseShell.sidebarItemActive)
+        navAutomation {}
+      }
     }
   }
 
   pageScroll = frame {
     width: 100%,
     height: 100%,
-    layout: {stack: {direction: .column, item-gap: 18px}},
+    layout: {stack: {direction: .column, item-gap: 16px}},
     fill: c.colors.bg,
     overflow: .clip,
-    padding: [24px, 28px, 32px],
-    children: [pageHeader, masterGroup, colGroup, orderGroup],
+    padding: [22px, 28px, 28px],
+    children: [pageHeader, scanCard, pipelineCard, scheduleCard],
 
     pageHeader = frame {
       width: 100%,
-      layout: {stack: {justify-content: .space-between, item-gap: 16px}},
-      children: [phMain, savedPill],
+      layout: {stack: {justify-content: .space-between, align-items: .center}},
+      children: [titleBlock, saved],
 
-      phMain = frame {
-        width: 100%,
+      titleBlock = frame {
         layout: {stack: {direction: .column, item-gap: 4px}},
-        children: [phTitle, phSub],
+        children: [title, subtitle],
 
-        phTitle = text {
+        title = text {
           fill: c.colors.text,
-          contents: "自动扫描与编排",
+          contents: "自动运行与调度",
           font-size: t.font-sizes.page-title,
           font-family: t.font-families.sans,
           font-style: t.font-styles.bold
         }
 
-        phSub = text {
-          width: 100%,
+        subtitle = text {
           fill: c.colors.text-muted,
-          contents: "配置新条目入库时的自动扫描范围、合集白/黑名单以及全局有序自动模板链与前置依赖。",
+          contents: "决定扫描范围、运行流程与节奏。",
           font-size: t.font-sizes.body,
           font-family: t.font-families.sans,
           font-style: t.font-styles.regular
         }
       }
 
-      savedPill = frame : disp.saveIndicator {}
+      saved = frame : disp.saveIndicator {}
     }
 
-    masterGroup = frame {
+    scanCard = frame : disp.insetCard {
       width: 100%,
-      layout: {stack: {direction: .column, item-gap: 8px}},
-      children: [mgTitle, mgCard],
+      overrides: [
+        insert(scanHead, after = .nil),
+        insert(scanBody, after = scanHead)
+      ],
 
-      mgTitle = text {
-        fill: c.colors.text,
-        contents: "自动扫描总开关",
-        font-size: t.font-sizes.body,
-        font-family: t.font-families.sans,
-        font-style: t.font-styles.bold
-      }
-
-      mgCard = frame : disp.insetCard {
+      scanHead = frame {
         width: 100%,
-        overrides: [insert(mr1, after = .nil)],
+        layout: {stack: {justify-content: .space-between, align-items: .center}},
+        padding: [14px, 16px, 12px],
+        children: [scanTitle, scanSwitch],
 
-        mr1 = frame : disp.settingRow {
-          width: 100%,
+        scanTitle = frame {
+          layout: {stack: {align-items: .center, item-gap: 8px}},
+          children: [scanChevron, scanText],
 
-          info {
-            title {
-              contents: "自动扫描新文献"
-            }
-
-            desc {
-              contents: "监听文献库变化，新加入的文献自动加入下方有序模板链队列。"
-            }
-          }
-
-          controlSlot {
-            overrides: [insert(swOn, after = .nil)]
-          }
-
-          swOn = frame : ctrl.toggleSwitch {}
-        }
-      }
-    }
-
-    colGroup = frame {
-      width: 100%,
-      layout: {stack: {direction: .column, item-gap: 8px}},
-      children: [cgTitle, cgCard],
-
-      cgTitle = text {
-        fill: c.colors.text,
-        contents: "合集作用域过滤",
-        font-size: t.font-sizes.body,
-        font-family: t.font-families.sans,
-        font-style: t.font-styles.bold
-      }
-
-      cgCard = frame : disp.insetCard {
-        width: 100%,
-        overrides: [
-          insert(incRow, after = .nil),
-          insert(excRow, after = incRow)
-        ],
-
-        incRow = frame {
-          width: 100%,
-          layout: {stack: {direction: .column, item-gap: 8px}},
-          padding: [12px, 16px],
-          children: [irHead, irChips],
-
-          irHead = frame {
-            width: 100%,
-            layout: {
-              stack: {justify-content: .space-between, align-items: .center}
-            },
-            children: [irLb, irCt],
-
-            irLb = text {
-              fill: c.colors.text,
-              contents: "监听合集白名单",
-              font-size: t.font-sizes.body,
-              font-family: t.font-families.sans,
-              font-style: t.font-styles.medium
-            }
-
-            irCt = text {
-              fill: c.colors.text-muted,
-              contents: "已选 2 项",
-              font-size: t.font-sizes.label,
-              font-family: t.font-families.sans,
-              font-style: t.font-styles.regular
-            }
-          }
-
-          irChips = frame {
-            width: 100%,
-            layout: {stack: {align-items: .center, item-gap: 6px, wrap: .true}},
-            children: [ch1, ch2, irHint],
-
-            ch1 = frame {
-              layout: {stack: {align-items: .center, item-gap: 5px}},
-              fill: c.colors.accent-tint,
-              border: c.colors.accent-border,
-              corner-radius: l.lengths.radius-xs,
-              padding: [3px, 9px],
-              children: [ch1T, ch1X],
-
-              ch1T = text {
-                fill: c.colors.info-fg,
-                contents: "大模型与推理",
-                font-size: t.font-sizes.label,
-                font-family: t.font-families.sans,
-                font-style: t.font-styles.medium
-              }
-
-              ch1X = asset {
-                width: 11px,
-                height: 11px,
-                fill: c.colors.info-fg,
-                contents: xIcon
-              }
-            }
-
-            ch2 = frame {
-              layout: {stack: {align-items: .center, item-gap: 5px}},
-              fill: c.colors.accent-tint,
-              border: c.colors.accent-border,
-              corner-radius: l.lengths.radius-xs,
-              padding: [3px, 9px],
-              children: [ch2T, ch2X],
-
-              ch2T = text {
-                fill: c.colors.info-fg,
-                contents: "RAG 与知识增强",
-                font-size: t.font-sizes.label,
-                font-family: t.font-families.sans,
-                font-style: t.font-styles.medium
-              }
-
-              ch2X = asset {
-                width: 11px,
-                height: 11px,
-                fill: c.colors.info-fg,
-                contents: xIcon
-              }
-            }
-
-            irHint = text {
-              fill: c.colors.text-muted,
-              contents: "含子合集；留空表示监听全库",
-              font-size: t.font-sizes.meta,
-              font-family: t.font-families.sans,
-              font-style: t.font-styles.regular
-            }
-          }
-        }
-
-        excRow = frame {
-          width: 100%,
-          layout: {stack: {direction: .column, item-gap: 8px}},
-          border: {color: c.colors.separator, sides: .top},
-          padding: [12px, 16px],
-          children: [erHead, erChips],
-
-          erHead = frame {
-            width: 100%,
-            layout: {
-              stack: {justify-content: .space-between, align-items: .center}
-            },
-            children: [erLb, erCt],
-
-            erLb = text {
-              fill: c.colors.text,
-              contents: "排除合集黑名单",
-              font-size: t.font-sizes.body,
-              font-family: t.font-families.sans,
-              font-style: t.font-styles.medium
-            }
-
-            erCt = text {
-              fill: c.colors.text-muted,
-              contents: "已选 1 项 · 优先级高于白名单",
-              font-size: t.font-sizes.label,
-              font-family: t.font-families.sans,
-              font-style: t.font-styles.regular
-            }
-          }
-
-          erChips = frame {
-            layout: {stack: {align-items: .center, item-gap: 6px}},
-            children: ech1,
-
-            ech1 = frame {
-              layout: {stack: {align-items: .center, item-gap: 5px}},
-              fill: c.colors.danger-bg,
-              border: c.colors.danger-border,
-              corner-radius: l.lengths.radius-xs,
-              padding: [3px, 9px],
-              children: [ech1T, ech1X],
-
-              ech1T = text {
-                fill: c.colors.danger-fg,
-                contents: "归档 / 课程资料",
-                font-size: t.font-sizes.label,
-                font-family: t.font-families.sans,
-                font-style: t.font-styles.medium
-              }
-
-              ech1X = asset {
-                width: 11px,
-                height: 11px,
-                fill: c.colors.danger-fg,
-                contents: xIcon
-              }
-            }
-          }
-        }
-      }
-    }
-
-    orderGroup = frame {
-      width: 100%,
-      layout: {stack: {direction: .column, item-gap: 8px}},
-      children: [ogHead, oCard1, oCard2, oCard3],
-
-      ogHead = frame {
-        width: 100%,
-        layout: {stack: {direction: .column, item-gap: 3px}},
-        children: [ogTitle, ogDesc],
-
-        ogTitle = text {
-          fill: c.colors.text,
-          contents: "全局有序自动模板清单",
-          font-size: t.font-sizes.body,
-          font-family: t.font-families.sans,
-          font-style: t.font-styles.bold
-        }
-
-        ogDesc = text {
-          fill: c.colors.text-muted,
-          contents: "勾选参与自动运行的模板并调整串联顺序。同一条目的多份模板严格按顺序串行执行。",
-          font-size: t.font-sizes.label,
-          font-family: t.font-families.sans,
-          font-style: t.font-styles.regular
-        }
-      }
-
-      // Order item 1
-      oCard1 = frame {
-        width: 100%,
-        layout: {
-          stack: {
-            justify-content: .space-between,
-            align-items: .center,
-            item-gap: 12px
-          }
-        },
-        fill: c.colors.surface,
-        border: c.colors.accent-border,
-        shadow: {
-          drop-shadow: {
-            color: c.colors.shadow-xs,
-            offset: point(0px, 1px),
-            blur-radius: 2px
-          }
-        },
-        corner-radius: l.lengths.radius-lg,
-        padding: [12px, 14px],
-        children: [o1Left, o1Acts],
-
-        o1Left = frame {
-          width: 100%,
-          layout: {stack: {align-items: .center, item-gap: 10px}},
-          children: [o1Idx, o1Ck, o1Meta],
-
-          o1Idx = frame : disp.pillInfo {
-            label {
-              contents: "#1"
-            }
-          }
-
-          o1Ck = frame : ctrl.checkboxOn {}
-
-          o1Meta = frame {
-            layout: {stack: {direction: .column, item-gap: 2px}},
-            children: [o1Name, o1Sub],
-
-            o1Name = text {
-              fill: c.colors.text,
-              contents: "论文总结",
-              font-size: t.font-sizes.card-title,
-              font-family: t.font-families.sans,
-              font-style: t.font-styles.bold
-            }
-
-            o1Sub = text {
-              fill: c.colors.text-muted,
-              contents: "需要附件全文（无附件时等待重试）  ·  无前置依赖",
-              font-size: t.font-sizes.meta,
-              font-family: t.font-families.sans,
-              font-style: t.font-styles.regular
-            }
-          }
-        }
-
-        o1Acts = frame {
-          layout: {stack: {item-gap: 4px}},
-          children: [o1Up, o1Dn],
-
-          o1Up = frame : btn.buttonIconSm {
-            opacity: 0.35,
-
-            glyph {
-              contents: arrowUpIcon
-            }
-          }
-
-          o1Dn = frame : btn.buttonIconSm {
-            glyph {
-              contents: arrowDownIcon
-            }
-          }
-        }
-      }
-
-      // Order item 2 (with dependency)
-      oCard2 = frame {
-        width: 100%,
-        layout: {stack: {direction: .column, item-gap: 10px}},
-        fill: c.colors.surface,
-        border: c.colors.border,
-        shadow: {
-          drop-shadow: {
-            color: c.colors.shadow-xs,
-            offset: point(0px, 1px),
-            blur-radius: 2px
-          }
-        },
-        corner-radius: l.lengths.radius-lg,
-        padding: [12px, 14px],
-        children: [o2Top, o2Deps],
-
-        o2Top = frame {
-          width: 100%,
-          layout: {
-            stack: {
-              justify-content: .space-between,
-              align-items: .center,
-              item-gap: 12px
-            }
-          },
-          children: [o2Left, o2Acts],
-
-          o2Left = frame {
-            width: 100%,
-            layout: {stack: {align-items: .center, item-gap: 10px}},
-            children: [o2Idx, o2Ck, o2Meta],
-
-            o2Idx = frame : disp.pillInfo {
-              label {
-                contents: "#2"
-              }
-            }
-
-            o2Ck = frame : ctrl.checkboxOn {}
-
-            o2Meta = frame {
-              layout: {stack: {direction: .column, item-gap: 2px}},
-              children: [o2Name, o2Sub],
-
-              o2Name = text {
-                fill: c.colors.text,
-                contents: "逐章精读",
-                font-size: t.font-sizes.card-title,
-                font-family: t.font-families.sans,
-                font-style: t.font-styles.bold
-              }
-
-              o2Sub = text {
-                fill: c.colors.text-muted,
-                contents: "需要附件全文（无附件时等待重试）",
-                font-size: t.font-sizes.meta,
-                font-family: t.font-families.sans,
-                font-style: t.font-styles.regular
-              }
-            }
-          }
-
-          o2Acts = frame {
-            layout: {stack: {item-gap: 4px}},
-            children: [o2Up, o2Dn],
-
-            o2Up = frame : btn.buttonIconSm {
-              glyph {
-                contents: arrowUpIcon
-              }
-            }
-
-            o2Dn = frame : btn.buttonIconSm {
-              glyph {
-                contents: arrowDownIcon
-              }
-            }
-          }
-        }
-
-        o2Deps = frame {
-          width: 100%,
-          layout: {stack: {align-items: .center, item-gap: 10px}},
-          fill: c.colors.bg,
-          border: c.colors.separator,
-          corner-radius: l.lengths.radius-sm,
-          padding: [9px, 12px],
-          children: [dLb, dChk, dName],
-
-          dLb = text {
+          scanChevron = asset {
+            width: 13px,
+            height: 13px,
             fill: c.colors.text-muted,
-            contents: "严格前置依赖：",
+            contents: chevronDownIcon
+          }
+
+          scanText = text {
+            fill: c.colors.text,
+            contents: "自动扫描",
+            font-size: t.font-sizes.section,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        scanSwitch = frame {
+          layout: {stack: {align-items: .center, item-gap: 7px}},
+          children: [scanOn, scanOnLabel],
+
+          scanOn = frame : ctrl.toggleSwitch {}
+
+          scanOnLabel = text {
+            fill: c.colors.success-fg,
+            contents: "运行中",
             font-size: t.font-sizes.label,
             font-family: t.font-families.sans,
             font-style: t.font-styles.medium
           }
+        }
+      }
 
-          dChk = frame : ctrl.checkboxOn {}
+      scanBody = frame {
+        width: 100%,
+        layout: {stack: {direction: .column}},
+        children: [scanRow1, scanRow2],
 
-          dName = text {
-            fill: c.colors.text-secondary,
-            contents: "论文总结（仅当前置失败/阻断时中止本模板）",
-            font-size: t.font-sizes.label,
+        scanRow1 = frame : disp.settingRow {
+          width: 100%,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          info {
+            desc {
+              contents: "新加入或更新的条目自动进入队列"
+            }
+
+            title {
+              contents: "监听范围"
+            }
+          }
+
+          controlSlot {
+            overrides: [insert(scanRange, after = .nil)]
+          }
+
+          scanRange = frame : ctrl.selectInput {
+            width: 180px,
+
+            valueLabel {
+              contents: "整个文献库"
+            }
+          }
+        }
+
+        scanRow2 = frame : disp.settingRow {
+          width: 100%,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          info {
+            desc {
+              contents: "这些合集中的条目不会自动运行"
+            }
+
+            title {
+              contents: "排除合集"
+            }
+          }
+
+          controlSlot {
+            overrides: [insert(exclude, after = .nil)]
+          }
+
+          exclude = frame : ctrl.textInput {
+            width: 180px,
+
+            valueText {
+              contents: "草稿、已归档"
+            }
+          }
+        }
+      }
+    }
+
+    pipelineCard = frame : disp.insetCard {
+      width: 100%,
+      overrides: [
+        insert(pipelineHead, after = .nil),
+        insert(pipelineBody, after = pipelineHead)
+      ],
+
+      pipelineHead = frame {
+        width: 100%,
+        layout: {stack: {justify-content: .space-between, align-items: .center}},
+        padding: [14px, 16px, 12px],
+        children: [pipelineTitle, pipelineEdit],
+
+        pipelineTitle = frame {
+          layout: {stack: {align-items: .center, item-gap: 8px}},
+          children: [pipelineChevron, pipelineText],
+
+          pipelineChevron = asset {
+            width: 13px,
+            height: 13px,
+            fill: c.colors.text-muted,
+            contents: chevronDownIcon
+          }
+
+          pipelineText = text {
+            fill: c.colors.text,
+            contents: "自动运行流程",
+            font-size: t.font-sizes.section,
             font-family: t.font-families.sans,
-            font-style: t.font-styles.regular
+            font-style: t.font-styles.bold
+          }
+        }
+
+        pipelineEdit = frame : btn.buttonSecondarySm {
+          label {
+            contents: "编辑流程"
           }
         }
       }
 
-      // Order item 3 (unchecked metadata-only)
-      oCard3 = frame {
+      pipelineBody = frame {
         width: 100%,
-        layout: {
-          stack: {
-            justify-content: .space-between,
-            align-items: .center,
-            item-gap: 12px
-          }
-        },
-        fill: c.colors.surface,
-        border: c.colors.border,
-        corner-radius: l.lengths.radius-lg,
-        padding: [12px, 14px],
-        children: [o3Left, o3Acts],
+        layout: {stack: {direction: .column, item-gap: 7px}},
+        border: {color: c.colors.separator, sides: .top},
+        padding: [12px, 16px, 14px],
+        children: [step1, step2, step3],
 
-        o3Left = frame {
-          width: 100%,
-          layout: {stack: {align-items: .center, item-gap: 10px}},
-          children: [o3Idx, o3Ck, o3Meta],
+        step1 = frame : flow.pipelineStep {
+          up {
+            opacity: 0.35,
 
-          o3Idx = frame : disp.pillMuted {
-            label {
-              contents: "#3"
-            }
-          }
-
-          o3Ck = frame : ctrl.checkboxOff {}
-
-          o3Meta = frame {
-            layout: {stack: {direction: .column, item-gap: 2px}},
-            children: [o3Name, o3Sub],
-
-            o3Name = text {
-              fill: c.colors.text-secondary,
-              contents: "自动标签与归类",
-              font-size: t.font-sizes.card-title,
-              font-family: t.font-families.sans,
-              font-style: t.font-styles.medium
-            }
-
-            o3Sub = text {
-              fill: c.colors.text-muted,
-              contents: "仅需元数据（入库后立即执行）",
-              font-size: t.font-sizes.meta,
-              font-family: t.font-families.sans,
-              font-style: t.font-styles.regular
-            }
-          }
-        }
-
-        o3Acts = frame {
-          layout: {stack: {item-gap: 4px}},
-          children: [o3Up, o3Dn],
-
-          o3Up = frame : btn.buttonIconSm {
             glyph {
               contents: arrowUpIcon
             }
           }
 
-          o3Dn = frame : btn.buttonIconSm {
+          down {
+            glyph {
+              contents: arrowDownIcon
+            }
+          }
+
+          idx {
+            idxText {
+              contents: "1"
+            }
+          }
+
+          name {
+            contents: "AI 总结"
+          }
+
+          meta {
+            contents: "已有总结则跳过"
+          }
+        }
+
+        step2 = frame : flow.pipelineStep {
+          down {
             opacity: 0.35,
 
             glyph {
               contents: arrowDownIcon
+            }
+          }
+
+          up {
+            glyph {
+              contents: arrowUpIcon
+            }
+          }
+
+          idx {
+            idxText {
+              contents: "2"
+            }
+          }
+
+          name {
+            contents: "AI 精读"
+          }
+
+          meta {
+            contents: "需要 PDF 全文"
+          }
+        }
+
+        step3 = frame : flow.pipelineStep {
+          up {
+            glyph {
+              contents: arrowUpIcon
+            }
+          }
+
+          down {
+            glyph {
+              contents: arrowDownIcon
+            }
+          }
+
+          idx {
+            idxText {
+              contents: "3"
+            }
+          }
+
+          name {
+            contents: "自动标签与归类"
+          }
+
+          meta {
+            contents: "完成后执行"
+          }
+        }
+      }
+    }
+
+    scheduleCard = frame : disp.insetCard {
+      width: 100%,
+      overrides: [
+        insert(scheduleHead, after = .nil),
+        insert(scheduleBody, after = scheduleHead)
+      ],
+
+      scheduleHead = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        padding: [14px, 16px, 12px],
+        children: [scheduleChevron, scheduleTitle],
+
+        scheduleChevron = asset {
+          width: 13px,
+          height: 13px,
+          fill: c.colors.text-muted,
+          contents: chevronDownIcon
+        }
+
+        scheduleTitle = text {
+          fill: c.colors.text,
+          contents: "队列节奏",
+          font-size: t.font-sizes.section,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+      }
+
+      scheduleBody = frame {
+        width: 100%,
+        layout: {stack: {direction: .column}},
+        border: {color: c.colors.separator, sides: .top},
+        children: [batchRow, intervalRow],
+
+        batchRow = frame : disp.settingRow {
+          width: 100%,
+
+          info {
+            title {
+              contents: "每批数量"
+            }
+
+            desc {
+              contents: "一次发送多少个任务"
+            }
+          }
+
+          controlSlot {
+            overrides: [insert(batchInput, after = .nil)]
+          }
+
+          batchInput = frame : ctrl.textInput {
+            width: 100px,
+
+            valueText {
+              contents: "3 个"
+            }
+          }
+        }
+
+        intervalRow = frame : disp.settingRow {
+          width: 100%,
+          border[0].color: c.colors.separator,
+          border[0].sides: .top,
+
+          info {
+            desc {
+              contents: "避免连续请求过快"
+            }
+
+            title {
+              contents: "批次间隔"
+            }
+          }
+
+          controlSlot {
+            overrides: [insert(intervalInput, after = .nil)]
+          }
+
+          intervalInput = frame : ctrl.textInput {
+            width: 100px,
+
+            valueText {
+              contents: "10 秒"
             }
           }
         }

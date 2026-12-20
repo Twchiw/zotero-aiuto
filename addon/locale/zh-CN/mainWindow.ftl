@@ -1331,6 +1331,17 @@ menuitem-single-template-enqueued = 已为 { $count } 篇文献加入模板「{ 
 settings-nav-templates = 模板管理
 settings-nav-autoscan = 自动扫描与编排
 settings-nav-general-data = 通用与数据
+settings-nav-model-services = 模型与服务
+settings-nav-automation = 自动运行与调度
+settings-nav-general = 通用
+settings-model-platform-mineru-title = MinerU 解析服务
+settings-model-platform-mineru-description = 配置 PDF 解析服务。模板可选择是否使用 MinerU。
+settings-templates-section-overrides = 模板专属配置
+settings-templates-section-overrides-desc = 仅填写需要覆盖的项目，留空或选择跟随即可继承全局设置。
+settings-templates-output-language-follow = 跟随全局设置
+settings-templates-output-language-domain-follow = 跟随全局设置
+settings-templates-generation-override-enable = 覆盖全局值
+settings-templates-pdf-mode-follow = 跟随端点设置
 
 settings-general-data-title = 通用与数据
 settings-general-data-description = 管理输出语言与学科口径、笔记样式主题、入队行为，以及任务队列与全量配置导入导出。

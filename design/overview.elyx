@@ -1,200 +1,117 @@
-import "design/screens/task-queue.elyx" as taskQueue
-import "design/screens/library-scanner.elyx" as scanner
-import "design/screens/settings-models.elyx" as models
-import "design/screens/settings-api.elyx" as api
-import "design/screens/settings-templates-basics.elyx" as templatesBasics
-import "design/screens/settings-templates.elyx" as templates
-import "design/screens/settings-templates-actions.elyx" as templatesActions
-import "design/screens/settings-autoscan.elyx" as autoscan
-import "design/screens/settings-general.elyx" as general
-import "design/screens/settings-about.elyx" as about
-import "design/screens/modal-setup-wizard.elyx" as wizard
-import "design/screens/modal-setup-wizard-step2.elyx" as wizardStep2
-import "design/screens/modal-setup-wizard-step3.elyx" as wizardStep3
-import "design/screens/modal-template-run.elyx" as runDialog
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/components/display.elyx" as disp
+import "design/v2/screens/task-queue-v2.elyx" as taskQueue
+import "design/v2/screens/batch-run-v2.elyx" as batchRun
+import "design/v2/screens/template-simple-v2.elyx" as templateSimple
+import "design/v2/screens/template-deepread-v2.elyx" as templateDeepRead
+import "design/v2/screens/model-services-v2.elyx" as modelServices
+import "design/v2/screens/automation-v2.elyx" as automation
+import "design/v2/screens/general-v2.elyx" as general
 
-// zotero-aiuto — 全量界面设计总览（含核心流程连线与暗黑模式对照）
+// P0 概念总览：从“技术设置平铺”转向“任务、模板、服务、调度”
 file {
   draw-connections: .true
 }
 
-// Row 1: Workspace & Run Dialog
-taskQueueOverview = frame : taskQueue.taskQueueScreen {
+p0Intro = frame {
   left: 0px,
   top: 0px,
+  width: 1140px,
+  height: 120px,
+  layout: {stack: {direction: .column, item-gap: 10px}},
+  fill: c.colors.surface,
+  border: c.colors.border,
+  corner-radius: l.lengths.radius-xl,
+  padding: [18px, 22px],
+  children: [introHead, introPrinciples],
 
-  navSidebar {
-    configSection {
-      navModels {
-        connections[0].target: ::settingsModelsOverview,
-        connections[0].label: "配置"
+  introHead = frame {
+    layout: {stack: {align-items: .center, item-gap: 10px}},
+    children: [introTitle, introTag],
+
+    introTitle = text {
+      fill: c.colors.text,
+      contents: "P0 · zotero-aiuto v2 交互概念稿",
+      font-size: t.font-sizes.page-title,
+      font-family: t.font-families.sans,
+      font-style: t.font-styles.bold
+    }
+
+    introTag = frame : disp.pillInfo {
+      label {
+        contents: "只验证信息架构，不改源码"
+      }
+    }
+  }
+
+  introPrinciples = frame {
+    layout: {stack: {align-items: .center, item-gap: 8px}},
+    children: [p1, p2, p3, p4],
+
+    p1 = frame : disp.pill {
+      label {
+        contents: "模板直接进入侧边栏"
       }
     }
 
-    workspaceSection {
-      navScanner {
-        connections[0].target: ::libraryScannerOverview,
-        connections[0].label: "手动扫描"
+    p2 = frame : disp.pill {
+      label {
+        contents: "输入 → 分析 → 输出"
+      }
+    }
+
+    p3 = frame : disp.pill {
+      label {
+        contents: "默认值自解释，高级项折叠"
+      }
+    }
+
+    p4 = frame : disp.pill {
+      label {
+        contents: "服务、调度、通用各归其位"
       }
     }
   }
 }
 
-libraryScannerOverview = frame : scanner.libraryScannerScreen {
-  left: 1440px,
-  top: 0px,
-
-  mainPane {
-    scannerPage {
-      scannerFooter {
-        footActs {
-          addQueueBtn {
-            connections[0].target: ::taskQueueOverview,
-            connections[0].label: "添加到队列"
-          }
-        }
-      }
-    }
-  }
-}
-
-modalTemplateRunOverview = frame : runDialog.modalTemplateRunScreen {
-  left: 2880px,
-  top: 0px
-}
-
-// Row 2: Model Platform & 3-Step Setup Wizard
-settingsModelsOverview = frame : models.settingsModelsScreen {
+taskQueueV2 = frame : taskQueue.taskQueueV2Screen {
   left: 0px,
-  top: 1100px,
-
-  mainPane {
-    pageScroll {
-      pageHeader {
-        phTop {
-          phActs {
-            wizardBtn {
-              connections[0].target: ::modalSetupWizardOverview,
-              connections[0].label: "快速配置向导"
-            }
-          }
-        }
-      }
-    }
-  }
+  top: 180px
 }
 
-modalSetupWizardOverview = frame : wizard.modalSetupWizardScreen {
+batchRunV2 = frame : batchRun.batchRunV2Screen {
   left: 1440px,
-  top: 1100px,
-
-  wizardSheet {
-    footer {
-      nextBtn {
-        connections[0].target: ::modalSetupWizardStep2Overview,
-        connections[0].label: "下一步"
-      }
-    }
-  }
+  top: 180px
 }
 
-modalSetupWizardStep2Overview = frame : wizardStep2.modalSetupWizardStep2Screen {
+templateSimpleV2 = frame : templateSimple.templateSimpleV2Screen {
   left: 2880px,
-  top: 1100px,
-
-  wizardSheet {
-    footer {
-      nextBtn {
-        connections[0].target: ::modalSetupWizardStep3Overview,
-        connections[0].label: "下一步"
-      }
-    }
-  }
+  top: 180px
 }
 
-modalSetupWizardStep3Overview = frame : wizardStep3.modalSetupWizardStep3Screen {
+templateDeepReadV2 = frame : templateDeepRead.templateDeepReadV2Screen {
   left: 4320px,
-  top: 1100px
+  top: 180px
 }
 
-// Row 3: API & Templates (Basics / Steps / Actions tabs)
-settingsApiOverview = frame : api.settingsApiScreen {
+modelServicesV2 = frame : modelServices.modelServicesV2Screen {
   left: 0px,
-  top: 2280px
+  top: 1300px
 }
 
-settingsTemplatesBasicsOverview = frame : templatesBasics.settingsTemplatesBasicsScreen {
+automationV2 = frame : automation.automationV2Screen {
   left: 1440px,
-  top: 2280px,
-
-  mainPane {
-    pageScroll {
-      segWrap {
-        tabs {
-          tab2 {
-            connections[0].target: ::settingsTemplatesOverview,
-            connections[0].label: "步骤流水线"
-          }
-        }
-      }
-    }
-  }
+  top: 1300px
 }
 
-settingsTemplatesOverview = frame : templates.settingsTemplatesScreen {
+generalV2 = frame : general.generalV2Screen {
   left: 2880px,
-  top: 2280px,
-
-  mainPane {
-    pageScroll {
-      segWrap {
-        tabs {
-          tab3 {
-            connections[0].target: ::settingsTemplatesActionsOverview,
-            connections[0].label: "动作与输出"
-          }
-        }
-      }
-    }
-  }
+  top: 1300px
 }
 
-settingsTemplatesActionsOverview = frame : templatesActions.settingsTemplatesActionsScreen {
+onboardingV2 = frame : taskQueue.taskQueueOnboardingV2Screen {
   left: 4320px,
-  top: 2280px
-}
-
-// Row 4: Automation, General & About
-settingsAutoscanOverview = frame : autoscan.settingsAutoscanScreen {
-  left: 0px,
-  top: 3720px
-}
-
-settingsGeneralOverview = frame : general.settingsGeneralScreen {
-  left: 1440px,
-  top: 3720px
-}
-
-settingsAboutOverview = frame : about.settingsAboutScreen {
-  left: 2880px,
-  top: 3720px
-}
-
-// Row 5: Dark Mode Showcase (@with-context appearance=dark)
-@with-context(appearance="dark")
-taskQueueDark = frame : taskQueue.taskQueueScreen {
-  left: 0px,
-  top: 4960px
-}
-
-@with-context(appearance="dark")
-settingsModelsDark = frame : models.settingsModelsScreen {
-  left: 1440px,
-  top: 4960px
-}
-
-@with-context(appearance="dark")
-settingsTemplatesDark = frame : templates.settingsTemplatesScreen {
-  left: 2880px,
-  top: 4960px
+  top: 1300px
 }

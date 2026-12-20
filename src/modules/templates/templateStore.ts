@@ -428,6 +428,51 @@ export function normalizeProcessingTemplate(raw: unknown): ProcessingTemplate {
     ...(typeof raw.endpointId === "string" && raw.endpointId.trim()
       ? { endpointId: raw.endpointId.trim() }
       : {}),
+    ...(typeof raw.outputLanguage === "string"
+      ? { outputLanguage: raw.outputLanguage.trim() }
+      : {}),
+    ...(typeof raw.outputLanguageDomain === "string" &&
+    [
+      "general",
+      "science",
+      "engineering",
+      "arts",
+      "business",
+      "humanities",
+      "medicine",
+      "law",
+    ].includes(raw.outputLanguageDomain)
+      ? {
+          outputLanguageDomain:
+            raw.outputLanguageDomain as ProcessingTemplate["outputLanguageDomain"],
+        }
+      : {}),
+    ...(isRecord(raw.generationOverrides)
+      ? {
+          generationOverrides: Object.fromEntries(
+            ["temperature", "topP", "maxOutputTokens", "reasoningEffort"]
+              .filter((key) => {
+                const overrides = raw.generationOverrides as Record<
+                  string,
+                  unknown
+                >;
+                return (
+                  typeof overrides[key] === "number" ||
+                  typeof overrides[key] === "string"
+                );
+              })
+              .map((key) => [
+                key,
+                (raw.generationOverrides as Record<string, unknown>)[key],
+              ]),
+          ) as ProcessingTemplate["generationOverrides"],
+        }
+      : {}),
+    ...(raw.pdfModeOverride === "base64" ||
+    raw.pdfModeOverride === "text" ||
+    raw.pdfModeOverride === "mineru"
+      ? { pdfModeOverride: raw.pdfModeOverride }
+      : {}),
     inputs: normalizeInputs(raw.inputs),
     skipRules: normalizeSkipRules(raw.skipRules),
     steps: raw.steps.map((step, index) => normalizeStep(step, index)),

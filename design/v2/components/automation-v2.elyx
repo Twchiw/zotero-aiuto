@@ -1,0 +1,60 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/lengths.elyx" as l
+import "design/tokens/typography.elyx" as t
+import "design/components/buttons.elyx" as btn
+
+// 自动运行页的模板流程行
+export pipelineStep = frame {
+  width: 100%,
+  height: 34px,
+  layout: {stack: {align-items: .center, item-gap: 9px}},
+  fill: c.colors.bg,
+  border: c.colors.border,
+  corner-radius: l.lengths.radius-sm,
+  padding: [0px, 8px],
+  children: [idx, name, meta, up, down],
+
+  idx = frame {
+    width: 20px,
+    height: 20px,
+    layout: {stack: {justify-content: .center, align-items: .center}},
+    fill: c.colors.accent-tint,
+    corner-radius: l.lengths.radius-pill,
+    children: idxText,
+
+    idxText = text {
+      fill: c.colors.accent,
+      contents: "1",
+      font-size: t.font-sizes.caption,
+      font-family: t.font-families.sans,
+      font-style: t.font-styles.bold
+    }
+  }
+
+  name = text {
+    fill: c.colors.text,
+    contents: "模板名称",
+    font-size: t.font-sizes.body,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.medium
+  }
+
+  meta = text {
+    width: 100%,
+    fill: c.colors.text-muted,
+    contents: "运行条件",
+    font-size: t.font-sizes.label,
+    font-family: t.font-families.sans,
+    font-style: t.font-styles.regular
+  }
+
+  up = frame : btn.buttonIconSm {
+    width: 25px,
+    height: 25px
+  }
+
+  down = frame : btn.buttonIconSm {
+    width: 25px,
+    height: 25px
+  }
+}

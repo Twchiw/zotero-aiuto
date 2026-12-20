@@ -1,22 +1,16 @@
 import "design/tokens/colors.elyx" as c
-import "design/tokens/lengths.elyx" as l
 import "design/tokens/typography.elyx" as t
-import "design/components/shell.elyx" as shell
+import "design/v2/components/shell-v2.elyx" as shell
+import "design/components/shell.elyx" as baseShell
+import "design/icons/chevron-down.svg" as chevronDownIcon
+import "design/icons/plus.svg" as plusIcon
 import "design/components/buttons.elyx" as btn
 import "design/components/controls.elyx" as ctrl
-import "design/icons/chevron-down.svg" as chevronDownIcon
 import "design/components/display.elyx" as disp
 import "design/icons/chevron-right.svg" as chevronRightIcon
-import "design/icons/arrow-up.svg" as arrowUpIcon
-import "design/icons/arrow-down.svg" as arrowDownIcon
-import "design/icons/trash.svg" as trashIcon
-import "design/icons/eye.svg" as eyeIcon
 
-// 模型平台设置页 — 路由策略卡 + 展开的 DeepSeek 端点卡 + 收起的其它端点卡
-export settingsModelsScreen = frame : shell.appShell {
-  meta: {
-    code: "src/modules/views/settings/ModelPlatformSettingsPage.ts#ModelPlatformSettingsPage"
-  },
+// v2 设置 · 模型与服务：账号、端点与解析能力集中在一个地方
+export modelServicesV2Screen = frame : shell.appShellV2 {
   left: 0px,
   top: 0px,
 
@@ -25,325 +19,236 @@ export settingsModelsScreen = frame : shell.appShell {
   }
 
   navSidebar {
-    configSection {
-      @with-variant(shell.sidebarItemActive)
-      navModels {}
+    navTop {
+      settingsSection {
+        @with-variant(baseShell.sidebarItemActive)
+        navServices {}
+      }
     }
   }
 
   pageScroll = frame {
     width: 100%,
     height: 100%,
-    layout: {stack: {direction: .column, item-gap: 18px}},
+    layout: {stack: {direction: .column, item-gap: 16px}},
     fill: c.colors.bg,
     overflow: .clip,
-    padding: [24px, 28px, 32px],
-    children: [pageHeader, routingGroup, endpointList],
+    padding: [22px, 28px, 28px],
+    children: [pageHeader, modelCard, parserCard],
 
     pageHeader = frame {
       width: 100%,
-      layout: {stack: {direction: .column, item-gap: 6px}},
-      children: [phTop, phSub],
+      layout: {
+        stack: {
+          justify-content: .space-between,
+          align-items: .center,
+          item-gap: 16px
+        }
+      },
+      children: [titleBlock, headerActs],
 
-      phTop = frame {
-        width: 100%,
-        layout: {
-          stack: {
-            justify-content: .space-between,
-            align-items: .center,
-            item-gap: 16px
-          }
-        },
-        children: [phTitle, phActs],
+      titleBlock = frame {
+        layout: {stack: {direction: .column, item-gap: 4px}},
+        children: [title, subtitle],
 
-        phTitle = text {
+        title = text {
           fill: c.colors.text,
-          contents: "模型平台",
+          contents: "模型与服务",
           font-size: t.font-sizes.page-title,
           font-family: t.font-families.sans,
           font-style: t.font-styles.bold
         }
 
-        phActs = frame {
+        subtitle = text {
+          fill: c.colors.text-muted,
+          contents: "连接 AI 模型与文档解析服务。",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      headerActs = frame {
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        children: [saved, setup, add],
+
+        saved = frame : disp.saveIndicator {}
+
+        setup = frame : btn.buttonSecondarySm {
+          label {
+            contents: "快速配置"
+          }
+        }
+
+        add = frame : btn.buttonPrimarySm {
+          label {
+            contents: "添加服务"
+          }
+        }
+      }
+    }
+
+    modelCard = frame : disp.insetCard {
+      width: 100%,
+      overrides: [
+        insert(modelHead, after = .nil),
+        insert(endpoint, after = modelHead)
+      ],
+
+      modelHead = frame {
+        width: 100%,
+        layout: {stack: {justify-content: .space-between, align-items: .center}},
+        padding: [14px, 16px, 12px],
+        children: [headLeft, headRight],
+
+        headLeft = frame {
           layout: {stack: {align-items: .center, item-gap: 8px}},
-          children: [savedPill, wizardBtn, addBtn],
+          children: [headChevron, headTitle, headCount],
 
-          savedPill = frame : disp.saveIndicator {}
+          headChevron = asset {
+            width: 13px,
+            height: 13px,
+            fill: c.colors.text-muted,
+            contents: chevronDownIcon
+          }
 
-          wizardBtn = frame : btn.buttonSecondarySm {
+          headTitle = text {
+            fill: c.colors.text,
+            contents: "大模型端点",
+            font-size: t.font-sizes.section,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+
+          headCount = frame : disp.pillInfo {
             label {
-              contents: "快速配置向导"
+              contents: "2 个"
             }
           }
+        }
 
-          addBtn = frame : btn.buttonPrimarySm {
-            label {
-              contents: "添加平台"
+        headRight = frame {
+          layout: {stack: {align-items: .center, item-gap: 6px}},
+          children: [routeLabel, routeSelect],
+
+          routeLabel = text {
+            fill: c.colors.text-muted,
+            contents: "调用顺序",
+            font-size: t.font-sizes.label,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.medium
+          }
+
+          routeSelect = frame : ctrl.selectInput {
+            width: 130px,
+            height: 28px,
+
+            valueLabel {
+              contents: "按优先级"
             }
           }
         }
       }
 
-      phSub = text {
-        width: 100%,
-        fill: c.colors.text-muted,
-        contents: "添加并管理一个或多个大模型供应商。这里负责供应商类型、API 地址、API 密钥、模型、路由策略以及最大 API 请求次数。",
-        font-size: t.font-sizes.body,
-        font-family: t.font-families.sans,
-        font-style: t.font-styles.regular
-      }
-    }
-
-    routingGroup = frame {
-      width: 100%,
-      layout: {stack: {direction: .column, item-gap: 8px}},
-      children: [rgTitle, rgCard],
-
-      rgTitle = text {
-        fill: c.colors.text,
-        contents: "路由策略",
-        font-size: t.font-sizes.body,
-        font-family: t.font-families.sans,
-        font-style: t.font-styles.bold
-      }
-
-      rgCard = frame : disp.insetCard {
-        width: 100%,
-        overrides: [insert(r1, after = .nil), insert(r2, after = r1)],
-
-        r1 = frame : disp.settingRow {
-          width: 100%,
-
-          info {
-            title {
-              contents: "路由策略"
-            }
-
-            desc {
-              contents: "供应商优先级从上到下依次降低，可通过调整位置指定优先级。"
-            }
-          }
-
-          controlSlot {
-            overrides: [insert(seg, after = .nil)]
-          }
-
-          seg = frame : ctrl.segmentedTrack {
-            overrides: [insert(s1, after = .nil), insert(s2, after = s1)],
-
-            s1 = frame : ctrl.segmentedItemActive {
-              label {
-                contents: "优先级"
-              }
-            }
-
-            s2 = frame : ctrl.segmentedItem {
-              label {
-                contents: "轮询"
-              }
-            }
-          }
-        }
-
-        r2 = frame : disp.settingRow {
-          width: 100%,
-          border[0].color: c.colors.separator,
-          border[0].sides: .top,
-
-          controlSlot {
-            overrides: [insert(numBox, after = .nil)]
-          }
-
-          info {
-            desc {
-              contents: "一次 AI 调用内最多发起的真实 API 请求数。"
-            }
-
-            title {
-              contents: "最大 API 请求次数"
-            }
-          }
-
-          numBox = frame : ctrl.textInput {
-            width: 84px,
-
-            valueText {
-              contents: "3"
-            }
-          }
-        }
-      }
-    }
-
-    endpointList = frame {
-      width: 100%,
-      layout: {stack: {direction: .column, item-gap: 10px}},
-      children: [ep1, ep2, ep3],
-
-      // Expanded endpoint card: DeepSeek
-      ep1 = frame {
+      endpoint = frame {
         width: 100%,
         layout: {stack: {direction: .column}},
-        fill: c.colors.surface,
-        border: c.colors.accent-border,
-        shadow: {
-          drop-shadow: {
-            color: c.colors.shadow-sm,
-            offset: point(0px, 1px),
-            blur-radius: 3px
-          }
-        },
-        corner-radius: l.lengths.radius-lg,
-        overflow: .clip,
-        children: [ep1Head, ep1Body],
+        border: {color: c.colors.separator, sides: .top},
+        children: [endpointHead, endpointBody, endpointFoot],
 
-        ep1Head = frame {
+        endpointHead = frame {
           width: 100%,
           layout: {
-            stack: {
-              justify-content: .space-between,
-              align-items: .center,
-              item-gap: 12px
-            }
+            stack: {justify-content: .space-between, align-items: .center}
           },
           fill: c.colors.surface-2,
-          border: {color: c.colors.separator, sides: .bottom},
-          padding: [12px, 14px],
-          children: [ep1Id, ep1Acts],
+          padding: [11px, 16px],
+          children: [epIdentity, epActions],
 
-          ep1Id = frame {
-            width: 100%,
-            layout: {stack: {align-items: .center, item-gap: 10px}},
-            children: [ep1Ch, ep1Meta],
+          epIdentity = frame {
+            layout: {stack: {align-items: .center, item-gap: 8px}},
+            children: [epChevron, epName, epProvider, epReady],
 
-            ep1Ch = asset {
-              width: 15px,
-              height: 15px,
+            epChevron = asset {
+              width: 13px,
+              height: 13px,
               fill: c.colors.text-muted,
               contents: chevronDownIcon
             }
 
-            ep1Meta = frame {
-              layout: {stack: {direction: .column, item-gap: 3px}},
-              children: [ep1TitleRow, ep1Sub],
+            epName = text {
+              fill: c.colors.text,
+              contents: "DeepSeek 官方",
+              font-size: t.font-sizes.card-title,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.bold
+            }
 
-              ep1TitleRow = frame {
-                layout: {stack: {align-items: .center, item-gap: 7px}},
-                children: [ep1Name, ep1Prov, ep1Ready, ep1Pdf],
-
-                ep1Name = text {
-                  fill: c.colors.text,
-                  contents: "DeepSeek 官方",
-                  font-size: t.font-sizes.card-title,
-                  font-family: t.font-families.sans,
-                  font-style: t.font-styles.bold
-                }
-
-                ep1Prov = frame : disp.pill {
-                  label {
-                    contents: "OpenAI 兼容"
-                  }
-                }
-
-                ep1Ready = frame : disp.pillSuccess {
-                  label {
-                    contents: "就绪"
-                  }
-                }
-
-                ep1Pdf = frame : disp.pillInfo {
-                  label {
-                    contents: "跟随全局"
-                  }
-                }
+            epProvider = frame : disp.pill {
+              label {
+                contents: "OpenAI 兼容"
               }
+            }
 
-              ep1Sub = text {
-                fill: c.colors.text-muted,
-                contents: "模型：deepseek-chat  ·  https://api.deepseek.com/v1",
-                font-size: t.font-sizes.label,
-                font-family: t.font-families.sans,
-                font-style: t.font-styles.regular
+            epReady = frame : disp.pillSuccess {
+              label {
+                contents: "已连接"
               }
             }
           }
 
-          ep1Acts = frame {
-            layout: {stack: {align-items: .center, item-gap: 6px}},
-            children: [ep1Sw, ep1Up, ep1Dn, ep1Del],
+          epActions = frame {
+            layout: {stack: {align-items: .center, item-gap: 8px}},
+            children: [epSwitch, epTest, epMore],
 
-            ep1Sw = frame : ctrl.toggleSwitch {}
+            epSwitch = frame : ctrl.toggleSwitch {}
 
-            ep1Up = frame : btn.buttonIconSm {
-              opacity: 0.35,
-
-              glyph {
-                contents: arrowUpIcon
+            epTest = frame : btn.buttonSecondarySm {
+              label {
+                contents: "测试连接"
               }
             }
 
-            ep1Dn = frame : btn.buttonIconSm {
+            epMore = frame : btn.buttonIconSm {
               glyph {
-                contents: arrowDownIcon
-              }
-            }
-
-            ep1Del = frame : btn.buttonIconSm {
-              glyph {
-                fill[0].color: c.colors.danger-fg,
-                contents: trashIcon
+                contents: plusIcon
               }
             }
           }
         }
 
-        ep1Body = frame {
+        endpointBody = frame {
           width: 100%,
-          layout: {stack: {direction: .column, item-gap: 12px}},
-          padding: [14px, 16px, 16px],
-          children: [ep1Grid1, ep1Grid2, ep1TestRow],
+          layout: {stack: {direction: .column, item-gap: 10px}},
+          padding: [13px, 16px, 12px],
+          children: [epGrid, epAdvanced],
 
-          ep1Grid1 = frame {
+          epGrid = frame {
             width: 100%,
-            layout: {stack: {item-gap: 12px}},
-            children: [fProv, fUrl],
-
-            fProv = frame {
-              width: 240px,
-              layout: {stack: {direction: .column, item-gap: 5px}},
-              children: [fProvLb, fProvSel],
-
-              fProvLb = text {
-                fill: c.colors.text-secondary,
-                contents: "供应商类型",
-                font-size: t.font-sizes.label,
-                font-family: t.font-families.sans,
-                font-style: t.font-styles.medium
+            layout: {
+              grid: {
+                columns: [1.1fr, 1fr, 1fr],
+                rows: .auto,
+                column-gap: 10px,
+                justify-items: .stretch
               }
+            },
+            children: [urlField, modelField, keyField],
 
-              fProvSel = frame : ctrl.selectInput {
-                width: 100%,
-
-                valueLabel {
-                  contents: "OpenAI 兼容 (Chat Completions)"
-                }
-              }
-            }
-
-            fUrl = frame {
+            urlField = frame {
               width: 100%,
-              layout: {stack: {direction: .column, item-gap: 5px}},
-              children: [fUrlLb, fUrlIn],
+              layout: {stack: {direction: .column, item-gap: 4px}},
+              children: [urlLabel, urlInput],
 
-              fUrlLb = text {
-                fill: c.colors.text-secondary,
-                contents: "API 地址 *",
-                font-size: t.font-sizes.label,
+              urlLabel = text {
+                fill: c.colors.text-muted,
+                contents: "API 地址",
+                font-size: t.font-sizes.meta,
                 font-family: t.font-families.sans,
                 font-style: t.font-styles.medium
               }
 
-              fUrlIn = frame : ctrl.textInput {
+              urlInput = frame : ctrl.textInput {
                 width: 100%,
 
                 valueText {
@@ -351,350 +256,218 @@ export settingsModelsScreen = frame : shell.appShell {
                 }
               }
             }
-          }
 
-          ep1Grid2 = frame {
-            width: 100%,
-            layout: {stack: {item-gap: 12px}},
-            children: [fKey, fModel],
-
-            fKey = frame {
+            modelField = frame {
               width: 100%,
-              layout: {stack: {direction: .column, item-gap: 5px}},
-              children: [fKeyLb, fKeyRow],
+              layout: {stack: {direction: .column, item-gap: 4px}},
+              children: [modelLabel, modelInput],
 
-              fKeyLb = text {
-                fill: c.colors.text-secondary,
-                contents: "API 密钥 *",
-                font-size: t.font-sizes.label,
-                font-family: t.font-families.sans,
-                font-style: t.font-styles.medium
-              }
-
-              fKeyRow = frame {
-                width: 100%,
-                layout: {stack: {item-gap: 6px}},
-                children: [fKeyIn, fKeyEye],
-
-                fKeyIn = frame : ctrl.textInput {
-                  width: 100%,
-
-                  valueText {
-                    contents: "sk-••••••••••••••••••8a9f"
-                  }
-                }
-
-                fKeyEye = frame : btn.buttonIconSm {
-                  width: 32px,
-                  height: 32px,
-
-                  glyph {
-                    contents: eyeIcon
-                  }
-                }
-              }
-            }
-
-            fModel = frame {
-              width: 100%,
-              layout: {stack: {direction: .column, item-gap: 5px}},
-              children: [fModelLb, fModelRow],
-
-              fModelLb = text {
-                fill: c.colors.text-secondary,
-                contents: "模型 *",
-                font-size: t.font-sizes.label,
-                font-family: t.font-families.sans,
-                font-style: t.font-styles.medium
-              }
-
-              fModelRow = frame {
-                width: 100%,
-                layout: {stack: {item-gap: 6px}},
-                children: [fModelIn, fFetch],
-
-                fModelIn = frame : ctrl.textInput {
-                  width: 100%,
-
-                  valueText {
-                    contents: "deepseek-chat"
-                  }
-                }
-
-                fFetch = frame : btn.buttonSecondary {
-                  label {
-                    contents: "获取模型"
-                  }
-                }
-              }
-            }
-          }
-
-          ep1TestRow = frame {
-            width: 100%,
-            layout: {
-              stack: {
-                justify-content: .space-between,
-                align-items: .center,
-                item-gap: 12px
-              }
-            },
-            border: {color: c.colors.separator, sides: .top},
-            padding: [10px, 0px, 0px],
-            children: [ep1AdvRow, ep1TestActs],
-
-            ep1AdvRow = frame {
-              layout: {stack: {align-items: .center, item-gap: 8px}},
-              children: [advPdfLb, advPdfSel, advReasSel],
-
-              advPdfLb = text {
+              modelLabel = text {
                 fill: c.colors.text-muted,
-                contents: "PDF 模式",
-                font-size: t.font-sizes.label,
+                contents: "默认模型",
+                font-size: t.font-sizes.meta,
                 font-family: t.font-families.sans,
                 font-style: t.font-styles.medium
               }
 
-              advPdfSel = frame : ctrl.selectInput {
-                width: 168px,
+              modelInput = frame : ctrl.textInput {
+                width: 100%,
 
-                valueLabel {
-                  contents: "跟随全局默认"
-                }
-              }
-
-              advReasSel = frame : ctrl.selectInput {
-                width: 132px,
-
-                valueLabel {
-                  contents: "推理：默认"
+                valueText {
+                  contents: "deepseek-chat"
                 }
               }
             }
 
-            ep1TestActs = frame {
-              layout: {stack: {align-items: .center, item-gap: 8px}},
-              children: [testOk, testBtn],
+            keyField = frame {
+              width: 100%,
+              layout: {stack: {direction: .column, item-gap: 4px}},
+              children: [keyLabel, keyInput],
 
-              testOk = frame : disp.pillSuccess {
-                label {
-                  contents: "连接成功 · 1.2s"
-                }
-              }
-
-              testBtn = frame : btn.buttonSecondarySm {
-                label {
-                  contents: "测试连接"
-                }
-              }
-            }
-          }
-        }
-      }
-
-      // Collapsed endpoint card 2: OpenAI
-      ep2 = frame {
-        width: 100%,
-        layout: {
-          stack: {
-            justify-content: .space-between,
-            align-items: .center,
-            item-gap: 12px
-          }
-        },
-        fill: c.colors.surface,
-        border: c.colors.border,
-        shadow: {
-          drop-shadow: {
-            color: c.colors.shadow-xs,
-            offset: point(0px, 1px),
-            blur-radius: 2px
-          }
-        },
-        corner-radius: l.lengths.radius-lg,
-        padding: [12px, 14px],
-        children: [ep2Id, ep2Acts],
-
-        ep2Id = frame {
-          width: 100%,
-          layout: {stack: {align-items: .center, item-gap: 10px}},
-          children: [ep2Ch, ep2Meta],
-
-          ep2Ch = asset {
-            width: 15px,
-            height: 15px,
-            fill: c.colors.text-muted,
-            contents: chevronRightIcon
-          }
-
-          ep2Meta = frame {
-            layout: {stack: {direction: .column, item-gap: 3px}},
-            children: [ep2TitleRow, ep2Sub],
-
-            ep2TitleRow = frame {
-              layout: {stack: {align-items: .center, item-gap: 7px}},
-              children: [ep2Name, ep2Prov, ep2Ready, ep2Pdf],
-
-              ep2Name = text {
-                fill: c.colors.text,
-                contents: "OpenAI Responses",
-                font-size: t.font-sizes.card-title,
+              keyLabel = text {
+                fill: c.colors.text-muted,
+                contents: "API 密钥",
+                font-size: t.font-sizes.meta,
                 font-family: t.font-families.sans,
-                font-style: t.font-styles.bold
+                font-style: t.font-styles.medium
               }
 
-              ep2Prov = frame : disp.pill {
-                label {
-                  contents: "OpenAI"
-                }
-              }
+              keyInput = frame : ctrl.textInput {
+                width: 100%,
 
-              ep2Ready = frame : disp.pillSuccess {
-                label {
-                  contents: "就绪"
-                }
-              }
-
-              ep2Pdf = frame : disp.pillIndigo {
-                label {
-                  contents: "Base64"
+                valueText {
+                  contents: "sk-••••••••••••"
                 }
               }
             }
+          }
 
-            ep2Sub = text {
+          epAdvanced = frame {
+            width: 100%,
+            layout: {stack: {align-items: .center, item-gap: 6px}},
+            children: [advChevron, advText, advSummary],
+
+            advChevron = asset {
+              width: 12px,
+              height: 12px,
               fill: c.colors.text-muted,
-              contents: "模型：gpt-4.1  ·  https://api.openai.com/v1",
+              contents: chevronRightIcon
+            }
+
+            advText = text {
+              fill: c.colors.text-secondary,
+              contents: "高级连接选项",
               font-size: t.font-sizes.label,
+              font-family: t.font-families.sans,
+              font-style: t.font-styles.medium
+            }
+
+            advSummary = text {
+              fill: c.colors.text-tertiary,
+              contents: "流式输出 · 上下文缓存 · 超时 5 分钟",
+              font-size: t.font-sizes.meta,
               font-family: t.font-families.sans,
               font-style: t.font-styles.regular
             }
           }
         }
 
-        ep2Acts = frame {
-          layout: {stack: {align-items: .center, item-gap: 6px}},
-          children: [ep2Sw, ep2Up, ep2Dn, ep2Del],
-
-          ep2Sw = frame : ctrl.toggleSwitch {}
-
-          ep2Up = frame : btn.buttonIconSm {
-            glyph {
-              contents: arrowUpIcon
-            }
-          }
-
-          ep2Dn = frame : btn.buttonIconSm {
-            glyph {
-              contents: arrowDownIcon
-            }
-          }
-
-          ep2Del = frame : btn.buttonIconSm {
-            glyph {
-              fill[0].color: c.colors.danger-fg,
-              contents: trashIcon
-            }
-          }
-        }
-      }
-
-      // Collapsed endpoint card 3: Anthropic (disabled)
-      ep3 = frame {
-        width: 100%,
-        opacity: 0.78,
-        layout: {
-          stack: {
-            justify-content: .space-between,
-            align-items: .center,
-            item-gap: 12px
-          }
-        },
-        fill: c.colors.surface,
-        border: c.colors.border,
-        corner-radius: l.lengths.radius-lg,
-        padding: [12px, 14px],
-        children: [ep3Id, ep3Acts],
-
-        ep3Id = frame {
+        endpointFoot = frame {
           width: 100%,
-          layout: {stack: {align-items: .center, item-gap: 10px}},
-          children: [ep3Ch, ep3Meta],
+          layout: {
+            stack: {justify-content: .space-between, align-items: .center}
+          },
+          fill: c.colors.bg,
+          border: {color: c.colors.separator, sides: .top},
+          padding: [8px, 16px],
+          children: [epFootText, epFootAct],
 
-          ep3Ch = asset {
-            width: 15px,
-            height: 15px,
-            fill: c.colors.text-muted,
-            contents: chevronRightIcon
+          epFootText = text {
+            fill: c.colors.text-tertiary,
+            contents: "上次测试：今天 16:24 · 延迟 842 ms",
+            font-size: t.font-sizes.meta,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.regular
           }
 
-          ep3Meta = frame {
-            layout: {stack: {direction: .column, item-gap: 3px}},
-            children: [ep3TitleRow, ep3Sub],
-
-            ep3TitleRow = frame {
-              layout: {stack: {align-items: .center, item-gap: 7px}},
-              children: [ep3Name, ep3Prov, ep3Off],
-
-              ep3Name = text {
-                fill: c.colors.text,
-                contents: "Anthropic Claude",
-                font-size: t.font-sizes.card-title,
-                font-family: t.font-families.sans,
-                font-style: t.font-styles.bold
-              }
-
-              ep3Prov = frame : disp.pill {
-                label {
-                  contents: "Claude"
-                }
-              }
-
-              ep3Off = frame : disp.pillMuted {
-                label {
-                  contents: "已停用"
-                }
-              }
-            }
-
-            ep3Sub = text {
-              fill: c.colors.text-muted,
-              contents: "模型：claude-sonnet-4-20250514  ·  https://api.anthropic.com",
-              font-size: t.font-sizes.label,
-              font-family: t.font-families.sans,
-              font-style: t.font-styles.regular
-            }
-          }
-        }
-
-        ep3Acts = frame {
-          layout: {stack: {align-items: .center, item-gap: 6px}},
-          children: [ep3Sw, ep3Up, ep3Dn, ep3Del],
-
-          ep3Sw = frame : ctrl.toggleOff {}
-
-          ep3Up = frame : btn.buttonIconSm {
-            glyph {
-              contents: arrowUpIcon
-            }
-          }
-
-          ep3Dn = frame : btn.buttonIconSm {
-            opacity: 0.35,
-
-            glyph {
-              contents: arrowDownIcon
-            }
-          }
-
-          ep3Del = frame : btn.buttonIconSm {
-            glyph {
-              fill[0].color: c.colors.danger-fg,
-              contents: trashIcon
+          epFootAct = frame : btn.buttonSubtleSm {
+            label {
+              contents: "查看模型"
             }
           }
         }
       }
     }
+
+    parserCard = frame : disp.insetCard {
+      width: 100%,
+      overrides: [
+        insert(parserHead, after = .nil),
+        insert(parserRow, after = parserHead),
+        insert(pdfRow, after = parserRow)
+      ],
+
+      parserHead = frame {
+        width: 100%,
+        layout: {stack: {justify-content: .space-between, align-items: .center}},
+        padding: [14px, 16px, 12px],
+        children: [parserTitle, parserAction],
+
+        parserTitle = frame {
+          layout: {stack: {align-items: .center, item-gap: 8px}},
+          children: [parserChevron, parserText],
+
+          parserChevron = asset {
+            width: 13px,
+            height: 13px,
+            fill: c.colors.text-muted,
+            contents: chevronDownIcon
+          }
+
+          parserText = text {
+            fill: c.colors.text,
+            contents: "文档解析",
+            font-size: t.font-sizes.section,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
+          }
+        }
+
+        parserAction = frame : btn.buttonSubtleSm {
+          label {
+            contents: "添加解析服务"
+          }
+        }
+      }
+
+      parserRow = frame : disp.settingRow {
+        width: 100%,
+        border[0].color: c.colors.separator,
+        border[0].sides: .top,
+
+        info {
+          desc {
+            contents: "处理扫描 PDF、公式与复杂版式"
+          }
+
+          title {
+            contents: "MinerU 云端解析"
+          }
+        }
+
+        controlSlot {
+          overrides: [
+            insert(parserStatus, after = .nil),
+            insert(parserTest, after = parserStatus)
+          ]
+        }
+
+        parserStatus = frame : disp.pillSuccess {
+          label {
+            contents: "已配置"
+          }
+        }
+
+        parserTest = frame : btn.buttonSecondarySm {
+          label {
+            contents: "测试"
+          }
+        }
+      }
+
+      pdfRow = frame : disp.settingRow {
+        width: 100%,
+        border[0].color: c.colors.separator,
+        border[0].sides: .top,
+
+        info {
+          desc {
+            contents: "模板可单独覆盖"
+          }
+
+          title {
+            contents: "PDF 默认读取方式"
+          }
+        }
+
+        controlSlot {
+          overrides: [insert(pdfSelect, after = .nil)]
+        }
+
+        pdfSelect = frame : ctrl.selectInput {
+          width: 180px,
+
+          valueLabel {
+            contents: "自动选择"
+          }
+        }
+      }
+    }
   }
+}
+
+// 兼容旧总览与弹窗引用
+export settingsModelsScreen = frame : modelServicesV2Screen {
+  left: 1500px,
+  top: 1000px
 }

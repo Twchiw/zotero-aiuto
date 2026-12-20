@@ -153,6 +153,8 @@ export type LLMGenerateRequest = {
   task: LLMTask;
   /** 跳过输出语言注入（返回结构化数据等场景） */
   skipOutputLanguage?: boolean;
+  outputLanguage?: string;
+  outputLanguageDomain?: import("../utils/outputLanguage").OutputLanguageDomain;
   prompt?: string;
   content: LLMContentInput;
   output?: {
@@ -171,6 +173,8 @@ export type LLMChatRequest = {
   task?: LLMTask;
   /** 跳过输出语言注入（如精读的章节规划 JSON） */
   skipOutputLanguage?: boolean;
+  outputLanguage?: string;
+  outputLanguageDomain?: import("../utils/outputLanguage").OutputLanguageDomain;
   generation?: LLMGenerationOptions;
   transport?: LLMTransportOptions;
   metadata?: Record<string, unknown>;
@@ -990,6 +994,8 @@ export class LLMService {
     prompt = applyOutputLanguageToPrompt(prompt, {
       task: request.task,
       skipOutputLanguage: request.skipOutputLanguage,
+      language: request.outputLanguage,
+      domain: request.outputLanguageDomain,
     });
     const provider = this.getProviderForEndpoint(endpoint);
     const warnings: string[] = [];
@@ -1181,6 +1187,8 @@ export class LLMService {
       {
         task: request.task,
         skipOutputLanguage: request.skipOutputLanguage,
+        language: request.outputLanguage,
+        domain: request.outputLanguageDomain,
       },
     );
     const provider = this.getProviderForEndpoint(endpoint);

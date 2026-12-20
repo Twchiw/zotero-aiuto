@@ -1,15 +1,21 @@
 import "design/tokens/colors.elyx" as c
 import "design/tokens/lengths.elyx" as l
 import "design/tokens/typography.elyx" as t
-import "design/components/shell.elyx" as shell
+import "design/components/shell.elyx" as baseShell
+import "design/icons/sparkles.svg" as sparklesIcon
+import "design/icons/autoscan.svg" as autoscanIcon
+import "design/v2/components/shell-v2.elyx" as shell
+import "design/icons/more-horizontal.svg" as moreIcon
 import "design/components/buttons.elyx" as btn
 import "design/components/controls.elyx" as ctrl
 import "design/components/display.elyx" as disp
+import "design/icons/wand.svg" as wandIcon
 import "design/icons/copy.svg" as copyIcon
+import "design/icons/file-text.svg" as fileTextIcon
+import "design/icons/layers.svg" as layersIcon
 
-// 任务队列主界面 — 展示进行中、优先等待、失败、已完成与已阻断五类典型任务状态
-export taskQueueScreen = frame : shell.appShell {
-  meta: {code: "src/modules/views/TaskQueueView.ts#TaskQueueView"},
+// v2 任务队列（常规态：整合清理菜单，界面更紧凑清爽）
+export taskQueueV2Screen = frame : shell.appShellV2 {
   left: 0px,
   top: 0px,
 
@@ -18,9 +24,11 @@ export taskQueueScreen = frame : shell.appShell {
   }
 
   navSidebar {
-    workspaceSection {
-      @with-variant(shell.sidebarItemActive)
-      navTasks {}
+    navTop {
+      workspaceSection {
+        @with-variant(baseShell.sidebarItemActive)
+        navTasks {}
+      }
     }
   }
 
@@ -60,18 +68,21 @@ export taskQueueScreen = frame : shell.appShell {
         }
 
         actions = frame {
-          layout: {stack: {align-items: .center, item-gap: 8px}},
-          children: [retryAllBtn, clearDoneBtn],
+          layout: {stack: {align-items: .center, item-gap: 6px}},
+          children: [retryAllBtn, moreBtn],
 
           retryAllBtn = frame : btn.buttonSecondarySm {
             label {
-              contents: "重试全部失败"
+              contents: "重试失败"
             }
           }
 
-          clearDoneBtn = frame : btn.buttonDangerOutlineSm {
-            label {
-              contents: "清空已完成"
+          moreBtn = frame : btn.buttonIconSm {
+            width: 28px,
+            height: 28px,
+
+            glyph {
+              contents: moreIcon
             }
           }
         }
@@ -87,15 +98,7 @@ export taskQueueScreen = frame : shell.appShell {
             line-gap: 6px
           }
         },
-        children: [
-          pillAll,
-          pillProc,
-          pillPrio,
-          pillPend,
-          pillDone,
-          pillFail,
-          pillBlock
-        ],
+        children: [pillAll, pillProc, pillWait, pillDone, pillFail],
 
         pillAll = frame : disp.statusFilterPillActive {
           label {
@@ -120,40 +123,19 @@ export taskQueueScreen = frame : shell.appShell {
           dot {}
         }
 
-        pillPrio = frame : disp.statusFilterPill {
-          countPill {
-            countText {
-              contents: "1"
-            }
-          }
-
+        pillWait = frame : disp.statusFilterPill {
           label {
-            contents: "优先处理"
+            contents: "排队中"
           }
 
           @with-variant(disp.dotPriority)
           dot {}
         }
 
-        pillPend = frame : disp.statusFilterPill {
-          countPill {
-            countText {
-              contents: "1"
-            }
-          }
-
-          label {
-            contents: "待处理"
-          }
-
-          @with-variant(disp.dotPending)
-          dot {}
-        }
-
         pillDone = frame : disp.statusFilterPill {
           countPill {
             countText {
-              contents: "3"
+              contents: "4"
             }
           }
 
@@ -179,38 +161,23 @@ export taskQueueScreen = frame : shell.appShell {
           @with-variant(disp.dotFailed)
           dot {}
         }
-
-        pillBlock = frame : disp.statusFilterPill {
-          countPill {
-            countText {
-              contents: "1"
-            }
-          }
-
-          label {
-            contents: "已阻断"
-          }
-
-          @with-variant(disp.dotBlocked)
-          dot {}
-        }
       }
 
       toolbar = frame {
         width: 100%,
         layout: {stack: {align-items: .center, item-gap: 10px}},
-        children: [searchBox, templateFilter],
+        children: [searchBox, tplFilter],
 
         searchBox = frame : ctrl.searchInput {
           width: 100%,
 
           placeholder {
-            contents: "搜索标题..."
+            contents: "搜索论文标题…"
           }
         }
 
-        templateFilter = frame : ctrl.selectInput {
-          width: 220px,
+        tplFilter = frame : ctrl.selectInput {
+          width: 180px,
 
           valueLabel {
             contents: "全部模板"
@@ -223,19 +190,12 @@ export taskQueueScreen = frame : shell.appShell {
       width: 100%,
       height: 100%,
       layout: {stack: {direction: .column, item-gap: 9px}},
-      padding: [14px, 24px, 28px],
-      children: [
-        cardProcessing,
-        cardPriority,
-        cardFailed,
-        cardCompleted,
-        cardBlocked
-      ],
+      padding: [14px, 24px, 24px],
+      children: [c1, c2, c3, c4],
 
-      // Card 1: Processing
-      cardProcessing = frame {
+      c1 = frame {
         width: 100%,
-        layout: {stack: {direction: .column, item-gap: 9px}},
+        layout: {stack: {direction: .column, item-gap: 8px}},
         fill: c.colors.surface,
         border: c.colors.accent-border,
         shadow: {
@@ -247,7 +207,7 @@ export taskQueueScreen = frame : shell.appShell {
         },
         corner-radius: l.lengths.radius-lg,
         padding: [13px, 15px],
-        children: [c1Head, c1Prog, c1Details, c1Footer],
+        children: [c1Head, c1Prog, c1Foot],
 
         c1Head = frame {
           width: 100%,
@@ -258,9 +218,9 @@ export taskQueueScreen = frame : shell.appShell {
               item-gap: 12px
             }
           },
-          children: [c1TitleWrap, c1Badges],
+          children: [c1Left, c1Right],
 
-          c1TitleWrap = frame {
+          c1Left = frame {
             width: 100%,
             layout: {stack: {align-items: .center, item-gap: 9px}},
             children: [c1Dot, c1Title],
@@ -276,19 +236,19 @@ export taskQueueScreen = frame : shell.appShell {
             }
           }
 
-          c1Badges = frame {
+          c1Right = frame {
             layout: {stack: {align-items: .center, item-gap: 6px}},
             children: [c1Step, c1Tpl],
 
             c1Step = frame : disp.pillIndigo {
               label {
-                contents: "1/3"
+                contents: "1/2"
               }
             }
 
             c1Tpl = frame : disp.pillInfo {
               label {
-                contents: "论文总结"
+                contents: "AI 总结"
               }
             }
           }
@@ -297,18 +257,18 @@ export taskQueueScreen = frame : shell.appShell {
         c1Prog = frame {
           width: 100%,
           layout: {stack: {direction: .column, item-gap: 5px}},
-          children: [c1ProgRow, c1Track],
+          children: [c1PRow, c1Track],
 
-          c1ProgRow = frame {
+          c1PRow = frame {
             width: 100%,
             layout: {
               stack: {justify-content: .space-between, align-items: .center}
             },
-            children: [c1Stage, c1Pct],
+            children: [c1St, c1Pct],
 
-            c1Stage = text {
+            c1St = text {
               fill: c.colors.text-muted,
-              contents: "调用大模型中（接收响应中）",
+              contents: "DeepSeek 官方 (deepseek-chat) · 接收响应中",
               font-size: t.font-sizes.meta,
               font-family: t.font-families.sans,
               font-style: t.font-styles.regular
@@ -340,16 +300,7 @@ export taskQueueScreen = frame : shell.appShell {
           }
         }
 
-        c1Details = text {
-          width: 100%,
-          fill: c.colors.text-secondary,
-          contents: "详情：Provider：deepseek；Endpoint：DeepSeek 官方；Model：deepseek-chat · 已接收 3,420 字符",
-          font-size: t.font-sizes.label,
-          font-family: t.font-families.sans,
-          font-style: t.font-styles.regular
-        }
-
-        c1Footer = frame {
+        c1Foot = frame {
           width: 100%,
           layout: {
             stack: {justify-content: .space-between, align-items: .center}
@@ -360,7 +311,7 @@ export taskQueueScreen = frame : shell.appShell {
 
           c1Meta = text {
             fill: c.colors.text-muted,
-            contents: "创建时间：16:32:08  ·  重试次数：0",
+            contents: "16:32 开始",
             font-size: t.font-sizes.meta,
             font-family: t.font-families.sans,
             font-style: t.font-styles.regular
@@ -368,15 +319,15 @@ export taskQueueScreen = frame : shell.appShell {
 
           c1Acts = frame {
             layout: {stack: {align-items: .center, item-gap: 6px}},
-            children: [c1Locate, c1Abort],
+            children: [c1Loc, c1Stop],
 
-            c1Locate = frame : btn.buttonSecondarySm {
+            c1Loc = frame : btn.buttonSecondarySm {
               label {
                 contents: "定位"
               }
             }
 
-            c1Abort = frame : btn.buttonDangerOutlineSm {
+            c1Stop = frame : btn.buttonDangerOutlineSm {
               label {
                 contents: "终止"
               }
@@ -385,8 +336,7 @@ export taskQueueScreen = frame : shell.appShell {
         }
       }
 
-      // Card 2: Priority Waiting
-      cardPriority = frame {
+      c2 = frame {
         width: 100%,
         layout: {stack: {direction: .column, item-gap: 8px}},
         fill: c.colors.surface,
@@ -400,7 +350,7 @@ export taskQueueScreen = frame : shell.appShell {
         },
         corner-radius: l.lengths.radius-lg,
         padding: [13px, 15px],
-        children: [c2Head, c2Footer],
+        children: [c2Head, c2Foot],
 
         c2Head = frame {
           width: 100%,
@@ -411,9 +361,9 @@ export taskQueueScreen = frame : shell.appShell {
               item-gap: 12px
             }
           },
-          children: [c2TitleWrap, c2Badges],
+          children: [c2Left, c2Right],
 
-          c2TitleWrap = frame {
+          c2Left = frame {
             width: 100%,
             layout: {stack: {align-items: .center, item-gap: 9px}},
             children: [c2Dot, c2Title],
@@ -422,38 +372,32 @@ export taskQueueScreen = frame : shell.appShell {
 
             c2Title = text {
               fill: c.colors.text,
-              contents: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via RL",
+              contents: "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs",
               font-size: t.font-sizes.card-title,
               font-family: t.font-families.sans,
               font-style: t.font-styles.bold
             }
           }
 
-          c2Badges = frame {
+          c2Right = frame {
             layout: {stack: {align-items: .center, item-gap: 6px}},
-            children: [c2Prio, c2Step, c2Tpl],
+            children: [c2St, c2Tpl],
 
-            c2Prio = frame : disp.pillWarn {
+            c2St = frame : disp.pillWarn {
               label {
-                contents: "优先等待"
-              }
-            }
-
-            c2Step = frame : disp.pillIndigo {
-              label {
-                contents: "2/3"
+                contents: "优先排队"
               }
             }
 
             c2Tpl = frame : disp.pillInfo {
               label {
-                contents: "逐章精读"
+                contents: "AI 精读"
               }
             }
           }
         }
 
-        c2Footer = frame {
+        c2Foot = frame {
           width: 100%,
           layout: {
             stack: {justify-content: .space-between, align-items: .center}
@@ -464,7 +408,7 @@ export taskQueueScreen = frame : shell.appShell {
 
           c2Meta = text {
             fill: c.colors.text-muted,
-            contents: "创建时间：16:33:14  ·  等待前置完成",
+            contents: "16:33 入队 · 等待上一任务完成",
             font-size: t.font-sizes.meta,
             font-family: t.font-families.sans,
             font-style: t.font-styles.regular
@@ -472,9 +416,9 @@ export taskQueueScreen = frame : shell.appShell {
 
           c2Acts = frame {
             layout: {stack: {align-items: .center, item-gap: 6px}},
-            children: [c2Locate, c2Del],
+            children: [c2Loc, c2Del],
 
-            c2Locate = frame : btn.buttonSecondarySm {
+            c2Loc = frame : btn.buttonSecondarySm {
               label {
                 contents: "定位"
               }
@@ -482,15 +426,14 @@ export taskQueueScreen = frame : shell.appShell {
 
             c2Del = frame : btn.buttonSubtleSm {
               label {
-                contents: "删除"
+                contents: "移除"
               }
             }
           }
         }
       }
 
-      // Card 3: Failed with mono error block
-      cardFailed = frame {
+      c3 = frame {
         width: 100%,
         layout: {stack: {direction: .column, item-gap: 9px}},
         fill: c.colors.surface,
@@ -504,7 +447,7 @@ export taskQueueScreen = frame : shell.appShell {
         },
         corner-radius: l.lengths.radius-lg,
         padding: [13px, 15px],
-        children: [c3Head, c3TrackWrap, c3ErrBox, c3Footer],
+        children: [c3Head, c3Err, c3Foot],
 
         c3Head = frame {
           width: 100%,
@@ -515,9 +458,9 @@ export taskQueueScreen = frame : shell.appShell {
               item-gap: 12px
             }
           },
-          children: [c3TitleWrap, c3Badges],
+          children: [c3Left, c3Right],
 
-          c3TitleWrap = frame {
+          c3Left = frame {
             width: 100%,
             layout: {stack: {align-items: .center, item-gap: 9px}},
             children: [c3Dot, c3Title],
@@ -533,59 +476,49 @@ export taskQueueScreen = frame : shell.appShell {
             }
           }
 
-          c3Badges = frame {
+          c3Right = frame {
             layout: {stack: {align-items: .center, item-gap: 6px}},
-            children: [c3FailBadge, c3Tpl],
+            children: [c3St, c3Tpl],
 
-            c3FailBadge = frame : disp.pillDanger {
+            c3St = frame : disp.pillDanger {
               label {
-                contents: "失败于 38%"
+                contents: "失败"
               }
             }
 
             c3Tpl = frame : disp.pillInfo {
               label {
-                contents: "论文总结"
+                contents: "AI 总结"
               }
             }
           }
         }
 
-        c3TrackWrap = frame {
+        c3Err = frame {
           width: 100%,
-          height: 4px,
-          fill: c.colors.active-bg,
-          corner-radius: l.lengths.radius-pill,
-          overflow: .clip,
-          children: c3Bar,
-
-          c3Bar = frame {
-            width: 38%,
-            height: 4px,
-            fill: c.colors.danger,
-            corner-radius: l.lengths.radius-pill
-          }
-        }
-
-        c3ErrBox = frame {
-          width: 100%,
-          layout: {stack: {justify-content: .space-between, item-gap: 10px}},
+          layout: {
+            stack: {
+              justify-content: .space-between,
+              align-items: .center,
+              item-gap: 10px
+            }
+          },
           fill: c.colors.danger-bg,
           border: c.colors.danger-border,
           corner-radius: l.lengths.radius-sm,
           padding: [8px, 11px],
-          children: [c3ErrText, c3CopyIcon],
+          children: [c3ErrT, c3Copy],
 
-          c3ErrText = text {
+          c3ErrT = text {
             width: 100%,
             fill: c.colors.danger-fg,
-            contents: "HTTP 429 Too Many Requests: Rate limit exceeded for endpoint \"OpenAI Primary\" after 3 attempts.",
+            contents: "HTTP 429: Rate limit exceeded for \"OpenAI Primary\" (3/3)",
             font-size: t.font-sizes.meta,
             font-family: t.font-families.mono,
             font-style: t.font-styles.regular
           }
 
-          c3CopyIcon = asset {
+          c3Copy = asset {
             width: 14px,
             height: 14px,
             fill: c.colors.danger-fg,
@@ -593,7 +526,7 @@ export taskQueueScreen = frame : shell.appShell {
           }
         }
 
-        c3Footer = frame {
+        c3Foot = frame {
           width: 100%,
           layout: {
             stack: {justify-content: .space-between, align-items: .center}
@@ -604,7 +537,7 @@ export taskQueueScreen = frame : shell.appShell {
 
           c3Meta = text {
             fill: c.colors.text-muted,
-            contents: "创建时间：16:28:40  ·  重试次数：3",
+            contents: "16:28 失败 · 已重试 3 次",
             font-size: t.font-sizes.meta,
             font-family: t.font-families.sans,
             font-style: t.font-styles.regular
@@ -612,15 +545,9 @@ export taskQueueScreen = frame : shell.appShell {
 
           c3Acts = frame {
             layout: {stack: {align-items: .center, item-gap: 6px}},
-            children: [c3Copy, c3Locate, c3Retry, c3Del],
+            children: [c3Loc, c3Retry, c3Del],
 
-            c3Copy = frame : btn.buttonSecondarySm {
-              label {
-                contents: "复制错误"
-              }
-            }
-
-            c3Locate = frame : btn.buttonSecondarySm {
+            c3Loc = frame : btn.buttonSecondarySm {
               label {
                 contents: "定位"
               }
@@ -632,19 +559,18 @@ export taskQueueScreen = frame : shell.appShell {
               }
             }
 
-            c3Del = frame : btn.buttonDangerOutlineSm {
+            c3Del = frame : btn.buttonSubtleSm {
               label {
-                contents: "删除"
+                contents: "移除"
               }
             }
           }
         }
       }
 
-      // Card 4: Completed
-      cardCompleted = frame {
+      c4 = frame {
         width: 100%,
-        layout: {stack: {direction: .column, item-gap: 8px}},
+        layout: {stack: {direction: .column, item-gap: 7px}},
         fill: c.colors.surface,
         border: c.colors.border,
         shadow: {
@@ -656,7 +582,7 @@ export taskQueueScreen = frame : shell.appShell {
         },
         corner-radius: l.lengths.radius-lg,
         padding: [13px, 15px],
-        children: [c4Head, c4Summary, c4Footer],
+        children: [c4Head, c4Summary, c4Foot],
 
         c4Head = frame {
           width: 100%,
@@ -667,9 +593,9 @@ export taskQueueScreen = frame : shell.appShell {
               item-gap: 12px
             }
           },
-          children: [c4TitleWrap, c4Badges],
+          children: [c4Left, c4Right],
 
-          c4TitleWrap = frame {
+          c4Left = frame {
             width: 100%,
             layout: {stack: {align-items: .center, item-gap: 9px}},
             children: [c4Dot, c4Title],
@@ -678,18 +604,18 @@ export taskQueueScreen = frame : shell.appShell {
 
             c4Title = text {
               fill: c.colors.text,
-              contents: "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models",
+              contents: "Chain-of-Thought Prompting Elicits Reasoning in LLMs",
               font-size: t.font-sizes.card-title,
               font-family: t.font-families.sans,
               font-style: t.font-styles.bold
             }
           }
 
-          c4Badges = frame {
+          c4Right = frame {
             layout: {stack: {align-items: .center, item-gap: 6px}},
-            children: [c4Done, c4Tpl],
+            children: [c4St, c4Tpl],
 
-            c4Done = frame : disp.pillSuccess {
+            c4St = frame : disp.pillSuccess {
               label {
                 contents: "已完成"
               }
@@ -704,15 +630,14 @@ export taskQueueScreen = frame : shell.appShell {
         }
 
         c4Summary = text {
-          width: 100%,
           fill: c.colors.success-fg,
-          contents: "输出摘要：已写入 4 个标签（LLM, CoT, 推理, 提示工程），归入「大模型 / 推理与规划」",
+          contents: "已添加 4 个标签，归入「大模型 / 推理与规划」",
           font-size: t.font-sizes.label,
           font-family: t.font-families.sans,
           font-style: t.font-styles.regular
         }
 
-        c4Footer = frame {
+        c4Foot = frame {
           width: 100%,
           layout: {
             stack: {justify-content: .space-between, align-items: .center}
@@ -723,7 +648,7 @@ export taskQueueScreen = frame : shell.appShell {
 
           c4Meta = text {
             fill: c.colors.text-muted,
-            contents: "创建时间：16:18:02  ·  完成时间：16:19:15",
+            contents: "16:19 完成 · 耗时 1m 13s",
             font-size: t.font-sizes.meta,
             font-family: t.font-families.sans,
             font-style: t.font-styles.regular
@@ -741,129 +666,275 @@ export taskQueueScreen = frame : shell.appShell {
 
             c4Del = frame : btn.buttonSubtleSm {
               label {
-                contents: "删除"
+                contents: "移除"
               }
             }
           }
         }
       }
+    }
+  }
+}
 
-      // Card 5: Blocked
-      cardBlocked = frame {
+// 兼容旧总览与运行弹窗引用
+export taskQueueScreen = frame : taskQueueV2Screen {
+  left: 1500px,
+  top: 1000px
+}
+
+// v2 任务队列（冷启动态：尚未配置任何模型端点时的首屏直接引导）
+export taskQueueOnboardingV2Screen = frame : shell.appShellV2 {
+  left: 1440px,
+  top: 0px,
+
+  mainPane {
+    overrides: [insert(emptyWrap, after = .nil)]
+  }
+
+  navSidebar {
+    navTop {
+      workspaceSection {
+        @with-variant(baseShell.sidebarItemActive)
+        navTasks {}
+      }
+    }
+  }
+
+  emptyWrap = frame {
+    width: 100%,
+    height: 100%,
+    layout: {
+      stack: {
+        direction: .column,
+        justify-content: .center,
+        align-items: .center,
+        item-gap: 20px
+      }
+    },
+    fill: c.colors.bg,
+    padding: 40px,
+    children: [heroCard, previewRow],
+
+    heroCard = frame {
+      width: 560px,
+      layout: {
+        stack: {direction: .column, align-items: .center, item-gap: 14px}
+      },
+      fill: c.colors.surface,
+      border: c.colors.border,
+      shadow: {
+        drop-shadow: {
+          color: c.colors.shadow-sm,
+          offset: point(0px, 2px),
+          blur-radius: 8px
+        }
+      },
+      corner-radius: l.lengths.radius-xl,
+      padding: [32px, 32px, 28px],
+      children: [iconCircle, title, desc, ctaRow],
+
+      iconCircle = frame {
+        width: 48px,
+        height: 48px,
+        layout: {stack: {justify-content: .center, align-items: .center}},
+        fill: c.colors.accent-tint,
+        border: c.colors.accent-border,
+        corner-radius: 14px,
+        children: spGlyph,
+
+        spGlyph = asset {
+          width: 24px,
+          height: 24px,
+          fill: c.colors.accent,
+          contents: sparklesIcon
+        }
+      }
+
+      title = text {
+        fill: c.colors.text,
+        contents: "连接一个 AI 模型，即可开始自动读论文",
+        font-size: 18,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.bold
+      }
+
+      desc = text {
         width: 100%,
-        layout: {stack: {direction: .column, item-gap: 8px}},
-        fill: c.colors.surface,
-        border: c.colors.warn-border,
-        shadow: {
-          drop-shadow: {
-            color: c.colors.shadow-xs,
-            offset: point(0px, 1px),
-            blur-radius: 2px
-          }
-        },
-        corner-radius: l.lengths.radius-lg,
-        padding: [13px, 15px],
-        children: [c5Head, c5Warn, c5Footer],
+        fill: c.colors.text-muted,
+        contents: "支持 DeepSeek、OpenAI、Google Gemini、Claude 与本地 Ollama。完成配置后，新入库论文将自动运行总结与精读。",
+        font-size: t.font-sizes.body,
+        font-family: t.font-families.sans,
+        font-style: t.font-styles.regular,
+        align: .center
+      }
 
-        c5Head = frame {
-          width: 100%,
+      ctaRow = frame {
+        layout: {stack: {align-items: .center, item-gap: 10px}},
+        padding: [6px, 0px, 0px],
+        children: [primaryCta, secondaryCta],
+
+        primaryCta = frame {
+          height: 36px,
           layout: {
             stack: {
-              justify-content: .space-between,
+              justify-content: .center,
               align-items: .center,
-              item-gap: 12px
+              item-gap: 6px
             }
           },
-          children: [c5TitleWrap, c5Badges],
-
-          c5TitleWrap = frame {
-            width: 100%,
-            layout: {stack: {align-items: .center, item-gap: 9px}},
-            children: [c5Dot, c5Title],
-
-            c5Dot = shape : disp.dotBlocked {}
-
-            c5Title = text {
-              fill: c.colors.text,
-              contents: "FlashAttention-2: Faster Attention with Better Parallelism and Work Partitioning",
-              font-size: t.font-sizes.card-title,
-              font-family: t.font-families.sans,
-              font-style: t.font-styles.bold
+          fill: c.colors.accent,
+          shadow: {
+            drop-shadow: {
+              color: c.colors.shadow-accent,
+              offset: point(0px, 2px),
+              blur-radius: 6px
             }
+          },
+          corner-radius: l.lengths.radius-sm,
+          padding: [0px, 18px],
+          children: [wIc, wLb],
+
+          wIc = asset {
+            width: 15px,
+            height: 15px,
+            fill: c.colors.accent-contrast,
+            contents: wandIcon
           }
 
-          c5Badges = frame {
-            layout: {stack: {align-items: .center, item-gap: 6px}},
-            children: [c5Block, c5Step, c5Tpl],
-
-            c5Block = frame : disp.pillWarn {
-              label {
-                contents: "已阻断"
-              }
-            }
-
-            c5Step = frame : disp.pillIndigo {
-              label {
-                contents: "2/2"
-              }
-            }
-
-            c5Tpl = frame : disp.pillInfo {
-              label {
-                contents: "逐章精读"
-              }
-            }
+          wLb = text {
+            fill: c.colors.accent-contrast,
+            contents: "一键配置模型",
+            font-size: t.font-sizes.body,
+            font-family: t.font-families.sans,
+            font-style: t.font-styles.bold
           }
         }
 
-        c5Warn = text {
+        secondaryCta = frame : btn.buttonSecondary {
+          height: 36px,
+
+          label {
+            contents: "手动添加端点"
+          }
+        }
+      }
+    }
+
+    previewRow = frame {
+      width: 560px,
+      layout: {
+        grid: {
+          columns: [1fr, 1fr, 1fr],
+          rows: .auto,
+          column-gap: 10px,
+          justify-items: .stretch,
+          align-items: .stretch
+        }
+      },
+      children: [p1, p2, p3],
+
+      p1 = frame {
+        width: 100%,
+        height: 100%,
+        layout: {stack: {direction: .column, item-gap: 5px}},
+        fill: c.colors.surface,
+        border: c.colors.border,
+        corner-radius: l.lengths.radius-md,
+        padding: [12px, 14px],
+        children: [p1Ic, p1T, p1D],
+
+        p1Ic = asset {
+          width: 16px,
+          height: 16px,
+          fill: c.colors.accent,
+          contents: fileTextIcon
+        }
+
+        p1T = text {
+          fill: c.colors.text,
+          contents: "AI 总结",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        p1D = text {
           width: 100%,
-          fill: c.colors.warn-fg,
-          contents: "前置阻断：依赖的前置模板「论文总结」执行失败，重试前置任务后将自动恢复。",
-          font-size: t.font-sizes.label,
+          fill: c.colors.text-muted,
+          contents: "一分钟抓住核心问题与结论",
+          font-size: t.font-sizes.meta,
           font-family: t.font-families.sans,
           font-style: t.font-styles.regular
         }
+      }
 
-        c5Footer = frame {
+      p2 = frame {
+        width: 100%,
+        height: 100%,
+        layout: {stack: {direction: .column, item-gap: 5px}},
+        fill: c.colors.surface,
+        border: c.colors.border,
+        corner-radius: l.lengths.radius-md,
+        padding: [12px, 14px],
+        children: [p2Ic, p2T, p2D],
+
+        p2Ic = asset {
+          width: 16px,
+          height: 16px,
+          fill: c.colors.indigo,
+          contents: layersIcon
+        }
+
+        p2T = text {
+          fill: c.colors.text,
+          contents: "AI 精读",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        p2D = text {
           width: 100%,
-          layout: {
-            stack: {justify-content: .space-between, align-items: .center}
-          },
-          border: {color: c.colors.separator, sides: .top},
-          padding: [8px, 0px, 0px],
-          children: [c5Meta, c5Acts],
+          fill: c.colors.text-muted,
+          contents: "自动拆解章节逐段深读",
+          font-size: t.font-sizes.meta,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
 
-          c5Meta = text {
-            fill: c.colors.text-muted,
-            contents: "创建时间：16:28:41  ·  等待前置依赖",
-            font-size: t.font-sizes.meta,
-            font-family: t.font-families.sans,
-            font-style: t.font-styles.regular
-          }
+      p3 = frame {
+        width: 100%,
+        height: 100%,
+        layout: {stack: {direction: .column, item-gap: 5px}},
+        fill: c.colors.surface,
+        border: c.colors.border,
+        corner-radius: l.lengths.radius-md,
+        padding: [12px, 14px],
+        children: [p3Ic, p3T, p3D],
 
-          c5Acts = frame {
-            layout: {stack: {align-items: .center, item-gap: 6px}},
-            children: [c5Loc, c5Retry, c5Del],
+        p3Ic = asset {
+          width: 16px,
+          height: 16px,
+          fill: c.colors.success,
+          contents: autoscanIcon
+        }
 
-            c5Loc = frame : btn.buttonSecondarySm {
-              label {
-                contents: "定位"
-              }
-            }
+        p3T = text {
+          fill: c.colors.text,
+          contents: "自动标签归类",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
 
-            c5Retry = frame : btn.buttonSecondarySm {
-              label {
-                contents: "重试"
-              }
-            }
-
-            c5Del = frame : btn.buttonSubtleSm {
-              label {
-                contents: "删除"
-              }
-            }
-          }
+        p3D = text {
+          width: 100%,
+          fill: c.colors.text-muted,
+          contents: "按主题自动打标签并归档",
+          font-size: t.font-sizes.meta,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
         }
       }
     }

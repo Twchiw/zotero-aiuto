@@ -1331,6 +1331,17 @@ menuitem-single-template-enqueued = Queued template "{ $name }" for { $count } i
 settings-nav-templates = Templates
 settings-nav-autoscan = Auto-Scan & Pipeline
 settings-nav-general-data = General & Data
+settings-nav-model-services = Models & Services
+settings-nav-automation = Automation & Scheduling
+settings-nav-general = General
+settings-model-platform-mineru-title = MinerU Parsing Service
+settings-model-platform-mineru-description = Configure the PDF parsing service. Each template can choose whether to use MinerU.
+settings-templates-section-overrides = Template Overrides
+settings-templates-section-overrides-desc = Fill only the values this template should override. Blank or follow options inherit global settings.
+settings-templates-output-language-follow = Follow global settings
+settings-templates-output-language-domain-follow = Follow global settings
+settings-templates-generation-override-enable = Override global value
+settings-templates-pdf-mode-follow = Follow endpoint settings
 
 settings-general-data-title = General & Data
 settings-general-data-description = Manage output language and domain, note theme, panel summon behavior, task cleanup, and full configuration backup/restore.

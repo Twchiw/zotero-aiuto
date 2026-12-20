@@ -2,6 +2,9 @@ import type { ChapterInfo } from "../../utils/prompts";
 import type { LLMAbortSignal, LLMResponse } from "../llmproviders/types";
 import type { CollectionNode } from "../zoteroItemTaxonomy";
 import type { NoteTag } from "../aiNoteClassifier";
+import type { LLMGenerationOptions } from "../llmService";
+import type { LLMPdfProcessMode } from "../llmEndpointManager";
+import type { OutputLanguageDomain } from "../../utils/outputLanguage";
 
 export const TEMPLATE_NOTE_TAG_PREFIX = "AI-Template:";
 export const PROCESSING_TEMPLATE_EXPORT_SCHEMA =
@@ -156,6 +159,16 @@ export interface ProcessingTemplate {
   builtin?: boolean;
   /** 仅模板级模型绑定；未指定时沿用全局端点路由 */
   endpointId?: string;
+  /** 模板级输出偏好，省略时继承全局设置 */
+  outputLanguage?: string;
+  outputLanguageDomain?: OutputLanguageDomain;
+  /** 模板级生成参数，省略的字段继承全局默认 */
+  generationOverrides?: Pick<
+    LLMGenerationOptions,
+    "temperature" | "topP" | "maxOutputTokens" | "reasoningEffort"
+  >;
+  /** 模板级 PDF 读取方式，省略时跟随端点 */
+  pdfModeOverride?: LLMPdfProcessMode;
   /** 上下文输入源声明 */
   inputs: TemplateInputs;
   /** 跳过规则 */

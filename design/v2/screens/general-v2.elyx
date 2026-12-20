@@ -1,0 +1,325 @@
+import "design/tokens/colors.elyx" as c
+import "design/tokens/typography.elyx" as t
+import "design/v2/components/shell-v2.elyx" as shell
+import "design/components/shell.elyx" as baseShell
+import "design/icons/chevron-down.svg" as chevronDownIcon
+import "design/components/buttons.elyx" as btn
+import "design/components/controls.elyx" as ctrl
+import "design/components/display.elyx" as disp
+
+// v2 设置 · 通用：只放真正跨模板的默认偏好与维护操作
+export generalV2Screen = frame : shell.appShellV2 {
+  left: 0px,
+  top: 0px,
+
+  mainPane {
+    overrides: [insert(pageScroll, after = .nil)]
+  }
+
+  navSidebar {
+    navTop {
+      settingsSection {
+        @with-variant(baseShell.sidebarItemActive)
+        navGeneral {}
+      }
+    }
+  }
+
+  pageScroll = frame {
+    width: 100%,
+    height: 100%,
+    layout: {stack: {direction: .column, item-gap: 16px}},
+    fill: c.colors.bg,
+    overflow: .clip,
+    padding: [22px, 28px, 28px],
+    children: [pageHeader, appearanceCard, defaultsCard, dataCard],
+
+    pageHeader = frame {
+      width: 100%,
+      layout: {stack: {justify-content: .space-between, align-items: .center}},
+      children: [titleBlock, saved],
+
+      titleBlock = frame {
+        layout: {stack: {direction: .column, item-gap: 4px}},
+        children: [title, subtitle],
+
+        title = text {
+          fill: c.colors.text,
+          contents: "通用",
+          font-size: t.font-sizes.page-title,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+
+        subtitle = text {
+          fill: c.colors.text-muted,
+          contents: "界面偏好与模板默认值。",
+          font-size: t.font-sizes.body,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.regular
+        }
+      }
+
+      saved = frame : disp.saveIndicator {}
+    }
+
+    appearanceCard = frame : disp.insetCard {
+      width: 100%,
+      overrides: [
+        insert(appearanceRow, after = .nil),
+        insert(openRow, after = appearanceRow)
+      ],
+
+      appearanceRow = frame : disp.settingRow {
+        width: 100%,
+
+        info {
+          title {
+            contents: "外观"
+          }
+
+          desc {
+            contents: "跟随 macOS 或固定主题"
+          }
+        }
+
+        controlSlot {
+          overrides: [insert(appearanceSeg, after = .nil)]
+        }
+
+        appearanceSeg = frame : ctrl.segmentedTrack {
+          overrides: [
+            insert(auto, after = .nil),
+            insert(light, after = auto),
+            insert(dark, after = light)
+          ],
+
+          auto = frame : ctrl.segmentedItemActive {
+            label {
+              contents: "自动"
+            }
+          }
+
+          light = frame : ctrl.segmentedItem {
+            label {
+              contents: "浅色"
+            }
+          }
+
+          dark = frame : ctrl.segmentedItem {
+            label {
+              contents: "深色"
+            }
+          }
+        }
+      }
+
+      openRow = frame : disp.settingRow {
+        width: 100%,
+        border[0].color: c.colors.separator,
+        border[0].sides: .top,
+
+        info {
+          desc {
+            contents: "记住上次访问的位置"
+          }
+
+          title {
+            contents: "打开插件后显示"
+          }
+        }
+
+        controlSlot {
+          overrides: [insert(openSelect, after = .nil)]
+        }
+
+        openSelect = frame : ctrl.selectInput {
+          width: 150px,
+
+          valueLabel {
+            contents: "任务队列"
+          }
+        }
+      }
+    }
+
+    defaultsCard = frame : disp.insetCard {
+      width: 100%,
+      overrides: [
+        insert(defaultHead, after = .nil),
+        insert(languageRow, after = defaultHead),
+        insert(domainRow, after = languageRow)
+      ],
+
+      defaultHead = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        padding: [14px, 16px, 12px],
+        children: [defaultChevron, defaultTitle],
+
+        defaultChevron = asset {
+          width: 13px,
+          height: 13px,
+          fill: c.colors.text-muted,
+          contents: chevronDownIcon
+        }
+
+        defaultTitle = text {
+          fill: c.colors.text,
+          contents: "全局默认",
+          font-size: t.font-sizes.section,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+      }
+
+      languageRow = frame : disp.settingRow {
+        width: 100%,
+        border[0].color: c.colors.separator,
+        border[0].sides: .top,
+
+        info {
+          desc {
+            contents: "模板可单独覆盖"
+          }
+
+          title {
+            contents: "输出语言"
+          }
+        }
+
+        controlSlot {
+          overrides: [insert(langSelect, after = .nil)]
+        }
+
+        langSelect = frame : ctrl.selectInput {
+          width: 180px,
+
+          valueLabel {
+            contents: "简体中文"
+          }
+        }
+      }
+
+      domainRow = frame : disp.settingRow {
+        width: 100%,
+        border[0].color: c.colors.separator,
+        border[0].sides: .top,
+
+        info {
+          desc {
+            contents: "术语、单位、引用与文体"
+          }
+
+          title {
+            contents: "学科口径"
+          }
+        }
+
+        controlSlot {
+          overrides: [insert(domainSelect, after = .nil)]
+        }
+
+        domainSelect = frame : ctrl.selectInput {
+          width: 180px,
+
+          valueLabel {
+            contents: "通用"
+          }
+        }
+      }
+    }
+
+    dataCard = frame : disp.insetCard {
+      width: 100%,
+      overrides: [
+        insert(dataHead, after = .nil),
+        insert(exportRow, after = dataHead),
+        insert(maintenanceRow, after = exportRow)
+      ],
+
+      dataHead = frame {
+        width: 100%,
+        layout: {stack: {align-items: .center, item-gap: 8px}},
+        padding: [14px, 16px, 12px],
+        children: [dataChevron, dataTitle],
+
+        dataChevron = asset {
+          width: 13px,
+          height: 13px,
+          fill: c.colors.text-muted,
+          contents: chevronDownIcon
+        }
+
+        dataTitle = text {
+          fill: c.colors.text,
+          contents: "数据与维护",
+          font-size: t.font-sizes.section,
+          font-family: t.font-families.sans,
+          font-style: t.font-styles.bold
+        }
+      }
+
+      exportRow = frame : disp.settingRow {
+        width: 100%,
+        border[0].color: c.colors.separator,
+        border[0].sides: .top,
+
+        info {
+          desc {
+            contents: "迁移或备份全部设置"
+          }
+
+          title {
+            contents: "配置文件"
+          }
+        }
+
+        controlSlot {
+          overrides: [
+            insert(exportBtn, after = .nil),
+            insert(importBtn, after = exportBtn)
+          ]
+        }
+
+        exportBtn = frame : btn.buttonSecondarySm {
+          label {
+            contents: "导出"
+          }
+        }
+
+        importBtn = frame : btn.buttonSubtleSm {
+          label {
+            contents: "导入"
+          }
+        }
+      }
+
+      maintenanceRow = frame : disp.settingRow {
+        width: 100%,
+        border[0].color: c.colors.separator,
+        border[0].sides: .top,
+
+        info {
+          desc {
+            contents: "模板与服务配置不会被删除"
+          }
+
+          title {
+            contents: "恢复默认设置"
+          }
+        }
+
+        controlSlot {
+          overrides: [insert(resetBtn, after = .nil)]
+        }
+
+        resetBtn = frame : btn.buttonDangerOutlineSm {
+          label {
+            contents: "恢复默认"
+          }
+        }
+      }
+    }
+  }
+}

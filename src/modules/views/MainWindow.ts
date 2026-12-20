@@ -17,6 +17,7 @@ import { BaseView } from "./BaseView";
 import type { AiNoteKind } from "../aiNoteService";
 import { TaskQueueManager } from "../taskQueue";
 import { getString } from "../../utils/locale";
+import { TemplateStore } from "../templates/templateStore";
 import {
   createUnifiedWindowScaffold,
   type SidebarSectionDescriptor,
@@ -36,7 +37,8 @@ export type TabType = "tasks" | "settings" | "scanner";
 /**
  * 统一左侧 Sidebar 路由键
  */
-export type NavRoute = "tasks" | "scanner" | `settings:${SettingCategory}`;
+export type NavRoute =
+  "tasks" | "scanner" | `settings:${SettingCategory}` | `template:${string}`;
 
 type OpenDialogWindow = Window & {
   openDialog?: (
@@ -62,6 +64,9 @@ function parseRoute(route: NavRoute): {
       tab: "settings",
       category: route.slice("settings:".length) as SettingCategory,
     };
+  }
+  if (route.startsWith("template:")) {
+    return { tab: "settings", category: "templates" };
   }
   return { tab: route as TabType };
 }
@@ -435,38 +440,32 @@ export class MainWindow {
         ],
       },
       {
+        id: "templates",
+        label: getString("settings-nav-templates"),
+        items: TemplateStore.listTemplates().map((template) => ({
+          id: `template:${template.id}` as NavRoute,
+          label: template.name,
+          icon: "templates" as const,
+        })),
+      },
+      {
         id: "settings",
         label: getString("sidebar-section-settings"),
         items: [
           {
-            id: "settings:modelPlatform",
-            label: getString("sidebar-nav-model-platform"),
+            id: "settings:modelServices",
+            label: getString("settings-nav-model-services"),
             icon: "models",
           },
           {
-            id: "settings:api",
-            label: getString("sidebar-nav-api"),
-            icon: "api",
-          },
-          {
-            id: "settings:templates",
-            label: getString("settings-nav-templates"),
-            icon: "templates",
-          },
-          {
-            id: "settings:autoScan",
-            label: getString("settings-nav-autoscan"),
+            id: "settings:automation",
+            label: getString("settings-nav-automation"),
             icon: "autoscan",
           },
           {
-            id: "settings:generalData",
-            label: getString("settings-nav-general-data"),
+            id: "settings:general",
+            label: getString("settings-nav-general"),
             icon: "general",
-          },
-          {
-            id: "settings:about",
-            label: getString("sidebar-nav-about"),
-            icon: "about",
           },
         ],
       },
@@ -643,6 +642,9 @@ export class MainWindow {
     if (category) {
       this.activeSettingsCategory = category;
       this.settingsView.setCategory(category, force);
+    }
+    if (route.startsWith("template:")) {
+      this.settingsView.selectTemplate(route.slice("template:".length));
     }
 
     this.scaffold?.setActive(this.getCurrentRoute());

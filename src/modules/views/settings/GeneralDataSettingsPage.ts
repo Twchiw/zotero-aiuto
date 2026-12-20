@@ -286,6 +286,7 @@ export class GeneralDataSettingsPage {
       doc,
     });
     this.appendPromptLanguageRow(doc, prefsGroup);
+    // 作为模板未设置覆盖项时的回退值保留全局默认入口。
     this.appendOutputLanguageRows(doc, prefsGroup);
 
     const currentUiTheme = normalizeUiThemePref(getPref("theme"));

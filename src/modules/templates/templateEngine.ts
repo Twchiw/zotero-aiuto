@@ -404,6 +404,7 @@ async function extractAttachmentPayload(
   item: Zotero.Item,
   abortSignal?: LLMAbortSignal,
   endpointId?: string,
+  pdfModeOverride?: LLMPdfProcessMode,
 ): Promise<LoadedAttachmentPayload> {
   throwIfAborted(abortSignal);
   const enableSizeLimit = getPref("enablePdfSizeLimit");
@@ -423,7 +424,7 @@ async function extractAttachmentPayload(
     ? LLMEndpointManager.getEndpoint(endpointId)
     : undefined;
   const pdfMode: LLMPdfProcessMode =
-    LLMService.getEffectivePdfProcessMode(targetEndpoint);
+    pdfModeOverride || LLMService.getEffectivePdfProcessMode(targetEndpoint);
   const preferBase64 = pdfMode === "base64";
   const extracted = await ContentExtractor.extractAnalyzableContentFromItem(
     item,
@@ -1100,6 +1101,7 @@ export async function executeTemplate(
       parentItem,
       options.abortSignal,
       session.endpointId,
+      template.pdfModeOverride,
     );
   }
 
@@ -1347,6 +1349,9 @@ export async function executeTemplate(
           const response = await callModelChat(session, {
             content: buildContentInput(attachmentPayload),
             conversation,
+            outputLanguage: template.outputLanguage,
+            outputLanguageDomain: template.outputLanguageDomain,
+            generation: template.generationOverrides,
             transport: { abortSignal: options.abortSignal },
             onProgress: (chunk) => options.onStreamChunk?.(chunk, step.id),
           });
@@ -1503,8 +1508,11 @@ export async function executeTemplate(
     const response = await callModelGenerate(session, {
       task: "custom",
       skipOutputLanguage: isPureTaxonomyStep(template, step, stepIndex),
+      outputLanguage: template.outputLanguage,
+      outputLanguageDomain: template.outputLanguageDomain,
       prompt: renderedPrompt,
       content: buildContentInput(attachmentPayload),
+      generation: template.generationOverrides,
       transport: { abortSignal: options.abortSignal },
       onProgress: (chunk) => options.onStreamChunk?.(chunk, step.id),
     });
