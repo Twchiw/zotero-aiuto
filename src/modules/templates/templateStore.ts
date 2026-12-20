@@ -360,6 +360,18 @@ export function validateProcessingTemplate(
       }
     }
   }
+  if (
+    template.inputs?.existingNotes?.matchMode === "regex" &&
+    template.inputs.existingNotes.titlePattern?.trim()
+  ) {
+    try {
+      new RegExp(template.inputs.existingNotes.titlePattern.trim(), "i");
+    } catch (error) {
+      errors.push(
+        `invalid existingNotes regex "${template.inputs.existingNotes.titlePattern}": ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
   if (Array.isArray(template.skipRules?.conditions)) {
     for (const condition of template.skipRules.conditions) {
       if (
@@ -682,24 +694,50 @@ export function mergeStoredWithBuiltinTemplates(
     byId.set(tpl.id, cloneProcessingTemplate(tpl));
   }
   for (const tpl of stored) {
-    const isBuiltin = byId.has(tpl.id) || Boolean(tpl.builtin);
-    byId.set(tpl.id, {
-      ...cloneProcessingTemplate(tpl),
-      ...(isBuiltin ? { builtin: true } : {}),
-    });
+    const isBuiltin = byId.has(tpl.id);
+    const cloned = cloneProcessingTemplate(tpl);
+    if (isBuiltin) {
+      cloned.builtin = true;
+    } else {
+      delete cloned.builtin;
+    }
+    byId.set(tpl.id, cloned);
   }
   return Array.from(byId.values());
+}
+
+let cachedStoredRaw: string | null = null;
+let cachedStoredTemplates: ProcessingTemplate[] = [];
+let cachedMergedRaw: string | null = null;
+let cachedMergedTemplates: ProcessingTemplate[] = [];
+
+function invalidateTemplateCaches(): void {
+  cachedStoredRaw = null;
+  cachedStoredTemplates = [];
+  cachedMergedRaw = null;
+  cachedMergedTemplates = [];
 }
 
 /**
  * 从 prefs 读取持久化存储的自定义/已编辑模板列表。
  */
 export function readStoredTemplates(): ProcessingTemplate[] {
-  const raw = getPref("processingTemplates");
-  if (!raw || !raw.trim()) return [];
+  const raw = getPref("processingTemplates") || "";
+  if (cachedStoredRaw === raw) {
+    return cachedStoredTemplates.map((tpl) => cloneProcessingTemplate(tpl));
+  }
+  if (!raw.trim()) {
+    cachedStoredRaw = raw;
+    cachedStoredTemplates = [];
+    return [];
+  }
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) {
+      cachedStoredRaw = raw;
+      cachedStoredTemplates = [];
+      return [];
+    }
     const result: ProcessingTemplate[] = [];
     for (const item of parsed) {
       try {
@@ -708,29 +746,59 @@ export function readStoredTemplates(): ProcessingTemplate[] {
         // 忽略损坏的单条模板，不影响整体列表读取
       }
     }
-    return result;
+    cachedStoredRaw = raw;
+    cachedStoredTemplates = result;
+    return result.map((tpl) => cloneProcessingTemplate(tpl));
   } catch {
+    cachedStoredRaw = raw;
+    cachedStoredTemplates = [];
     return [];
   }
 }
 
 function writeStoredTemplates(templates: ProcessingTemplate[]): void {
+  invalidateTemplateCaches();
   setPref("processingTemplates", JSON.stringify(templates));
 }
 
 export class TemplateStore {
+  /**
+   * 高频只读快照（用于 Zotero 列表状态列滚动渲染），按偏好字符串缓存，避免重复 JSON.parse 与深拷贝。
+   * 调用方不得修改返回对象。
+   */
+  public static listTemplatesSnapshot(): readonly ProcessingTemplate[] {
+    const raw = getPref("processingTemplates") || "";
+    if (cachedMergedRaw === raw) {
+      return cachedMergedTemplates;
+    }
+    const merged = mergeStoredWithBuiltinTemplates(readStoredTemplates());
+    cachedMergedRaw = raw;
+    cachedMergedTemplates = merged;
+    return merged;
+  }
+
   public static listTemplates(): ProcessingTemplate[] {
-    return mergeStoredWithBuiltinTemplates(readStoredTemplates());
+    return this.listTemplatesSnapshot().map((tpl) =>
+      cloneProcessingTemplate(tpl),
+    );
   }
 
   public static getTemplate(id: string): ProcessingTemplate | null {
     const targetId = id.trim();
     if (!targetId) return null;
-    return this.listTemplates().find((tpl) => tpl.id === targetId) || null;
+    const matched = this.listTemplatesSnapshot().find(
+      (tpl) => tpl.id === targetId,
+    );
+    return matched ? cloneProcessingTemplate(matched) : null;
   }
 
   public static saveTemplate(template: ProcessingTemplate): ProcessingTemplate {
     const normalized = normalizeProcessingTemplate(template);
+    if (getBuiltinProcessingTemplateById(normalized.id)) {
+      normalized.builtin = true;
+    } else {
+      delete normalized.builtin;
+    }
     const stored = readStoredTemplates();
     const index = stored.findIndex((item) => item.id === normalized.id);
     if (index >= 0) {
@@ -744,6 +812,9 @@ export class TemplateStore {
 
   public static deleteTemplate(id: string): boolean {
     const targetId = id.trim();
+    if (!targetId || getBuiltinProcessingTemplateById(targetId)) {
+      return false;
+    }
     const stored = readStoredTemplates();
     const filtered = stored.filter((item) => item.id !== targetId);
     if (filtered.length === stored.length) return false;

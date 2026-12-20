@@ -325,4 +325,84 @@ describe("templateStore & builtinTemplates", function () {
       }),
     ).to.throw();
   });
+
+  it("strips spoofed builtin flag on custom templates, blocks deleting builtins, and validates existingNotes regex", function () {
+    const spoofed = TemplateStore.saveTemplate({
+      id: "custom-spoof",
+      name: "Spoofed",
+      enabled: true,
+      builtin: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "s1",
+          name: "Step",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "{{title}}",
+        },
+      ],
+      finalActions: [],
+    });
+    expect(spoofed.builtin).to.not.equal(true);
+    expect(TemplateStore.getTemplate("custom-spoof")?.builtin).to.not.equal(
+      true,
+    );
+
+    // Built-in templates cannot be deleted via deleteTemplate and remain in autoRunTemplateOrder
+    TemplateStore.saveAutoRunTemplateOrder([
+      { templateId: BUILTIN_SUMMARY_TEMPLATE_ID, enabled: true },
+    ]);
+    const summary = TemplateStore.getTemplate(BUILTIN_SUMMARY_TEMPLATE_ID)!;
+    TemplateStore.saveTemplate({ ...summary, name: "Edited Summary" });
+    expect(TemplateStore.deleteTemplate(BUILTIN_SUMMARY_TEMPLATE_ID)).to.equal(
+      false,
+    );
+    expect(TemplateStore.getAutoRunTemplateOrder()).to.deep.equal([
+      { templateId: BUILTIN_SUMMARY_TEMPLATE_ID, enabled: true },
+    ]);
+
+    // Invalid existingNotes regex is rejected
+    expect(() =>
+      TemplateStore.saveTemplate({
+        id: "tpl-bad-existing-regex",
+        name: "Bad Existing Regex",
+        enabled: true,
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          existingNotes: {
+            enabled: true,
+            titlePattern: "[unclosed",
+            matchMode: "regex",
+          },
+          itemTags: false,
+          libraryAllTags: false,
+          libraryAllCollections: false,
+          attachmentFulltext: false,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "s1",
+            name: "Step",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "{{title}}",
+          },
+        ],
+        finalActions: [],
+      }),
+    ).to.throw();
+  });
 });

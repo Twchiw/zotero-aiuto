@@ -19,6 +19,7 @@
 import { BaseView } from "./BaseView";
 import { AiNoteService, type AiNoteKind } from "../aiNoteService";
 import { ContentExtractor } from "../contentExtractor";
+import { LLMEndpointManager } from "../llmEndpointManager";
 import { TaskQueueManager } from "../taskQueue";
 import { TemplateStore } from "../templates/templateStore";
 import type { ProcessingTemplate } from "../templates/types";
@@ -99,6 +100,8 @@ export class LibraryScannerView extends BaseView {
   private templateListElement: HTMLElement | null = null;
   private searchMetaElement: HTMLElement | null = null;
   private searchQuery: string = "";
+  private currentVisibleIds: Set<string> | null = null;
+  private currentMatchItemIds: Set<number> = new Set();
   private taskQueueManager: TaskQueueManager;
   private activeScanId: number = 0;
   private scanTarget: AiNoteKind = "summary";
@@ -192,7 +195,7 @@ export class LibraryScannerView extends BaseView {
 
     this.headingElement = this.createElement("h2", {
       className: "ai-page__title",
-      textContent: getString("library-scanner-clean-heading", {
+      textContent: getString("library-scanner-template-heading", {
         args: { target: this.getScanTargetLabel() },
       }),
     });
@@ -549,6 +552,8 @@ export class LibraryScannerView extends BaseView {
     this.treeRoot = [];
     this.totalUnprocessed = 0;
     this.selectedCount = 0;
+    this.currentVisibleIds = null;
+    this.currentMatchItemIds.clear();
     this.treeContainer = null;
     this.selectedCountElement = null;
     this.footerModeElement = null;
@@ -609,10 +614,7 @@ export class LibraryScannerView extends BaseView {
           node.type === "collection" &&
           node.collection?.id === collectionId
         ) {
-          this.updateCheckedStateRecursive(node, true);
-          if (node.parentNode) {
-            this.updateParentCheckState(node.parentNode);
-          }
+          this.toggleNodeSelection(node, true);
           node.expanded = true;
           let parent = node.parentNode;
           while (parent) {
@@ -1119,7 +1121,7 @@ export class LibraryScannerView extends BaseView {
     const targetLabel = this.getScanTargetLabel();
     if (this.headingElement) {
       this.headingElement.textContent = getString(
-        "library-scanner-clean-heading",
+        "library-scanner-template-heading",
         {
           args: { target: targetLabel },
         },
@@ -1142,24 +1144,16 @@ export class LibraryScannerView extends BaseView {
     const infoElement = this.getScannerInfoElement();
     if (!infoElement) return;
 
-    const targetLabel = this.getScanTargetLabel();
     if (this.totalUnprocessed === 0) {
-      infoElement.textContent = getString("library-scanner-all-have-target", {
-        args: { target: targetLabel },
-      });
+      infoElement.textContent = getString(
+        "library-scanner-template-empty-message",
+      );
     } else {
-      const strong = this.createElement("strong", {
-        textContent: String(this.totalUnprocessed),
-      });
-      const doc = infoElement.ownerDocument || Zotero.getMainWindow().document;
-      infoElement.replaceChildren(
-        doc.createTextNode(`${getString("library-scanner-found-prefix")} `),
-        strong,
-        doc.createTextNode(
-          getString("library-scanner-found-suffix", {
-            args: { target: targetLabel },
-          }),
-        ),
+      infoElement.textContent = getString(
+        "library-scanner-template-found-summary",
+        {
+          args: { count: this.totalUnprocessed },
+        },
       );
     }
   }
@@ -1536,6 +1530,8 @@ export class LibraryScannerView extends BaseView {
     }
 
     if (this.totalUnprocessed === 0) {
+      this.currentVisibleIds = null;
+      this.currentMatchItemIds.clear();
       if (this.searchMetaElement) {
         this.searchMetaElement.hidden = true;
       }
@@ -1550,14 +1546,13 @@ export class LibraryScannerView extends BaseView {
           emptyIcon,
           this.createElement("p", {
             className: "ai-empty-state__desc",
-            textContent: getString("library-scanner-empty-message", {
-              args: { target: this.getScanTargetLabel() },
-            }),
+            textContent: getString("library-scanner-template-empty-message"),
           }),
         ],
       });
       this.treeContainer.replaceChildren(empty);
       this.syncExpandAllButton();
+      this.updateSelectedCount();
       return;
     }
 
@@ -1589,6 +1584,9 @@ export class LibraryScannerView extends BaseView {
         evaluate(root, false);
       }
 
+      this.currentVisibleIds = visibleIds;
+      this.currentMatchItemIds = matchItemIds;
+
       if (this.searchMetaElement) {
         this.searchMetaElement.hidden = false;
         this.searchMetaElement.textContent = getString(
@@ -1615,10 +1613,15 @@ export class LibraryScannerView extends BaseView {
         });
         this.treeContainer.replaceChildren(empty);
         this.syncExpandAllButton();
+        this.updateSelectedCount();
         return;
       }
-    } else if (this.searchMetaElement) {
-      this.searchMetaElement.hidden = true;
+    } else {
+      this.currentVisibleIds = null;
+      this.currentMatchItemIds.clear();
+      if (this.searchMetaElement) {
+        this.searchMetaElement.hidden = true;
+      }
     }
 
     const treeWrap = this.createElement("div", {
@@ -1640,6 +1643,7 @@ export class LibraryScannerView extends BaseView {
 
     this.treeContainer.replaceChildren(treeWrap);
     this.syncExpandAllButton();
+    this.updateSelectedCount();
   }
 
   private createTreeNode(
@@ -1918,9 +1922,16 @@ export class LibraryScannerView extends BaseView {
   }
 
   /**
-   * 批量切换所有节点的选中状态（只更新数据模型与已渲染 DOM，不强制展开大树）
+   * 批量切换当前作用域内节点的选中状态：
+   * - 搜索过滤激活时，仅切换当前匹配的文献条目（绝不误选被搜索隐藏的条目）
+   * - 非搜索状态下，切换全库所有节点（不强制展开大树）
    */
   private toggleAllNodes(checked: boolean): void {
+    if (this.searchQuery.length > 0 && this.currentVisibleIds) {
+      if (this.currentMatchItemIds.size === 0) return;
+      this.applyItemCheckedState(new Set(this.currentMatchItemIds), checked);
+      return;
+    }
     for (const node of this.treeRoot) {
       this.updateCheckedStateRecursive(node, checked);
     }
@@ -1941,10 +1952,62 @@ export class LibraryScannerView extends BaseView {
     }
   }
 
+  private collectSubtreeItemIds(
+    node: TreeNode,
+    visibleIds: Set<string> | null,
+    target: Set<number>,
+  ): void {
+    if (visibleIds && !visibleIds.has(node.id)) return;
+    if (node.type === "item" && node.item) {
+      target.add(node.item.id);
+      return;
+    }
+    for (const child of node.children) {
+      this.collectSubtreeItemIds(child, visibleIds, target);
+    }
+  }
+
   /**
-   * 切换节点选中状态（向下递归数据与已渲染 DOM，向上精确计算三态）
+   * 按文献 ID 同步整棵树中同一文献的所有副本节点，并更新所有受影响父合集的三态复选框。
+   */
+  private applyItemCheckedState(itemIds: Set<number>, checked: boolean): void {
+    if (itemIds.size === 0) return;
+    const dirtyParents = new Set<TreeNode>();
+    const visit = (nodes: TreeNode[]) => {
+      for (const n of nodes) {
+        if (n.type === "item" && n.item && itemIds.has(n.item.id)) {
+          n.checked = checked;
+          n.indeterminate = false;
+          if (n.checkboxElement) {
+            n.checkboxElement.checked = checked;
+            n.checkboxElement.indeterminate = false;
+          }
+          if (n.parentNode) {
+            dirtyParents.add(n.parentNode);
+          }
+        } else if (n.children.length > 0) {
+          visit(n.children);
+        }
+      }
+    };
+    visit(this.treeRoot);
+    for (const parent of dirtyParents) {
+      this.updateParentCheckState(parent);
+    }
+  }
+
+  /**
+   * 切换节点选中状态（同步多合集重复文献节点，搜索模式下仅作用于可见子项，向上精确计算三态）
    */
   private toggleNodeSelection(node: TreeNode, checked: boolean): void {
+    const affectedItemIds = new Set<number>();
+    const visibleScope =
+      this.searchQuery.length > 0 ? this.currentVisibleIds : null;
+    this.collectSubtreeItemIds(node, visibleScope, affectedItemIds);
+    if (affectedItemIds.size > 0) {
+      this.applyItemCheckedState(affectedItemIds, checked);
+      return;
+    }
     this.updateCheckedStateRecursive(node, checked);
     if (node.parentNode) {
       this.updateParentCheckState(node.parentNode);
@@ -1980,24 +2043,51 @@ export class LibraryScannerView extends BaseView {
    * 更新选择计数、顶栏全选三态与加入队列按钮状态
    */
   private updateSelectedCount(): void {
-    this.selectedCount = this.countSelectedItems(this.treeRoot);
+    const selectedItemIds = new Set<number>();
+    this.selectedCount = this.countSelectedItems(
+      this.treeRoot,
+      selectedItemIds,
+    );
     this.renderSelectedCountText(this.selectedCount);
 
-    // 同步顶栏全选复选框三态
+    // 同步顶栏全选复选框三态（搜索状态下作用于匹配集，常态下作用于全库）
     if (this.selectAllCheckbox) {
-      const hasItems = this.totalUnprocessed > 0;
-      const allSelected =
-        hasItems && this.selectedCount >= this.totalUnprocessed;
-      const someSelected = this.selectedCount > 0 && !allSelected;
-      this.selectAllCheckbox.disabled = !hasItems;
-      this.selectAllCheckbox.checked = allSelected;
-      this.selectAllCheckbox.indeterminate = someSelected;
-      if (this.selectAllLabelEl) {
-        this.selectAllLabelEl.textContent = getString(
-          allSelected
-            ? "library-scanner-deselect-all-btn"
-            : "library-scanner-select-all-btn",
-        );
+      const isSearching =
+        this.searchQuery.length > 0 && this.currentVisibleIds !== null;
+      if (isSearching) {
+        const matchTotal = this.currentMatchItemIds.size;
+        let matchedSelected = 0;
+        for (const id of this.currentMatchItemIds) {
+          if (selectedItemIds.has(id)) matchedSelected++;
+        }
+        const hasItems = matchTotal > 0;
+        const allSelected = hasItems && matchedSelected >= matchTotal;
+        const someSelected = matchedSelected > 0 && !allSelected;
+        this.selectAllCheckbox.disabled = !hasItems;
+        this.selectAllCheckbox.checked = allSelected;
+        this.selectAllCheckbox.indeterminate = someSelected;
+        if (this.selectAllLabelEl) {
+          this.selectAllLabelEl.textContent = getString(
+            allSelected
+              ? "library-scanner-deselect-matching-btn"
+              : "library-scanner-select-matching-btn",
+          );
+        }
+      } else {
+        const hasItems = this.totalUnprocessed > 0;
+        const allSelected =
+          hasItems && this.selectedCount >= this.totalUnprocessed;
+        const someSelected = this.selectedCount > 0 && !allSelected;
+        this.selectAllCheckbox.disabled = !hasItems;
+        this.selectAllCheckbox.checked = allSelected;
+        this.selectAllCheckbox.indeterminate = someSelected;
+        if (this.selectAllLabelEl) {
+          this.selectAllLabelEl.textContent = getString(
+            allSelected
+              ? "library-scanner-deselect-all-btn"
+              : "library-scanner-select-all-btn",
+          );
+        }
       }
     }
 
@@ -2031,6 +2121,38 @@ export class LibraryScannerView extends BaseView {
     return count;
   }
 
+  private hasUsableEndpointsForTemplates(
+    templates: ProcessingTemplate[],
+  ): boolean {
+    let globalReady: boolean | null = null;
+    const isGlobalReady = (): boolean => {
+      if (globalReady !== null) return globalReady;
+      let enabled = LLMEndpointManager.getEnabledEndpoints();
+      let usable = enabled.some((ep) =>
+        LLMEndpointManager.isEndpointUsable(ep),
+      );
+      if (!usable) {
+        LLMEndpointManager.syncLegacyPrimaryEndpointFromPrefs();
+        enabled = LLMEndpointManager.getEnabledEndpoints();
+        usable = enabled.some((ep) => LLMEndpointManager.isEndpointUsable(ep));
+      }
+      globalReady = usable;
+      return usable;
+    };
+
+    for (const tpl of templates) {
+      if (tpl.endpointId?.trim()) {
+        const bound = LLMEndpointManager.getEndpoint(tpl.endpointId.trim());
+        if (!bound || !LLMEndpointManager.isEndpointUsable(bound)) {
+          return false;
+        }
+      } else if (!isGlobalReady()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * 处理确认操作
    */
@@ -2054,6 +2176,33 @@ export class LibraryScannerView extends BaseView {
     try {
       // 新模板扫描模式：自动模板链 / 自定义有序模板组合
       if (this.runMode === "auto") {
+        const activeAutoTemplates: ProcessingTemplate[] = [];
+        for (const entry of TemplateStore.getAutoRunTemplateOrder()) {
+          if (!entry.enabled) continue;
+          const tpl = TemplateStore.getTemplate(entry.templateId);
+          if (tpl && tpl.enabled) activeAutoTemplates.push(tpl);
+        }
+        if (activeAutoTemplates.length === 0) {
+          new ztoolkit.ProgressWindow(getString("app-name"))
+            .createLine({
+              text: getString("menuitem-auto-pipeline-empty"),
+              type: "default",
+            })
+            .show();
+          return;
+        }
+        if (!this.hasUsableEndpointsForTemplates(activeAutoTemplates)) {
+          new ztoolkit.ProgressWindow(getString("app-name"), {
+            closeOnClick: true,
+            closeTime: 5000,
+          })
+            .createLine({
+              text: getString("template-run-dialog-no-usable-endpoint"),
+              type: "error",
+            })
+            .show();
+          return;
+        }
         let totalEnqueued = 0;
         for (const item of selectedItems) {
           const ids = await this.taskQueueManager.addAutoTemplatePipeline(
@@ -2086,14 +2235,29 @@ export class LibraryScannerView extends BaseView {
       }
 
       if (this.runMode === "custom") {
-        const selectedEntries = this.customTemplateDrafts
+        const selectedTemplates = this.customTemplateDrafts
           .filter((d) => d.selected)
-          .map((d) => ({ templateId: d.template.id }));
+          .map((d) => d.template);
+        const selectedEntries = selectedTemplates.map((tpl) => ({
+          templateId: tpl.id,
+        }));
         if (selectedEntries.length === 0) {
           new ztoolkit.ProgressWindow(getString("app-name"))
             .createLine({
               text: getString("library-scanner-select-templates-first"),
               type: "default",
+            })
+            .show();
+          return;
+        }
+        if (!this.hasUsableEndpointsForTemplates(selectedTemplates)) {
+          new ztoolkit.ProgressWindow(getString("app-name"), {
+            closeOnClick: true,
+            closeTime: 5000,
+          })
+            .createLine({
+              text: getString("template-run-dialog-no-usable-endpoint"),
+              type: "error",
             })
             .show();
           return;

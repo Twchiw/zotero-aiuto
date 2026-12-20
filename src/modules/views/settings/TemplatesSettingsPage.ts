@@ -706,12 +706,54 @@ export class TemplatesSettingsPage {
     }
   }
 
-  private downloadJsonFile(json: string, filename: string): void {
+  private async saveJsonFile(
+    json: string,
+    filename: string,
+    dialogTitle: string,
+  ): Promise<"saved" | "cancelled" | "failed"> {
+    try {
+      if (
+        typeof ChromeUtils !== "undefined" &&
+        typeof ChromeUtils.importESModule === "function"
+      ) {
+        const { FilePicker } = ChromeUtils.importESModule(
+          "chrome://zotero/content/modules/filePicker.mjs",
+        );
+        const fp = new FilePicker();
+        const parentWin = this.doc.defaultView || Zotero.getMainWindow();
+        fp.init(parentWin, dialogTitle, fp.modeSave);
+        fp.defaultString = filename;
+        fp.defaultExtension = "json";
+        fp.appendFilter("JSON (*.json)", "*.json");
+        const result = await fp.show();
+        if (result !== fp.returnOK && result !== fp.returnReplace) {
+          return "cancelled";
+        }
+        const targetPath =
+          typeof fp.file === "string" ? fp.file : fp.file?.path;
+        if (targetPath) {
+          if (typeof Zotero?.File?.putContentsAsync === "function") {
+            await Zotero.File.putContentsAsync(targetPath, json);
+            return "saved";
+          }
+          if (typeof IOUtils?.writeUTF8 === "function") {
+            await IOUtils.writeUTF8(targetPath, json);
+            return "saved";
+          }
+        }
+      }
+    } catch (error) {
+      ztoolkit?.log?.(
+        "[TemplatesSettingsPage] 原生文件保存失败，尝试回退下载:",
+        error,
+      );
+    }
+
     const win = this.doc.defaultView as (Window & typeof globalThis) | null;
     const BlobCtor = win?.Blob || globalThis.Blob;
     const URLApi = win?.URL || globalThis.URL;
     if (!BlobCtor || !URLApi?.createObjectURL) {
-      return;
+      return "failed";
     }
     const blob = new BlobCtor([json], {
       type: "application/json;charset=utf-8",
@@ -735,6 +777,7 @@ export class TemplatesSettingsPage {
         // Ignore cleanup failure
       }
     }, 1000);
+    return "saved";
   }
 
   private openJsonModal(
@@ -765,11 +808,19 @@ export class TemplatesSettingsPage {
       size: "sm",
       doc: this.doc,
       onClick: () => {
-        this.downloadJsonFile(jsonText, filename);
-        statusEl.className = "ai-json-status ai-json-status--ok";
-        statusEl.textContent = getString(
-          "settings-templates-export-downloaded",
-        );
+        void this.saveJsonFile(jsonText, filename, title).then((outcome) => {
+          if (outcome === "saved") {
+            statusEl.className = "ai-json-status ai-json-status--ok";
+            statusEl.textContent = getString(
+              "settings-templates-export-downloaded",
+            );
+          } else if (outcome === "failed") {
+            statusEl.className = "ai-json-status ai-json-status--error";
+            statusEl.textContent = getString(
+              "settings-data-export-save-failed",
+            );
+          }
+        });
       },
     });
 
@@ -1075,7 +1126,7 @@ export class TemplatesSettingsPage {
         createHtmlElement(this.doc, "div", {
           className: "ai-page__header-main",
           children: [
-            createHtmlElement(this.doc, "h1", {
+            createHtmlElement(this.doc, "h2", {
               className: "ai-page__title",
               textContent: getString("settings-templates-title"),
             }),
@@ -1269,9 +1320,10 @@ export class TemplatesSettingsPage {
           size: "sm",
           doc: this.doc,
           onClick: () => {
-            let json = this.isNewDraft
-              ? null
-              : TemplateStore.exportTemplate(draft.id);
+            let json =
+              this.isNewDraft || this.isDirty()
+                ? null
+                : TemplateStore.exportTemplate(draft.id);
             if (!json) {
               try {
                 json = exportTemplateJson(draft);
@@ -1663,17 +1715,29 @@ export class TemplatesSettingsPage {
       }),
     );
 
+    const endpoints = LLMEndpointManager.getEndpoints();
     const endpointOptions = [
       { value: "", label: getString("settings-templates-endpoint-global") },
-      ...LLMEndpointManager.getEndpoints().map((ep) => ({
+      ...endpoints.map((ep) => ({
         value: ep.id,
-        label: `${ep.name} (${ep.model || ep.providerType})`,
+        label: ep.enabled
+          ? `${ep.name} (${ep.model || ep.providerType})`
+          : `${ep.name} (${ep.model || ep.providerType}) [${getString("endpoint-disabled")}]`,
       })),
     ];
+    const boundEndpointId = draft.endpointId?.trim() || "";
+    if (boundEndpointId && !endpoints.some((ep) => ep.id === boundEndpointId)) {
+      endpointOptions.push({
+        value: boundEndpointId,
+        label: getString("settings-templates-endpoint-missing", {
+          args: { id: boundEndpointId },
+        }),
+      });
+    }
     const endpointSelect = createSelect(
       "tpl-endpoint",
       endpointOptions,
-      draft.endpointId || "",
+      boundEndpointId,
       (val) => {
         draft.endpointId = val || undefined;
         this.markDirty();
@@ -1844,8 +1908,28 @@ export class TemplatesSettingsPage {
     existingFieldsWrap.hidden = !initialExisting?.enabled;
 
     const notesGrid = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-inline-grid-2--notes",
+      className: "ai-tpl-inline-grid-3",
     });
+    const matchModeSelect = createSelect(
+      "tpl-existing-note-mode",
+      [
+        {
+          value: "template",
+          label: getString("settings-templates-mode-template"),
+        },
+        {
+          value: "regex",
+          label: getString("settings-templates-mode-regex"),
+        },
+      ],
+      initialExisting?.matchMode === "regex" ? "regex" : "template",
+      (val) => {
+        ensureExistingNotes().matchMode =
+          val === "regex" ? "regex" : "template";
+        this.markDirty();
+      },
+      this.doc,
+    );
     const patInput = createInput(
       "tpl-existing-note-pattern",
       "text",
@@ -1871,6 +1955,12 @@ export class TemplatesSettingsPage {
       this.markDirty();
     });
     notesGrid.append(
+      createFormGroup(
+        getString("settings-templates-input-existing-mode-label"),
+        matchModeSelect,
+        undefined,
+        this.doc,
+      ),
       createFormGroup(
         getString("settings-templates-input-existing-pattern-label"),
         patInput,
@@ -2485,8 +2575,33 @@ export class TemplatesSettingsPage {
               disabled: draft.steps.length <= 1,
               doc: this.doc,
               onClick: () => {
+                const removedStepId = step.id;
                 draft.steps.splice(idx, 1);
-                this.expandedStepActionIds.delete(step.id);
+                this.expandedStepActionIds.delete(removedStepId);
+                const fallbackStepId =
+                  draft.steps[draft.steps.length - 1]?.id || "";
+                const cleanupActions = (list?: TemplateAction[]) => {
+                  if (!list) return;
+                  for (const act of list) {
+                    if (
+                      (act.type === "writeNote" || act.type === "writeField") &&
+                      act.contentSource === "step" &&
+                      act.stepId === removedStepId
+                    ) {
+                      act.stepId = fallbackStepId || undefined;
+                    } else if (
+                      (act.type === "addTags" ||
+                        act.type === "assignCollections") &&
+                      act.sourceStepId === removedStepId
+                    ) {
+                      act.sourceStepId = fallbackStepId;
+                    }
+                  }
+                };
+                cleanupActions(draft.finalActions);
+                for (const remainingStep of draft.steps) {
+                  cleanupActions(remainingStep.actions);
+                }
                 this.markDirty();
                 onListChanged();
               },
@@ -2648,6 +2763,30 @@ export class TemplatesSettingsPage {
           this.doc,
         ),
       );
+      const concInput = createInput(
+        `step-conc-${idx}`,
+        "number",
+        String(initialCfg?.concurrency || 1),
+        undefined,
+        this.doc,
+      );
+      concInput.min = "1";
+      concInput.max = "8";
+      const syncConcurrencyState = (policy: string) => {
+        const allowParallel = policy === "none";
+        concInput.disabled = !allowParallel;
+        concInput.title = allowParallel
+          ? ""
+          : getString("settings-templates-step-concurrency-disabled-hint");
+      };
+      syncConcurrencyState(initialCfg?.contextPolicy || "last_round");
+      concInput.addEventListener("input", () => {
+        const n = parseInt(concInput.value, 10);
+        ensureChapterConfig().concurrency =
+          Number.isFinite(n) && n >= 1 ? Math.min(8, n) : 1;
+        this.markDirty();
+      });
+
       chGrid.appendChild(
         createFormGroup(
           getString("settings-templates-step-context-policy"),
@@ -2669,8 +2808,10 @@ export class TemplatesSettingsPage {
             ],
             initialCfg?.contextPolicy || "last_round",
             (val) => {
-              ensureChapterConfig().contextPolicy =
+              const nextPolicy =
                 val === "none" || val === "full_history" ? val : "last_round";
+              ensureChapterConfig().contextPolicy = nextPolicy;
+              syncConcurrencyState(nextPolicy);
               this.markDirty();
             },
             this.doc,
@@ -2679,19 +2820,6 @@ export class TemplatesSettingsPage {
           this.doc,
         ),
       );
-      const concInput = createInput(
-        `step-conc-${idx}`,
-        "number",
-        String(initialCfg?.concurrency || 1),
-        undefined,
-        this.doc,
-      );
-      concInput.addEventListener("input", () => {
-        const n = parseInt(concInput.value, 10);
-        ensureChapterConfig().concurrency =
-          Number.isFinite(n) && n >= 1 ? Math.min(8, n) : 1;
-        this.markDirty();
-      });
       chGrid.appendChild(
         createFormGroup(
           getString("settings-templates-step-concurrency"),
@@ -3057,6 +3185,28 @@ export class TemplatesSettingsPage {
       label: `${s.name} (${s.id})`,
     }));
 
+    const buildStepSelectOptions = (
+      currentStepId: string | undefined,
+      allowEmptyUnselected: boolean,
+    ) => {
+      const opts = [...stepOptions];
+      const trimmed = (currentStepId || "").trim();
+      if (!trimmed && allowEmptyUnselected) {
+        opts.unshift({
+          value: "",
+          label: getString("settings-templates-action-step-unselected"),
+        });
+      } else if (trimmed && !opts.some((o) => o.value === trimmed)) {
+        opts.push({
+          value: trimmed,
+          label: getString("settings-templates-action-step-missing", {
+            args: { id: trimmed },
+          }),
+        });
+      }
+      return opts;
+    };
+
     if (action.type === "writeNote") {
       const titleInput = createInput(
         `act-note-title-${scopeKey}-${idx}`,
@@ -3108,7 +3258,7 @@ export class TemplatesSettingsPage {
       if (stepOptions.length > 0) {
         noteStepSelect = createSelect(
           `act-note-step-${scopeKey}-${idx}`,
-          stepOptions,
+          buildStepSelectOptions(action.stepId, false),
           action.stepId || stepOptions[0].value,
           (val) => {
             action.stepId = val;
@@ -3273,7 +3423,7 @@ export class TemplatesSettingsPage {
       if (stepOptions.length > 0) {
         fldStepSelect = createSelect(
           `act-fld-step-${scopeKey}-${idx}`,
-          stepOptions,
+          buildStepSelectOptions(action.stepId, false),
           action.stepId || stepOptions[0].value,
           (val) => {
             action.stepId = val;
@@ -3365,8 +3515,8 @@ export class TemplatesSettingsPage {
             getString("settings-templates-action-source-step"),
             createSelect(
               `act-tag-step-${scopeKey}-${idx}`,
-              stepOptions,
-              action.sourceStepId || stepOptions[0].value,
+              buildStepSelectOptions(action.sourceStepId, true),
+              action.sourceStepId || "",
               (val) => {
                 action.sourceStepId = val;
                 this.markDirty();
@@ -3416,8 +3566,8 @@ export class TemplatesSettingsPage {
             getString("settings-templates-action-source-step"),
             createSelect(
               `act-col-step-${scopeKey}-${idx}`,
-              stepOptions,
-              action.sourceStepId || stepOptions[0].value,
+              buildStepSelectOptions(action.sourceStepId, true),
+              action.sourceStepId || "",
               (val) => {
                 action.sourceStepId = val;
                 this.markDirty();

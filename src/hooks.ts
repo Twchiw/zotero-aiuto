@@ -517,7 +517,9 @@ function showCollectionCleanChoiceDialog(collectionName: string): Promise<{
   action: CollectionAiNoteCleanAction;
 } | null> {
   return new Promise((resolve) => {
-    const doc = Zotero.getMainWindow().document;
+    const doc =
+      Zotero.getActiveZoteroPane()?.ownerDocument ||
+      Zotero.getMainWindow().document;
     let settled = false;
     let sheet: ReturnType<typeof openModalSheet> | null = null;
 
@@ -670,7 +672,9 @@ function showDelayedConfirmDialog(params: {
   confirmLabel: string;
 }): Promise<boolean> {
   return new Promise((resolve) => {
-    const doc = Zotero.getMainWindow().document;
+    const doc =
+      Zotero.getActiveZoteroPane()?.ownerDocument ||
+      Zotero.getMainWindow().document;
     const win = doc.defaultView || Zotero.getMainWindow();
     let settled = false;
     let remaining = 3;
@@ -1176,8 +1180,13 @@ async function onMainWindowUnload(win: Window): Promise<void> {
     // 忽略清理错误
   }
 
-  ztoolkit.unregisterAll();
-  addon.data.dialog?.window?.close();
+  const remainingMainWindows = (Zotero.getMainWindows?.() || []).filter(
+    (w) => w !== win,
+  );
+  if (remainingMainWindows.length === 0) {
+    ztoolkit.unregisterAll();
+    addon.data.dialog?.window?.close();
+  }
 }
 
 function onShutdown(): void {
@@ -1232,6 +1241,13 @@ async function handleClearCollectionAiNotes() {
 
     const choice = await showCollectionCleanChoiceDialog(collection.name);
     if (!choice) return;
+
+    if (
+      choice.action === "deleteAndRegenerate" &&
+      !ensureUsableEndpointForMenu()
+    ) {
+      return;
+    }
 
     showZoteroAiutoToast(
       getString("collection-clean-toast-scanning"),

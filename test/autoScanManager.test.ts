@@ -12,7 +12,10 @@ import {
 } from "../src/modules/taskQueue";
 import { TemplateStore } from "../src/modules/templates/templateStore";
 import type { ProcessingTemplate } from "../src/modules/templates/types";
-import type { CollectionNode } from "../src/modules/zoteroItemTaxonomy";
+import {
+  clearPluginCollectionAssignmentSuppression,
+  type CollectionNode,
+} from "../src/modules/zoteroItemTaxonomy";
 
 function makeNode(
   id: number,
@@ -306,5 +309,80 @@ describe("AutoScanManager (Phase 4A)", function () {
     await scanner.handleCandidateItem(3);
     expect(enqueued).to.have.length(0);
     expect(scanner.getPendingParentIds()).to.deep.equal([]);
+  });
+
+  it("ignores plugin-initiated collection-item notifications and deleted/non-regular items", async function () {
+    clearPluginCollectionAssignmentSuppression();
+    const scanner = AutoScanManager.getInstance();
+    scanner.stop();
+    const paper = createPaper(4, [10]);
+    includeCols = [10];
+
+    // Suppress collection-item events as assignItemToCollections does
+    scanner.suppressCollectionItemEvents(paper.id, 5000);
+    let scheduled = false;
+    const origSchedule = (
+      scanner as unknown as { scheduleDebouncedCheck: (id: number) => void }
+    ).scheduleDebouncedCheck;
+    (
+      scanner as unknown as { scheduleDebouncedCheck: (id: number) => void }
+    ).scheduleDebouncedCheck = () => {
+      scheduled = true;
+    };
+    const prevPrefsGet = (
+      globals.Zotero as { Prefs: { get: (k: string) => unknown } }
+    ).Prefs.get;
+    (globals.Zotero as { Prefs: { get: (k: string) => unknown } }).Prefs.get =
+      () => true;
+
+    try {
+      await (
+        scanner as unknown as {
+          handleNotify: (
+            event: string,
+            type: string,
+            ids: Array<string | number>,
+            extra: unknown,
+          ) => Promise<void>;
+        }
+      ).handleNotify("add", "collection-item", ["10-4"], {});
+      expect(scheduled).to.equal(false);
+
+      clearPluginCollectionAssignmentSuppression();
+      await (
+        scanner as unknown as {
+          handleNotify: (
+            event: string,
+            type: string,
+            ids: Array<string | number>,
+            extra: unknown,
+          ) => Promise<void>;
+        }
+      ).handleNotify("add", "collection-item", ["10-4"], {});
+      expect(scheduled).to.equal(true);
+    } finally {
+      (
+        scanner as unknown as { scheduleDebouncedCheck: (id: number) => void }
+      ).scheduleDebouncedCheck = origSchedule;
+      (globals.Zotero as { Prefs: { get: (k: string) => unknown } }).Prefs.get =
+        prevPrefsGet;
+      clearPluginCollectionAssignmentSuppression();
+    }
+
+    // Deleted or non-regular items are skipped cleanly
+    const deletedPaper = {
+      id: 5,
+      libraryID: 1,
+      parentID: null,
+      deleted: true,
+      isRegularItem: () => true,
+      isNote: () => false,
+      isAttachment: () => false,
+      getField: () => "Deleted Paper",
+      getCollections: () => [10],
+    } as unknown as Zotero.Item;
+    items.set(5, deletedPaper);
+    await scanner.handleCandidateItem(5);
+    expect(enqueued).to.have.length(0);
   });
 });

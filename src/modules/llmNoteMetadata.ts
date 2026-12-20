@@ -625,7 +625,10 @@ export class LLMNoteMetadataService {
           },
         })
       : getString("llm-metadata-selector-provider", {
-          args: { provider: metadata.providerName, generated: generatedText },
+          args: {
+            provider: displayProviderName(metadata.providerName),
+            generated: generatedText,
+          },
         });
   }
 

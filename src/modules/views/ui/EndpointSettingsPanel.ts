@@ -403,6 +403,13 @@ export class EndpointSettingsPanel {
     const header = createHtmlElement(doc, "div", {
       className: "ai-endpoint-card__header",
     });
+    header.addEventListener("click", (event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.("button, input, label, .ai-toggle")) return;
+      if (isExpanded) this.expandedEndpointIds.delete(endpoint.id);
+      else this.expandedEndpointIds.add(endpoint.id);
+      this.render();
+    });
 
     const identity = createHtmlElement(doc, "div", {
       className: "ai-endpoint-card__identity",
@@ -1228,14 +1235,6 @@ export class EndpointSettingsPanel {
       width: "440px",
       doc,
     });
-    // Allow custom select dropdown inside modal sheet to render smoothly.
-    const modalBody = handle.panel.querySelector(
-      ".ai-modal__body",
-    ) as HTMLElement | null;
-    if (modalBody) {
-      modalBody.style.overflow = "visible";
-    }
-    handle.panel.style.overflow = "visible";
 
     const submit = () => {
       validate();

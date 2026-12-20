@@ -310,6 +310,18 @@ export type CustomSelectElement = HTMLElement & {
   setValue: (newValue: string) => void;
 };
 
+/** 每个文档当前打开的下拉菜单关闭回调，用于互斥打开与 Modal Escape 协调 */
+const activeSelectCloserByDoc = new WeakMap<Document, () => void>();
+
+function closeActiveSelectInDoc(doc: Document | null | undefined): boolean {
+  if (!doc) return false;
+  const closer = activeSelectCloserByDoc.get(doc);
+  if (!closer) return false;
+  activeSelectCloserByDoc.delete(doc);
+  closer();
+  return true;
+}
+
 /**
  * 创建自定义下拉选择框（适配 Zotero 环境，支持键盘导航、ARIA 与自动清理外部监听）
  */
@@ -322,17 +334,18 @@ export function createSelect(
 ): CustomSelectElement {
   const doc = getDefaultDoc(targetDoc);
 
+  const menuId = `setting-${id}-listbox`;
+  const currentOption =
+    options.find((opt) => opt.value === value) || options[0];
+  const initialValue = currentOption ? currentOption.value : value;
+
   const container = createHtmlElement(doc, "div", {
     id: `setting-${id}`,
     className: "ai-select",
     attributes: {
-      "data-value": value,
+      "data-value": initialValue,
     },
   }) as unknown as CustomSelectElement;
-
-  const menuId = `setting-${id}-listbox`;
-  const currentOption =
-    options.find((opt) => opt.value === value) || options[0];
 
   const trigger = createHtmlElement(doc, "button", {
     className: "ai-select__trigger custom-select-display",
@@ -368,7 +381,7 @@ export function createSelect(
   let isFloating = false;
   let highlightedIndex = Math.max(
     0,
-    options.findIndex((o) => o.value === value),
+    options.findIndex((o) => o.value === initialValue),
   );
   let activeListenDoc: Document | null = null;
   let activeListenWin: Window | null = null;
@@ -414,6 +427,30 @@ export function createSelect(
 
     if (viewportHeight > 0 && (rect.bottom < 0 || rect.top > viewportHeight)) {
       return false;
+    }
+
+    // 检查触发器是否已滚出任一可滚动父容器的可见区域
+    if (win && typeof win.getComputedStyle === "function") {
+      let ancestor = container.parentElement;
+      while (ancestor && ancestor !== listenDoc.body) {
+        const overflowY = win.getComputedStyle(ancestor)?.overflowY || "";
+        if (
+          overflowY === "auto" ||
+          overflowY === "scroll" ||
+          overflowY === "hidden" ||
+          overflowY === "clip"
+        ) {
+          const ancRect = ancestor.getBoundingClientRect?.();
+          if (
+            ancRect &&
+            ancRect.height > 0 &&
+            (rect.bottom <= ancRect.top || rect.top >= ancRect.bottom)
+          ) {
+            return false;
+          }
+        }
+        ancestor = ancestor.parentElement;
+      }
     }
 
     const width = Math.max(rect.width, 140);
@@ -533,15 +570,16 @@ export function createSelect(
     ) {
       return;
     }
+    const listenDoc = container.ownerDocument || doc;
+    const listenWin = listenDoc.defaultView || null;
+    closeActiveSelectInDoc(listenDoc);
+
     isOpen = true;
     container.classList.add("is-open");
     trigger.setAttribute("aria-expanded", "true");
     const curValue = container.getAttribute("data-value") || "";
     const curIdx = options.findIndex((o) => o.value === curValue);
     updateHighlight(curIdx >= 0 ? curIdx : 0);
-
-    const listenDoc = container.ownerDocument || doc;
-    const listenWin = listenDoc.defaultView || null;
 
     const portal = getOrCreateSelectPortal(listenDoc, container);
     if (portal && positionFloatingMenu(listenDoc)) {
@@ -553,6 +591,7 @@ export function createSelect(
     detachOutsideListener();
     listenDoc.addEventListener("mousedown", handleOutsideClick, true);
     activeListenDoc = listenDoc;
+    activeSelectCloserByDoc.set(listenDoc, closeMenu);
     if (isFloating) {
       listenDoc.addEventListener("scroll", handleViewportScroll, true);
       if (listenWin && typeof listenWin.addEventListener === "function") {
@@ -563,6 +602,10 @@ export function createSelect(
   };
 
   const closeMenu = () => {
+    const trackedDoc = activeListenDoc || container.ownerDocument || doc;
+    if (activeSelectCloserByDoc.get(trackedDoc) === closeMenu) {
+      activeSelectCloserByDoc.delete(trackedDoc);
+    }
     if (!isOpen) {
       detachOutsideListener();
       restoreMenuInline();
@@ -597,7 +640,7 @@ export function createSelect(
   };
 
   options.forEach((opt, index) => {
-    const isSelected = opt.value === value;
+    const isSelected = opt.value === initialValue;
     const item = createHtmlElement(doc, "div", {
       className: `ai-select__option${isSelected ? " is-selected" : ""}`,
       attributes: {
@@ -1494,6 +1537,7 @@ export function openModalSheet(options: ModalSheetOptions): ModalSheetHandle {
   const forceCloseImmediate = () => {
     if (closed) return;
     closed = true;
+    closeActiveSelectInDoc(doc);
     detachModal();
     if (closeTimer !== null) {
       clearTimeout(closeTimer);
@@ -1508,6 +1552,7 @@ export function openModalSheet(options: ModalSheetOptions): ModalSheetHandle {
   const close = () => {
     if (closed) return;
     closed = true;
+    closeActiveSelectInDoc(doc);
     detachModal();
     options.onClose?.();
     backdrop.classList.remove("ai-modal--entering");
@@ -1564,6 +1609,13 @@ export function openModalSheet(options: ModalSheetOptions): ModalSheetHandle {
       return;
     }
     if (options.closeOnEscape !== false && e.key === "Escape") {
+      // 若弹窗内有展开的自定义下拉菜单，优先关闭下拉菜单而非直接关闭整个弹窗
+      if (closeActiveSelectInDoc(doc)) {
+        e.preventDefault();
+        e.stopImmediatePropagation?.();
+        e.stopPropagation();
+        return;
+      }
       e.preventDefault();
       e.stopImmediatePropagation?.();
       e.stopPropagation();

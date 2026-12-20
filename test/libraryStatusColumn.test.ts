@@ -424,4 +424,63 @@ describe("library status column (Phase 4A)", function () {
     expect(registeredCols.size).to.equal(0);
     expect(unregisteredLog).to.include(OVERALL_STATUS_COLUMN_DATA_KEY);
   });
+
+  it("handles pluginID-prefixed registerColumn return values without unregister/re-register churn", function () {
+    const prefixedCols = new Map<string, { dataKey: string; label: string }>();
+    const regCalls: string[] = [];
+    const unregCalls: string[] = [];
+    (
+      globals.Zotero as {
+        ItemTreeManager: {
+          registerColumn: (col: {
+            dataKey: string;
+            label: string;
+            pluginID?: string;
+          }) => string;
+          unregisterColumn: (dataKey: string) => boolean;
+        };
+      }
+    ).ItemTreeManager = {
+      registerColumn(col) {
+        const prefixed = col.pluginID
+          ? `${col.pluginID}-${col.dataKey}`
+          : col.dataKey;
+        prefixedCols.set(prefixed, { dataKey: prefixed, label: col.label });
+        regCalls.push(prefixed);
+        return prefixed;
+      },
+      unregisterColumn(dataKey) {
+        prefixedCols.delete(dataKey);
+        unregCalls.push(dataKey);
+        return true;
+      },
+    };
+
+    let templates: ProcessingTemplate[] = [
+      makeTemplate("tpl-p", "Prefixed", { registerStatusColumn: true }),
+    ];
+    TemplateStore.listTemplates = () => templates;
+
+    const first = syncTemplateStatusColumns();
+    expect(first.registered).to.have.lengthOf(1);
+    expect(first.registered[0]).to.include(
+      getTemplateStatusColumnDataKey("tpl-p"),
+    );
+    expect(first.unregistered).to.deep.equal([]);
+
+    // Second sync with unchanged templates must cause zero churn!
+    const second = syncTemplateStatusColumns();
+    expect(second.registered).to.deep.equal([]);
+    expect(second.unregistered).to.deep.equal([]);
+    expect(regCalls).to.have.lengthOf(1);
+    expect(unregCalls).to.have.lengthOf(0);
+
+    // Disabling column unregisters using the exact prefixed dataKey
+    templates = [
+      makeTemplate("tpl-p", "Prefixed", { registerStatusColumn: false }),
+    ];
+    const third = syncTemplateStatusColumns();
+    expect(third.unregistered).to.deep.equal([first.registered[0]]);
+    expect(prefixedCols.size).to.equal(0);
+  });
 });

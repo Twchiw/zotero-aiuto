@@ -18,7 +18,11 @@ import {
 import { AiNoteService } from "../aiNoteService";
 import { ContentExtractor } from "../contentExtractor";
 import type { DeepReadSlot } from "../deepReadEngine";
-import type { LLMPdfProcessMode } from "../llmEndpointManager";
+import {
+  LLMEndpointManager,
+  type LLMPdfProcessMode,
+} from "../llmEndpointManager";
+import { decodeMathHtmlEntities } from "../noteMarkdown";
 import type {
   ConversationMessage,
   LLMAbortSignal,
@@ -399,6 +403,7 @@ export async function buildTemplateContextSnapshot(
 async function extractAttachmentPayload(
   item: Zotero.Item,
   abortSignal?: LLMAbortSignal,
+  endpointId?: string,
 ): Promise<LoadedAttachmentPayload> {
   throwIfAborted(abortSignal);
   const enableSizeLimit = getPref("enablePdfSizeLimit");
@@ -414,7 +419,11 @@ async function extractAttachmentPayload(
     }
   }
 
-  const pdfMode: LLMPdfProcessMode = LLMService.getEffectivePdfProcessMode();
+  const targetEndpoint = endpointId
+    ? LLMEndpointManager.getEndpoint(endpointId)
+    : undefined;
+  const pdfMode: LLMPdfProcessMode =
+    LLMService.getEffectivePdfProcessMode(targetEndpoint);
   const preferBase64 = pdfMode === "base64";
   const extracted = await ContentExtractor.extractAnalyzableContentFromItem(
     item,
@@ -734,7 +743,192 @@ function buildContentInput(
   };
 }
 
-function extractSlotInnerMarkdown(noteHtml: string, slotId: string): string {
+function htmlInlineToMarkdown(html: string): string {
+  let text = String(html ?? "");
+  text = text.replace(
+    /<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi,
+    (_m, href: string, label: string) => {
+      const cleanLabel = htmlInlineToMarkdown(label).trim();
+      const cleanHref = decodeMathHtmlEntities(href).trim();
+      return cleanHref
+        ? `[${cleanLabel || cleanHref}](${cleanHref})`
+        : cleanLabel;
+    },
+  );
+  text = text.replace(
+    /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi,
+    (_m, inner: string) => {
+      const content = htmlInlineToMarkdown(inner).trim();
+      return content ? `**${content}**` : "";
+    },
+  );
+  text = text.replace(
+    /<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi,
+    (_m, inner: string) => {
+      const content = htmlInlineToMarkdown(inner).trim();
+      return content ? `*${content}*` : "";
+    },
+  );
+  text = text.replace(/<br\s*\/?>/gi, "\n");
+  text = text.replace(/<\/(?:p|div)>/gi, "\n\n");
+  text = text.replace(/<[^>]+>/g, "");
+  return decodeMathHtmlEntities(text);
+}
+
+function htmlBlockToMarkdown(html: string): string {
+  const placeholders: string[] = [];
+  const stash = (value: string): string => {
+    const token = `__ZAB_MD_TOKEN_${placeholders.length}__`;
+    placeholders.push(value);
+    return token;
+  };
+
+  let text = String(html ?? "").replace(/\r\n?/g, "\n");
+  text = text.replace(/<!--[\s\S]*?-->/g, "");
+
+  // 保护块级/行内数学公式
+  text = text.replace(
+    /<pre\b[^>]*class="[^"]*\bmath\b[^"]*"[^>]*>([\s\S]*?)<\/pre>/gi,
+    (_m, inner: string) => {
+      const formula = decodeMathHtmlEntities(inner.replace(/<[^>]+>/g, ""))
+        .trim()
+        .replace(/^\$\$\s*/, "")
+        .replace(/\s*\$\$$/, "");
+      return stash(`\n\n$$\n${formula}\n$$\n\n`);
+    },
+  );
+  text = text.replace(
+    /<span\b[^>]*class="[^"]*\bmath\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
+    (_m, inner: string) => {
+      const formula = decodeMathHtmlEntities(inner.replace(/<[^>]+>/g, ""))
+        .trim()
+        .replace(/^\$+\s*/, "")
+        .replace(/\s*\$+$/, "");
+      return stash(`$${formula}$`);
+    },
+  );
+
+  // 保护代码块与行内代码
+  text = text.replace(
+    /<pre\b[^>]*>\s*<code\b([^>]*)>([\s\S]*?)<\/code>\s*<\/pre>/gi,
+    (_m, attrs: string, inner: string) => {
+      const langMatch = attrs.match(/language-([A-Za-z0-9_+-]+)/i);
+      const lang = langMatch ? langMatch[1] : "";
+      const code = decodeMathHtmlEntities(
+        inner.replace(/<[^>]+>/g, ""),
+      ).replace(/\n$/, "");
+      return stash(`\n\n\`\`\`${lang}\n${code}\n\`\`\`\n\n`);
+    },
+  );
+  text = text.replace(
+    /<code\b[^>]*>([\s\S]*?)<\/code>/gi,
+    (_m, inner: string) => {
+      const code = decodeMathHtmlEntities(inner.replace(/<[^>]+>/g, ""));
+      const fence = code.includes("`") ? "``" : "`";
+      return stash(`${fence}${code}${fence}`);
+    },
+  );
+
+  // 还原 GFM 表格
+  text = text.replace(
+    /<table\b[^>]*>([\s\S]*?)<\/table>/gi,
+    (_m, tableHtml: string) => {
+      const rows: string[][] = [];
+      const rowMatches = tableHtml.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) || [];
+      for (const rowHtml of rowMatches) {
+        const cells: string[] = [];
+        const cellMatches =
+          rowHtml.match(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi) || [];
+        for (const cellHtml of cellMatches) {
+          const inner = cellHtml
+            .replace(/^<t[hd]\b[^>]*>/i, "")
+            .replace(/<\/t[hd]>$/i, "");
+          const cellText = htmlInlineToMarkdown(inner)
+            .replace(/\n+/g, " ")
+            .replace(/\|/g, "\\|")
+            .trim();
+          cells.push(cellText);
+        }
+        if (cells.length) rows.push(cells);
+      }
+      if (!rows.length) return "";
+      const colCount = Math.max(...rows.map((r) => r.length));
+      const padRow = (r: string[]) =>
+        `| ${Array.from({ length: colCount }, (_, i) => r[i] ?? "").join(" | ")} |`;
+      const sep = `| ${Array.from({ length: colCount }, () => "---").join(" | ")} |`;
+      const lines = [padRow(rows[0]), sep, ...rows.slice(1).map(padRow)];
+      return stash(`\n\n${lines.join("\n")}\n\n`);
+    },
+  );
+
+  // 标题
+  text = text.replace(
+    /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi,
+    (_m, levelStr: string, inner: string) => {
+      const level = Math.max(1, Math.min(6, Number(levelStr) || 3));
+      const content = htmlInlineToMarkdown(inner).replace(/\s+/g, " ").trim();
+      return `\n\n${"#".repeat(level)} ${content}\n\n`;
+    },
+  );
+
+  // 引用块
+  text = text.replace(
+    /<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi,
+    (_m, inner: string) => {
+      const innerMd = htmlBlockToMarkdown(inner);
+      const quoted = innerMd
+        .split("\n")
+        .map((line) => (line.trim() ? `> ${line}` : ">"))
+        .join("\n");
+      return `\n\n${quoted}\n\n`;
+    },
+  );
+
+  // 有序与无序列表
+  text = text.replace(/<ol\b[^>]*>([\s\S]*?)<\/ol>/gi, (_m, inner: string) => {
+    let idx = 0;
+    const items = inner.replace(
+      /<li\b[^>]*>([\s\S]*?)<\/li>/gi,
+      (_liMatch, liInner: string) => {
+        idx++;
+        const itemText = htmlInlineToMarkdown(liInner)
+          .replace(/\n+/g, "\n   ")
+          .trim();
+        return `${idx}. ${itemText}\n`;
+      },
+    );
+    return `\n\n${items.replace(/<[^>]+>/g, "").trim()}\n\n`;
+  });
+  text = text.replace(/<ul\b[^>]*>([\s\S]*?)<\/ul>/gi, (_m, inner: string) => {
+    const items = inner.replace(
+      /<li\b[^>]*>([\s\S]*?)<\/li>/gi,
+      (_liMatch, liInner: string) => {
+        const itemText = htmlInlineToMarkdown(liInner)
+          .replace(/\n+/g, "\n  ")
+          .trim();
+        return `- ${itemText}\n`;
+      },
+    );
+    return `\n\n${items.replace(/<[^>]+>/g, "").trim()}\n\n`;
+  });
+
+  text = text.replace(/<hr\s*\/?>/gi, "\n\n---\n\n");
+  text = htmlInlineToMarkdown(text);
+
+  for (let i = placeholders.length - 1; i >= 0; i--) {
+    text = text.replace(`__ZAB_MD_TOKEN_${i}__`, () => placeholders[i]);
+  }
+
+  return text
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+export function extractSlotInnerMarkdown(
+  noteHtml: string,
+  slotId: string,
+): string {
   const escaped = slotId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const match = noteHtml.match(
     new RegExp(
@@ -742,12 +936,61 @@ function extractSlotInnerMarkdown(noteHtml: string, slotId: string): string {
     ),
   );
   if (!match?.[1]) return "";
-  return match[1]
-    .replace(/^\s*<h2\b[^>]*>[\s\S]*?<\/h2>\s*/i, "")
-    .replace(/<\/(?:p|div|li|h[1-6])>/gi, "\n")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .trim();
+  const withoutSlotHeading = match[1].replace(
+    /^\s*<h2\b[^>]*>[\s\S]*?<\/h2>\s*/i,
+    "",
+  );
+  return htmlBlockToMarkdown(withoutSlotHeading);
+}
+
+function isPureTaxonomyStep(
+  template: ProcessingTemplate,
+  step: TemplateStep,
+  stepIndex: number,
+): boolean {
+  const stepOwnedActions = template.steps.flatMap((owner) =>
+    (owner.actions || []).map((action) => ({ ownerStepId: owner.id, action })),
+  );
+  const finalActions = (template.finalActions || []).map((action) => ({
+    ownerStepId: undefined as string | undefined,
+    action,
+  }));
+  const allActions = [...stepOwnedActions, ...finalActions];
+
+  const consumedByTaxonomy = allActions.some(
+    ({ action }) =>
+      (action.type === "addTags" || action.type === "assignCollections") &&
+      action.sourceStepId === step.id,
+  );
+  if (!consumedByTaxonomy) return false;
+
+  const consumedByTextOutput = allActions.some(({ ownerStepId, action }) => {
+    if (action.type !== "writeNote" && action.type !== "writeField") {
+      return false;
+    }
+    if (action.contentSource === "merged") {
+      return step.includeInMergedOutput;
+    }
+    return (action.stepId || ownerStepId) === step.id;
+  });
+  if (consumedByTextOutput) return false;
+
+  const laterSteps = template.steps.slice(stepIndex + 1);
+  const referencedLater = laterSteps.some((later) => {
+    const sources = [
+      later.promptTemplate,
+      later.sectionTitleTemplate || "",
+      later.chapterConfig?.planningPrompt || "",
+    ];
+    return sources.some(
+      (tpl) =>
+        tpl.includes(`steps.${step.id}.output`) ||
+        (later === template.steps[stepIndex + 1] &&
+          tpl.includes("previousOutput")),
+    );
+  });
+
+  return !referencedLater;
 }
 
 function isSlotDoneInHtml(noteHtml: string, slotId: string): boolean {
@@ -839,7 +1082,13 @@ export async function executeTemplate(
     });
   }
 
-  // 4. 仅在勾选 attachmentFulltext 时提取附件全文
+  // 4. 创建会话端点（模板级绑定优先），确保附件提取时尊重该端点的 PDF 处理模式
+  const session = createSessionEndpoint(
+    template,
+    hasChapterLoopStep || template.steps.length > 1,
+  );
+
+  // 5. 仅在勾选 attachmentFulltext 时提取附件全文
   let attachmentPayload: LoadedAttachmentPayload | null = null;
   if (template.inputs.attachmentFulltext) {
     options.onProgress?.({
@@ -850,14 +1099,9 @@ export async function executeTemplate(
     attachmentPayload = await extractAttachmentPayload(
       parentItem,
       options.abortSignal,
+      session.endpointId,
     );
   }
-
-  // 5. 创建会话端点（模板级绑定优先）
-  const session = createSessionEndpoint(
-    template,
-    hasChapterLoopStep || template.steps.length > 1,
-  );
 
   // 6. 执行步骤流水线
   const stepResults: TemplateStepResult[] = [];
@@ -1014,6 +1258,17 @@ export async function executeTemplate(
           contextSnapshot,
         );
 
+        const chapterPrompt = renderTemplateString(
+          step.promptTemplate,
+          contextSnapshot,
+          {
+            stepName: step.name,
+            chapter_index: String(chapterIndex),
+            title_zh: chapter.title_zh || "",
+            title_en: chapter.title_en || "",
+          },
+        );
+
         if (
           activeResumeNote &&
           activeResumeHtml &&
@@ -1023,6 +1278,19 @@ export async function executeTemplate(
             activeResumeHtml,
             slot.id,
           );
+          if (existingContent) {
+            if (cfg.contextPolicy === "full_history") {
+              history.push(
+                { role: "user", content: chapterPrompt },
+                { role: "assistant", content: existingContent },
+              );
+            } else if (cfg.contextPolicy === "last_round") {
+              lastRoundPair = [
+                { role: "user", content: chapterPrompt },
+                { role: "assistant", content: existingContent },
+              ];
+            }
+          }
           chapterResults[idx] = {
             chapter,
             index: chapterIndex,
@@ -1067,17 +1335,6 @@ export async function executeTemplate(
               markDeepReadSlotRunning(html, slot.id, slot.title, slot),
           });
         }
-
-        const chapterPrompt = renderTemplateString(
-          step.promptTemplate,
-          contextSnapshot,
-          {
-            stepName: step.name,
-            chapter_index: String(chapterIndex),
-            title_zh: chapter.title_zh || "",
-            title_en: chapter.title_en || "",
-          },
-        );
 
         const conversation: ConversationMessage[] =
           cfg.contextPolicy === "full_history"
@@ -1253,6 +1510,7 @@ export async function executeTemplate(
 
     const response = await callModelGenerate(session, {
       task: "custom",
+      skipOutputLanguage: isPureTaxonomyStep(template, step, stepIndex),
       prompt: renderedPrompt,
       content: buildContentInput(attachmentPayload),
       transport: { abortSignal: options.abortSignal },

@@ -918,6 +918,74 @@ export class TaskQueueManager {
     return newlyBlocked;
   }
 
+  /**
+   * 当流水线中失败的前置任务被重试时，重新计算并解除下游 BLOCKED 任务的阻断状态。
+   */
+  private unblockPipelineDependents(
+    pipelineRunId: string,
+    itemId: number,
+  ): TaskItem[] {
+    const pipelineTasks = Array.from(this.tasks.values())
+      .filter((t) => t.pipelineRunId === pipelineRunId && t.itemId === itemId)
+      .sort((a, b) => (a.pipelineOrder ?? 0) - (b.pipelineOrder ?? 0));
+
+    const blockedTasks = pipelineTasks.filter(
+      (t) => t.status === TaskStatus.BLOCKED,
+    );
+    if (blockedTasks.length === 0) return [];
+
+    // 从当前仍处于 FAILED 状态的任务出发，计算仍被真正阻断的集合
+    const stillBlockedIds = new Set<string>();
+    for (const t of pipelineTasks) {
+      if (t.status === TaskStatus.FAILED && t.templateId) {
+        stillBlockedIds.add(t.templateId);
+      }
+    }
+
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const t of blockedTasks) {
+        if (!t.templateId || stillBlockedIds.has(t.templateId)) continue;
+        const deps = t.dependsOnTemplateIds || [];
+        if (deps.some((depId) => stillBlockedIds.has(depId))) {
+          stillBlockedIds.add(t.templateId);
+          changed = true;
+        }
+      }
+    }
+
+    const unblocked: TaskItem[] = [];
+    const now = new Date();
+    for (const t of blockedTasks) {
+      const deps = t.dependsOnTemplateIds || [];
+      const remainingBlockers = deps.filter((depId) =>
+        stillBlockedIds.has(depId),
+      );
+      if (remainingBlockers.length > 0) {
+        t.blockedByTemplateIds = remainingBlockers;
+        continue;
+      }
+      t.status = TaskStatus.PENDING;
+      t.progress = 0;
+      t.blockedByTemplateIds = undefined;
+      t.error = undefined;
+      t.errorDetails = undefined;
+      t.completedAt = undefined;
+      t.duration = undefined;
+      t.workflowStage = getString("task-stage-waiting-template", {
+        args: { name: t.templateName || t.templateId || "" },
+      });
+      t.stage = undefined;
+      t.stageLabel = undefined;
+      t.stageDetail = undefined;
+      t.stageUpdatedAt = now;
+      unblocked.push(t);
+    }
+
+    return unblocked;
+  }
+
   private notifyBlockedTasks(blockedTasks: TaskItem[]): void {
     for (const task of blockedTasks) {
       this.notifyProgress(
@@ -1265,6 +1333,7 @@ export class TaskQueueManager {
       existing.blockedByTemplateIds = undefined;
       existing.outputSummary = undefined;
       await this.saveToStorage();
+      this.notifyProgress(taskId, 0, existing.workflowStage || "");
       this.startEnqueuedTask(taskId, priority);
       return taskId;
     }
@@ -1290,6 +1359,7 @@ export class TaskQueueManager {
 
     this.tasks.set(taskId, task);
     await this.saveToStorage();
+    this.notifyProgress(taskId, 0, task.workflowStage || "");
     logTaskQueue(`添加模板任务: ${task.title} / ${template.name} (${taskId})`);
     this.startEnqueuedTask(taskId, priority);
     return taskId;
@@ -1378,6 +1448,12 @@ export class TaskQueueManager {
     }
 
     await this.saveToStorage();
+    for (const taskId of taskIds) {
+      const enqueuedTask = this.tasks.get(taskId);
+      if (enqueuedTask) {
+        this.notifyProgress(taskId, 0, enqueuedTask.workflowStage || "");
+      }
+    }
     logTaskQueue(
       `添加模板流水线: ${title} (pipelineRunId=${pipelineRunId}, count=${taskIds.length})`,
     );
@@ -1677,10 +1753,28 @@ export class TaskQueueManager {
     task.completedAt = undefined;
     task.duration = undefined;
     task.createdAt = new Date();
+    task.stage = undefined;
+    task.stageLabel = undefined;
+    task.stageDetail = undefined;
+    task.workflowStage = task.templateName
+      ? getString("task-stage-waiting-template", {
+          args: { name: task.templateName },
+        })
+      : undefined;
     this.abortingTasks.delete(taskId);
 
+    const unblockedTasks = task.pipelineRunId
+      ? this.unblockPipelineDependents(task.pipelineRunId, task.itemId)
+      : [];
+
     await this.saveToStorage();
-    logTaskQueue(`重试任务: ${taskId}`);
+    this.notifyProgress(taskId, 0, task.workflowStage || "");
+    for (const unblocked of unblockedTasks) {
+      this.notifyProgress(unblocked.id, 0, unblocked.workflowStage || "");
+    }
+    logTaskQueue(
+      `重试任务: ${taskId}${unblockedTasks.length > 0 ? `（已恢复 ${unblockedTasks.length} 个下游阻断任务）` : ""}`,
+    );
 
     // 确保执行器正在运行
     if (!this.isRunning) {
@@ -2980,7 +3074,7 @@ export class TaskQueueManager {
     message: string,
     meta?: TaskProgressMeta,
   ): void {
-    this.progressCallbacks.forEach((callback) => {
+    this.progressCallbacks?.forEach((callback) => {
       try {
         callback(taskId, progress, message, meta);
       } catch (error) {

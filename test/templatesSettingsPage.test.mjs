@@ -324,6 +324,9 @@ function loadPageModule() {
       if (specifier.endsWith("/utils/locale")) {
         return { getString: (key) => key };
       }
+      if (specifier.endsWith("/utils/prefs")) {
+        return { getPref: () => undefined, setPref: () => {} };
+      }
       if (specifier.endsWith("/llmEndpointManager")) {
         return { LLMEndpointManager: { getEndpoints: () => [] } };
       }

@@ -341,6 +341,10 @@ export class MainWindow {
     return Math.round(Math.min(target, safeMaximum));
   }
 
+  public refreshTheme(): void {
+    this.applyRootThemeClass();
+  }
+
   private applyRootThemeClass(): void {
     try {
       const win = this.dialog?.window as Window | undefined;

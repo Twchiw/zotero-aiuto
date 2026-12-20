@@ -156,11 +156,11 @@ export class MineruMarkdownSaver {
     markdown: string,
     assets: MineruMarkdownAsset[],
   ): Promise<Zotero.Item | null> {
-    const filename = this.buildMarkdownFilename(item);
-    const title = `${ATTACHMENT_TITLE_PREFIX}: ${filename}`;
-    const existing = await this.findMarkdownAttachment(item);
-
     try {
+      const filename = this.buildMarkdownFilename(item);
+      const title = `${ATTACHMENT_TITLE_PREFIX}: ${filename}`;
+      const existing = await this.findMarkdownAttachment(item);
+
       if (existing) {
         const existingPath = await existing.getFilePathAsync();
         if (existingPath) {
@@ -327,33 +327,44 @@ export class MineruMarkdownSaver {
   }
 
   private static getFilenameMode(): MineruMarkdownFileNameMode {
-    const raw = String(
-      getPref("mineruFileNameMode" as any) || "citationKey-title",
-    );
+    const raw = String(getPref("mineruFileNameMode") || "citationKey-title");
     if (raw === "title" || raw === "citationKey") return raw;
     return "citationKey-title";
   }
 
   private static getItemTitle(item: Zotero.Item): string {
-    return (
-      ((item as any).getDisplayTitle?.() as string | undefined) ||
-      (item.getField("title") as string | undefined) ||
-      `item-${item.id}`
-    ).trim();
+    try {
+      return (
+        ((item as any).getDisplayTitle?.() as string | undefined) ||
+        (item.getField("title") as string | undefined) ||
+        `item-${item.id}`
+      ).trim();
+    } catch {
+      return `item-${item.id}`;
+    }
   }
 
   private static getCitationKey(item: Zotero.Item): string {
-    const fieldValue = String(
-      (item.getField("citationKey" as any) as string) || "",
-    ).trim();
-    if (fieldValue) return fieldValue;
+    try {
+      const fieldValue = String(
+        (item.getField("citationKey" as any) as string) || "",
+      ).trim();
+      if (fieldValue) return fieldValue;
+    } catch {
+      // Zotero 7 等无 citationKey 标准字段的版本会抛出异常，回退到属性和 Extra 解析
+    }
 
     const directValue = String(
       ((item as any).citationKey as string) || "",
     ).trim();
     if (directValue) return directValue;
 
-    const extra = String((item.getField("extra" as any) as string) || "");
+    let extra: string;
+    try {
+      extra = String((item.getField("extra" as any) as string) || "");
+    } catch {
+      return "";
+    }
     const match = extra.match(/^Citation Key:\s*(.+)$/im);
     return match ? match[1].trim() : "";
   }

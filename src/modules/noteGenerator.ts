@@ -1238,25 +1238,20 @@ export class NoteGenerator {
             true,
           );
         } catch (error: any) {
-          if (error instanceof LLMIncompleteError) {
-            await updateSlot(
-              slot,
-              `${error.message}\n\n${error.response.text}`,
-              "error",
-            );
-          }
+          const isIncomplete = error instanceof LLMIncompleteError;
+          const errorContent = isIncomplete
+            ? `${error.message}\n\n${error.response.text}`
+            : error?.message || String(error);
           if (
             isAbortError(error, params.abortSignal) ||
             this.shouldStopDeepReadOnError(error)
-          )
+          ) {
+            if (isIncomplete) {
+              await updateSlot(slot, errorContent, "error");
+            }
             throw error;
-          await updateSlot(
-            slot,
-            error instanceof LLMIncompleteError
-              ? `${error.message}\n\n${error.response.text}`
-              : error?.message || String(error),
-            "error",
-          );
+          }
+          await updateSlot(slot, errorContent, "error");
           notifyDeepReadSlotProgress(
             slot,
             getString("note-generator-deep-read-slot-reading-failed"),
@@ -1317,25 +1312,20 @@ export class NoteGenerator {
             true,
           );
         } catch (error: any) {
-          if (error instanceof LLMIncompleteError) {
-            await updateSlot(
-              slot,
-              `${error.message}\n\n${error.response.text}`,
-              "error",
-            );
-          }
+          const isIncomplete = error instanceof LLMIncompleteError;
+          const errorContent = isIncomplete
+            ? `${error.message}\n\n${error.response.text}`
+            : error?.message || String(error);
           if (
             isAbortError(error, params.abortSignal) ||
             this.shouldStopDeepReadOnError(error)
-          )
+          ) {
+            if (isIncomplete) {
+              await updateSlot(slot, errorContent, "error");
+            }
             throw error;
-          await updateSlot(
-            slot,
-            error instanceof LLMIncompleteError
-              ? `${error.message}\n\n${error.response.text}`
-              : error?.message || String(error),
-            "error",
-          );
+          }
+          await updateSlot(slot, errorContent, "error");
           notifyDeepReadSlotProgress(
             slot,
             getString("note-generator-deep-read-slot-followup-failed"),
@@ -1401,7 +1391,8 @@ export class NoteGenerator {
           const aborted = results.find(
             (result) =>
               result.status === "rejected" &&
-              this.shouldStopDeepReadOnError(result.reason),
+              (isAbortError(result.reason, params.abortSignal) ||
+                this.shouldStopDeepReadOnError(result.reason)),
           );
           if (aborted?.status === "rejected") throw aborted.reason;
         }

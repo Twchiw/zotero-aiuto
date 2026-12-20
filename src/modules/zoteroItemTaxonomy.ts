@@ -11,6 +11,35 @@ export const DEFAULT_COLLECTION_PATH_SEPARATOR = " / ";
 export const DEFAULT_MAX_NEW_SUBCOLLECTION_DEPTH = 2;
 export const DEFAULT_EXCLUDED_TAG_PREFIXES = ["AI-"];
 
+const DEFAULT_PLUGIN_COLLECTION_SUPPRESS_MS = 5000;
+const recentPluginCollectionAssignments = new Map<number, number>();
+
+/**
+ * 标记指定条目刚刚由插件本身写入了合集归属，用于通知 AutoScanManager 在短窗口内忽略由此触发的
+ * Zotero `collection-item` add 事件，避免自动归类模板导致自触发循环。
+ */
+export function markPluginCollectionAssignment(
+  itemId: number,
+  durationMs: number = DEFAULT_PLUGIN_COLLECTION_SUPPRESS_MS,
+): void {
+  if (!Number.isInteger(itemId) || itemId <= 0) return;
+  const expiresAt = Date.now() + Math.max(500, durationMs);
+  const existing = recentPluginCollectionAssignments.get(itemId) || 0;
+  recentPluginCollectionAssignments.set(itemId, Math.max(existing, expiresAt));
+}
+
+export function isRecentPluginCollectionAssignment(itemId: number): boolean {
+  const expiresAt = recentPluginCollectionAssignments.get(itemId);
+  if (expiresAt === undefined) return false;
+  if (Date.now() <= expiresAt) return true;
+  recentPluginCollectionAssignments.delete(itemId);
+  return false;
+}
+
+export function clearPluginCollectionAssignmentSuppression(): void {
+  recentPluginCollectionAssignments.clear();
+}
+
 /** 解析生效的系统标签排除前缀：undefined 时默认 ["AI-"]；显式传 [] 时清空；非空时至少包含 "AI-" */
 export function resolveEffectiveExcludeTagPrefixes(
   excludeTagPrefixes?: string[],
@@ -884,6 +913,9 @@ export async function assignItemToCollections(
 
     const changed = addedIds.length > 0 || removedIds.length > 0;
     if (changed) {
+      if (addedIds.length > 0) {
+        markPluginCollectionAssignment(item.id);
+      }
       await item.save();
     }
 

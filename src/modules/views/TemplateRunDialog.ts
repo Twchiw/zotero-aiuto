@@ -7,6 +7,7 @@
 
 import { getString } from "../../utils/locale";
 import { getPref } from "../../utils/prefs";
+import { LLMEndpointManager } from "../llmEndpointManager";
 import { TaskQueueManager } from "../taskQueue";
 import { TemplateStore } from "../templates/templateStore";
 import type { ProcessingTemplate } from "../templates/types";
@@ -64,7 +65,9 @@ export function openTemplateRunDialog(options: TemplateRunDialogOptions): void {
     selected: template.enabled,
   }));
 
-  const doc = Zotero.getMainWindow().document;
+  const doc =
+    Zotero.getActiveZoteroPane()?.ownerDocument ||
+    Zotero.getMainWindow().document;
   const body = createHtmlElement(doc, "div", { className: "ai-run-dialog" });
 
   const notice = createNotice(
@@ -309,6 +312,14 @@ export function openTemplateRunDialog(options: TemplateRunDialogOptions): void {
         className: "ai-run-dialog__row",
         children: [orderBadge, checkbox, meta, controls],
       });
+      rowEl.addEventListener("click", (ev) => {
+        const clicked = ev.target as HTMLElement | null;
+        if (clicked?.closest?.("button, input")) return;
+        row.selected = !row.selected;
+        checkbox.checked = row.selected;
+        rowEl.classList.toggle("is-selected", row.selected);
+        updateToolbarAndConfirm();
+      });
 
       rowRefs.set(row.template.id, {
         el: rowEl,
@@ -324,14 +335,62 @@ export function openTemplateRunDialog(options: TemplateRunDialogOptions): void {
 
   buildRows();
 
+  const hasUsableEndpointsForTemplates = (
+    templates: ProcessingTemplate[],
+  ): boolean => {
+    let globalReady: boolean | null = null;
+    const isGlobalReady = (): boolean => {
+      if (globalReady !== null) return globalReady;
+      let enabled = LLMEndpointManager.getEnabledEndpoints();
+      let usable = enabled.some((ep) =>
+        LLMEndpointManager.isEndpointUsable(ep),
+      );
+      if (!usable) {
+        LLMEndpointManager.syncLegacyPrimaryEndpointFromPrefs();
+        enabled = LLMEndpointManager.getEnabledEndpoints();
+        usable = enabled.some((ep) => LLMEndpointManager.isEndpointUsable(ep));
+      }
+      globalReady = usable;
+      return usable;
+    };
+
+    for (const tpl of templates) {
+      if (tpl.endpointId?.trim()) {
+        const bound = LLMEndpointManager.getEndpoint(tpl.endpointId.trim());
+        if (!bound || !LLMEndpointManager.isEndpointUsable(bound)) {
+          return false;
+        }
+      } else if (!isGlobalReady()) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   let submitted = false;
   let isClosed = false;
   const submit = () => {
     if (submitted || isClosed) return;
-    const selectedEntries = rows
+    const selectedTemplates = rows
       .filter((row) => row.selected)
-      .map((row) => ({ templateId: row.template.id }));
+      .map((row) => row.template);
+    const selectedEntries = selectedTemplates.map((tpl) => ({
+      templateId: tpl.id,
+    }));
     if (selectedEntries.length === 0) return;
+
+    if (!hasUsableEndpointsForTemplates(selectedTemplates)) {
+      new ztoolkit.ProgressWindow("zotero-aiuto", {
+        closeOnClick: true,
+        closeTime: 5000,
+      })
+        .createLine({
+          text: getString("template-run-dialog-no-usable-endpoint"),
+          type: "error",
+        })
+        .show();
+      return;
+    }
 
     submitted = true;
     const forceOverwrite = forceToggle.getChecked();
@@ -392,12 +451,8 @@ export function openTemplateRunDialog(options: TemplateRunDialogOptions): void {
       return;
     }
     const target = event.target as HTMLElement | null;
-    if (
-      target &&
-      (target.tagName === "BUTTON" ||
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA")
-    ) {
+    const tagName = (target?.localName || target?.tagName || "").toLowerCase();
+    if (tagName === "button" || tagName === "input" || tagName === "textarea") {
       return;
     }
     if (!confirmBtn.disabled) {

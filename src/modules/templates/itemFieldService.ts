@@ -10,6 +10,8 @@ import type { FieldTargetType, FieldWriteMode } from "./types";
 
 /** 匹配 Extra 中标准 `Key: Value` 头部（键名不包含换行与冒号） */
 const EXTRA_KEY_LINE_RE = /^([^:\r\n]+?):[ \t]*(.*)$/;
+/** 排除裸 URI/URL 行（如 https://example.com），避免将协议前缀误识别为键名 */
+const URI_SCHEME_LINE_RE = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 
 export interface ExtraLineEntry {
   kind: "kv" | "raw";
@@ -55,7 +57,9 @@ export function parseExtraEntries(extra: string): ExtraLineEntry[] {
 
   while (i < lines.length) {
     const line = lines[i];
-    const match = line.match(EXTRA_KEY_LINE_RE);
+    const match = URI_SCHEME_LINE_RE.test(line)
+      ? null
+      : line.match(EXTRA_KEY_LINE_RE);
     if (match && match[1].trim() && !/^[ \t]/.test(line)) {
       const key = match[1].trim();
       const valueLines = [match[2]];
@@ -216,33 +220,75 @@ export function updateExtraKeyValue(
 }
 
 /**
- * 校验指定标准字段是否适用于目标 Zotero 条目类型。
+ * 解析目标 Zotero 条目上合法的标准字段名（支持基字段到具体条目类型字段的映射，如 publicationTitle -> proceedingsTitle）。
  */
-export function isValidStandardFieldForItem(
+function resolveValidStandardFieldName(
   item: Zotero.Item,
   fieldName: string,
-): boolean {
+): string | null {
   const trimmed = normalizeKey(fieldName);
-  if (!trimmed) return false;
+  if (!trimmed) return null;
 
-  const itemFields = (globalThis as { Zotero?: typeof Zotero }).Zotero
-    ?.ItemFields;
+  const itemFields = (
+    globalThis as {
+      Zotero?: {
+        ItemFields?: {
+          getID?: (name: string) => number | false;
+          getName?: (fieldID: number) => string | false;
+          isValidForType?: (fieldID: number, itemTypeID: number) => boolean;
+          getFieldIDFromTypeAndBase?: (
+            itemTypeID: number,
+            baseFieldID: number,
+          ) => number | false;
+        };
+      };
+    }
+  ).Zotero?.ItemFields;
+
   if (
     itemFields &&
     typeof itemFields.getID === "function" &&
     typeof itemFields.isValidForType === "function"
   ) {
     const fieldID = itemFields.getID(trimmed);
-    if (!fieldID) return false;
+    if (!fieldID) return null;
     const itemTypeID = (item as { itemTypeID?: number }).itemTypeID;
     if (typeof itemTypeID === "number" && itemTypeID > 0) {
-      return Boolean(itemFields.isValidForType(fieldID, itemTypeID));
+      if (itemFields.isValidForType(fieldID, itemTypeID)) {
+        return trimmed;
+      }
+      if (typeof itemFields.getFieldIDFromTypeAndBase === "function") {
+        const mappedID = itemFields.getFieldIDFromTypeAndBase(
+          itemTypeID,
+          fieldID,
+        );
+        if (mappedID) {
+          const mappedName =
+            typeof itemFields.getName === "function"
+              ? itemFields.getName(mappedID)
+              : false;
+          return mappedName || trimmed;
+        }
+      }
+      return null;
     }
-    return true;
+    return trimmed;
   }
 
   // 降级：当 Zotero.ItemFields 不存在时（如精简 mock 环境）检查条目是否存在 getField
-  return typeof (item as { getField?: unknown }).getField === "function";
+  return typeof (item as { getField?: unknown }).getField === "function"
+    ? trimmed
+    : null;
+}
+
+/**
+ * 校验指定标准字段是否适用于目标 Zotero 条目类型。
+ */
+export function isValidStandardFieldForItem(
+  item: Zotero.Item,
+  fieldName: string,
+): boolean {
+  return resolveValidStandardFieldName(item, fieldName) !== null;
 }
 
 /**
@@ -309,17 +355,18 @@ export async function writeItemFieldValue(
     return { previousValue, nextValue, changed };
   }
 
-  if (!isValidStandardFieldForItem(item, trimmed)) {
+  const resolvedFieldName = resolveValidStandardFieldName(item, trimmed);
+  if (!resolvedFieldName) {
     throw new Error(
       getString("template-error-invalid-field", { args: { field: trimmed } }),
     );
   }
 
-  const previousValue = readStandardFieldSafe(item, trimmed);
+  const previousValue = readStandardFieldSafe(item, resolvedFieldName);
   const nextValue = mergeFieldValue(previousValue, value, writeMode);
   const changed = nextValue !== previousValue;
   if (changed) {
-    item.setField(trimmed, nextValue);
+    item.setField(resolvedFieldName, nextValue);
     await item.saveTx();
   }
   return { previousValue, nextValue, changed };

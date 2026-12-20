@@ -1,4 +1,5 @@
 import { ProgressWindowHelper } from "zotero-plugin-toolkit";
+import { getPref } from "./prefs";
 
 type ProgressWindowOptions = {
   window?: Window;
@@ -613,6 +614,16 @@ export class ModernProgressWindow extends ProgressWindowHelper {
 
   private isDarkMode(): boolean {
     try {
+      const userTheme = String(getPref("theme") || "")
+        .trim()
+        .toLowerCase();
+      if (userTheme === "dark") return true;
+      if (userTheme === "light") return false;
+    } catch {
+      // Continue with host checks.
+    }
+
+    try {
       if (Services.prefs.getBoolPref("zotero.theme.dark", false)) {
         return true;
       }
@@ -621,7 +632,8 @@ export class ModernProgressWindow extends ProgressWindowHelper {
     }
 
     try {
-      if (Services.prefs.getBoolPref("ui.systemUsesDarkTheme", false)) {
+      // Gecko ui.systemUsesDarkTheme is an integer pref: 0=light, 1=dark, 2=system
+      if (Services.prefs.getIntPref("ui.systemUsesDarkTheme", 2) === 1) {
         return true;
       }
     } catch {

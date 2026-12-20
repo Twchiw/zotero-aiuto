@@ -184,6 +184,7 @@ function bindOpenMainWindowButton(win: Window) {
     const maxAttempts = 50; // ~5s at 100ms interval
     let attempts = 0;
 
+    let lastActivatedAt = 0;
     const handler = (event: Event) => {
       try {
         event.preventDefault?.();
@@ -191,6 +192,12 @@ function bindOpenMainWindowButton(win: Window) {
       } catch {
         // ignore
       }
+
+      const now = Date.now();
+      if (now - lastActivatedAt < 150) {
+        return;
+      }
+      lastActivatedAt = now;
 
       slog("[zotero-aiuto][Prefs] Open main window button activated");
 

@@ -109,7 +109,7 @@ export class ApiSettingsPage {
       className: "ai-settings-inline ai-settings-inline--grow",
     });
 
-    const input = createInput(id, "password", value, placeholder);
+    const input = createInput(id, "password", value, placeholder, doc);
 
     const toggleBtn = createButton({
       icon: "eye",
@@ -192,6 +192,7 @@ export class ApiSettingsPage {
       2,
       0.1,
       parseFloat((getPref("temperature") as string) || "0.7"),
+      doc,
     );
     const tempSliderEl = tempSliderWrap.querySelector(
       "#setting-temperature",
@@ -223,6 +224,7 @@ export class ApiSettingsPage {
       "number",
       String(getPref("maxTokens") || "81920"),
       "81920",
+      doc,
     );
     maxInput.classList.add("ai-settings-control-w-sm");
     maxInput.disabled = !enableMax;
@@ -253,6 +255,7 @@ export class ApiSettingsPage {
       1,
       0.05,
       parseFloat((getPref("topP") as string) || "1.0"),
+      doc,
     );
     const topPSliderEl = topPSliderWrap.querySelector(
       "#setting-topP",
@@ -297,9 +300,7 @@ export class ApiSettingsPage {
         description: getString("settings-api-prompt-cache-help"),
         control: createToggleSwitch({
           id: "setting-enablePromptCacheOptimization",
-          checked:
-            (getPref("enablePromptCacheOptimization" as any) as boolean) ===
-            true,
+          checked: getPref("enablePromptCacheOptimization") === true,
           doc,
         }),
         doc,
@@ -311,6 +312,7 @@ export class ApiSettingsPage {
       "number",
       String(getPref("requestTimeout") || "300000"),
       "300000",
+      doc,
     );
     timeoutInput.min = "1000";
     timeoutInput.step = "1000";
@@ -327,8 +329,9 @@ export class ApiSettingsPage {
     const autoContinuationInput = createInput(
       "autoContinuationRounds",
       "number",
-      String(getPref("autoContinuationRounds" as any) || "2"),
+      String(getPref("autoContinuationRounds") || "2"),
       "2",
+      doc,
     );
     autoContinuationInput.min = "0";
     autoContinuationInput.max = "10";
@@ -357,6 +360,7 @@ export class ApiSettingsPage {
       "number",
       String(getPref("batchSize") || "1"),
       "1",
+      doc,
     );
     batchSizeInput.min = "1";
     batchSizeInput.step = "1";
@@ -375,8 +379,9 @@ export class ApiSettingsPage {
       "number",
       String(getPref("batchInterval") || "60"),
       "60",
+      doc,
     );
-    batchIntervalInput.min = "0";
+    batchIntervalInput.min = "1";
     batchIntervalInput.step = "1";
     batchIntervalInput.classList.add("ai-settings-control-w-sm");
     scheduleGroup.appendRow(
@@ -443,6 +448,7 @@ export class ApiSettingsPage {
       (newVal) => {
         syncMineruHighlight(newVal);
       },
+      doc,
     );
     pdfModeSelect.classList.add("ai-settings-control-w-lg");
 
@@ -455,14 +461,13 @@ export class ApiSettingsPage {
       }),
     );
 
-    const enableSizeLimit = Boolean(
-      getPref("enablePdfSizeLimit" as any) ?? false,
-    );
+    const enableSizeLimit = Boolean(getPref("enablePdfSizeLimit") ?? false);
     const maxSizeInput = createInput(
       "maxPdfSizeMB",
       "number",
-      String(getPref("maxPdfSizeMB" as any) || "50"),
+      String(getPref("maxPdfSizeMB") || 50),
       "50",
+      doc,
     );
     maxSizeInput.min = "1";
     maxSizeInput.classList.add("ai-settings-control-w-sm");
@@ -495,7 +500,7 @@ export class ApiSettingsPage {
     );
 
     const pdfAttachmentModeValue =
-      (getPref("pdfAttachmentMode" as any) as string) || "default";
+      String(getPref("pdfAttachmentMode") || "") || "default";
     const pdfAttachmentModeSelect = createSelect(
       "pdfAttachmentMode",
       [
@@ -506,6 +511,8 @@ export class ApiSettingsPage {
         { value: "all", label: getString("settings-api-pdf-attachment-all") },
       ],
       pdfAttachmentModeValue,
+      undefined,
+      doc,
     );
     pdfAttachmentModeSelect.classList.add("ai-settings-control-w-lg");
     pdfGroup.appendRow(
@@ -523,9 +530,7 @@ export class ApiSettingsPage {
         description: getString("settings-api-auto-download-missing-pdf-help"),
         control: createToggleSwitch({
           id: "setting-autoDownloadMissingPdf",
-          checked:
-            ((getPref("autoDownloadMissingPdf" as any) as
-              boolean | undefined) ?? true) === true,
+          checked: (getPref("autoDownloadMissingPdf") ?? true) === true,
           doc,
         }),
         doc,
@@ -585,6 +590,7 @@ export class ApiSettingsPage {
       () => {
         updateVisibility();
       },
+      doc,
     );
     mineruServiceSelect.classList.add("ai-settings-control-w-lg");
     inner.appendChild(
@@ -601,6 +607,7 @@ export class ApiSettingsPage {
       "url",
       String(getPref("mineruCustomApiUrl") || ""),
       "http://127.0.0.1:8000",
+      doc,
     );
     customRowsWrap.appendChild(
       createSettingRow({
@@ -630,6 +637,7 @@ export class ApiSettingsPage {
       () => {
         updateVisibility();
       },
+      doc,
     );
     customFormatSelect.classList.add("ai-settings-control-w-lg");
     customRowsWrap.appendChild(
@@ -682,6 +690,8 @@ export class ApiSettingsPage {
         },
       ],
       mineruModelVersion === "pipeline" ? "pipeline" : "vlm",
+      undefined,
+      doc,
     );
     mineruModelSelect.classList.add("ai-settings-control-w-lg");
     const modelRow = createSettingRow({
@@ -707,7 +717,7 @@ export class ApiSettingsPage {
         description: getString("settings-api-mineru-save-markdown-help"),
         control: createToggleSwitch({
           id: "setting-mineruSaveMarkdown",
-          checked: Boolean(getPref("mineruSaveMarkdown" as any)),
+          checked: Boolean(getPref("mineruSaveMarkdown")),
           doc,
         }),
         doc,
@@ -720,7 +730,7 @@ export class ApiSettingsPage {
         description: getString("settings-api-mineru-save-attachment-help"),
         control: createToggleSwitch({
           id: "setting-mineruSaveAsAttachment",
-          checked: Boolean(getPref("mineruSaveAsAttachment" as any) ?? true),
+          checked: Boolean(getPref("mineruSaveAsAttachment") ?? true),
           doc,
         }),
         doc,
@@ -733,7 +743,7 @@ export class ApiSettingsPage {
         description: getString("settings-api-mineru-sync-external-help"),
         control: createToggleSwitch({
           id: "setting-mineruSyncExternal",
-          checked: Boolean(getPref("mineruSyncExternal" as any)),
+          checked: Boolean(getPref("mineruSyncExternal")),
           doc,
         }),
         doc,
@@ -743,8 +753,9 @@ export class ApiSettingsPage {
     const externalPathInput = createInput(
       "mineruExternalPath",
       "text",
-      String(getPref("mineruExternalPath" as any) || ""),
+      String(getPref("mineruExternalPath") || ""),
       getString("settings-api-mineru-external-path-placeholder"),
+      doc,
     );
     const browseBtn = createButton({
       label: getString("settings-api-mineru-browse-button"),
@@ -802,7 +813,9 @@ export class ApiSettingsPage {
           label: getString("settings-api-mineru-filename-title"),
         },
       ],
-      String(getPref("mineruFileNameMode" as any) || "citationKey-title"),
+      String(getPref("mineruFileNameMode") || "citationKey-title"),
+      undefined,
+      doc,
     );
     fileNameModeSelect.classList.add("ai-settings-control-w-lg");
     inner.appendChild(
@@ -855,18 +868,12 @@ export class ApiSettingsPage {
         normalizeInteger(inputValue("maxTokens", "81920"), 81920, 1),
       );
       setPref("topP", inputValue("topP", "1.0"));
-      setPref(
-        "enableTemperature",
-        checkboxValue("enableTemperature", false) as any,
-      );
-      setPref(
-        "enableMaxTokens",
-        checkboxValue("enableMaxTokens", false) as any,
-      );
-      setPref("enableTopP", checkboxValue("enableTopP", false) as any);
+      setPref("enableTemperature", checkboxValue("enableTemperature", false));
+      setPref("enableMaxTokens", checkboxValue("enableMaxTokens", false));
+      setPref("enableTopP", checkboxValue("enableTopP", false));
       setPref("stream", checkboxValue("stream", true));
       setPref(
-        "enablePromptCacheOptimization" as any,
+        "enablePromptCacheOptimization",
         checkboxValue("enablePromptCacheOptimization", true),
       );
       setPref(
@@ -880,7 +887,7 @@ export class ApiSettingsPage {
         0,
         10,
       );
-      setPref("autoContinuationRounds" as any, normalizedContinuation as any);
+      setPref("autoContinuationRounds", normalizedContinuation);
 
       setPref(
         "batchSize",
@@ -888,7 +895,7 @@ export class ApiSettingsPage {
       );
       setPref(
         "batchInterval",
-        normalizeInteger(inputValue("batchInterval", "60"), 60, 0),
+        normalizeInteger(inputValue("batchInterval", "60"), 60, 1),
       );
       TaskQueueManager.getInstance().reloadSettings();
 
@@ -907,41 +914,32 @@ export class ApiSettingsPage {
       );
       const customKey = rawInputValue("mineruCustomApiKey");
       if (customKey !== null) setPref("mineruCustomApiKey", customKey);
+      setPref("mineruSaveMarkdown", checkboxValue("mineruSaveMarkdown", false));
       setPref(
-        "mineruSaveMarkdown" as any,
-        checkboxValue("mineruSaveMarkdown", false),
-      );
-      setPref(
-        "mineruSaveAsAttachment" as any,
+        "mineruSaveAsAttachment",
         checkboxValue("mineruSaveAsAttachment", true),
       );
-      setPref(
-        "mineruSyncExternal" as any,
-        checkboxValue("mineruSyncExternal", false),
-      );
+      setPref("mineruSyncExternal", checkboxValue("mineruSyncExternal", false));
       const externalPath = rawInputValue("mineruExternalPath");
       if (externalPath !== null) {
-        setPref("mineruExternalPath" as any, externalPath);
+        setPref("mineruExternalPath", externalPath);
       }
       setPref(
-        "mineruFileNameMode" as any,
+        "mineruFileNameMode",
         selectValue("mineruFileNameMode", "citationKey-title"),
       );
 
+      setPref("enablePdfSizeLimit", checkboxValue("enablePdfSizeLimit", false));
       setPref(
-        "enablePdfSizeLimit" as any,
-        checkboxValue("enablePdfSizeLimit", false),
+        "maxPdfSizeMB",
+        Number.parseInt(
+          normalizeInteger(inputValue("maxPdfSizeMB", "50"), 50, 1),
+          10,
+        ),
       );
+      setPref("pdfAttachmentMode", selectValue("pdfAttachmentMode", "default"));
       setPref(
-        "maxPdfSizeMB" as any,
-        normalizeInteger(inputValue("maxPdfSizeMB", "50"), 50, 1),
-      );
-      setPref(
-        "pdfAttachmentMode" as any,
-        selectValue("pdfAttachmentMode", "default"),
-      );
-      setPref(
-        "autoDownloadMissingPdf" as any,
+        "autoDownloadMissingPdf",
         checkboxValue("autoDownloadMissingPdf", true),
       );
       setPref(
@@ -952,7 +950,7 @@ export class ApiSettingsPage {
       );
       const mineruKey = rawInputValue("mineruApiKey");
       if (mineruKey !== null) {
-        setPref("mineruApiKey" as any, mineruKey);
+        setPref("mineruApiKey", mineruKey);
       }
 
       this.saveIndicator?.showSaved();
@@ -988,13 +986,13 @@ export class ApiSettingsPage {
     setPref("temperature", "0.7");
     setPref("maxTokens", "81920");
     setPref("topP", "1.0");
-    setPref("enableTemperature", false as any);
-    setPref("enableMaxTokens", false as any);
-    setPref("enableTopP", false as any);
+    setPref("enableTemperature", false);
+    setPref("enableMaxTokens", false);
+    setPref("enableTopP", false);
     setPref("stream", true);
-    setPref("enablePromptCacheOptimization" as any, true);
+    setPref("enablePromptCacheOptimization", true);
     setPref("requestTimeout", "300000");
-    setPref("autoContinuationRounds" as any, "2" as any);
+    setPref("autoContinuationRounds", "2");
     setPref("batchSize", "1");
     setPref("batchInterval", "60");
     TaskQueueManager.getInstance().reloadSettings();
@@ -1003,17 +1001,17 @@ export class ApiSettingsPage {
     setPref("mineruCustomApiUrl", "");
     setPref("mineruCustomApiFormat", "file-parse");
     setPref("mineruCustomApiKey", "");
-    setPref("mineruApiKey" as any, "");
+    setPref("mineruApiKey", "");
     setPref("mineruModelVersion", "vlm");
-    setPref("mineruSaveMarkdown" as any, false);
-    setPref("mineruSaveAsAttachment" as any, true);
-    setPref("mineruSyncExternal" as any, false);
-    setPref("mineruExternalPath" as any, "");
-    setPref("mineruFileNameMode" as any, "citationKey-title");
-    setPref("enablePdfSizeLimit" as any, false);
-    setPref("maxPdfSizeMB" as any, "50");
-    setPref("pdfAttachmentMode" as any, "default");
-    setPref("autoDownloadMissingPdf" as any, true);
+    setPref("mineruSaveMarkdown", false);
+    setPref("mineruSaveAsAttachment", true);
+    setPref("mineruSyncExternal", false);
+    setPref("mineruExternalPath", "");
+    setPref("mineruFileNameMode", "citationKey-title");
+    setPref("enablePdfSizeLimit", false);
+    setPref("maxPdfSizeMB", 50);
+    setPref("pdfAttachmentMode", "default");
+    setPref("autoDownloadMissingPdf", true);
 
     this.render();
     this.saveIndicator?.showSaved();

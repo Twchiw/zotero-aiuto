@@ -1,6 +1,7 @@
 import { config } from "../../package.json";
 import { getString } from "../utils/locale";
 import {
+  getTemplateIdsFromNoteTags,
   isDeepReadNote,
   isRegularSummaryNote,
   hasNoteTag,
@@ -90,10 +91,12 @@ interface RegisteredColumnEntry {
 }
 
 let overallColumnDataKey: string | null = null;
+/** Keyed by templateId so pluginID-prefixed Zotero dataKey returns never cause false diff churn */
 const registeredTemplateColumns = new Map<string, RegisteredColumnEntry>();
 let notifierID: string | null = null;
 let unsubscribeProgress: (() => void) | null = null;
 let unsubscribeComplete: (() => void) | null = null;
+let unsubscribeRemoved: (() => void) | null = null;
 let refreshTimer: number | null = null;
 const DEFAULT_REFRESH_DELAY_MS = 1500;
 const pendingRefreshItemIDs = new Set<number>();
@@ -447,7 +450,7 @@ export function registerLibraryStatusColumn(): void {
 
     syncTemplateStatusColumns();
 
-    if (!unsubscribeProgress && !unsubscribeComplete) {
+    if (!unsubscribeProgress && !unsubscribeComplete && !unsubscribeRemoved) {
       bindQueueRefreshCallbacks();
     }
     if (!notifierID) {
@@ -456,7 +459,13 @@ export function registerLibraryStatusColumn(): void {
 
     logLibraryStatusColumn(
       "[zotero-aiuto] AI 状态列已注册",
-      [overallColumnDataKey, ...Array.from(registeredTemplateColumns.keys())]
+      [
+        overallColumnDataKey,
+        ...Array.from(
+          registeredTemplateColumns.values(),
+          (entry) => entry.dataKey,
+        ),
+      ]
         .filter(Boolean)
         .join(", "),
     );
@@ -483,37 +492,38 @@ export function syncTemplateStatusColumns(): {
   const desiredTemplates = TemplateStore.listTemplates().filter(
     (tpl) => tpl.enabled && Boolean(tpl.registerStatusColumn),
   );
-  const desiredByDataKey = new Map<string, ProcessingTemplate>();
+  const desiredByTemplateId = new Map<string, ProcessingTemplate>();
   for (const tpl of desiredTemplates) {
-    desiredByDataKey.set(getTemplateStatusColumnDataKey(tpl.id), tpl);
+    desiredByTemplateId.set(tpl.id, tpl);
   }
 
-  // 注销不再需要或标题发生变化的旧动态列
-  for (const [dataKey, entry] of Array.from(
+  // 注销不再需要或标题发生变化的旧动态列（按 templateId 匹配，兼容 Zotero 返回带 pluginID 前缀的 dataKey）
+  for (const [templateId, entry] of Array.from(
     registeredTemplateColumns.entries(),
   )) {
-    const desired = desiredByDataKey.get(dataKey);
+    const desired = desiredByTemplateId.get(templateId);
     if (!desired || desired.name !== entry.label) {
       try {
-        Zotero.ItemTreeManager.unregisterColumn(dataKey);
+        Zotero.ItemTreeManager.unregisterColumn(entry.dataKey);
       } catch (error) {
         logLibraryStatusColumn(
           "[zotero-aiuto] 注销模板状态列失败",
-          dataKey,
+          entry.dataKey,
           error,
         );
       }
-      registeredTemplateColumns.delete(dataKey);
-      unregistered.push(dataKey);
+      registeredTemplateColumns.delete(templateId);
+      unregistered.push(entry.dataKey);
     }
   }
 
   // 注册新增或需要更新的动态列
-  for (const [dataKey, tpl] of desiredByDataKey.entries()) {
-    if (registeredTemplateColumns.has(dataKey)) continue;
+  for (const [templateId, tpl] of desiredByTemplateId.entries()) {
+    if (registeredTemplateColumns.has(templateId)) continue;
+    const rawDataKey = getTemplateStatusColumnDataKey(tpl.id);
     try {
       const result = Zotero.ItemTreeManager.registerColumn({
-        dataKey,
+        dataKey: rawDataKey,
         label: tpl.name,
         pluginID: config.addonID,
         enabledTreeIDs: ["main"],
@@ -528,7 +538,7 @@ export function syncTemplateStatusColumns(): {
         renderCell: renderTemplateStatusCell,
       });
       if (result) {
-        registeredTemplateColumns.set(result, {
+        registeredTemplateColumns.set(templateId, {
           templateId: tpl.id,
           dataKey: result,
           label: tpl.name,
@@ -538,7 +548,7 @@ export function syncTemplateStatusColumns(): {
     } catch (error) {
       logLibraryStatusColumn(
         "[zotero-aiuto] 注册模板状态列失败",
-        dataKey,
+        rawDataKey,
         error,
       );
     }
@@ -553,7 +563,10 @@ export function syncTemplateStatusColumns(): {
 }
 
 export function getRegisteredTemplateStatusColumnKeys(): string[] {
-  return Array.from(registeredTemplateColumns.keys());
+  return Array.from(
+    registeredTemplateColumns.values(),
+    (entry) => entry.dataKey,
+  );
 }
 
 export function unregisterLibraryStatusColumn(): void {
@@ -566,6 +579,8 @@ export function unregisterLibraryStatusColumn(): void {
   unsubscribeProgress = null;
   unsubscribeComplete?.();
   unsubscribeComplete = null;
+  unsubscribeRemoved?.();
+  unsubscribeRemoved = null;
 
   if (notifierID) {
     try {
@@ -589,13 +604,13 @@ export function unregisterLibraryStatusColumn(): void {
     overallColumnDataKey = null;
   }
 
-  for (const dataKey of Array.from(registeredTemplateColumns.keys())) {
+  for (const entry of Array.from(registeredTemplateColumns.values())) {
     try {
-      Zotero.ItemTreeManager.unregisterColumn(dataKey);
+      Zotero.ItemTreeManager.unregisterColumn(entry.dataKey);
     } catch (error) {
       logLibraryStatusColumn(
         "[zotero-aiuto] 注销模板状态列失败",
-        dataKey,
+        entry.dataKey,
         error,
       );
     }
@@ -614,7 +629,7 @@ function provideOverallStatusData(item: Zotero.Item): string {
       return DEFAULT_STATUS_JSON;
     }
 
-    const enabledTemplates = TemplateStore.listTemplates().filter(
+    const enabledTemplates = TemplateStore.listTemplatesSnapshot().filter(
       (tpl) => tpl.enabled,
     );
     const tasks = TaskQueueManager.getInstance()
@@ -645,7 +660,9 @@ function provideTemplateStatusData(
       return DEFAULT_STATUS_JSON;
     }
 
-    const template = TemplateStore.getTemplate(templateId);
+    const template = TemplateStore.listTemplatesSnapshot().find(
+      (tpl) => tpl.id === templateId,
+    );
     if (!template) {
       return DEFAULT_STATUS_JSON;
     }
@@ -1003,6 +1020,15 @@ function hasTemplateArtifactSync(
 
     const matched = notes.some((note) => {
       if (hasNoteTag(note.tags, templateTag)) return true;
+      const noteTemplateIds = getTemplateIdsFromNoteTags(note.tags).map((id) =>
+        id.toLowerCase(),
+      );
+      if (
+        noteTemplateIds.length > 0 &&
+        !noteTemplateIds.includes(template.id.toLowerCase())
+      ) {
+        return false;
+      }
       const noteTitle = (note.title || extractNoteTitle(note.html))
         .trim()
         .toLowerCase();
@@ -1053,6 +1079,10 @@ function bindQueueRefreshCallbacks(): void {
   unsubscribeComplete = manager.onComplete((taskId) => {
     refreshTaskRow(taskId);
   });
+  unsubscribeRemoved = manager.onRemoved(() => {
+    templateArtifactCache.clear();
+    scheduleRefreshAll();
+  });
 }
 
 function bindNoteRefreshNotifier(): void {
@@ -1086,7 +1116,7 @@ function bindNoteRefreshNotifier(): void {
         }
 
         const itemIDs = ids.map((id) => Number(id)).filter(Number.isInteger);
-        await refreshItemsAndParents(itemIDs);
+        await refreshItemsAndParents(itemIDs, event);
       },
     },
     ["item", "item-tag", "collection-item"],
@@ -1103,8 +1133,17 @@ function refreshTaskRow(taskId: string): void {
   scheduleItemRefresh(task.itemId);
 }
 
-async function refreshItemsAndParents(itemIDs: number[]): Promise<void> {
+async function refreshItemsAndParents(
+  itemIDs: number[],
+  event?: string,
+): Promise<void> {
   if (!itemIDs.length) {
+    return;
+  }
+
+  if (event === "delete") {
+    templateArtifactCache.clear();
+    scheduleRefreshAll();
     return;
   }
 
@@ -1112,7 +1151,12 @@ async function refreshItemsAndParents(itemIDs: number[]): Promise<void> {
     invalidateItemCache(itemID);
     try {
       const item = await Zotero.Items.getAsync(itemID);
-      if (!item) continue;
+      if (!item) {
+        // 条目（可能是子笔记）已被彻底删除，无法反查 parentID，退化为全量缓存失效与刷新
+        templateArtifactCache.clear();
+        scheduleRefreshAll();
+        return;
+      }
       const parentID = Number(
         (item as { parentID?: number; parentItemID?: number })?.parentID ||
           (item as { parentItemID?: number })?.parentItemID,

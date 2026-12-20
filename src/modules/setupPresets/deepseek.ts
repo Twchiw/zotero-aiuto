@@ -1,6 +1,8 @@
 import modelDefaults from "../../utils/modelDefaults.json";
 import { AutoScanManager } from "../autoScanManager";
 import { LLMEndpointManager, type LLMEndpoint } from "../llmEndpointManager";
+import { BUILTIN_SUMMARY_TEMPLATE_ID } from "../templates/builtinTemplates";
+import { TemplateStore } from "../templates/templateStore";
 import { getPref, setPref } from "../../utils/prefs";
 import { getString } from "../../utils/locale";
 import type {
@@ -143,9 +145,15 @@ function apply(values: SetupPresetValues): void {
   setPref("pdfProcessMode", "text");
   setPref("autoScan", true);
   setPref("enableTemperature", false);
-  setPref("enableMaxTokens", false as any);
-  setPref("enableTopP", false as any);
+  setPref("enableMaxTokens", false);
+  setPref("enableTopP", false);
   LLMEndpointManager.saveEndpoints([deepSeekEndpoint, ...endpoints]);
+  const existingAutoOrder = TemplateStore.getAutoRunTemplateOrder();
+  if (!existingAutoOrder.some((entry) => entry.enabled)) {
+    TemplateStore.saveAutoRunTemplateOrder([
+      { templateId: BUILTIN_SUMMARY_TEMPLATE_ID, enabled: true },
+    ]);
+  }
   AutoScanManager.getInstance().start();
 }
 

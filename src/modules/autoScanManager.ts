@@ -28,7 +28,9 @@ import type {
   ProcessingTemplate,
 } from "./templates/types";
 import {
+  isRecentPluginCollectionAssignment,
   listLibraryCollections,
+  markPluginCollectionAssignment,
   type CollectionNode,
 } from "./zoteroItemTaxonomy";
 
@@ -55,6 +57,7 @@ const DEFAULT_INITIAL_DELAY_MS = 2000;
 const DEFAULT_DEBOUNCE_MS = 200;
 const MAX_RETRY_ATTEMPTS = 5;
 const MAX_RETRY_DELAY_MS = 30000;
+const METADATA_PREFIX_DEDUP_TTL_MS = 5000;
 
 function logAutoScan(...args: Parameters<ZToolkit["log"]>): void {
   try {
@@ -199,6 +202,8 @@ export class AutoScanManager {
   private retryTimers: Map<number, number> = new Map();
   /** 条目事件防抖计时器 */
   private debounceTimers: Map<number, number> = new Map();
+  /** 纯元数据前缀去重窗口清理计时器 */
+  private prefixCleanupTimers: Map<number, number> = new Map();
   /** 已为当前轮次立即派发过纯元数据前缀的条目 -> pipelineRunId */
   private dispatchedPrefixRuns: Map<number, string> = new Map();
 
@@ -250,6 +255,8 @@ export class AutoScanManager {
     this.retryTimers.clear();
     for (const timer of this.debounceTimers.values()) clearTimeout(timer);
     this.debounceTimers.clear();
+    for (const timer of this.prefixCleanupTimers.values()) clearTimeout(timer);
+    this.prefixCleanupTimers.clear();
     this.pendingParents.clear();
     this.dispatchedPrefixRuns.clear();
 
@@ -303,7 +310,42 @@ export class AutoScanManager {
     );
   }
 
+  public suppressCollectionItemEvents(
+    itemId: number,
+    durationMs: number = 5000,
+  ): void {
+    markPluginCollectionAssignment(itemId, durationMs);
+  }
+
+  private clearPrefixCleanupTimer(itemId: number): void {
+    const timer = this.prefixCleanupTimers.get(itemId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.prefixCleanupTimers.delete(itemId);
+    }
+  }
+
+  private schedulePrefixRunCleanup(
+    itemId: number,
+    delayMs: number = METADATA_PREFIX_DEDUP_TTL_MS,
+  ): void {
+    this.clearPrefixCleanupTimer(itemId);
+    const timer = globalThis.setTimeout(() => {
+      this.prefixCleanupTimers.delete(itemId);
+      if (!this.pendingParents.has(itemId)) {
+        this.dispatchedPrefixRuns.delete(itemId);
+      }
+    }, delayMs) as unknown as number;
+    this.prefixCleanupTimers.set(itemId, timer);
+  }
+
   private shouldProcess(item: Zotero.Item): boolean {
+    if (item.deleted) {
+      return false;
+    }
+    if (typeof item.isRegularItem === "function" && !item.isRegularItem()) {
+      return false;
+    }
     if (item.isNote?.() || item.isAttachment?.()) {
       return false;
     }
@@ -392,7 +434,7 @@ export class AutoScanManager {
       if (type === "collection-item") {
         for (const rawId of ids) {
           const itemId = parseCollectionItemNotifyId(rawId);
-          if (itemId !== null) {
+          if (itemId !== null && !isRecentPluginCollectionAssignment(itemId)) {
             this.scheduleDebouncedCheck(itemId);
           }
         }
@@ -430,12 +472,16 @@ export class AutoScanManager {
     if (!item || !this.shouldProcess(item)) {
       this.pendingParents.delete(itemId);
       this.clearRetryTimer(itemId);
+      this.clearPrefixCleanupTimer(itemId);
+      this.dispatchedPrefixRuns.delete(itemId);
       return;
     }
 
     if (!this.matchesCollectionFilters(item)) {
       this.pendingParents.delete(itemId);
       this.clearRetryTimer(itemId);
+      this.clearPrefixCleanupTimer(itemId);
+      this.dispatchedPrefixRuns.delete(itemId);
       return;
     }
 
@@ -462,6 +508,7 @@ export class AutoScanManager {
       ) {
         const runId = generatePipelineRunId(itemId);
         this.dispatchedPrefixRuns.set(itemId, runId);
+        this.schedulePrefixRunCleanup(itemId);
         await tqm.addTemplatePipeline(item, entries, {
           source: "auto",
           pipelineRunId: runId,
@@ -480,6 +527,7 @@ export class AutoScanManager {
         const runId =
           this.dispatchedPrefixRuns.get(itemId) ||
           generatePipelineRunId(itemId);
+        this.clearPrefixCleanupTimer(itemId);
         this.dispatchedPrefixRuns.delete(itemId);
         await tqm.addTemplatePipeline(item, allEntries, {
           source: "auto",
@@ -535,6 +583,7 @@ export class AutoScanManager {
     if (await this.hasUsableAnalyzableAttachment(item)) {
       this.pendingParents.delete(item.id);
       this.clearRetryTimer(item.id);
+      this.clearPrefixCleanupTimer(item.id);
       this.dispatchedPrefixRuns.delete(item.id);
       const tqm = TaskQueueManager.getInstance();
       if (!this.hasActiveAutoTasks(item.id, state.entries)) {
@@ -557,6 +606,8 @@ export class AutoScanManager {
 
     if (state.attempts >= MAX_RETRY_ATTEMPTS) {
       this.pendingParents.delete(state.itemId);
+      this.clearPrefixCleanupTimer(state.itemId);
+      this.dispatchedPrefixRuns.delete(state.itemId);
       logAutoScan(
         `[AutoScan] 附件仍未就绪，放弃自动加入剩余模板: ${state.itemId}`,
       );

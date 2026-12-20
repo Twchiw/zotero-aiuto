@@ -6,6 +6,7 @@
  */
 
 import { config } from "../../../../package.json";
+import { getPref } from "../../../utils/prefs";
 
 export const HTML_NS = "http://www.w3.org/1999/xhtml";
 export const SVG_NS = "http://www.w3.org/2000/svg";
@@ -16,9 +17,19 @@ export const THEME_DARK_CLASS = "zotero-aiuto-dark";
 export const THEME_COMPACT_CLASS = "zotero-aiuto-compact";
 
 /**
- * 按 Zotero 主题偏好 -> 系统暗色偏好 -> matchMedia 顺序检测暗黑模式
+ * 按插件主题设置 -> Zotero 主题偏好 -> 系统暗色偏好 -> matchMedia 顺序检测暗黑模式
  */
 export function detectDarkMode(win?: Window): boolean {
+  try {
+    const userTheme = String(getPref("theme") || "")
+      .trim()
+      .toLowerCase();
+    if (userTheme === "dark") return true;
+    if (userTheme === "light") return false;
+  } catch {
+    // Ignore pref access errors in isolated tests
+  }
+
   let isDark = false;
 
   try {
@@ -30,7 +41,8 @@ export function detectDarkMode(win?: Window): boolean {
 
     if (!isDark) {
       try {
-        isDark = Services.prefs.getBoolPref("ui.systemUsesDarkTheme", false);
+        // Gecko ui.systemUsesDarkTheme is an integer pref: 0=light, 1=dark, 2=system
+        isDark = Services.prefs.getIntPref("ui.systemUsesDarkTheme", 2) === 1;
       } catch {
         // Fallback to matchMedia below
       }
@@ -74,7 +86,7 @@ function getOrCreateHead(doc: Document): HTMLElement | null {
   if (doc.head) {
     return doc.head;
   }
-  const existing = doc.querySelector?.("head, linkset") as HTMLElement | null;
+  const existing = doc.querySelector?.("head") as HTMLElement | null;
   if (existing) {
     return existing;
   }

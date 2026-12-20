@@ -175,4 +175,60 @@ describe("itemFieldService", function () {
       globalThis.Zotero = prevZotero;
     }
   });
+
+  it("does not misparse bare URL lines as Extra key-value pairs", function () {
+    const extra = [
+      "https://arxiv.org/abs/1706.03762",
+      "Citation Key: vaswani2017",
+      "URL: https://example.com/paper",
+    ].join("\n");
+
+    const entries = parseExtraEntries(extra);
+    expect(entries[0].kind).to.equal("raw");
+    expect(readExtraKeyValue(extra, "https")).to.equal("");
+    expect(readExtraKeyValue(extra, "URL")).to.equal(
+      "https://example.com/paper",
+    );
+
+    const updated = updateExtraKeyValue(extra, "AI-Note", "ok", "overwrite");
+    expect(updated).to.include("https://arxiv.org/abs/1706.03762");
+    expect(updated).to.include("AI-Note: ok");
+  });
+
+  it("supports base-mapped Zotero standard fields via getFieldIDFromTypeAndBase", async function () {
+    const prevZotero = globalThis.Zotero;
+    globalThis.Zotero = {
+      ...prevZotero,
+      ItemFields: {
+        getID: (name: string) =>
+          ({ publicationTitle: 10, proceedingsTitle: 11 })[name] || 0,
+        getName: (id: number) =>
+          ({ 10: "publicationTitle", 11: "proceedingsTitle" })[id] || false,
+        isValidForType: (fieldID: number, itemTypeID: number) =>
+          itemTypeID === 2 ? fieldID === 11 : fieldID === 10,
+        getFieldIDFromTypeAndBase: (itemTypeID: number, baseFieldID: number) =>
+          itemTypeID === 2 && baseFieldID === 10 ? 11 : false,
+      },
+    } as unknown as typeof Zotero;
+
+    try {
+      const mock = createMockItem({
+        itemTypeID: 2,
+        fields: { proceedingsTitle: "NeurIPS" },
+      });
+      const res = await writeItemFieldValue(
+        mock.item,
+        "standardField",
+        "publicationTitle",
+        "ICML",
+        "overwrite",
+      );
+      expect(res.changed).to.equal(true);
+      expect(res.previousValue).to.equal("NeurIPS");
+      expect(mock.fields.proceedingsTitle).to.equal("ICML");
+      expect(mock.getSaveCount()).to.equal(1);
+    } finally {
+      globalThis.Zotero = prevZotero;
+    }
+  });
 });

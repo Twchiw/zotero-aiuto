@@ -447,4 +447,60 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
       TaskStatus.COMPLETED,
     ]);
   });
+
+  it("unblocks downstream BLOCKED tasks when retrying a failed predecessor in a pipeline", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    let failA = true;
+    const ran: string[] = [];
+
+    manager.runTemplate = async (tpl) => {
+      ran.push(tpl.id);
+      if (tpl.id === "tpl-a" && failA) {
+        throw Object.assign(new Error("Temporary failure"), {
+          suppressTaskRetry: true,
+        });
+      }
+      return makeCompletedResult(tpl);
+    };
+
+    const [idA, idB, idC] = await manager.addTemplatePipeline(
+      paper,
+      [
+        { templateId: "tpl-a" },
+        { templateId: "tpl-b", dependsOnTemplateIds: ["tpl-a"] },
+        { templateId: "tpl-c", dependsOnTemplateIds: ["tpl-b"] },
+      ],
+      { pipelineRunId: "run-retry-unblock" },
+    );
+    manager.stop();
+
+    await manager.executeNextBatch();
+    expect(manager.getTask(idA)?.status).to.equal(TaskStatus.FAILED);
+    expect(manager.getTask(idB)?.status).to.equal(TaskStatus.BLOCKED);
+    expect(manager.getTask(idC)?.status).to.equal(TaskStatus.BLOCKED);
+
+    failA = false;
+    await manager.retryTask(idA);
+    manager.stop();
+
+    expect(manager.getTask(idA)?.status).to.equal(TaskStatus.PRIORITY);
+    expect(manager.getTask(idB)?.status).to.equal(TaskStatus.PENDING);
+    expect(manager.getTask(idC)?.status).to.equal(TaskStatus.PENDING);
+    expect(manager.getTask(idB)?.blockedByTemplateIds).to.equal(undefined);
+    expect(manager.getTask(idC)?.error).to.equal(undefined);
+
+    await manager.executeNextBatch();
+    await manager.executeNextBatch();
+    await manager.executeNextBatch();
+
+    expect(ran).to.deep.equal(["tpl-a", "tpl-a", "tpl-b", "tpl-c"]);
+    expect(
+      [idA, idB, idC].map((id) => manager.getTask(id)?.status),
+    ).to.deep.equal([
+      TaskStatus.COMPLETED,
+      TaskStatus.COMPLETED,
+      TaskStatus.COMPLETED,
+    ]);
+  });
 });

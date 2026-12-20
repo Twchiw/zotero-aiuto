@@ -8,7 +8,11 @@
 
 import { getString } from "../../utils/locale";
 import type { ChapterInfo } from "../../utils/prompts";
-import { hasNoteTag, type NoteTag } from "../aiNoteClassifier";
+import {
+  getTemplateIdsFromNoteTags,
+  hasNoteTag,
+  type NoteTag,
+} from "../aiNoteClassifier";
 import { AiNoteService } from "../aiNoteService";
 import {
   DEEP_READ_PLAN_META_PREFIX,
@@ -348,11 +352,16 @@ export async function findResumableTemplateNote(params: {
   const resumable = records.filter((record) => {
     if (!hasDeepReadV2Slots(record.html)) return false;
     if (!hasRunnableDeepReadSlots(record.html)) return false;
+    const tagMatched = hasNoteTag(record.tags, templateTag);
+    if (tagMatched) return true;
+    // 若该骨架笔记已明确带有其他模板的 AI-Template:<id> 标签，不按标题误匹配
+    if (getTemplateIdsFromNoteTags(record.tags).length > 0) {
+      return false;
+    }
     const titleMatched =
       renderedTitle &&
       normalizeTitleForMatch(extractNoteTitle(record.html)) === renderedTitle;
-    const tagMatched = hasNoteTag(record.tags, templateTag);
-    return Boolean(titleMatched || tagMatched);
+    return Boolean(titleMatched);
   });
 
   if (!resumable.length) return null;

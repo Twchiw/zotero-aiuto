@@ -435,7 +435,11 @@ export class AutoScanSettingsPage {
           this.buildNotice(
             doc,
             getString("settings-autoscan-conflict-warning", {
-              args: { names: conflictNames.join("、") },
+              args: {
+                names: conflictNames.join(
+                  getString("collection-clean-list-separator"),
+                ),
+              },
             }),
             "warn",
           ),
@@ -520,7 +524,9 @@ export class AutoScanSettingsPage {
             getString("settings-autoscan-deps-dropped-notice", {
               args: {
                 template: this.droppedNotice.templateName,
-                deps: this.droppedNotice.depNames.join("、"),
+                deps: this.droppedNotice.depNames.join(
+                  getString("collection-clean-list-separator"),
+                ),
               },
             }),
             "warn",

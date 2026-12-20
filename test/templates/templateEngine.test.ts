@@ -1,11 +1,17 @@
 import { expect } from "chai";
 import { ContentExtractor } from "../../src/modules/contentExtractor";
+import { LLMEndpointManager } from "../../src/modules/llmEndpointManager";
 import LLMService from "../../src/modules/llmService";
-import { executeTemplate } from "../../src/modules/templates/templateEngine";
+import {
+  executeTemplate,
+  extractSlotInnerMarkdown,
+} from "../../src/modules/templates/templateEngine";
 import {
   buildTemplateChapterSkeletonHtml,
   fillDeepReadSlot,
+  findResumableTemplateNote,
 } from "../../src/modules/templates/templateNoteWriter";
+import { buildEmptyContextSnapshot } from "../../src/modules/templates/templateRenderer";
 import { getTemplateNoteTag } from "../../src/modules/templates/types";
 import type { ProcessingTemplate } from "../../src/modules/templates/types";
 import { setPref } from "../../src/utils/prefs";
@@ -763,5 +769,247 @@ describe("templateEngine", function () {
     expect(handlerCalledWith).to.include("Body 2");
     expect(handlerCalledWith).to.include("Body 3");
     expect(res.actionResults[0].status).to.equal("completed");
+  });
+
+  it("uses bound endpoint PDF mode, sets skipOutputLanguage on pure taxonomy steps, and preserves resumed history & markdown", async function () {
+    const origGetEndpoint = LLMEndpointManager.getEndpoint;
+    let passedEndpointId: string | undefined;
+    let capturedSkipOutputLanguage: boolean | undefined;
+
+    try {
+      LLMEndpointManager.getEndpoint = (id: string) =>
+        id === "ep-mineru"
+          ? ({
+              id: "ep-mineru",
+              name: "MinerU Ep",
+              providerType: "openai-compat",
+              apiUrl: "https://example.com",
+              apiKey: "k",
+              model: "m",
+              pdfProcessMode: "mineru",
+              enabled: true,
+              createdAt: "",
+              updatedAt: "",
+            } as ReturnType<typeof LLMEndpointManager.getEndpoint>)
+          : undefined;
+      LLMService.getEffectivePdfProcessMode = (ep) => {
+        passedEndpointId = ep?.id;
+        return ep?.pdfProcessMode === "mineru" ? "mineru" : "text";
+      };
+      ContentExtractor.extractAnalyzableContentFromItem = async (
+        _item,
+        _preferBase64,
+        mode,
+      ) => ({
+        content: `mode=${mode}`,
+        isBase64: false,
+        kind: "pdf",
+      });
+      LLMService.generateWithEndpoint = async (_epId, req) => {
+        capturedSkipOutputLanguage = req.skipOutputLanguage;
+        return {
+          text: JSON.stringify({ tags: ["NLP"] }),
+          providerId: "openai-compat",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-20T00:00:00.000Z",
+          warnings: [],
+        };
+      };
+
+      const paper = env.createPaperItem({});
+      const taxTpl: ProcessingTemplate = {
+        id: "tpl-bound-tax",
+        name: "Bound Taxonomy",
+        enabled: true,
+        endpointId: "ep-mineru",
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          itemTags: false,
+          libraryAllTags: true,
+          libraryAllCollections: false,
+          attachmentFulltext: true,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "tag_step",
+            name: "Tags",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "Tags for {{title}}",
+          },
+        ],
+        finalActions: [
+          {
+            type: "addTags",
+            sourceStepId: "tag_step",
+            allowCreateNew: false,
+            preserveExisting: true,
+          },
+        ],
+      };
+
+      const taxRes = await executeTemplate(
+        taxTpl,
+        paper as unknown as Zotero.Item,
+      );
+      expect(taxRes.status).to.equal("completed");
+      expect(passedEndpointId).to.equal("ep-mineru");
+      expect(capturedSkipOutputLanguage).to.equal(true);
+    } finally {
+      LLMEndpointManager.getEndpoint = origGetEndpoint;
+    }
+
+    // Verify resumed chapter history reconstruction and Markdown/math preservation
+    const slotHtml = [
+      "<!-- zab:slot:ch_1:done -->",
+      "<h2>1. 引言</h2>",
+      '<p>Core <strong>bold</strong> &amp; <em>italic</em> with <span class="math">$x &lt; y$</span></p>',
+      "<ul><li>Item A</li><li>Item B</li></ul>",
+      '<pre class="math">$$E = mc^2$$</pre>',
+      "<!-- zab:slot:ch_1:end -->",
+    ].join("\n");
+    const restoredMd = extractSlotInnerMarkdown(slotHtml, "ch_1");
+    expect(restoredMd).to.include("**bold**");
+    expect(restoredMd).to.include("*italic*");
+    expect(restoredMd).to.include("&");
+    expect(restoredMd).to.include("$x < y$");
+    expect(restoredMd).to.include("- Item A");
+    expect(restoredMd).to.include("E = mc^2");
+
+    // Verify findResumableTemplateNote ignores skeleton belonging to another template
+    const paper2 = env.createPaperItem({ id: 2 });
+    const otherSkeleton = buildTemplateChapterSkeletonHtml({
+      title: "[精读] Transformer Paper",
+      templateId: "other-tpl",
+      stepId: "s1",
+      chapters: [{ id: "c1", title_zh: "一", title_en: "One" }],
+      slots: [
+        {
+          id: "s1_c1",
+          title: "1. 一",
+          prompt: "p",
+          phaseId: "s1",
+          phaseTitle: "S1",
+          phaseType: "sequential_dynamic",
+          status: "pending",
+        },
+      ],
+    });
+    paper2._addExistingNote(otherSkeleton, [getTemplateNoteTag("other-tpl")]);
+    const foundOther = await findResumableTemplateNote({
+      item: paper2 as unknown as Zotero.Item,
+      templateId: "my-tpl",
+      titleTemplate: "[精读] {{title}}",
+      context: {
+        ...buildEmptyContextSnapshot("my-tpl", "MyTpl", "2026-12-20"),
+        title: "Transformer Paper",
+      },
+    });
+    expect(foundOther).to.equal(null);
+
+    // Verify resumed chapter_loop passes prior chapter conversation into next chapter
+    const paper3 = env.createPaperItem({ id: 3 });
+    const skel3 = buildTemplateChapterSkeletonHtml({
+      title: "[精读] Transformer Paper",
+      templateId: "tpl-resume-hist",
+      stepId: "ch",
+      chapters: [
+        { id: "c1", title_zh: "引言", title_en: "Intro" },
+        { id: "c2", title_zh: "方法", title_en: "Method" },
+      ],
+      slots: [
+        {
+          id: "ch_c1",
+          title: "1. 引言",
+          prompt: "p1",
+          phaseId: "ch",
+          phaseTitle: "Ch",
+          phaseType: "sequential_dynamic",
+          status: "pending",
+        },
+        {
+          id: "ch_c2",
+          title: "2. 方法",
+          prompt: "p2",
+          phaseId: "ch",
+          phaseTitle: "Ch",
+          phaseType: "sequential_dynamic",
+          status: "pending",
+        },
+      ],
+    });
+    paper3._addExistingNote(
+      fillDeepReadSlot(
+        skel3,
+        "ch_c1",
+        "Done **intro** text.",
+        "1. 引言",
+        "done",
+      ),
+      [getTemplateNoteTag("tpl-resume-hist")],
+    );
+
+    let capturedConversationLen = 0;
+    let capturedAssistantMsg = "";
+    LLMService.chat = async (req) => {
+      capturedConversationLen = req.conversation.length;
+      capturedAssistantMsg = req.conversation[1]?.content || "";
+      return {
+        text: "Method done.",
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-20T00:00:00.000Z",
+        warnings: [],
+      };
+    };
+
+    await executeTemplate(
+      {
+        id: "tpl-resume-hist",
+        name: "Resume History",
+        enabled: true,
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          itemTags: false,
+          libraryAllTags: false,
+          libraryAllCollections: false,
+          attachmentFulltext: false,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "ch",
+            name: "Ch",
+            mode: "chapter_loop",
+            includeInMergedOutput: true,
+            promptTemplate: "Read {{title_zh}}",
+            chapterConfig: {
+              planningPrompt: "plan",
+              maxChapters: 12,
+              contextPolicy: "last_round",
+            },
+          },
+        ],
+        finalActions: [
+          {
+            type: "writeNote",
+            titleTemplate: "[精读] {{title}}",
+            writeMode: "overwrite",
+            contentSource: "merged",
+            enableSlotResume: true,
+          },
+        ],
+      },
+      paper3 as unknown as Zotero.Item,
+    );
+    expect(capturedConversationLen).to.equal(3);
+    expect(capturedAssistantMsg).to.include("**intro**");
   });
 });

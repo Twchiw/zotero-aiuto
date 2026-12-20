@@ -48,9 +48,10 @@ import {
   type SaveIndicatorHandle,
 } from "../ui/components";
 import { createIcon } from "../ui/icons";
-import { createHtmlElement } from "../ui/theme";
+import { applyThemeToElement, createHtmlElement } from "../ui/theme";
 
 const DEFAULT_MARKDOWN_THEME = "github";
+const DEFAULT_UI_THEME = "auto";
 
 const EXPORT_PREF_KEYS = [
   "provider",
@@ -59,9 +60,26 @@ const EXPORT_PREF_KEYS = [
   "openaiApiKey",
   "openaiApiUrl",
   "openaiApiModel",
+  "openaiCompatApiKey",
+  "openaiCompatApiUrl",
+  "openaiCompatModel",
   "geminiApiUrl",
   "geminiApiKey",
   "geminiModel",
+  "anthropicApiUrl",
+  "anthropicApiKey",
+  "anthropicModel",
+  "openRouterApiUrl",
+  "openRouterApiKey",
+  "openRouterModel",
+  "volcanoArkApiUrl",
+  "volcanoArkApiKey",
+  "volcanoArkModel",
+  "ollamaApiUrl",
+  "ollamaApiKey",
+  "ollamaModel",
+  "maxApiSwitchCount",
+  "failedKeyCooldown",
   "temperature",
   "enableTemperature",
   "maxTokens",
@@ -73,6 +91,17 @@ const EXPORT_PREF_KEYS = [
   "enablePromptCacheOptimization",
   "requestTimeout",
   "autoContinuationRounds",
+  "mineruServiceMode",
+  "mineruCustomApiUrl",
+  "mineruCustomApiFormat",
+  "mineruCustomApiKey",
+  "mineruApiKey",
+  "mineruModelVersion",
+  "mineruSaveMarkdown",
+  "mineruSaveAsAttachment",
+  "mineruSyncExternal",
+  "mineruExternalPath",
+  "mineruFileNameMode",
   "promptLanguage",
   "outputLanguage",
   "outputLanguageDomain",
@@ -102,6 +131,59 @@ const EXPORT_PREF_KEYS = [
   "openTaskPanelOnSummon",
   "noteStrategy",
 ];
+
+const BOOLEAN_PREF_KEYS = new Set([
+  "enableTemperature",
+  "enableMaxTokens",
+  "enableTopP",
+  "stream",
+  "enablePromptCacheOptimization",
+  "migratedToGlobalV2",
+  "mineruSaveMarkdown",
+  "mineruSaveAsAttachment",
+  "mineruSyncExternal",
+  "multiRoundIndependentParallelEnabled",
+  "autoScan",
+  "autoDownloadMissingPdf",
+  "enablePdfSizeLimit",
+  "autoScroll",
+  "openTaskPanelOnSummon",
+  "contextMenuCollapsed",
+]);
+
+const INTEGER_PREF_KEYS = new Set([
+  "promptVersion",
+  "multiRoundIndependentMaxConcurrency",
+  "maxPdfSizeMB",
+]);
+
+function normalizeUiThemePref(raw: unknown): "auto" | "light" | "dark" {
+  const val = String(raw || "")
+    .trim()
+    .toLowerCase();
+  if (val === "light" || val === "dark") return val;
+  return DEFAULT_UI_THEME;
+}
+
+function coerceImportedPrefValue(key: string, value: unknown): unknown {
+  if (BOOLEAN_PREF_KEYS.has(key)) {
+    if (typeof value === "boolean") return value;
+    if (typeof value === "string") {
+      const lower = value.trim().toLowerCase();
+      if (lower === "true") return true;
+      if (lower === "false") return false;
+    }
+    return Boolean(value);
+  }
+  if (INTEGER_PREF_KEYS.has(key)) {
+    const parsed =
+      typeof value === "number"
+        ? value
+        : Number.parseInt(String(value ?? "").trim(), 10);
+    return Number.isFinite(parsed) ? Math.round(parsed) : undefined;
+  }
+  return value === undefined || value === null ? "" : String(value);
+}
 
 const OUTPUT_LANGUAGE_ZH_CN = "\u7b80\u4f53\u4e2d\u6587";
 const OUTPUT_LANGUAGE_JA = "\u65e5\u672c\u8a9e";
@@ -205,33 +287,28 @@ export class GeneralDataSettingsPage {
     this.appendPromptLanguageRow(doc, prefsGroup);
     this.appendOutputLanguageRows(doc, prefsGroup);
 
-    const currentTheme = String(
-      getPref("markdownTheme") || DEFAULT_MARKDOWN_THEME,
-    );
+    const currentUiTheme = normalizeUiThemePref(getPref("theme"));
     const themeSelect = createSelect(
-      "markdownTheme",
+      "theme",
       [
-        { value: "github", label: getString("settings-ui-theme-github") },
-        {
-          value: "redstriking",
-          label: getString("settings-ui-theme-redstriking"),
-        },
+        { value: "auto", label: getString("settings-ui-theme-auto") },
+        { value: "light", label: getString("settings-ui-theme-light") },
+        { value: "dark", label: getString("settings-ui-theme-dark") },
       ],
-      currentTheme,
+      currentUiTheme,
       (val) => {
-        setPref("markdownTheme", val);
+        const nextTheme = normalizeUiThemePref(val);
+        setPref("theme", nextTheme);
         this.notifySaved();
-        void import("../../themeManager").then(({ themeManager }) => {
-          themeManager.setCurrentTheme(val);
-          themeManager.clearCache();
-        });
+        this.applyLiveUiTheme(doc);
       },
+      doc,
     );
     themeSelect.classList.add("ai-settings-control-w-lg");
     prefsGroup.appendRow(
       createSettingRow({
-        label: getString("settings-ui-sidebar-note-theme"),
-        description: getString("settings-ui-sidebar-note-theme-help"),
+        label: getString("settings-ui-appearance-theme"),
+        description: getString("settings-ui-appearance-theme-help"),
         control: themeSelect,
         doc,
       }),
@@ -320,7 +397,6 @@ export class GeneralDataSettingsPage {
       control: backupActions,
       doc,
     });
-    backupRow.style.borderTop = "1px solid var(--ai-separator)";
     dataGroup.card.appendChild(backupRow);
 
     body.appendChild(dataGroup.root);
@@ -450,11 +526,27 @@ export class GeneralDataSettingsPage {
     });
   }
 
+  private applyLiveUiTheme(doc: Document): void {
+    try {
+      const root = doc.getElementById(
+        "zotero-aiuto-main-window",
+      ) as HTMLElement | null;
+      if (root) {
+        applyThemeToElement(root, doc.defaultView || undefined);
+      }
+    } catch {
+      // Best effort
+    }
+    void import("../MainWindow")
+      .then(({ MainWindow }) => MainWindow.getInstance().refreshTheme())
+      .catch(() => {});
+  }
+
   private appendPromptLanguageRow(
     doc: Document,
     group: ReturnType<typeof createInsetGroup>,
   ): void {
-    const select = this.buildPromptLanguageSelect();
+    const select = this.buildPromptLanguageSelect(doc);
     select.classList.add("ai-settings-control-w-lg");
     group.appendRow(
       createSettingRow({
@@ -480,6 +572,7 @@ export class GeneralDataSettingsPage {
       "text",
       currentValue,
       getString("settings-output-language-placeholder"),
+      doc,
     );
     customInput.classList.add("ai-settings-control-w-lg");
 
@@ -546,6 +639,7 @@ export class GeneralDataSettingsPage {
         customInput.value = val;
         commitOutputLanguage(val);
       },
+      doc,
     );
     presetSelect.classList.add("ai-settings-control-w-lg");
 
@@ -570,6 +664,7 @@ export class GeneralDataSettingsPage {
         setOutputLanguageDomain(value);
         this.notifySaved();
       },
+      doc,
     );
     domainSelect.classList.add("ai-settings-control-w-lg");
     group.appendRow(
@@ -582,7 +677,7 @@ export class GeneralDataSettingsPage {
     );
   }
 
-  private buildPromptLanguageSelect() {
+  private buildPromptLanguageSelect(doc?: Document) {
     const currentSelection = getDefaultPromptLanguagePreference();
     return createSelect(
       "promptLanguage",
@@ -602,6 +697,7 @@ export class GeneralDataSettingsPage {
         }
         this.notifySaved();
       },
+      doc || this.getDoc(),
     );
   }
 
@@ -692,9 +788,22 @@ export class GeneralDataSettingsPage {
       size: "sm",
       doc,
       onClick: () => {
-        this.downloadJsonFile(doc, json, "zotero-aiuto-settings.json");
-        statusEl.className = "ai-json-status ai-json-status--ok";
-        statusEl.textContent = getString("settings-data-export-downloaded");
+        void this.saveJsonFile(
+          doc,
+          json,
+          "zotero-aiuto-settings.json",
+          getString("settings-data-export-modal-title"),
+        ).then((outcome) => {
+          if (outcome === "saved") {
+            statusEl.className = "ai-json-status ai-json-status--ok";
+            statusEl.textContent = getString("settings-data-export-downloaded");
+          } else if (outcome === "failed") {
+            statusEl.className = "ai-json-status ai-json-status--error";
+            statusEl.textContent = getString(
+              "settings-data-export-save-failed",
+            );
+          }
+        });
       },
     });
 
@@ -731,12 +840,15 @@ export class GeneralDataSettingsPage {
     const entries = Object.entries(obj as Record<string, unknown>);
     entries.forEach(([k, v]) => {
       try {
-        setPref(k as any, v as any);
+        const coerced = coerceImportedPrefValue(k, v);
+        if (coerced === undefined) return;
+        setPref(k as any, coerced as any);
       } catch {
         return;
       }
     });
     TaskQueueManager.getInstance().reloadSettings();
+    this.applyLiveUiTheme(this.getDoc());
     try {
       AutoScanManager.getInstance().reload();
     } catch {
@@ -940,18 +1052,35 @@ export class GeneralDataSettingsPage {
     setPref("llmEndpoints", "[]");
     setPref("llmRoutingStrategy", "priority");
     setPref("maxApiSwitchCount", "3");
+    setPref("failedKeyCooldown", "300");
     setPref("openaiApiUrl", "https://api.openai.com/v1/responses");
     setPref("openaiApiKey", "");
     setPref("openaiApiModel", modelDefaults.openaiApiModel);
+    setPref("openaiCompatApiUrl", "");
+    setPref("openaiCompatApiKey", "");
+    setPref("openaiCompatModel", "");
+    setPref("geminiApiKey", "");
+    setPref("anthropicApiKey", "");
+    setPref("openRouterApiKey", "");
+    setPref("volcanoArkApiKey", "");
+    setPref("ollamaApiKey", "");
+    clearPref("openaiApiKeysFallback");
+    clearPref("openaiCompatApiKeysFallback");
+    clearPref("geminiApiKeysFallback");
+    clearPref("anthropicApiKeysFallback");
+    clearPref("openRouterApiKeysFallback");
+    clearPref("volcanoArkApiKeysFallback");
+    clearPref("ollamaApiKeysFallback");
     setPref("temperature", "0.7");
     setPref("maxTokens", "81920");
     setPref("topP", "1.0");
     setPref("reasoningEffort", "default");
-    setPref("enableTemperature", false as any);
-    setPref("enableMaxTokens", false as any);
-    setPref("enableTopP", false as any);
+    setPref("enableTemperature", false);
+    setPref("enableMaxTokens", false);
+    setPref("enableTopP", false);
     setPref("stream", true);
     setPref("enablePromptCacheOptimization", true);
+    setPref("requestTimeout", "300000");
     setPref("autoContinuationRounds", "2");
     setPref("pdfProcessMode", "base64");
     setPref("pdfAttachmentMode", "default");
@@ -969,11 +1098,12 @@ export class GeneralDataSettingsPage {
     setPref("mineruSyncExternal", false);
     setPref("mineruExternalPath", "");
     setPref("mineruFileNameMode", "citationKey-title");
-    setPref("theme", "system");
+    setPref("theme", DEFAULT_UI_THEME);
     setPref("markdownTheme", DEFAULT_MARKDOWN_THEME);
     setPref("fontSize", "14");
     setPref("autoScroll", true);
     setPref("openTaskPanelOnSummon", false);
+    setPref("noteStrategy", "skip");
     setPref("windowWidth", "900");
     setPref("windowHeight", "650");
     setPref("maxRetries", "3");
@@ -989,6 +1119,7 @@ export class GeneralDataSettingsPage {
     setPref("autoScanExcludeCollections", "[]");
 
     TaskQueueManager.getInstance().reloadSettings();
+    this.applyLiveUiTheme(this.getDoc());
     try {
       AutoScanManager.getInstance().reload();
     } catch {
@@ -1053,11 +1184,13 @@ export class GeneralDataSettingsPage {
             isRegularSummaryNote(tags, noteHtml) ||
             isDeepReadNote(tags, noteHtml);
           if (!isTargetNote) continue;
+          if (/<img\b/i.test(noteHtml)) continue;
 
           const contentWithoutTitle = noteHtml
-            .replace(/<h2>.*?<\/h2>/gi, "")
-            .replace(/<div>|<\/div>/gi, "")
+            .replace(/<!--[\s\S]*?-->/g, "")
+            .replace(/<h[12]\b[^>]*>[\s\S]*?<\/h[12]>/gi, "")
             .replace(/<[^>]+>/g, "")
+            .replace(/&nbsp;/gi, " ")
             .trim();
 
           if (!contentWithoutTitle) {
@@ -1125,16 +1258,55 @@ export class GeneralDataSettingsPage {
     }
   }
 
-  private downloadJsonFile(
+  private async saveJsonFile(
     doc: Document,
     json: string,
     filename: string,
-  ): void {
+    dialogTitle: string,
+  ): Promise<"saved" | "cancelled" | "failed"> {
+    try {
+      if (
+        typeof ChromeUtils !== "undefined" &&
+        typeof ChromeUtils.importESModule === "function"
+      ) {
+        const { FilePicker } = ChromeUtils.importESModule(
+          "chrome://zotero/content/modules/filePicker.mjs",
+        );
+        const fp = new FilePicker();
+        const parentWin = doc.defaultView || Zotero.getMainWindow();
+        fp.init(parentWin, dialogTitle, fp.modeSave);
+        fp.defaultString = filename;
+        fp.defaultExtension = "json";
+        fp.appendFilter("JSON (*.json)", "*.json");
+        const result = await fp.show();
+        if (result !== fp.returnOK && result !== fp.returnReplace) {
+          return "cancelled";
+        }
+        const targetPath =
+          typeof fp.file === "string" ? fp.file : fp.file?.path;
+        if (targetPath) {
+          if (typeof Zotero?.File?.putContentsAsync === "function") {
+            await Zotero.File.putContentsAsync(targetPath, json);
+            return "saved";
+          }
+          if (typeof IOUtils?.writeUTF8 === "function") {
+            await IOUtils.writeUTF8(targetPath, json);
+            return "saved";
+          }
+        }
+      }
+    } catch (error) {
+      ztoolkit?.log?.(
+        "[GeneralDataSettingsPage] 原生文件保存失败，尝试回退下载:",
+        error,
+      );
+    }
+
     const win = doc.defaultView as (Window & typeof globalThis) | null;
     const BlobCtor = win?.Blob || globalThis.Blob;
     const URLApi = win?.URL || globalThis.URL;
     if (!BlobCtor || !URLApi?.createObjectURL) {
-      return;
+      return "failed";
     }
     const blob = new BlobCtor([json], {
       type: "application/json;charset=utf-8",
@@ -1158,5 +1330,6 @@ export class GeneralDataSettingsPage {
         // Ignore cleanup failure
       }
     }, 1000);
+    return "saved";
   }
 }
