@@ -1423,9 +1423,12 @@ batch-run-search-placeholder = Search papers or collections…
 batch-run-select-all = Select All
 batch-run-force-rerun = Force Re-run
 batch-run-footer-summary = { $items } papers selected · { $tasks } tasks to create
-batch-run-status-missing-summary = No Summary
-batch-run-status-missing-deepread = No Deep Read
-batch-run-status-summarized = Summarized
+batch-run-status-not-run = Not run
+batch-run-status-progress = Completed { $completed }/{ $total }
+batch-run-status-complete = Complete
+batch-run-status-none = None
+batch-run-status-name-separator = ,
+batch-run-status-details = Completed: { $completedNames }; not completed: { $pendingNames }
 
 # v2 Phase 2: Template Editor Single-Page Pipeline & Autosave
 settings-templates-v2-steps-badge = { $count }-step pipeline

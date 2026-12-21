@@ -359,3 +359,14 @@ export interface ProcessingTemplateCollectionExport {
 export function getTemplateNoteTag(templateId: string): string {
   return `${TEMPLATE_NOTE_TAG_PREFIX}${templateId.trim()}`;
 }
+
+export function templateHasWriteNoteAction(
+  template: Pick<ProcessingTemplate, "steps" | "finalActions">,
+): boolean {
+  if (template.finalActions.some((action) => action.type === "writeNote")) {
+    return true;
+  }
+  return template.steps.some((step) =>
+    (step.actions || []).some((action) => action.type === "writeNote"),
+  );
+}

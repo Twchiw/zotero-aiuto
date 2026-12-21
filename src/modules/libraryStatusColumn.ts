@@ -26,6 +26,7 @@ import {
 import { TemplateStore } from "./templates/templateStore";
 import {
   getTemplateNoteTag,
+  templateHasWriteNoteAction,
   type ProcessingTemplate,
   type SkipCondition,
   type SkipEvaluationNote,
@@ -128,15 +129,6 @@ export function isTemplateTask(
   templateId: string,
 ): boolean {
   return task.templateId === templateId;
-}
-
-function templateHasWriteNoteAction(template: ProcessingTemplate): boolean {
-  if (template.finalActions.some((action) => action.type === "writeNote")) {
-    return true;
-  }
-  return template.steps.some((step) =>
-    (step.actions || []).some((action) => action.type === "writeNote"),
-  );
 }
 
 /**
@@ -242,7 +234,7 @@ export function resolveTemplateStatusFromTasks(
   // 对纯标签/合集类（无 writeNote 动作）的模板，若最近任务已完成则视为已完成
   if (
     latestTerminal?.status === TaskStatus.COMPLETED &&
-    !templateHasWriteNoteAction(template as ProcessingTemplate)
+    !templateHasWriteNoteAction(template)
   ) {
     return {
       status: "completed",

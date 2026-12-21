@@ -1423,9 +1423,12 @@ batch-run-search-placeholder = 搜索论文或合集…
 batch-run-select-all = 全选
 batch-run-force-rerun = 强制重跑
 batch-run-footer-summary = 已选 { $items } 篇文献 · 将创建 { $tasks } 个任务
-batch-run-status-missing-summary = 缺总结
-batch-run-status-missing-deepread = 缺精读
-batch-run-status-summarized = 已总结
+batch-run-status-not-run = 未运行
+batch-run-status-progress = 已完成 { $completed }/{ $total }
+batch-run-status-complete = 已完成
+batch-run-status-none = 无
+batch-run-status-name-separator = 、
+batch-run-status-details = 已完成：{ $completedNames }；未完成：{ $pendingNames }
 
 # v2 Phase 2: Template Editor Single-Page Pipeline & Autosave
 settings-templates-v2-steps-badge = { $count } 步流水线

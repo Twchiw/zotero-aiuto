@@ -11,6 +11,7 @@ await build({
     contents: [
       "itemFieldService",
       "templateRenderer",
+      "templateCompletion",
       "skipRuleEngine",
       "templateStore",
       "zoteroItemTaxonomy",

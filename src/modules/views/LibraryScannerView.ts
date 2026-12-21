@@ -18,16 +18,22 @@
 
 import { BaseView } from "./BaseView";
 import { AiNoteService, type AiNoteKind } from "../aiNoteService";
-import {
-  isDeepReadNote,
-  isRegularSummaryNote,
-  type NoteTag,
-} from "../aiNoteClassifier";
+import type { NoteTag } from "../aiNoteClassifier";
 import { ContentExtractor } from "../contentExtractor";
 import { LLMEndpointManager } from "../llmEndpointManager";
 import { TaskQueueManager } from "../taskQueue";
 import { TemplateStore } from "../templates/templateStore";
-import type { ProcessingTemplate } from "../templates/types";
+import {
+  getCompletedTemplateIdsFromNotes,
+  getCompletedTemplateTaskMap,
+  getTemplateCompletionStatus,
+  type TemplateCompletionNote,
+  type TemplateCompletionTask,
+} from "../templates/templateCompletion";
+import {
+  templateHasWriteNoteAction,
+  type ProcessingTemplate,
+} from "../templates/types";
 import { MainWindow } from "./MainWindow";
 import {
   createButton,
@@ -69,7 +75,11 @@ interface TreeNode {
   indeterminate?: boolean;
   parentNode?: TreeNode;
   expanded: boolean;
-  statusPill?: { label: string; tone: "info" | "warn" | "success" };
+  statusPill?: {
+    label: string;
+    title: string;
+    tone: "info" | "warn" | "success";
+  };
   element?: HTMLElement;
   rowElement?: HTMLElement;
   childrenContainer?: HTMLElement;
@@ -77,6 +87,9 @@ interface TreeNode {
   expandButtonElement?: HTMLButtonElement;
   iconElement?: HTMLElement;
   childrenRendered?: boolean;
+  completedTemplateIds?: Set<string>;
+  completedTaskTemplateIds?: Set<string>;
+  statusElement?: HTMLElement;
 }
 
 export type ScannerRunMode = "auto" | "custom";
@@ -113,6 +126,8 @@ export class LibraryScannerView extends BaseView {
   private scanTarget: AiNoteKind = "summary";
   private runMode: ScannerRunMode = "auto";
   private customTemplateDrafts: ScannerTemplateDraft[] = [];
+  private activeStatusTemplates: ProcessingTemplate[] = [];
+  private completedTaskTemplateIdsByItem = new Map<number, Set<string>>();
   private forceOverwrite = false;
   private preselectedCollectionId: number | null = null;
   private isEnqueuing = false;
@@ -164,10 +179,13 @@ export class LibraryScannerView extends BaseView {
     this.customTemplateDrafts = next;
   }
 
-  private getActiveWorkflowTemplates(): ProcessingTemplate[] {
-    if (this.runMode === "custom") {
-      this.ensureCustomTemplateDrafts();
-      return this.customTemplateDrafts
+  private getActiveWorkflowTemplates(
+    mode: ScannerRunMode = this.runMode,
+    drafts?: ScannerTemplateDraft[],
+  ): ProcessingTemplate[] {
+    if (mode === "custom") {
+      if (!drafts) this.ensureCustomTemplateDrafts();
+      return (drafts || this.customTemplateDrafts)
         .filter((d) => d.selected)
         .map((d) => d.template);
     }
@@ -479,6 +497,7 @@ export class LibraryScannerView extends BaseView {
         selected: d.selected,
       }),
     );
+    let applied = false;
 
     const body = this.createElement("div", {
       className: "ai-batch-modal-body",
@@ -500,6 +519,7 @@ export class LibraryScannerView extends BaseView {
       onChange: (nextMode) => {
         draftMode = nextMode;
         syncModalList();
+        this.refreshItemStatusPills(draftMode, workingDrafts);
       },
     });
 
@@ -530,6 +550,7 @@ export class LibraryScannerView extends BaseView {
         cb.checked = draft.selected;
         cb.addEventListener("change", () => {
           draft.selected = cb.checked;
+          this.refreshItemStatusPills(draftMode, workingDrafts);
         });
 
         const name = this.createElement("span", {
@@ -540,6 +561,7 @@ export class LibraryScannerView extends BaseView {
         name.addEventListener("click", () => {
           cb.checked = !cb.checked;
           draft.selected = cb.checked;
+          this.refreshItemStatusPills(draftMode, workingDrafts);
         });
 
         const controls = this.createElement("div", {
@@ -561,6 +583,7 @@ export class LibraryScannerView extends BaseView {
               workingDrafts[idx - 1],
             ];
             renderList();
+            this.refreshItemStatusPills(draftMode, workingDrafts);
           },
         });
 
@@ -579,6 +602,7 @@ export class LibraryScannerView extends BaseView {
               workingDrafts[idx],
             ];
             renderList();
+            this.refreshItemStatusPills(draftMode, workingDrafts);
           },
         });
 
@@ -619,6 +643,7 @@ export class LibraryScannerView extends BaseView {
       variant: "primary",
       doc,
       onClick: () => {
+        applied = true;
         this.runMode = draftMode;
         this.customTemplateDrafts = workingDrafts;
         this.syncConfigPanel();
@@ -633,6 +658,9 @@ export class LibraryScannerView extends BaseView {
       footer: [cancelBtn, applyBtn],
       width: "480px",
       doc,
+      onClose: () => {
+        if (!applied) this.refreshItemStatusPills();
+      },
     });
   }
 
@@ -659,6 +687,7 @@ export class LibraryScannerView extends BaseView {
     this.isScanning = false;
     this.isEnqueuing = false;
     this.treeRoot = [];
+    this.completedTaskTemplateIdsByItem.clear();
     this.totalUnprocessed = 0;
     this.selectedCount = 0;
     this.currentVisibleIds = null;
@@ -680,6 +709,11 @@ export class LibraryScannerView extends BaseView {
 
   private async runScan(): Promise<void> {
     const scanId = ++this.activeScanId;
+    if (this.runMode === "custom") this.ensureCustomTemplateDrafts();
+    this.activeStatusTemplates = this.getActiveWorkflowTemplates();
+    this.completedTaskTemplateIdsByItem = getCompletedTemplateTaskMap(
+      this.taskQueueManager.getAllTasks() as TemplateCompletionTask[],
+    );
     this.isScanning = true;
     this.prepareScanUI();
 
@@ -905,39 +939,86 @@ export class LibraryScannerView extends BaseView {
     return node;
   }
 
-  private computeItemStatusPill(
-    item: Zotero.Item,
-  ): { label: string; tone: "info" | "warn" | "success" } | undefined {
+  private readCompletedTemplateIds(item: Zotero.Item): Set<string> {
     try {
       const noteIDs: number[] = (item as any).getNotes?.() || [];
-      let hasSummary = false;
-      let hasDeepRead = false;
+      const notes: TemplateCompletionNote[] = [];
+      const seenNoteIds = new Set<number>();
       for (const noteID of noteIDs) {
-        const note = Zotero.Items.get?.(noteID);
-        if (!note || note.deleted) continue;
-        const noteTags: NoteTag[] = (note as any).getTags?.() || [];
-        if (isRegularSummaryNote(noteTags)) hasSummary = true;
-        if (isDeepReadNote(noteTags)) hasDeepRead = true;
+        if (seenNoteIds.has(noteID)) continue;
+        seenNoteIds.add(noteID);
+        try {
+          const note = Zotero.Items.get?.(noteID);
+          if (!note || note.deleted || !(note as any).isNote?.()) continue;
+          notes.push({
+            id: noteID,
+            deleted: Boolean(note.deleted),
+            tags: ((note as any).getTags?.() || []) as NoteTag[],
+            html: String((note as any).getNote?.() || ""),
+          });
+        } catch {
+          continue;
+        }
       }
-      if (!hasSummary) {
-        return {
-          label: getString("batch-run-status-missing-summary"),
-          tone: "warn",
-        };
+      return getCompletedTemplateIdsFromNotes(notes);
+    } catch {
+      return new Set();
+    }
+  }
+
+  private computeItemStatusPill(
+    completedTemplateIds: ReadonlySet<string>,
+    completedTaskTemplateIds: ReadonlySet<string>,
+    activeTemplates: ProcessingTemplate[],
+  ): TreeNode["statusPill"] {
+    const completedIds = new Set(completedTemplateIds);
+    for (const template of activeTemplates) {
+      if (
+        completedTaskTemplateIds.has(template.id) &&
+        !templateHasWriteNoteAction(template)
+      ) {
+        completedIds.add(template.id);
       }
-      if (!hasDeepRead) {
-        return {
-          label: getString("batch-run-status-missing-deepread"),
-          tone: "info",
-        };
-      }
+    }
+    const status = getTemplateCompletionStatus(activeTemplates, completedIds);
+    if (!status) return undefined;
+
+    const separator = getString("batch-run-status-name-separator");
+    const completedNames = status.completed
+      .map((tpl) => tpl.name)
+      .join(separator);
+    const pendingNames = status.pending.map((tpl) => tpl.name).join(separator);
+    const title = getString("batch-run-status-details", {
+      args: {
+        completedNames: completedNames || getString("batch-run-status-none"),
+        pendingNames: pendingNames || getString("batch-run-status-none"),
+      },
+    });
+
+    if (status.state === "notRun") {
       return {
-        label: getString("batch-run-status-summarized"),
+        label: getString("batch-run-status-not-run"),
+        title,
+        tone: "warn",
+      };
+    }
+    if (status.state === "complete") {
+      return {
+        label: getString("batch-run-status-complete"),
+        title,
         tone: "success",
       };
-    } catch {
-      return undefined;
     }
+    return {
+      label: getString("batch-run-status-progress", {
+        args: {
+          completed: status.completed.length,
+          total: status.completed.length + status.pending.length,
+        },
+      }),
+      title,
+      tone: "info",
+    };
   }
 
   /**
@@ -948,6 +1029,9 @@ export class LibraryScannerView extends BaseView {
       return null;
     }
 
+    const completedTemplateIds = this.readCompletedTemplateIds(item);
+    const completedTaskTemplateIds =
+      this.completedTaskTemplateIdsByItem.get(item.id) || new Set();
     return {
       id: `item-${item.id}`,
       type: "item",
@@ -957,7 +1041,13 @@ export class LibraryScannerView extends BaseView {
       checked: false,
       indeterminate: false,
       expanded: false,
-      statusPill: this.computeItemStatusPill(item),
+      completedTemplateIds,
+      completedTaskTemplateIds,
+      statusPill: this.computeItemStatusPill(
+        completedTemplateIds,
+        completedTaskTemplateIds,
+        this.activeStatusTemplates,
+      ),
     };
   }
 
@@ -1647,6 +1737,7 @@ export class LibraryScannerView extends BaseView {
     node.checkboxElement = undefined;
     node.expandButtonElement = undefined;
     node.iconElement = undefined;
+    node.statusElement = undefined;
     node.childrenRendered = false;
     for (const child of node.children) {
       this.resetNodeDomRefs(child);
@@ -1885,12 +1976,12 @@ export class LibraryScannerView extends BaseView {
           : node.statusPill.tone === "success"
             ? "ai-pill--success"
             : "ai-pill--info";
-      row.appendChild(
-        this.createElement("span", {
-          className: `ai-pill ${toneClass} ai-tree-row__status`,
-          textContent: node.statusPill.label,
-        }),
-      );
+      node.statusElement = this.createElement("span", {
+        className: `ai-pill ${toneClass} ai-tree-row__status`,
+        textContent: node.statusPill.label,
+      });
+      node.statusElement.title = node.statusPill.title;
+      row.appendChild(node.statusElement);
     }
 
     // 严格分离点击与勾选：
@@ -1926,6 +2017,49 @@ export class LibraryScannerView extends BaseView {
     }
 
     return wrapper;
+  }
+
+  private refreshItemStatusPills(
+    mode: ScannerRunMode = this.runMode,
+    drafts?: ScannerTemplateDraft[],
+  ): void {
+    const activeTemplates = this.getActiveWorkflowTemplates(mode, drafts);
+    this.activeStatusTemplates = activeTemplates;
+    const updateNode = (node: TreeNode) => {
+      if (node.type === "item") {
+        node.statusPill = this.computeItemStatusPill(
+          node.completedTemplateIds || new Set(),
+          node.completedTaskTemplateIds || new Set(),
+          activeTemplates,
+        );
+
+        if (!node.statusPill) {
+          node.statusElement?.remove();
+          node.statusElement = undefined;
+        } else {
+          const toneClass =
+            node.statusPill.tone === "warn"
+              ? "ai-pill--warn"
+              : node.statusPill.tone === "success"
+                ? "ai-pill--success"
+                : "ai-pill--info";
+          if (!node.statusElement && node.rowElement) {
+            node.statusElement = this.createElement("span", {
+              className: `ai-pill ${toneClass} ai-tree-row__status`,
+            });
+            node.rowElement.appendChild(node.statusElement);
+          }
+          if (node.statusElement) {
+            node.statusElement.className = `ai-pill ${toneClass} ai-tree-row__status`;
+            node.statusElement.textContent = node.statusPill.label;
+            node.statusElement.title = node.statusPill.title;
+          }
+        }
+      }
+      for (const child of node.children) updateNode(child);
+    };
+
+    for (const node of this.treeRoot) updateNode(node);
   }
 
   private toggleCollectionExpand(
