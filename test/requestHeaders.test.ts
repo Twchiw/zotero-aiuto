@@ -239,15 +239,6 @@ describe("Custom LLM request headers", function () {
     expect(requests).to.have.length(0);
   });
 
-  it("preserves custom headers when synchronizing a migrated legacy endpoint", function () {
-    const [endpoint] = LLMEndpointManager.getEndpoints();
-    endpoint.customHeaders = JSON.stringify(customHeaders);
-    LLMEndpointManager.saveEndpoints([endpoint]);
-    expect(
-      LLMEndpointManager.syncLegacyPrimaryEndpointFromPrefs()?.customHeaders,
-    ).to.equal(endpoint.customHeaders);
-  });
-
   for (const id of providerIds) {
     it(`sends ${id} headers on connection tests, model lists, summaries and chats`, async function () {
       providerId = id;

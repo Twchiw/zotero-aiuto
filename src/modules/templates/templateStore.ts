@@ -2,18 +2,10 @@
  * 统一模板持久化存储、校验、重置与 JSON 导入导出服务。
  *
  * - 全部偏好设置读写统一通过 src/utils/prefs.ts（零 as any）。
- * - 兼容导入旧版 zotero-ai-butler.multi-round-prompt-template / v2 精读模板 JSON 并自动转换为 ProcessingTemplate。
  */
 
 import { getString } from "../../utils/locale";
 import { getPref, setPref } from "../../utils/prefs";
-import {
-  MULTI_ROUND_PROMPT_TEMPLATE_SCHEMA,
-  normalizeMultiRoundPromptTemplate,
-  type MultiRoundIndependentPhase,
-  type MultiRoundPromptTemplate,
-  type MultiRoundSequentialDynamicPhase,
-} from "../../utils/prompts";
 import {
   cloneProcessingTemplate,
   getBuiltinProcessingTemplateById,
@@ -34,9 +26,6 @@ import {
   type TemplateSkipRules,
   type TemplateStep,
 } from "./types";
-
-const LEGACY_MULTI_ROUND_SCHEMA =
-  "zotero-ai-butler.multi-round-prompt-template";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -499,98 +488,6 @@ export function normalizeProcessingTemplate(raw: unknown): ProcessingTemplate {
 }
 
 /**
- * 将旧版 v2 精读模板（MultiRoundPromptTemplate）自动转换为 ProcessingTemplate。
- */
-export function convertLegacyMultiRoundTemplate(
-  legacy: MultiRoundPromptTemplate,
-): ProcessingTemplate {
-  const normalized = normalizeMultiRoundPromptTemplate(legacy);
-  const steps: TemplateStep[] = [];
-
-  for (const phase of normalized.phases) {
-    if (phase.type === "sequential_dynamic") {
-      const seq = phase as MultiRoundSequentialDynamicPhase;
-      for (const fixed of seq.fixedPrompts || []) {
-        steps.push({
-          id: fixed.id,
-          name: fixed.title,
-          mode: "single",
-          sectionTitleTemplate: `## ${fixed.title}`,
-          includeInMergedOutput: true,
-          promptTemplate: fixed.prompt,
-        });
-      }
-      steps.push({
-        id: seq.id,
-        name: seq.title,
-        mode: "chapter_loop",
-        sectionTitleTemplate: "### {{chapter_index}}. {{title_zh}}",
-        includeInMergedOutput: true,
-        promptTemplate: seq.chapterTemplate,
-        chapterConfig: {
-          planningPrompt: seq.planningPrompt,
-          maxChapters: seq.maxChapters || 12,
-          contextPolicy: seq.contextStrategy || "last_round",
-        },
-      });
-    } else {
-      const ind = phase as MultiRoundIndependentPhase;
-      for (const item of ind.prompts || []) {
-        steps.push({
-          id: item.id,
-          name: item.title,
-          mode: "single",
-          sectionTitleTemplate: `## ${item.title}`,
-          includeInMergedOutput: true,
-          promptTemplate: item.prompt,
-        });
-      }
-    }
-  }
-
-  return {
-    id: normalized.id,
-    name: normalized.name,
-    description: normalized.description || undefined,
-    enabled: true,
-    builtin: false,
-    inputs: {
-      metadataAndAbstract: true,
-      itemFields: [],
-      extraKeys: [],
-      itemTags: false,
-      libraryAllTags: false,
-      libraryAllCollections: false,
-      attachmentFulltext: true,
-    },
-    skipRules: {
-      enabled: true,
-      logic: "OR",
-      conditions: [
-        {
-          type: "noteTitleMatch",
-          pattern: "[精读] {{title}}",
-          matchMode: "template",
-          enabled: true,
-        },
-      ],
-    },
-    steps,
-    finalActions: [
-      {
-        type: "writeNote",
-        titleTemplate: "[精读] {{title}}",
-        noteTags: [getTemplateNoteTag(normalized.id), "AI-DeepRead"],
-        writeMode: "overwrite",
-        contentSource: "merged",
-        enableSlotResume: true,
-      },
-    ],
-    registerStatusColumn: false,
-  };
-}
-
-/**
  * 序列化单个模板为标准导出 JSON。
  */
 export function exportTemplateJson(
@@ -627,9 +524,7 @@ export function exportAllTemplatesJson(
  * 支持：
  * - 单模板导出（zotero-aiuto.processing-template）
  * - 全量导出（zotero-aiuto.processing-templates）
- * - 旧版 v2 精读模板导出（zotero-ai-butler.multi-round-prompt-template / zotero-aiuto.multi-round-prompt-template）
  * - 裸 ProcessingTemplate 对象 / 数组
- * - 裸 MultiRoundPromptTemplate 对象（含 phases）
  */
 export function importTemplatesFromJson(jsonStr: string): ProcessingTemplate[] {
   let parsed: unknown;
@@ -647,15 +542,7 @@ export function importTemplatesFromJson(jsonStr: string): ProcessingTemplate[] {
   }
 
   if (Array.isArray(parsed)) {
-    return parsed.map((entry) =>
-      isRecord(entry) &&
-      Array.isArray(entry.phases) &&
-      !Array.isArray(entry.steps)
-        ? convertLegacyMultiRoundTemplate(
-            entry as unknown as MultiRoundPromptTemplate,
-          )
-        : normalizeProcessingTemplate(entry),
-    );
+    return parsed.map((entry) => normalizeProcessingTemplate(entry));
   }
 
   if (!isRecord(parsed)) {
@@ -679,25 +566,6 @@ export function importTemplatesFromJson(jsonStr: string): ProcessingTemplate[] {
       );
     }
     return parsed.templates.map((entry) => normalizeProcessingTemplate(entry));
-  }
-
-  if (
-    parsed.schema === LEGACY_MULTI_ROUND_SCHEMA ||
-    parsed.schema === MULTI_ROUND_PROMPT_TEMPLATE_SCHEMA
-  ) {
-    return [
-      convertLegacyMultiRoundTemplate(
-        parsed.template as unknown as MultiRoundPromptTemplate,
-      ),
-    ];
-  }
-
-  if (Array.isArray(parsed.phases) && !Array.isArray(parsed.steps)) {
-    return [
-      convertLegacyMultiRoundTemplate(
-        parsed as unknown as MultiRoundPromptTemplate,
-      ),
-    ];
   }
 
   return [normalizeProcessingTemplate(parsed)];

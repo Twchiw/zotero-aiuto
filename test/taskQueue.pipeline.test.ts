@@ -347,47 +347,6 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     expect(manager.getTask(taskId)?.status).to.equal(TaskStatus.COMPLETED);
   });
 
-  it("migrates legacy persisted summary and deepRead tasks by mapping templateId", function () {
-    prefs.set(
-      queuePref,
-      JSON.stringify({
-        savedAt: "2026-01-01T00:00:00Z",
-        tasks: [
-          {
-            id: "summary-task-1",
-            itemId: 1,
-            title: "Legacy Summary",
-            status: TaskStatus.COMPLETED,
-            progress: 100,
-            createdAt: "2026-01-01T00:00:00Z",
-            retryCount: 0,
-            maxRetries: 3,
-            taskType: "summary",
-          },
-          {
-            id: "deepread-task-2",
-            itemId: 2,
-            title: "Legacy DeepRead",
-            status: TaskStatus.PENDING,
-            progress: 0,
-            createdAt: "2026-01-01T00:00:01Z",
-            retryCount: 0,
-            maxRetries: 1,
-            taskType: "deepRead",
-          },
-        ],
-      }),
-    );
-
-    const manager = createQueue();
-    expect(manager.getTask("summary-task-1")?.templateId).to.equal(
-      BUILTIN_SUMMARY_TEMPLATE_ID,
-    );
-    expect(manager.getTask("deepread-task-2")?.templateId).to.equal(
-      BUILTIN_DEEP_READ_TEMPLATE_ID,
-    );
-  });
-
   it("enqueues only enabled templates in autoRunTemplateOrder via addAutoTemplatePipeline", async function () {
     const manager = createQueue();
     const paper = addPaper(1);

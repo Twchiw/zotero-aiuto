@@ -1,11 +1,6 @@
-import modelDefaults from "../utils/modelDefaults.json";
-import { getPref, setPref, clearPref } from "../utils/prefs";
+import { getPref, setPref } from "../utils/prefs";
 import { getString } from "../utils/locale";
-import {
-  getDefaultSummaryPrompt,
-  PROMPT_VERSION,
-  shouldUpdatePrompt,
-} from "../utils/prompts";
+import { getDefaultSummaryPrompt } from "../utils/prompts";
 import { MainWindow } from "./views/MainWindow";
 import { config } from "../../package.json";
 import {
@@ -39,12 +34,6 @@ export async function registerPrefsScripts(_window: Window) {
 
   // Run each step independently so a failure doesn't break the "Open Main Window" button.
   try {
-    migrateToGlobalOnce();
-  } catch (e) {
-    logError("migrateToGlobalOnce", e);
-  }
-
-  try {
     initializeDefaultPrefs();
   } catch (e) {
     logError("initializeDefaultPrefs", e);
@@ -63,9 +52,6 @@ export async function registerPrefsScripts(_window: Window) {
  */
 function initializeDefaultPrefs() {
   const defaults: Record<string, any> = {
-    openaiApiKey: "",
-    openaiApiUrl: "https://api.openai.com/v1/responses",
-    openaiApiModel: modelDefaults.openaiApiModel,
     temperature: "0.7",
     reasoningEffort: "default",
     stream: true,
@@ -73,7 +59,6 @@ function initializeDefaultPrefs() {
     outputLanguage: "",
     outputLanguageDomain: "general",
     summaryPrompt: getDefaultSummaryPrompt(),
-    promptVersion: PROMPT_VERSION,
     openTaskPanelOnSummon: false,
     contextMenuCollapsed: DEFAULT_CONTEXT_MENU_COLLAPSED,
     contextMenuItemVisibility: DEFAULT_CONTEXT_MENU_ITEM_VISIBILITY_PREF,
@@ -83,21 +68,6 @@ function initializeDefaultPrefs() {
   for (const [key, defaultValue] of Object.entries(defaults)) {
     try {
       const currentValue = getPref(key as any);
-
-      if (key === "summaryPrompt") {
-        const currentPromptVersion = getPref("promptVersion" as any) as
-          number | undefined;
-        const currentPrompt = currentValue as string | undefined;
-
-        if (shouldUpdatePrompt(currentPromptVersion, currentPrompt)) {
-          ztoolkit.log(
-            `[zotero-aiuto][Prefs] 更新提示词到版本 ${PROMPT_VERSION}`,
-          );
-          setPref("summaryPrompt" as any, defaultValue);
-          setPref("promptVersion" as any, PROMPT_VERSION);
-          continue;
-        }
-      }
 
       if (currentValue === undefined || currentValue === null) {
         setPref(key as any, defaultValue);
@@ -119,54 +89,11 @@ function initializeDefaultPrefs() {
   }
 }
 
-// One-time migration from provider-scoped or misspelled keys back to global keys
-function migrateToGlobalOnce() {
-  try {
-    const flag = getPref("migratedToGlobalV2" as any) as boolean;
-    if (flag) return;
-
-    const pick = (k: string): string | undefined => {
-      const sources = [
-        `custom_${k}`,
-        `deepseek_${k}`,
-        `openai_${k}`,
-        k,
-        `customed_${k}`,
-      ];
-      for (const s of sources) {
-        const v = getPref(s as any) as string;
-        if (v) return v;
-      }
-      return undefined;
-    };
-
-    const openaiApiKey = pick("openaiApiKey") || "";
-    const openaiApiUrl =
-      pick("openaiApiUrl") || "https://api.openai.com/v1/responses";
-    const openaiApiModel =
-      pick("openaiApiModel") || modelDefaults.openaiApiModel;
-
-    setPref("openaiApiKey", openaiApiKey);
-    setPref("openaiApiUrl", openaiApiUrl);
-    setPref("openaiApiModel", openaiApiModel);
-
-    for (const p of ["openai", "deepseek", "custom", "customed"]) {
-      for (const k of ["openaiApiKey", "openaiApiUrl", "openaiApiModel"]) {
-        clearPref(`${p}_${k}`);
-      }
-    }
-
-    setPref("migratedToGlobalV2" as any, true as any);
-  } catch (err) {
-    // noop
-  }
-}
-
 /**
  * 绑定"打开 zotero-aiuto 控制面板"按钮的点击事件
  *
  * 由主脚本主动找到 preferences.xhtml 中的按钮并绑定事件监听器，
- * 符合 Zotero 7 的 CSP 与偏好设置窗格加载规范。
+ * 符合当前 Zotero 的 CSP 与偏好设置窗格加载规范。
  */
 function bindOpenMainWindowButton(win: Window) {
   try {
@@ -273,7 +200,7 @@ function bindOpenMainWindowButton(win: Window) {
 
       (button as any).__zoteroAiutoListener = handler;
 
-      // XUL buttons trigger "command"; keep "click" for compatibility.
+      // XUL buttons trigger "command", while the current preference page uses "click".
       button.addEventListener("command", handler);
       button.addEventListener("click", handler);
 

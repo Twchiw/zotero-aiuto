@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import { getSelectedCollection } from "../src/utils/collectionSelection";
 
-describe("collection selection compatibility", function () {
+describe("collection selection", function () {
   let originalCollectionsGet: typeof Zotero.Collections.get;
 
   before(function () {
@@ -21,19 +21,13 @@ describe("collection selection compatibility", function () {
 
   it("uses the Zotero 10 plural API and resolves collection objects", function () {
     const collection = { id: 42, name: "Selected" } as Zotero.Collection;
-    let legacyCallCount = 0;
     stubCollectionLookup(collection);
 
     const result = getSelectedCollection({
       getSelectedCollections: () => [collection],
-      getSelectedCollection: () => {
-        legacyCallCount += 1;
-        return false;
-      },
     });
 
     expect(result).to.equal(collection);
-    expect(legacyCallCount).to.equal(0);
   });
 
   it("resolves numeric IDs returned by the Zotero 10 API", function () {
@@ -48,24 +42,14 @@ describe("collection selection compatibility", function () {
   });
 
   it("returns null for empty or invalid Zotero 10 selections", function () {
-    Zotero.Collections.get = (() => false) as typeof Zotero.Collections.get;
+    Zotero.Collections.get = (() =>
+      false) as unknown as typeof Zotero.Collections.get;
 
     expect(
       getSelectedCollection({ getSelectedCollections: () => [] }),
     ).to.equal(null);
     expect(
       getSelectedCollection({ getSelectedCollections: () => [{ id: 999 }] }),
-    ).to.equal(null);
-  });
-
-  it("falls back to the Zotero 7 singular API", function () {
-    const collection = { id: 126, name: "Legacy" } as Zotero.Collection;
-
-    expect(
-      getSelectedCollection({ getSelectedCollection: () => collection }),
-    ).to.equal(collection);
-    expect(
-      getSelectedCollection({ getSelectedCollection: () => false }),
     ).to.equal(null);
   });
 });

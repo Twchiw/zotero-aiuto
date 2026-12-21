@@ -9,17 +9,6 @@ import {
 } from "../src/modules/noteMarkdown";
 
 describe("note Markdown rendering", function () {
-  const chatMetadata = (blockId: string): LLMNoteMetadata => ({
-    schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK",
-    version: 1,
-    blockId,
-    task: "chat",
-    providerId: "openai-compat",
-    providerName: "OpenAI-compatible",
-    modelId: "test-model",
-    generatedAt: "2026-07-20T00:00:00.000Z",
-  });
-
   it("renders saved follow-up headings and formulas (#307, #264)", function () {
     const html = markdownToZoteroNoteHtml(
       "## Follow-up answer\n\nMass energy: $E=mc^2$.\n\n$$\na_b = c^2\n$$",

@@ -16,8 +16,7 @@
 
 import { BaseView } from "./BaseView";
 import { LLMEndpointManager } from "../llmEndpointManager";
-import { TaskQueueManager, TaskItem, TaskStatus, TaskType } from "../taskQueue";
-import { TaskArtifacts } from "../taskArtifacts";
+import { TaskQueueManager, TaskItem, TaskStatus } from "../taskQueue";
 import { TemplateStore } from "../templates/templateStore";
 import { MainWindow } from "./MainWindow";
 import { showSetupWizard } from "./SetupWizard";
@@ -32,9 +31,6 @@ import {
 } from "./ui/components";
 import { createIcon, type IconName } from "./ui/icons";
 import { getString } from "../../utils/locale";
-
-const LEGACY_SUMMARY_FILTER = "__legacy_summary__";
-const LEGACY_DEEP_READ_FILTER = "__legacy_deepRead__";
 
 const CORE_STATUS_FILTERS: ReadonlyArray<TaskStatus | "all"> = [
   "all",
@@ -98,7 +94,6 @@ interface TaskCardRefs {
   errorTextEl: HTMLElement;
   metaEl: HTMLElement;
   prioritizeBtn: HTMLButtonElement;
-  completeDeepReadBtn: HTMLButtonElement;
   retryBtn: HTMLButtonElement;
   abortBtn: HTMLButtonElement;
   deleteBtn: HTMLButtonElement;
@@ -112,7 +107,6 @@ interface TaskCardRefs {
   lastTypeBadgeText: string;
   lastDetailsKey: string;
   lastAborting: boolean;
-  lastCheckingDeepRead: boolean;
 }
 
 /**
@@ -128,10 +122,7 @@ export class TaskQueueView extends BaseView {
   /** 当前筛选状态 */
   private filterStatus: TaskStatus | "all" = "all";
 
-  /** 任务类型筛选: all(全部), summary(AI 总结), deepRead(AI 精读) */
-  private filterTaskType: TaskType | "all" = "all";
-
-  /** 模板筛选: all、具体 templateId 或历史兼容项 */
+  /** 模板筛选 */
   private filterTemplateId: string = "all";
 
   /** 文本搜索关键字 */
@@ -173,7 +164,6 @@ export class TaskQueueView extends BaseView {
 
   /** 正在终止 / 检查深度精读的任务集合 */
   private abortingTaskIds: Set<string> = new Set();
-  private checkingDeepReadIds: Set<string> = new Set();
 
   /**
    * 构造函数
@@ -530,9 +520,6 @@ export class TaskQueueView extends BaseView {
       // Ignore in headless test envs
     }
 
-    let hasLegacySummary = false;
-    let hasLegacyDeepRead = false;
-
     for (const task of this.tasks) {
       if (task.templateId) {
         if (!templateMap.has(task.templateId)) {
@@ -541,10 +528,6 @@ export class TaskQueueView extends BaseView {
             task.templateName || task.templateId,
           );
         }
-      } else if (task.taskType === "deepRead") {
-        hasLegacyDeepRead = true;
-      } else if (!task.taskType || task.taskType === "summary") {
-        hasLegacySummary = true;
       }
     }
 
@@ -555,19 +538,6 @@ export class TaskQueueView extends BaseView {
         label: name,
       })),
     ];
-
-    if (hasLegacySummary) {
-      options.push({
-        value: LEGACY_SUMMARY_FILTER,
-        label: getString("task-queue-type-summary-label"),
-      });
-    }
-    if (hasLegacyDeepRead) {
-      options.push({
-        value: LEGACY_DEEP_READ_FILTER,
-        label: getString("task-queue-type-deep-read-label"),
-      });
-    }
 
     return options;
   }
@@ -617,7 +587,6 @@ export class TaskQueueView extends BaseView {
   private hasActiveFilters(): boolean {
     return (
       this.filterStatus !== "all" ||
-      this.filterTaskType !== "all" ||
       this.filterTemplateId !== "all" ||
       this.searchQuery.length > 0
     );
@@ -625,7 +594,6 @@ export class TaskQueueView extends BaseView {
 
   public resetFilters(): void {
     this.filterStatus = "all";
-    this.filterTaskType = "all";
     this.filterTemplateId = "all";
     this.searchQuery = "";
     this.searchInputHandle?.setValue("");
@@ -641,23 +609,7 @@ export class TaskQueueView extends BaseView {
       filtered = filtered.filter((task) => task.status === this.filterStatus);
     }
 
-    if (this.filterTaskType !== "all") {
-      filtered = filtered.filter((task) => {
-        const taskType = task.taskType || "summary";
-        return taskType === this.filterTaskType;
-      });
-    }
-
-    if (this.filterTemplateId === LEGACY_SUMMARY_FILTER) {
-      filtered = filtered.filter(
-        (task) =>
-          !task.templateId && (!task.taskType || task.taskType === "summary"),
-      );
-    } else if (this.filterTemplateId === LEGACY_DEEP_READ_FILTER) {
-      filtered = filtered.filter(
-        (task) => !task.templateId && task.taskType === "deepRead",
-      );
-    } else if (this.filterTemplateId !== "all") {
+    if (this.filterTemplateId !== "all") {
       filtered = filtered.filter(
         (task) => task.templateId === this.filterTemplateId,
       );
@@ -846,17 +798,11 @@ export class TaskQueueView extends BaseView {
   }
 
   private getTaskTypeBadgeText(task: TaskItem): string {
-    if (task.taskType === "template") {
-      return (
-        task.templateName ||
-        task.templateId ||
-        getString("task-queue-type-template")
-      );
-    }
-    if (task.taskType === "deepRead") {
-      return getString("task-queue-type-deep-read-label");
-    }
-    return getString("task-queue-type-summary-label");
+    return (
+      task.templateName ||
+      task.templateId ||
+      getString("task-queue-type-template")
+    );
   }
 
   private buildTaskStageTooltip(task: TaskItem): string {
@@ -1074,19 +1020,6 @@ export class TaskQueueView extends BaseView {
       },
     });
 
-    const completeDeepReadBtn = createButton({
-      label: getString("task-queue-action-complete-deep-read-label"),
-      icon: "refresh",
-      variant: "secondary",
-      size: "sm",
-      title: getString("task-queue-complete-deep-read-tooltip"),
-      doc,
-      onClick: (event) => {
-        event.stopPropagation();
-        void this.handleCompleteDeepReadClick(refs);
-      },
-    });
-
     const retryBtn = createButton({
       label: getString("task-queue-action-retry-label"),
       icon: "rotate-ccw",
@@ -1126,7 +1059,6 @@ export class TaskQueueView extends BaseView {
 
     actions.appendChild(locateBtn);
     actions.appendChild(prioritizeBtn);
-    actions.appendChild(completeDeepReadBtn);
     actions.appendChild(retryBtn);
     actions.appendChild(abortBtn);
     actions.appendChild(deleteBtn);
@@ -1162,7 +1094,6 @@ export class TaskQueueView extends BaseView {
       errorTextEl,
       metaEl,
       prioritizeBtn,
-      completeDeepReadBtn,
       retryBtn,
       abortBtn,
       deleteBtn,
@@ -1176,7 +1107,6 @@ export class TaskQueueView extends BaseView {
       lastTypeBadgeText: "",
       lastDetailsKey: "\u0000",
       lastAborting: false,
-      lastCheckingDeepRead: false,
     };
 
     this.updateTaskCard(refs, task);
@@ -1401,10 +1331,7 @@ export class TaskQueueView extends BaseView {
 
     // 操作按钮显隐与状态
     const canAbort =
-      ((task.taskType || "summary") === "summary" ||
-        task.taskType === "deepRead" ||
-        task.taskType === "template") &&
-      task.status === TaskStatus.PROCESSING;
+      task.taskType === "template" && task.status === TaskStatus.PROCESSING;
     refs.abortBtn.hidden = !canAbort;
     const isAborting = this.abortingTaskIds.has(task.id);
     if (canAbort && refs.lastAborting !== isAborting) {
@@ -1422,23 +1349,6 @@ export class TaskQueueView extends BaseView {
 
     refs.retryBtn.hidden = task.status !== TaskStatus.FAILED;
 
-    const canCompleteDeepRead =
-      task.taskType === "deepRead" && task.status === TaskStatus.COMPLETED;
-    refs.completeDeepReadBtn.hidden = !canCompleteDeepRead;
-    const isChecking = this.checkingDeepReadIds.has(task.id);
-    if (canCompleteDeepRead && refs.lastCheckingDeepRead !== isChecking) {
-      refs.lastCheckingDeepRead = isChecking;
-      refs.completeDeepReadBtn.disabled = isChecking;
-      this.setButtonLabel(
-        refs.completeDeepReadBtn,
-        getString(
-          isChecking
-            ? "task-queue-action-checking-label"
-            : "task-queue-action-complete-deep-read-label",
-        ),
-      );
-    }
-
     const canPrioritize =
       task.status === TaskStatus.PENDING || task.status === TaskStatus.FAILED;
     refs.prioritizeBtn.hidden = !canPrioritize;
@@ -1452,21 +1362,6 @@ export class TaskQueueView extends BaseView {
       await this.abortTask(taskId);
     } finally {
       this.abortingTaskIds.delete(taskId);
-      const latest = this.taskCardMap.get(taskId);
-      if (latest) {
-        this.updateTaskCard(latest, latest.task);
-      }
-    }
-  }
-
-  private async handleCompleteDeepReadClick(refs: TaskCardRefs): Promise<void> {
-    const taskId = refs.task.id;
-    this.checkingDeepReadIds.add(taskId);
-    this.updateTaskCard(refs, refs.task);
-    try {
-      await this.requeueDeepReadTask(refs.task);
-    } finally {
-      this.checkingDeepReadIds.delete(taskId);
       const latest = this.taskCardMap.get(taskId);
       if (latest) {
         this.updateTaskCard(latest, latest.task);
@@ -1625,7 +1520,7 @@ export class TaskQueueView extends BaseView {
       "zotero-aiuto task error details",
       `generatedAt: ${new Date().toISOString()}`,
       `taskId: ${task.id}`,
-      `taskType: ${task.taskType || "summary"}`,
+      `taskType: ${task.taskType || "template"}`,
       `itemId: ${task.itemId}`,
       `title: ${task.title}`,
       `status: ${task.status}`,
@@ -1815,75 +1710,6 @@ export class TaskQueueView extends BaseView {
       if (this.manager) {
         await this.manager.retryTask(taskId);
       }
-    } finally {
-      this.syncFromManager();
-    }
-  }
-
-  public async requeueDeepReadTask(task: TaskItem): Promise<void> {
-    try {
-      if (!this.manager) {
-        this.manager = TaskQueueManager.getInstance();
-      }
-
-      const item = await Zotero.Items.getAsync(task.itemId);
-      if (!item) {
-        throw new Error(getString("task-queue-error-deep-read-item-not-found"));
-      }
-
-      const artifact = await TaskArtifacts.probe("deepRead", item);
-      if (artifact.probeFailed) {
-        throw new Error(
-          getString("task-queue-deep-read-integrity-probe-failed", {
-            args: { reason: artifact.reason || "probe-failed" },
-          }),
-        );
-      }
-
-      if (artifact.exists) {
-        const markedComplete =
-          await this.manager.markTaskCompletedIfArtifactReady(
-            task.id,
-            getString("task-detail-deep-read-artifact-fixed"),
-          );
-        if (markedComplete || task.status === TaskStatus.COMPLETED) {
-          this.syncFromManager();
-          new ztoolkit.ProgressWindow("zotero-aiuto", {
-            closeOnClick: true,
-            closeTime: 3000,
-          })
-            .createLine({
-              text: getString("task-queue-deep-read-complete-no-need"),
-              type: "success",
-            })
-            .show();
-          return;
-        }
-      }
-
-      await this.manager.addDeepReadTask(item, true, {
-        summaryMode: "deepRead",
-      });
-
-      new ztoolkit.ProgressWindow("zotero-aiuto", {
-        closeOnClick: true,
-        closeTime: 3000,
-      })
-        .createLine({
-          text: getString("task-queue-deep-read-integrity-checked"),
-          type: "success",
-        })
-        .show();
-    } catch (error: any) {
-      new ztoolkit.ProgressWindow("zotero-aiuto", {
-        closeOnClick: true,
-        closeTime: 5000,
-      })
-        .createLine({
-          text: error?.message || String(error),
-          type: "error",
-        })
-        .show();
     } finally {
       this.syncFromManager();
     }
@@ -2122,7 +1948,6 @@ export class TaskQueueView extends BaseView {
     this.taskCardMap?.clear();
     this.statusPills?.clear();
     this.abortingTaskIds?.clear();
-    this.checkingDeepReadIds?.clear();
     this.lastTemplateOptionsKey = "";
     this.templateSelect = null;
     this.templateSelectWrap = null;

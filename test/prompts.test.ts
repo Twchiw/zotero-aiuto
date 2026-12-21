@@ -15,8 +15,8 @@ import {
   parseChapterStructureResult,
   parseManualChapterStructure,
   parseMultiRoundPromptTemplateExport,
+  isKnownDefaultSummaryPrompt,
   serializeMultiRoundPromptTemplate,
-  shouldUpdatePrompt,
   type MultiRoundPromptTemplate,
 } from "../src/utils/prompts";
 import {
@@ -408,12 +408,21 @@ describe("multi-round prompt templates v2", function () {
       expect(message).to.not.include("请用中文回答。");
     });
 
-    it("preserves custom summary prompts even without a stored version", function () {
-      expect(
-        shouldUpdatePrompt(undefined, "请用中文总结并输出要点。"),
-      ).to.equal(false);
-      expect(shouldUpdatePrompt(undefined, DEFAULT_SUMMARY_PROMPT)).to.equal(
+    it("preserves custom summary prompts and resolves built-in defaults", function () {
+      const customPrompt = "请用中文总结并输出要点。";
+      expect(isKnownDefaultSummaryPrompt(customPrompt)).to.equal(false);
+      expect(getConfiguredSummaryPrompt(customPrompt)).to.equal(customPrompt);
+      expect(isKnownDefaultSummaryPrompt(DEFAULT_SUMMARY_PROMPT)).to.equal(
         true,
+      );
+      expect(isKnownDefaultSummaryPrompt(DEFAULT_SUMMARY_PROMPT_EN)).to.equal(
+        true,
+      );
+      expect(getConfiguredSummaryPrompt(DEFAULT_SUMMARY_PROMPT)).to.equal(
+        DEFAULT_SUMMARY_PROMPT_EN,
+      );
+      expect(getConfiguredSummaryPrompt(undefined)).to.equal(
+        DEFAULT_SUMMARY_PROMPT_EN,
       );
     });
 

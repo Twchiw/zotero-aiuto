@@ -2,7 +2,7 @@
  * 窗口脚手架布局模块
  *
  * - createUnifiedWindowScaffold: 新一代单层 macOS 毛玻璃左侧 Sidebar + 右侧主画布
- * - createMainWindowScaffold / createSettingsScaffold: 向后兼容旧导出
+ * - createMainWindowScaffold / createSettingsScaffold: 主窗口和设置窗口脚手架
  */
 
 import { createIcon, type IconName } from "../ui/icons";
@@ -458,7 +458,7 @@ export function createUnifiedWindowScaffold<T extends string>(
 }
 
 /**
- * 旧版顶部标签页脚手架（保留以向后兼容现有测试或引用）
+ * 顶部标签页脚手架
  */
 export function createMainWindowScaffold<T extends string>(
   host: HTMLElement,
@@ -587,7 +587,7 @@ export function createMainWindowScaffold<T extends string>(
 }
 
 /**
- * 旧版设置页双栏脚手架（保留以向后兼容现有测试或引用）
+ * 设置页双栏脚手架
  */
 export function createSettingsScaffold<T extends string>(
   host: HTMLElement,

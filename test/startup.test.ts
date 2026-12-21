@@ -45,14 +45,14 @@ describe("startup", function () {
       mainHost,
       [
         {
-          id: "dashboard",
-          icon: "[D]",
-          label: getString("main-window-tab-dashboard"),
+          id: "tasks",
+          icon: "[T]",
+          label: getString("main-window-tab-tasks"),
         },
         {
-          id: "summary",
+          id: "scanner",
           icon: "[S]",
-          label: getString("main-window-tab-summary"),
+          label: getString("main-window-tab-scanner"),
         },
       ],
       () => undefined,
@@ -61,21 +61,24 @@ describe("startup", function () {
       settingsHost,
       [
         {
-          id: "modelPlatform",
-          label: getString("settings-nav-model-platform"),
+          id: "modelServices",
+          label: getString("settings-nav-model-services"),
         },
-        { id: "api", label: getString("settings-nav-api") },
+        {
+          id: "automation",
+          label: getString("settings-nav-automation"),
+        },
       ],
       () => undefined,
     );
 
     const renderedText = `${mainHost.textContent || ""} ${settingsHost.textContent || ""}`;
-    assert.include(renderedText, getString("main-window-tab-dashboard"));
-    assert.include(renderedText, getString("main-window-tab-summary"));
-    assert.include(renderedText, getString("settings-nav-model-platform"));
-    assert.include(renderedText, getString("settings-nav-api"));
-    assert.notInclude(renderedText, "main-window-tab-dashboard");
-    assert.notInclude(renderedText, "settings-nav-model-platform");
+    assert.include(renderedText, getString("main-window-tab-tasks"));
+    assert.include(renderedText, getString("main-window-tab-scanner"));
+    assert.include(renderedText, getString("settings-nav-model-services"));
+    assert.include(renderedText, getString("settings-nav-automation"));
+    assert.notInclude(renderedText, "main-window-tab-tasks");
+    assert.notInclude(renderedText, "settings-nav-model-services");
   });
 
   it("renders a concrete settings subpage with localized text", function () {

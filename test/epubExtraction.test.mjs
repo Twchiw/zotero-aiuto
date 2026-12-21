@@ -33,6 +33,8 @@ function attachment(id, type, filename, dateAdded = "2026-01-01") {
     attachmentFilename: filename,
     dateAdded,
     isAttachment: () => true,
+    isFileAttachment: () => true,
+    isEPUBAttachment: () => type === "application/epub+zip",
     getFilePathAsync: async () => "/fixtures/" + filename,
   };
 }
@@ -95,7 +97,6 @@ function extractionHost({
     Zotero,
     ChromeUtils: {
       importESModule: (uri) => loadModule("esm", uri),
-      import: (uri) => loadModule("jsm", uri),
     },
     IOUtils: { exists: async () => state.exists },
     ztoolkit: { log: (...args) => calls.logs.push(args) },
@@ -180,51 +181,16 @@ function extractionHost({
   };
 }
 
-for (const native of ["esm", "jsm"]) {
-  test(`${native}: native EPUB modules load lazily and follow section order`, async () => {
-    const h = extractionHost({ native });
-    assert.deepEqual(h.calls.imports, []);
-    const text = await h.EPUBExtractor.extractTextFromAttachment(h.book);
-    assert.equal(text, "第一章\nFirst chapter.\n\n第二章\nSecond chapter.");
-    assert.equal(h.calls.closed, 1);
-    const imports = h.calls.imports.length;
-    assert.equal(imports, native === "esm" ? 1 : 2);
-    assert.equal(h.EPUBExtractor.isSupported(), true);
-    assert.equal(h.calls.imports.length, imports);
-  });
-}
-
-test("JSM-only hosts do not need importESModule", async () => {
-  const h = extractionHost({ native: "jsm" });
-  delete h.host.ChromeUtils.importESModule;
-  assert.match(
-    await h.EPUBExtractor.extractTextFromAttachment(h.book),
-    /First chapter/,
-  );
-  assert.deepEqual(h.calls.imports, ["chrome://zotero/content/EPUB.jsm"]);
-});
-
-test("Zotero 6 skips EPUB safely without importing unsupported modules", async () => {
-  const h = extractionHost({ supported: false });
-  delete h.host.ChromeUtils.importESModule;
-  assert.equal(await h.ContentExtractor.hasAnalyzableAttachment(h.item), false);
-  assert.equal(
-    await h.ContentExtractor.hasUsableAnalyzableAttachment(h.item),
-    false,
-  );
-  assert.equal(
-    await h.ContentExtractor.getUnavailableAttachmentMessage([h.item]),
-    "epub-error-unavailable",
-  );
-  await assert.rejects(
-    h.ContentExtractor.extractAnalyzableContentFromItem(h.item, false),
-    {
-      name: "EPUBExtractionError",
-      message: "epub-error-unavailable",
-      suppressTaskRetry: true,
-    },
-  );
+test("native EPUB module loads lazily and follows section order", async () => {
+  const h = extractionHost({ native: "esm" });
   assert.deepEqual(h.calls.imports, []);
+  const text = await h.EPUBExtractor.extractTextFromAttachment(h.book);
+  assert.equal(text, "第一章\nFirst chapter.\n\n第二章\nSecond chapter.");
+  assert.equal(h.calls.closed, 1);
+  const imports = h.calls.imports.length;
+  assert.equal(imports, 1);
+  assert.equal(h.EPUBExtractor.isSupported(), true);
+  assert.equal(h.calls.imports.length, imports);
 });
 
 test("missing ChromeUtils, removed modules, and incompatible exports disable only EPUB", async () => {
@@ -250,15 +216,19 @@ test("missing ChromeUtils, removed modules, and incompatible exports disable onl
   }
 });
 
-test("attachment detection works without isEPUBAttachment on the host", () => {
+test("attachment detection uses Zotero's native EPUB predicate", () => {
   const h = extractionHost();
   assert.equal(h.EPUBExtractor.isEpubAttachment(h.book), true);
   assert.equal(
     h.EPUBExtractor.isEpubAttachment(attachment(2, "", "CHAPTER.EPUB")),
-    true,
+    false,
   );
   assert.equal(
-    h.EPUBExtractor.isEpubAttachment({ isAttachment: () => false }),
+    h.EPUBExtractor.isEpubAttachment({
+      isAttachment: () => false,
+      isFileAttachment: () => false,
+      isEPUBAttachment: () => false,
+    }),
     false,
   );
   assert.equal(
@@ -270,7 +240,7 @@ test("attachment detection works without isEPUBAttachment on the host", () => {
 });
 
 test("linked URLs do not access file-only attachment properties", async () => {
-  const h = extractionHost({ supported: false });
+  const h = extractionHost();
   h.state.attachments = [
     {
       id: 2,
@@ -389,24 +359,6 @@ test("PDF stays preferred and preserves its selected input policy on old and new
     assert.deepEqual(h.calls.modes, ["mineru"]);
     assert.deepEqual(h.calls.imports, []);
   }
-});
-
-test("old hosts continue analyzing webpage snapshots with an unsupported EPUB present", async () => {
-  const h = extractionHost({ supported: false });
-  const snapshot = attachment(2, "text/html", "snapshot.html");
-  h.state.attachments.push(snapshot);
-  assert.equal(
-    await h.ContentExtractor.hasUsableAnalyzableAttachment(h.item),
-    true,
-  );
-  const result = await h.ContentExtractor.extractAnalyzableContentFromItem(
-    h.item,
-    true,
-    "base64",
-  );
-  assert.equal(result.kind, "web-snapshot");
-  assert.equal(result.content, "SNAPSHOT_TEXT");
-  assert.deepEqual(h.calls.imports, []);
 });
 
 test("the oldest EPUB is available to scanning and read as text under every PDF policy", async () => {

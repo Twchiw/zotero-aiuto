@@ -1,7 +1,7 @@
 /**
  * 通用 UI 组件库（macOS Sequoia 设计系统）
  *
- * - 完整向后兼容既有导出函数（createStyledButton、createFormGroup、createInput、
+ * - 统一组件导出函数（createStyledButton、createFormGroup、createInput、
  *   createTextarea、createSelect、createCheckbox、createSlider、createSectionTitle、
  *   createNotice、createCard、ButtonSize、CardType）。
  * - 新增标准现代组件（createButton、createToggleSwitch、createSegmentedControl、
@@ -72,7 +72,7 @@ function getDefaultDoc(doc?: Document): Document {
 }
 
 /**
- * 按钮尺寸配置（向后兼容）
+ * 按钮尺寸配置
  */
 export type ButtonSize = "small" | "medium" | "large";
 
@@ -151,7 +151,7 @@ export function createButton(options: ButtonOptions): HTMLButtonElement {
 }
 
 /**
- * 将旧版十六进制/颜色名映射到语义按钮变体
+ * 将颜色值映射到语义按钮变体
  */
 function inferButtonVariant(color: string): ButtonVariant {
   const normalized = (color || "").trim().toLowerCase();
@@ -188,7 +188,7 @@ function inferButtonVariant(color: string): ButtonVariant {
 }
 
 /**
- * 创建带悬停效果的按钮（向后兼容接口，底层切换为 macOS .ai-btn）
+ * 创建带悬停效果的按钮
  */
 export function createStyledButton(
   text: string,
@@ -220,7 +220,7 @@ export function createStyledButton(
 }
 
 /**
- * 创建表单组（向后兼容）
+ * 创建表单组
  */
 export function createFormGroup(
   label: string,
@@ -255,7 +255,7 @@ export function createFormGroup(
 }
 
 /**
- * 创建输入框（向后兼容）
+ * 创建输入框
  */
 export function createInput(
   id: string,
@@ -278,7 +278,7 @@ export function createInput(
 }
 
 /**
- * 创建多行文本框（向后兼容）
+ * 创建多行文本框
  */
 export function createTextarea(
   id: string,
@@ -829,7 +829,7 @@ export function createToggleSwitch(
 }
 
 /**
- * 创建复选框（向后兼容：保留 #setting-${id} 原生 checkbox，视觉渲染为 ToggleSwitch）
+ * 创建复选框，保留 #setting-${id} 原生 checkbox 并使用 ToggleSwitch 视觉渲染
  */
 export function createCheckbox(
   id: string,
@@ -864,7 +864,7 @@ export function createCheckbox(
 }
 
 /**
- * 创建滑块 + 数值显示（向后兼容）
+ * 创建滑块和数值显示
  */
 export function createSlider(
   id: string,
@@ -904,7 +904,7 @@ export function createSlider(
   return container;
 }
 
-/** 创建分节标题（向后兼容） */
+/** 创建分节标题 */
 export function createSectionTitle(
   text: string,
   targetDoc?: Document,
@@ -920,7 +920,7 @@ export function createSectionTitle(
   });
 }
 
-/** 信息条（向后兼容，支持暗黑模式） */
+/** 信息条，支持暗黑模式 */
 export function createNotice(
   html: string,
   type: "info" | "warn" | "error" | "success" = "info",
@@ -966,7 +966,7 @@ interface CardOptions {
 }
 
 /**
- * 创建统一卡片组件（向后兼容）
+ * 创建统一卡片组件
  */
 export function createCard(
   type: CardType,

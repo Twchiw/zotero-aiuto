@@ -12,11 +12,6 @@ type NativeEPUBConstructor = {
   prototype: NativeEPUB;
 };
 
-type EPUBModuleLoader = {
-  importESModule?: (uri: string) => { EPUB?: unknown };
-  import?: (uri: string) => { EPUB?: unknown };
-};
-
 export class EPUBExtractionError extends Error {
   public readonly suppressTaskRetry = true;
 
@@ -35,28 +30,17 @@ export class EPUBExtractor {
   }
 
   public static isEpubAttachment(attachment: Zotero.Item): boolean {
-    if (!attachment?.isAttachment?.()) return false;
-    if (
-      typeof attachment.isFileAttachment === "function" &&
-      !attachment.isFileAttachment()
-    ) {
+    if (!attachment.isAttachment() || !attachment.isFileAttachment()) {
       return false;
     }
-    // Do not require isEPUBAttachment(), which is absent on older Zotero hosts.
-    return (
-      String(attachment.attachmentContentType || "").toLowerCase() ===
-        "application/epub+zip" ||
-      String(attachment.attachmentFilename || "")
-        .toLowerCase()
-        .endsWith(".epub")
-    );
+    return attachment.isEPUBAttachment();
   }
 
   public static async getOldestEpubAttachment(
     item: Zotero.Item,
   ): Promise<Zotero.Item | null> {
     const attachments = await Promise.all(
-      (item.getAttachments?.() || []).map((id) => Zotero.Items.getAsync(id)),
+      item.getAttachments().map((id) => Zotero.Items.getAsync(id)),
     );
     const epubAttachments = attachments.filter(
       (attachment): attachment is Zotero.Item =>
@@ -86,12 +70,9 @@ export class EPUBExtractor {
     let reader: NativeEPUB | undefined;
     const sections: string[] = [];
     try {
-      const path =
-        (await attachment.getFilePathAsync?.()) || attachment.getFilePath?.();
+      const path = await attachment.getFilePathAsync();
       throwIfAborted(abortSignal);
-      const exists =
-        path &&
-        (typeof IOUtils === "undefined" || (await IOUtils.exists(path)));
+      const exists = path && (await IOUtils.exists(path));
       throwIfAborted(abortSignal);
       if (!path || !exists) {
         throw new EPUBExtractionError(getString("epub-error-file-unavailable"));
@@ -142,39 +123,23 @@ export class EPUBExtractor {
   private static getNativeEPUB(): NativeEPUBConstructor | null {
     if (this.nativeEPUB !== undefined) return this.nativeEPUB;
     this.nativeEPUB = null;
-    // Zotero 6 has no EPUB support. Probe a native capability before importing
-    // optional chrome modules; never load them during plugin initialization.
-    if (
-      typeof Zotero.Fulltext?.indexEPUB !== "function" ||
-      typeof ChromeUtils === "undefined"
-    ) {
-      return null;
-    }
-
-    const loader = ChromeUtils as unknown as EPUBModuleLoader;
-    const loadModules = [
-      () => loader.importESModule?.("chrome://zotero/content/EPUB.mjs"),
-      () => loader.import?.("chrome://zotero/content/EPUB.jsm"),
-    ];
-    for (const load of loadModules) {
-      try {
-        const Reader = load()?.EPUB as NativeEPUBConstructor | undefined;
-        if (
-          typeof Reader === "function" &&
-          typeof Reader.prototype?.getSectionDocuments === "function" &&
-          typeof Reader.prototype?.close === "function"
-        ) {
-          this.nativeEPUB = Reader;
-          break;
-        }
-      } catch {
-        // Zotero 7 uses JSM; newer hosts use ESM. Either module may be absent.
+    try {
+      const Reader = ChromeUtils.importESModule(
+        "chrome://zotero/content/EPUB.mjs",
+      ).EPUB as NativeEPUBConstructor;
+      if (
+        typeof Reader !== "function" ||
+        typeof Reader.prototype?.getSectionDocuments !== "function" ||
+        typeof Reader.prototype?.close !== "function"
+      ) {
+        ztoolkit.log(
+          "[EPUBExtractor] Native EPUB module has an invalid export",
+        );
+        return null;
       }
-    }
-    if (!this.nativeEPUB) {
-      ztoolkit.log(
-        "[EPUBExtractor] Native EPUB module unavailable; EPUB analysis disabled.",
-      );
+      this.nativeEPUB = Reader;
+    } catch (error) {
+      ztoolkit.log("[EPUBExtractor] Native EPUB module unavailable", error);
     }
     return this.nativeEPUB;
   }

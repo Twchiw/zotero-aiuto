@@ -11,39 +11,18 @@ import { getPref } from "./prefs";
  *
  * 主要职责:
  * 1. 定义和维护默认的论文总结提示词模板
- * 2. 管理提示词版本,支持自动升级机制
+ * 2. 提供提示词构建和格式化工具函数
  * 3. 提供提示词构建和格式化工具函数
  * 4. 确保提示词的一致性和可维护性
  *
  * 设计理念:
  * - 集中管理:所有提示词相关代码集中在此模块,便于修改和维护
- * - 版本控制:通过版本号机制,支持提示词的平滑升级
  * - 灵活扩展:提供工具函数,支持动态构建提示词
  * - 国际化友好:提示词结构清晰,易于翻译和本地化
  *
  * @module prompts
  * @author AI-Butler Team
  */
-
-/**
- * 提示词版本号
- *
- * 版本管理策略:
- * - 每次修改默认提示词时,必须递增此版本号
- * - 插件启动时会检查用户的提示词版本
- * - 如果用户使用旧版本且未自定义,会自动升级到新版本
- *
- * 升级触发条件:
- * 1. 用户的提示词版本号小于当前版本号
- * 2. 用户未进行过自定义修改(或修改内容与旧版本默认值一致)
- *
- * 版本变更记录:
- * - v1: 初始版本,包含角色定义、任务说明、输出要求
- * - v2: 将公式格式要求移动到系统提示词,默认总结模板不再重复声明
- *
- * @const {number} PROMPT_VERSION 当前提示词版本号
- */
-export const PROMPT_VERSION = 3;
 
 /**
  * 默认的论文总结提示词模板
@@ -138,16 +117,7 @@ function getCurrentLocaleTag(): string {
     // Ignore and fall back below.
   }
 
-  // Last fallback: infer from the already-loaded UI translation. This keeps
-  // existing tests and older Zotero builds working when no locale API is
-  // available in the current context.
-  try {
-    return getString("settings-image-summary-default-language") === "English"
-      ? "en-US"
-      : "zh-CN";
-  } catch {
-    return "zh-CN";
-  }
+  return "zh-CN";
 }
 
 export function getResolvedDefaultPromptLanguage(): ResolvedDefaultPromptLanguage {
@@ -167,12 +137,6 @@ function shouldUseEnglishDefaultPrompts(): boolean {
 export const DEFAULT_SUMMARY_PROMPT = `帮我用中文讲一下这篇论文，讲的越详细越好，我有这个领域的通用基础，但是没有这个小方向的基础。输出的时候只包含关于论文的讲解，不要包含寒暄的内容。开始时先用一段话总结这篇论文的核心内容。`;
 
 export const DEFAULT_SUMMARY_PROMPT_EN = `Explain this paper in English in as much detail as possible. I have general background knowledge in this field, but not necessarily in this specific subarea. Only output the explanation of the paper; do not include greetings or small talk. Start with one paragraph summarizing the core idea of the paper.`;
-
-const LEGACY_DEFAULT_SUMMARY_PROMPTS = [
-  `帮我用中文讲一下这篇论文，讲的越详细越好，我有这个领域的通用基础，但是没有这个小方向的基础。输出的时候只包含关于论文的讲解，不要包含寒暄的内容。开始时先用一段话总结这篇论文的核心内容。如果有公式，应该用$内联公式$和$$行间公式$$格式。`,
-  `# 角色\n您好，我是您的AI管家。我将为您 meticulously 地阅读这篇论文，并为您整理一份详尽的笔记。\n\n# 任务\n请为我分析下方提供的学术论文，并生成一份包含以下三个部分的综合性总结：\n\n### 第一部分：核心摘要\n请用一个段落高度概括论文的核心内容，包括研究问题、方法、关键发现和主要结论，让我能迅速掌握论文的精髓。\n\n### 第二部分：章节详解\n请识别并划分论文的主要章节（如引言、方法、结果、讨论等），并为每个章节提供一个清晰的标题和详细的内容总结。\n\n### 第三部分：创新与局限\n请根据论文内容，分析并总结其主要创新点和存在的局限性，并指出未来可能的研究方向。\n\n# 输出要求\n- 结构清晰，逻辑严谨。\n- 语言精炼，准确传达。\n- 请使用中文进行回答。`,
-  `# 角色\n您好，我是您的 zotero-aiuto。我将为您 meticulously 地阅读这篇论文，并为您整理一份详尽的笔记。\n\n# 任务\n请为我分析下方提供的学术论文，并生成一份包含以下三个部分的综合性总结：\n\n### 第一部分：核心摘要\n请用一个段落高度概括论文的核心内容，包括研究问题、方法、关键发现和主要结论，让我能迅速掌握论文的精髓。\n\n### 第二部分：章节详解\n请识别并划分论文的主要章节（如引言、方法、结果、讨论等），并为每个章节提供一个清晰的标题和详细的内容总结。\n\n### 第三部分：创新与局限\n请根据论文内容，分析并总结其主要创新点和存在的局限性，并指出未来可能的研究方向。\n\n# 输出要求\n- 结构清晰，逻辑严谨。\n- 语言精炼，准确传达。\n- 请使用中文进行回答。`,
-];
 
 /**
  * 系统角色提示词
@@ -257,7 +221,6 @@ export function isKnownDefaultSummaryPrompt(value?: string): boolean {
   return isKnownDefaultPrompt(value, [
     DEFAULT_SUMMARY_PROMPT,
     DEFAULT_SUMMARY_PROMPT_EN,
-    ...LEGACY_DEFAULT_SUMMARY_PROMPTS,
   ]);
 }
 
@@ -265,70 +228,7 @@ export function getConfiguredSummaryPrompt(value?: string): string {
   return resolveConfiguredDefaultPrompt(value, getDefaultSummaryPrompt(), [
     DEFAULT_SUMMARY_PROMPT,
     DEFAULT_SUMMARY_PROMPT_EN,
-    ...LEGACY_DEFAULT_SUMMARY_PROMPTS,
   ]);
-}
-
-/**
- * 检查是否需要更新用户的提示词
- *
- * 判断逻辑:
- * 1. 如果用户没有提示词版本号记录,需要更新(首次使用或旧版本插件)
- * 2. 如果用户的版本号低于当前版本,需要更新(版本过时)
- *
- * 更新策略:
- * - 自动更新:仅当用户使用默认提示词且未自定义时
- * - 保留自定义:如果用户修改过提示词,不会被自动覆盖
- *
- * 使用场景:
- * - 插件启动时的配置初始化
- * - 检测并执行提示词版本升级
- *
- * @param currentPromptVersion 用户当前的提示词版本号
- * @param currentPrompt 用户当前的提示词内容(可选,用于高级判断)
- * @returns 如果需要更新返回 true,否则返回 false
- *
- * @example
- * ```typescript
- * const version = getPref("promptVersion");
- * const prompt = getPref("summaryPrompt");
- *
- * if (shouldUpdatePrompt(version, prompt)) {
- *   setPref("summaryPrompt", getDefaultSummaryPrompt());
- *   setPref("promptVersion", PROMPT_VERSION);
- * }
- * ```
- */
-export function shouldUpdatePrompt(
-  currentPromptVersion?: number,
-  currentPrompt?: string,
-): boolean {
-  const normalizedPrompt = currentPrompt?.trim();
-  const isDefaultLikePrompt =
-    !normalizedPrompt ||
-    normalizedPrompt === DEFAULT_SUMMARY_PROMPT ||
-    normalizedPrompt === DEFAULT_SUMMARY_PROMPT_EN ||
-    LEGACY_DEFAULT_SUMMARY_PROMPTS.includes(normalizedPrompt);
-
-  if (!isDefaultLikePrompt) {
-    return false;
-  }
-
-  // 没有版本号、版本过时，或默认提示词语言改变时迁移到当前默认值。
-  if (
-    currentPromptVersion === undefined ||
-    currentPromptVersion < PROMPT_VERSION
-  ) {
-    return true;
-  }
-
-  // If the user kept a built-in default prompt, allow the active default
-  // prompt language (auto / zh-CN / en-US) to refresh it even when the
-  // template version itself did not change.
-  return (
-    normalizePromptForDefaultComparison(normalizedPrompt || "") !==
-    normalizePromptForDefaultComparison(getDefaultSummaryPrompt())
-  );
 }
 
 // ================================================================
@@ -654,10 +554,7 @@ export function parseMultiRoundPromptTemplateExport(
       "\u5bfc\u5165\u5185\u5bb9\u5fc5\u987b\u662f JSON \u5bf9\u8c61",
     );
   }
-  if (
-    parsed.schema !== MULTI_ROUND_PROMPT_TEMPLATE_SCHEMA &&
-    parsed.schema !== "zotero-ai-butler.multi-round-prompt-template"
-  ) {
+  if (parsed.schema !== MULTI_ROUND_PROMPT_TEMPLATE_SCHEMA) {
     throw new Error("\u6a21\u677f JSON schema \u4e0d\u5339\u914d");
   }
   if (parsed.version !== MULTI_ROUND_PROMPT_TEMPLATE_EXPORT_VERSION) {

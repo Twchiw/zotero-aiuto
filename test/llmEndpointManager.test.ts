@@ -12,28 +12,6 @@ const prefKeys = [
   "maxApiSwitchCount",
   "reasoningEffort",
   "pdfProcessMode",
-  "provider",
-  "openaiApiUrl",
-  "openaiApiKey",
-  "openaiApiModel",
-  "openaiCompatApiUrl",
-  "openaiCompatApiKey",
-  "openaiCompatModel",
-  "geminiApiUrl",
-  "geminiApiKey",
-  "geminiModel",
-  "anthropicApiUrl",
-  "anthropicApiKey",
-  "anthropicModel",
-  "openRouterApiUrl",
-  "openRouterApiKey",
-  "openRouterModel",
-  "volcanoArkApiUrl",
-  "volcanoArkApiKey",
-  "volcanoArkModel",
-  "ollamaApiUrl",
-  "ollamaApiKey",
-  "ollamaModel",
 ];
 
 function prefName(key: string): string {
@@ -75,75 +53,6 @@ describe("LLMEndpointManager", function () {
     }
   });
 
-  it("migrates an empty endpoint list from legacy provider prefs", function () {
-    Zotero.Prefs.set(prefName("llmEndpoints"), "[]", true);
-    Zotero.Prefs.set(prefName("provider"), "openai-compat", true);
-    Zotero.Prefs.set(
-      prefName("openaiCompatApiUrl"),
-      "https://example.test/v1/chat/completions",
-      true,
-    );
-    Zotero.Prefs.set(prefName("openaiCompatApiKey"), "sk-legacy", true);
-    Zotero.Prefs.set(prefName("openaiCompatModel"), "legacy-model", true);
-
-    const endpoints = LLMEndpointManager.getEndpoints();
-
-    expect(endpoints).to.have.length(1);
-    expect(endpoints[0]).to.include({
-      id: "endpoint-legacy-primary",
-      providerType: "openai-compat",
-      apiUrl: "https://example.test/v1/chat/completions",
-      apiKey: "sk-legacy",
-      model: "legacy-model",
-      reasoningEffort: "default",
-      enabled: true,
-    });
-  });
-
-  it("defaults official OpenAI endpoints to medium reasoning effort", function () {
-    Zotero.Prefs.set(prefName("llmEndpoints"), "[]", true);
-    Zotero.Prefs.set(prefName("provider"), "openai", true);
-
-    const endpoints = LLMEndpointManager.getEndpoints();
-
-    expect(endpoints[0]).to.include({
-      providerType: "openai",
-      reasoningEffort: "medium",
-    });
-  });
-
-  it("syncs the migrated legacy endpoint from current provider prefs", function () {
-    LLMEndpointManager.saveEndpoints([
-      {
-        ...makeEndpoint("endpoint-legacy-primary"),
-        apiKey: "",
-        model: "",
-      },
-    ]);
-    Zotero.Prefs.set(prefName("provider"), "google", true);
-    Zotero.Prefs.set(
-      prefName("geminiApiUrl"),
-      "https://generativelanguage.googleapis.com",
-      true,
-    );
-    Zotero.Prefs.set(prefName("geminiApiKey"), "gemini-key", true);
-    Zotero.Prefs.set(prefName("geminiModel"), "gemini-test-model", true);
-
-    const synced = LLMEndpointManager.syncLegacyPrimaryEndpointFromPrefs();
-    const endpoints = LLMEndpointManager.getEndpoints();
-
-    expect(synced).not.to.equal(null);
-    expect(synced!).to.include({
-      id: "endpoint-legacy-primary",
-      providerType: "google",
-      apiKey: "gemini-key",
-      model: "gemini-test-model",
-      enabled: true,
-    });
-    expect(endpoints).to.have.length(1);
-    expect(LLMEndpointManager.isEndpointUsable(endpoints[0])).to.equal(true);
-  });
-
   it("defaults only the official Chat Completions URL when a stored model is empty", function () {
     const official = LLMEndpointManager.createEndpoint("openai-compat");
     expect(official.model).to.equal("gpt-6-luna");
@@ -161,25 +70,6 @@ describe("LLMEndpointManager", function () {
     expect(
       LLMEndpointManager.getEndpoints().map((endpoint) => endpoint.model),
     ).to.deep.equal(["gpt-6-luna", "", "gpt-3.5-turbo"]);
-  });
-
-  it("does not overwrite manually created endpoints during legacy sync", function () {
-    LLMEndpointManager.saveEndpoints([makeEndpoint("manual")]);
-    Zotero.Prefs.set(prefName("provider"), "google", true);
-    Zotero.Prefs.set(prefName("geminiApiKey"), "gemini-key", true);
-    Zotero.Prefs.set(prefName("geminiModel"), "gemini-test-model", true);
-
-    const synced = LLMEndpointManager.syncLegacyPrimaryEndpointFromPrefs();
-    const endpoints = LLMEndpointManager.getEndpoints();
-
-    expect(synced).to.equal(null);
-    expect(endpoints).to.have.length(1);
-    expect(endpoints[0]).to.include({
-      id: "manual",
-      providerType: "openai",
-      apiKey: "sk-manual",
-      model: "gpt-5",
-    });
   });
 
   it("normalizes stored reasoning effort values", function () {

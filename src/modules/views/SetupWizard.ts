@@ -1,4 +1,4 @@
-import LLMClient from "../llmClient";
+import LLMService from "../llmService";
 import { getString } from "../../utils/locale";
 import {
   createButton,
@@ -843,7 +843,7 @@ async function fetchSetupPresetModels(
   status.textContent = getString("setup-wizard-fetching-models-status");
 
   try {
-    const models = await LLMClient.listModels(preset.endpoint.providerType, {
+    const models = await LLMService.listModels(preset.endpoint.providerType, {
       apiUrl: preset.endpoint.apiUrl,
       apiKey,
       model: modelInput.value.trim() || preset.endpoint.model,

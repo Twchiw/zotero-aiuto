@@ -29,7 +29,6 @@ import { LLMIncompleteError } from "./llmproviders/shared/completion";
 import { config } from "../../package.json";
 import { getString } from "../utils/locale";
 import { getPref } from "../utils/prefs";
-import { NoteGenerator } from "./noteGenerator";
 import { ContentExtractor } from "./contentExtractor";
 import { PDFExtractor, PDFTextExtractionError } from "./pdfExtractor";
 import type {
@@ -38,11 +37,6 @@ import type {
 } from "./llmproviders/types";
 import type { LLMApiAttemptDiagnostic } from "./llmService";
 import { isAbortError } from "./llmproviders/shared/requestAbort";
-import { TaskArtifacts, type FixedTaskArtifactType } from "./taskArtifacts";
-import {
-  BUILTIN_DEEP_READ_TEMPLATE_ID,
-  BUILTIN_SUMMARY_TEMPLATE_ID,
-} from "./templates/builtinTemplates";
 import { executeTemplate } from "./templates/templateEngine";
 import { TemplateStore } from "./templates/templateStore";
 import type {
@@ -63,51 +57,6 @@ function logTaskQueue(...args: Parameters<ZToolkit["log"]>): void {
   }
 }
 
-/** 旧版本已持久化的无 PDF 附件错误标识。 */
-function getLegacyNoPdfErrorMessage(): string {
-  return String.fromCodePoint(
-    35813,
-    26465,
-    30446,
-    27809,
-    26377,
-    32,
-    80,
-    68,
-    70,
-    32,
-    38468,
-    20214,
-    65292,
-    26080,
-    27861,
-    36827,
-    34892,
-    32,
-    65,
-    73,
-    32,
-    20998,
-    26512,
-    12290,
-    35831,
-    20808,
-    20026,
-    35813,
-    25991,
-    29486,
-    28155,
-    21152,
-    32,
-    80,
-    68,
-    70,
-    32,
-    25991,
-    20214,
-    12290,
-  );
-}
 function getNoPdfErrorMessage(): string {
   return getString("content-error-no-analyzable-attachment");
 }
@@ -202,7 +151,7 @@ export enum TaskStatus {
 /**
  * 任务类型枚举
  */
-export type TaskType = "summary" | "deepRead" | "template";
+export type TaskType = "template";
 
 export type TaskCreationSource = "auto" | "manual";
 export type TaskSource = TaskCreationSource;
@@ -232,7 +181,6 @@ export interface AddAutoTemplatePipelineOptions {
 }
 
 export interface TaskOptions {
-  summaryMode?: string;
   forceOverwrite?: boolean;
   /** auto 表示自动扫描创建；用户手动/批量扫描不设置或设为 manual。 */
   source?: TaskCreationSource;
@@ -299,7 +247,7 @@ export interface TaskItem {
   retryCount: number; // 已重试次数
   maxRetries: number; // 最大重试次数
   duration?: number; // 处理耗时(秒)
-  /** 任务类型: summary / deepRead / template */
+  /** 任务类型 */
   taskType?: TaskType;
   /** 关联的模板 ID */
   templateId?: string;
@@ -332,18 +280,6 @@ export interface TaskItem {
   options?: TaskOptions;
 }
 
-export function getSummaryTaskId(itemId: number): string {
-  return `summary-task-${itemId}`;
-}
-
-export function getDeepReadTaskId(itemId: number): string {
-  return `deepread-task-${itemId}`;
-}
-
-export function getLegacySummaryTaskId(itemId: number): string {
-  return `task-${itemId}`;
-}
-
 export function getTemplateTaskId(
   itemId: number,
   templateId: string,
@@ -360,34 +296,6 @@ let pipelineRunSequence = 0;
 export function generatePipelineRunId(itemId: number): string {
   pipelineRunSequence += 1;
   return `pipe-${itemId}-${Date.now()}-${pipelineRunSequence}`;
-}
-
-export function getEffectiveTaskType(
-  task: Pick<TaskItem, "taskType">,
-): TaskType {
-  return task.taskType || "summary";
-}
-
-type AutoSuppressibleTaskType = "summary" | "deepRead";
-
-type DeletedFixedTaskRecord = {
-  key: string;
-  itemId: number;
-  taskType: AutoSuppressibleTaskType;
-  deletedAt: string;
-};
-
-function isAutoSuppressibleTaskType(
-  taskType: TaskType,
-): taskType is AutoSuppressibleTaskType {
-  return taskType === "summary" || taskType === "deepRead";
-}
-
-function getDeletedFixedTaskKey(
-  itemId: number,
-  taskType: AutoSuppressibleTaskType,
-): string {
-  return `${itemId}:${taskType}`;
 }
 
 /**
@@ -485,12 +393,6 @@ export class TaskQueueManager {
   /** 最近一次加载到的持久化快照时间 */
   private lastLoadedSnapshotAt: string | null = null;
 
-  /** 用户主动删除的自动总结/精读任务，避免自动扫描跨窗口重新入队。 */
-  private deletedFixedTasks: Map<string, DeletedFixedTaskRecord> = new Map();
-
-  /** 本上下文已由用户显式重新入队而清除的删除标记。 */
-  private clearedDeletedFixedTaskKeys: Set<string> = new Set();
-
   /** 批量入队期间暂停新批次调度和跨窗口快照覆盖。 */
   private activeEnqueueBatches = 0;
 
@@ -526,181 +428,6 @@ export class TaskQueueManager {
       TaskQueueManager.instance = new TaskQueueManager();
     }
     return TaskQueueManager.instance;
-  }
-
-  private async requeueExistingFixedTask(
-    task: TaskItem,
-    item: Zotero.Item,
-    artifactType: FixedTaskArtifactType,
-    priority: boolean,
-    options?: TaskItem["options"],
-    workflowStage?: string,
-    batch?: TaskEnqueueBatch,
-  ): Promise<boolean> {
-    if (task.status === TaskStatus.PROCESSING) {
-      logTaskQueue(`任务正在执行，跳过重复入队: ${task.id}`);
-      return false;
-    }
-
-    const createdAt = task.createdAt;
-    if (task.status === TaskStatus.COMPLETED) {
-      const shouldRegenerate = await this.shouldRegenerateCompletedTask(
-        task,
-        item,
-        artifactType,
-        options,
-      );
-      if (task.status !== TaskStatus.COMPLETED || task.createdAt !== createdAt)
-        return false;
-      if (!shouldRegenerate) {
-        logTaskQueue(`任务已完成且真实产物仍可用，跳过入队: ${task.id}`);
-        return false;
-      }
-
-      logTaskQueue(`任务已完成但需要重新生成，重新入队: ${task.id}`);
-      this.resetTaskForEnqueue(task, priority, options, workflowStage);
-      await this.saveEnqueueChanges(batch);
-      if (artifactType === "summary" || artifactType === "deepRead") {
-        this.notifySummaryTaskEnqueued(task, batch);
-      }
-      return true;
-    }
-
-    if (task.status === TaskStatus.FAILED) {
-      const shouldSkip = await this.shouldSkipNewFixedTaskForExistingArtifact(
-        item,
-        artifactType,
-        options,
-      );
-      if (task.status !== TaskStatus.FAILED || task.createdAt !== createdAt)
-        return false;
-      if (shouldSkip) {
-        logTaskQueue(
-          `失败任务已有可用产物且当前策略为跳过，标记完成: ${task.id}`,
-        );
-        task.status = TaskStatus.COMPLETED;
-        task.progress = 100;
-        task.error = undefined;
-        task.errorDetails = undefined;
-        task.retryCount = 0;
-        task.startedAt = undefined;
-        task.completedAt = new Date();
-        task.duration = 0;
-        task.options = options;
-        task.workflowStage = getString("task-detail-artifact-exists-skipped");
-        await this.saveEnqueueChanges(batch);
-        this.notifyEnqueueChange(
-          task.id,
-          () => {
-            this.notifyProgress(
-              task.id,
-              100,
-              getString("task-progress-artifact-exists-skipped"),
-            );
-            this.notifyComplete(task.id, true);
-          },
-          batch,
-        );
-        return false;
-      }
-
-      logTaskQueue(`失败任务重新入队: ${task.id}`);
-      this.resetTaskForEnqueue(task, priority, options, workflowStage);
-      await this.saveEnqueueChanges(batch);
-      if (artifactType === "summary" || artifactType === "deepRead") {
-        this.notifySummaryTaskEnqueued(task, batch);
-      }
-      return true;
-    }
-
-    task.status =
-      priority || task.status === TaskStatus.PRIORITY
-        ? TaskStatus.PRIORITY
-        : TaskStatus.PENDING;
-    task.options = options;
-    task.createdAt = new Date();
-    if (workflowStage !== undefined) {
-      task.workflowStage = workflowStage;
-    }
-    await this.saveEnqueueChanges(batch);
-    logTaskQueue(`更新已排队任务: ${task.id}`);
-    return true;
-  }
-
-  private async shouldRegenerateCompletedTask(
-    task: TaskItem,
-    item: Zotero.Item,
-    artifactType: FixedTaskArtifactType,
-    options?: TaskItem["options"],
-  ): Promise<boolean> {
-    const artifact = await TaskArtifacts.probe(artifactType, item);
-    const policyRequiresRegeneration = this.shouldRegenerateWhenArtifactExists(
-      artifactType,
-      options,
-    );
-
-    if (artifact.probeFailed) {
-      logTaskQueue(
-        `[zotero-aiuto] 任务 ${task.id} 产物探测失败，按策略决定是否重新生成: ${artifact.reason || "unknown"}`,
-      );
-      return policyRequiresRegeneration;
-    }
-
-    if (!artifact.exists) {
-      logTaskQueue(
-        `[zotero-aiuto] 任务 ${task.id} 的真实产物缺失，重新生成: ${artifact.reason || "missing"}`,
-      );
-      return true;
-    }
-
-    return policyRequiresRegeneration;
-  }
-
-  private shouldRegenerateWhenArtifactExists(
-    artifactType: FixedTaskArtifactType,
-    options?: TaskItem["options"],
-  ): boolean {
-    if (artifactType === "summary" || artifactType === "deepRead") {
-      if (options?.forceOverwrite) {
-        return true;
-      }
-      const policy = (
-        (getPref("noteStrategy" as any) as string) || "skip"
-      ).toLowerCase();
-      return policy === "overwrite" || policy === "append";
-    }
-
-    return false;
-  }
-
-  private async shouldSkipNewFixedTaskForExistingArtifact(
-    item: Zotero.Item,
-    artifactType: FixedTaskArtifactType,
-    options?: TaskItem["options"],
-  ): Promise<boolean> {
-    const artifact = await TaskArtifacts.probe(artifactType, item);
-    if (artifact.probeFailed || !artifact.exists) {
-      return false;
-    }
-
-    return !this.shouldRegenerateWhenArtifactExists(artifactType, options);
-  }
-
-  private async recordSkippedCompletedTask(
-    task: TaskItem,
-    message: string,
-    batch?: TaskEnqueueBatch,
-  ): Promise<void> {
-    this.tasks.set(task.id, task);
-    await this.saveEnqueueChanges(batch);
-    this.notifyEnqueueChange(
-      task.id,
-      () => {
-        this.notifyProgress(task.id, 100, message);
-        this.notifyComplete(task.id, true);
-      },
-      batch,
-    );
   }
 
   private resetTaskForEnqueue(
@@ -1005,280 +732,7 @@ export class TaskQueueManager {
     }
   }
 
-  private notifySummaryTaskEnqueued(
-    task: TaskItem,
-    batch?: TaskEnqueueBatch,
-  ): void {
-    if (task.taskType && task.taskType !== "summary") {
-      return;
-    }
-    if (!this.progressCallbacks) {
-      return;
-    }
-    this.notifyEnqueueChange(
-      task.id,
-      () => {
-        this.notifyProgress(task.id, task.progress, "AI summary queued");
-      },
-      batch,
-    );
-  }
-
   // ==================== 任务管理 ====================
-
-  private async hasUsableTaskSource(item: Zotero.Item): Promise<boolean> {
-    if (!isQueueableAiSourceItem(item)) {
-      logTaskQueue(`[zotero-aiuto] 跳过非顶层文献 AI 任务: ${item.id}`);
-      throw new Error(getInvalidAiSourceItemMessage());
-    }
-    return ContentExtractor.hasUsableAnalyzableAttachment(item);
-  }
-
-  /**
-   * 添加单个任务到队列
-   *
-   * @param item Zotero 文献条目
-   * @param priority 是否优先处理
-   * @returns 任务ID
-   */
-  public async addTask(
-    item: Zotero.Item,
-    priority: boolean = false,
-    options?: TaskOptions,
-  ): Promise<string> {
-    if (!(await this.hasUsableTaskSource(item))) {
-      throw new Error(
-        await ContentExtractor.getUnavailableAttachmentMessage([item]),
-      );
-    }
-    return this.enqueueTask(item, priority, options);
-  }
-
-  private async enqueueTask(
-    item: Zotero.Item,
-    priority: boolean,
-    options?: TaskOptions,
-    batch?: TaskEnqueueBatch,
-  ): Promise<string> {
-    if (options?.summaryMode && options.summaryMode !== "single") {
-      return this.enqueueDeepReadTask(item, priority, options, batch);
-    }
-
-    const summaryOptions = {
-      ...(options || {}),
-      summaryMode: "single",
-    };
-
-    const taskId = getSummaryTaskId(item.id);
-    if (
-      summaryOptions.source === "auto" &&
-      (batch
-        ? this.deletedFixedTasks.has(getDeletedFixedTaskKey(item.id, "summary"))
-        : this.isAutoCreationSuppressed(item.id, "summary"))
-    ) {
-      logTaskQueue(`自动扫描 AI 总结已被用户删除过，跳过入队: ${taskId}`);
-      return taskId;
-    }
-    if (summaryOptions.source !== "auto") {
-      this.clearDeletedFixedTask(item.id, "summary");
-    }
-
-    const legacyTaskId = getLegacySummaryTaskId(item.id);
-    if (!this.tasks.has(taskId) && this.tasks.has(legacyTaskId)) {
-      const legacyTask = this.tasks.get(legacyTaskId)!;
-      this.tasks.delete(legacyTaskId);
-      legacyTask.id = taskId;
-      legacyTask.taskType = "summary";
-      this.tasks.set(taskId, legacyTask);
-      this.notifyRemoved(legacyTaskId);
-    }
-
-    // 检查是否已存在
-    if (this.tasks.has(taskId)) {
-      const existingTask = this.tasks.get(taskId)!;
-      const shouldRun = await this.requeueExistingFixedTask(
-        existingTask,
-        item,
-        "summary",
-        priority,
-        summaryOptions,
-        undefined,
-        batch,
-      );
-      if (!shouldRun) {
-        return taskId;
-      }
-
-      this.startEnqueuedTask(taskId, priority, batch);
-      return taskId;
-    }
-
-    if (
-      await this.shouldSkipNewFixedTaskForExistingArtifact(
-        item,
-        "summary",
-        summaryOptions,
-      )
-    ) {
-      logTaskQueue(`AI 总结已存在且当前策略为跳过，跳过入队: ${taskId}`);
-      await this.recordSkippedCompletedTask(
-        {
-          id: taskId,
-          itemId: item.id,
-          title: item.getField("title") as string,
-          status: TaskStatus.COMPLETED,
-          progress: 100,
-          createdAt: new Date(),
-          completedAt: new Date(),
-          retryCount: 0,
-          maxRetries: parseInt(getPref("maxRetries") as string) || 3,
-          taskType: "summary",
-          workflowStage: getString("task-detail-artifact-exists-skipped"),
-          options: summaryOptions,
-          duration: 0,
-        },
-        "AI summary already exists; skipped",
-        batch,
-      );
-      return taskId;
-    }
-
-    // 创建任务项
-    const task: TaskItem = {
-      id: taskId,
-      itemId: item.id,
-      title: item.getField("title") as string,
-      status: priority ? TaskStatus.PRIORITY : TaskStatus.PENDING,
-      progress: 0,
-      createdAt: new Date(),
-      retryCount: 0,
-      maxRetries: parseInt(getPref("maxRetries") as string) || 3,
-      taskType: "summary",
-      workflowStage: getString("task-stage-waiting-summary"),
-      options: summaryOptions,
-    };
-
-    this.tasks.set(taskId, task);
-    await this.saveEnqueueChanges(batch);
-    this.notifySummaryTaskEnqueued(task, batch);
-
-    logTaskQueue(`添加任务: ${task.title} (${taskId})`);
-
-    this.startEnqueuedTask(taskId, priority, batch);
-
-    return taskId;
-  }
-
-  public async addDeepReadTask(
-    item: Zotero.Item,
-    priority: boolean = false,
-    options?: TaskOptions,
-  ): Promise<string> {
-    if (!(await this.hasUsableTaskSource(item))) {
-      throw new Error(
-        await ContentExtractor.getUnavailableAttachmentMessage([item]),
-      );
-    }
-    return this.enqueueDeepReadTask(item, priority, options);
-  }
-
-  private async enqueueDeepReadTask(
-    item: Zotero.Item,
-    priority: boolean,
-    options?: TaskOptions,
-    batch?: TaskEnqueueBatch,
-  ): Promise<string> {
-    const taskId = getDeepReadTaskId(item.id);
-    const deepReadOptions = {
-      ...(options || {}),
-      summaryMode: "deepRead",
-    };
-    if (
-      deepReadOptions.source === "auto" &&
-      (batch
-        ? this.deletedFixedTasks.has(
-            getDeletedFixedTaskKey(item.id, "deepRead"),
-          )
-        : this.isAutoCreationSuppressed(item.id, "deepRead"))
-    ) {
-      logTaskQueue(`自动扫描 AI 精读已被用户删除过，跳过入队: ${taskId}`);
-      return taskId;
-    }
-    if (deepReadOptions.source !== "auto") {
-      this.clearDeletedFixedTask(item.id, "deepRead");
-    }
-
-    if (this.tasks.has(taskId)) {
-      const existingTask = this.tasks.get(taskId)!;
-      const shouldRun = await this.requeueExistingFixedTask(
-        existingTask,
-        item,
-        "deepRead",
-        priority,
-        deepReadOptions,
-        getString("task-stage-waiting-deep-read"),
-        batch,
-      );
-      if (!shouldRun) return taskId;
-
-      this.startEnqueuedTask(taskId, priority, batch);
-      return taskId;
-    }
-
-    if (
-      await this.shouldSkipNewFixedTaskForExistingArtifact(
-        item,
-        "deepRead",
-        deepReadOptions,
-      )
-    ) {
-      logTaskQueue(`AI 精读已存在且当前策略为跳过，跳过入队: ${taskId}`);
-      await this.recordSkippedCompletedTask(
-        {
-          id: taskId,
-          itemId: item.id,
-          title: item.getField("title") as string,
-          status: TaskStatus.COMPLETED,
-          progress: 100,
-          createdAt: new Date(),
-          completedAt: new Date(),
-          retryCount: 0,
-          maxRetries: parseInt(getPref("maxRetries") as string) || 3,
-          taskType: "deepRead",
-          workflowStage: getString("task-detail-artifact-exists-skipped"),
-          options: deepReadOptions,
-          duration: 0,
-        },
-        "AI deep read already exists; skipped",
-        batch,
-      );
-      return taskId;
-    }
-
-    const task: TaskItem = {
-      id: taskId,
-      itemId: item.id,
-      title: item.getField("title") as string,
-      status: priority ? TaskStatus.PRIORITY : TaskStatus.PENDING,
-      progress: 0,
-      createdAt: new Date(),
-      retryCount: 0,
-      maxRetries: 1,
-      taskType: "deepRead",
-      workflowStage: getString("task-stage-waiting-deep-read"),
-      options: deepReadOptions,
-    };
-
-    this.tasks.set(taskId, task);
-    await this.saveEnqueueChanges(batch);
-    this.notifySummaryTaskEnqueued(task, batch);
-
-    logTaskQueue(`添加 AI 精读任务: ${task.title} (${taskId})`);
-
-    this.startEnqueuedTask(taskId, priority, batch);
-
-    return taskId;
-  }
 
   /**
    * 添加单个模板任务到队列
@@ -1498,36 +952,6 @@ export class TaskQueueManager {
     });
   }
 
-  /**
-   * 批量添加任务
-   *
-   * @param items Zotero 文献条目数组
-   * @param priority 是否优先处理
-   * @param options 总结/精读模式及入队策略
-   * @returns 有可用分析附件的条目的任务ID数组；无可用附件的条目不入队
-   */
-  public async addTasks(
-    items: Zotero.Item[],
-    priority: boolean = false,
-    options?: TaskOptions,
-  ): Promise<string[]> {
-    const taskIds = await this.enqueueTaskBatch(
-      items,
-      priority,
-      async (item, batch) => {
-        if (!(await this.hasUsableTaskSource(item))) return undefined;
-        return this.enqueueTask(item, priority, options, batch);
-      },
-    );
-    const skippedCount = items.length - taskIds.length;
-    if (skippedCount > 0) {
-      logTaskQueue(
-        `[zotero-aiuto] 跳过 ${skippedCount} 篇无可用分析附件的文献`,
-      );
-    }
-    return taskIds;
-  }
-
   /** 统一批量入队的保存、UI 让步和调度恢复。 */
   private async enqueueTaskBatch(
     items: Zotero.Item[],
@@ -1545,8 +969,6 @@ export class TaskQueueManager {
       notifications: new Map(),
     };
     this.activeEnqueueBatches++;
-    this.mergeStoredDeletedFixedTasks();
-
     try {
       for (const [index, item] of items.entries()) {
         const taskId = await enqueue(item, batch);
@@ -1584,31 +1006,19 @@ export class TaskQueueManager {
    *
    * 用于批量删除 zotero-aiuto 笔记时同步移除旧任务，再按需要重新入普通队列。
    */
-  public async clearTasksForItems(
-    itemIds: Iterable<number>,
-    taskTypes?: Iterable<TaskType>,
-  ): Promise<number> {
+  public async clearTasksForItems(itemIds: Iterable<number>): Promise<number> {
     const itemIdSet = new Set(itemIds);
     if (itemIdSet.size === 0) {
       return 0;
     }
 
-    const taskTypeSet = taskTypes ? new Set(taskTypes) : null;
     const removedIds: string[] = [];
     let removedCount = 0;
 
     for (const [taskId, task] of Array.from(this.tasks.entries())) {
       if (!itemIdSet.has(task.itemId)) continue;
 
-      const taskType = task.taskType || "summary";
-      if (taskTypeSet && !taskTypeSet.has(taskType)) continue;
-
-      if (
-        task.status === TaskStatus.PROCESSING &&
-        (taskType === "summary" ||
-          taskType === "deepRead" ||
-          taskType === "template")
-      ) {
+      if (task.status === TaskStatus.PROCESSING) {
         const controller = this.taskAbortControllers.get(taskId);
         controller?.abort(getString("provider-error-aborted"));
       }
@@ -1649,8 +1059,6 @@ export class TaskQueueManager {
     if (!task) {
       return;
     }
-
-    this.markDeletedFixedTask(task);
 
     if (task.status === TaskStatus.PROCESSING) {
       this.abortingTasks.add(taskId);
@@ -1784,110 +1192,6 @@ export class TaskQueueManager {
     }
   }
 
-  private async markRelatedFixedTasksCompleted(
-    sourceTask: TaskItem,
-    taskType: "summary" | "deepRead",
-    message: string,
-  ): Promise<void> {
-    for (const task of this.tasks.values()) {
-      if (task.id === sourceTask.id) continue;
-      if (task.itemId !== sourceTask.itemId) continue;
-      if (getEffectiveTaskType(task) !== taskType) continue;
-      if (task.status === TaskStatus.COMPLETED) continue;
-      if (task.status === TaskStatus.PROCESSING) continue;
-      if (
-        this.processingTasks.has(task.id) ||
-        this.taskAbortControllers.has(task.id)
-      )
-        continue;
-      if (this.shouldRegenerateWhenArtifactExists(taskType, task.options))
-        continue;
-
-      task.status = TaskStatus.COMPLETED;
-      task.progress = 100;
-      task.error = undefined;
-      task.errorDetails = undefined;
-      task.retryCount = 0;
-      task.startedAt = undefined;
-      task.completedAt = new Date();
-      task.duration = 0;
-      task.workflowStage = getString("task-queue-status-completed");
-      task.stage = "completed";
-      task.stageLabel = getString("task-queue-status-completed");
-      task.stageDetail = undefined;
-      task.stageUpdatedAt = new Date();
-      this.processingTasks.delete(task.id);
-      this.abortingTasks.delete(task.id);
-      this.taskAbortControllers.delete(task.id);
-      this.notifyProgress(task.id, 100, message);
-      this.notifyComplete(task.id, true);
-      this.notifyStream(task.id, { type: "finish" });
-      logTaskQueue(
-        `同一文献的重复任务产物已完整，修正为完成: ${task.title} (${task.id})`,
-      );
-    }
-  }
-
-  public async markTaskCompletedIfArtifactReady(
-    taskId: string,
-    message = getString("task-progress-artifact-ready-completed"),
-  ): Promise<boolean> {
-    const task = this.tasks.get(taskId);
-    if (!task || task.status === TaskStatus.COMPLETED) return false;
-
-    const taskType = getEffectiveTaskType(task);
-    if (taskType !== "summary" && taskType !== "deepRead") return false;
-
-    const initialStatus = task.status;
-    const createdAt = task.createdAt;
-    const startedAt = task.startedAt;
-    const canReconcile = () =>
-      this.tasks.get(taskId) === task &&
-      task.status === initialStatus &&
-      task.createdAt === createdAt &&
-      task.startedAt === startedAt &&
-      task.status !== TaskStatus.PROCESSING &&
-      !this.processingTasks.has(taskId) &&
-      !this.taskAbortControllers.has(taskId) &&
-      !this.shouldRegenerateWhenArtifactExists(taskType, task.options);
-    if (!canReconcile()) return false;
-
-    const item = await Zotero.Items.getAsync(task.itemId);
-    if (!item) return false;
-
-    const artifact = await TaskArtifacts.probe(taskType, item as Zotero.Item);
-    // The queue can start, replace or remove the task during either await.
-    if (artifact.probeFailed || !artifact.exists || !canReconcile())
-      return false;
-
-    task.status = TaskStatus.COMPLETED;
-    task.progress = 100;
-    task.error = undefined;
-    task.errorDetails = undefined;
-    task.retryCount = 0;
-    task.startedAt = undefined;
-    task.completedAt = new Date();
-    task.duration = 0;
-    task.workflowStage = getString("task-queue-status-completed");
-    task.stage = "completed";
-    task.stageLabel = getString("task-queue-status-completed");
-    task.stageDetail = undefined;
-    task.stageUpdatedAt = new Date();
-    this.processingTasks.delete(taskId);
-    this.abortingTasks.delete(taskId);
-    this.taskAbortControllers.delete(taskId);
-
-    await this.markRelatedFixedTasksCompleted(task, taskType, message);
-    await this.saveToStorage();
-    this.notifyProgress(taskId, 100, message);
-    this.notifyComplete(taskId, true);
-    this.notifyStream(taskId, { type: "finish" });
-    logTaskQueue(
-      `任务产物已完整，修正任务状态为完成: ${task.title} (${taskId})`,
-    );
-    return true;
-  }
-
   /**
    * 终止正在执行的 AI 总结 / AI 精读任务
    *
@@ -1897,15 +1201,6 @@ export class TaskQueueManager {
     const task = this.tasks.get(taskId);
     if (!task || task.status !== TaskStatus.PROCESSING) {
       return;
-    }
-
-    const taskType = task.taskType || "summary";
-    if (
-      taskType !== "summary" &&
-      taskType !== "deepRead" &&
-      taskType !== "template"
-    ) {
-      throw new Error(getString("task-error-abort-unsupported-type"));
     }
 
     this.abortingTasks.add(taskId);
@@ -2039,38 +1334,6 @@ export class TaskQueueManager {
     return this.tasks.get(taskId);
   }
 
-  public isAutoCreationSuppressed(
-    itemId: number,
-    taskType: AutoSuppressibleTaskType,
-  ): boolean {
-    this.mergeStoredDeletedFixedTasks();
-    return this.deletedFixedTasks.has(getDeletedFixedTaskKey(itemId, taskType));
-  }
-
-  private markDeletedFixedTask(task: TaskItem): void {
-    const taskType = getEffectiveTaskType(task);
-    if (!isAutoSuppressibleTaskType(taskType)) return;
-
-    const key = getDeletedFixedTaskKey(task.itemId, taskType);
-    this.clearedDeletedFixedTaskKeys.delete(key);
-    this.deletedFixedTasks.set(key, {
-      key,
-      itemId: task.itemId,
-      taskType,
-      deletedAt: new Date().toISOString(),
-    });
-  }
-
-  private clearDeletedFixedTask(
-    itemId: number,
-    taskType: AutoSuppressibleTaskType,
-  ): void {
-    const key = getDeletedFixedTaskKey(itemId, taskType);
-    // 保存时统一合并其他窗口的删除记录；当前显式入队的键优先。
-    this.deletedFixedTasks.delete(key);
-    this.clearedDeletedFixedTaskKeys.add(key);
-  }
-
   // ==================== 执行器控制 ====================
 
   /**
@@ -2193,12 +1456,10 @@ export class TaskQueueManager {
       return false;
     }
 
-    this.mergeStoredDeletedFixedTasks();
     const hasRunnableTask = this.getAllTasks().some(
       (task) =>
-        (task.status === TaskStatus.PRIORITY ||
-          task.status === TaskStatus.PENDING) &&
-        !this.isTaskDeletedByUser(task),
+        task.status === TaskStatus.PRIORITY ||
+        task.status === TaskStatus.PENDING,
     );
     if (!hasRunnableTask) {
       return false;
@@ -2231,8 +1492,6 @@ export class TaskQueueManager {
     const progressedPipelineIds = new Set<string>();
 
     try {
-      this.mergeStoredDeletedFixedTasks();
-
       // 先推进已失败/被阻断前置依赖的阻断传播
       const preBlocked = this.propagatePipelineBlocking();
       if (preBlocked.length > 0) {
@@ -2257,7 +1516,6 @@ export class TaskQueueManager {
           (task) =>
             (task.status === TaskStatus.PRIORITY ||
               task.status === TaskStatus.PENDING) &&
-            !this.isTaskDeletedByUser(task) &&
             this.isTaskPipelineEligible(task),
         )
         .sort((a, b) => {
@@ -2373,17 +1631,6 @@ export class TaskQueueManager {
     if (!task) {
       return false;
     }
-    this.mergeStoredDeletedFixedTasks();
-    if (this.isTaskDeletedByUser(task)) {
-      this.tasks.delete(taskId);
-      this.processingTasks.delete(taskId);
-      this.taskAbortControllers.delete(taskId);
-      this.abortingTasks.delete(taskId);
-      await this.saveToStorage();
-      this.notifyRemoved(taskId);
-      return false;
-    }
-
     // 防止任务被重复执行（竞态条件保护）
     // 如果任务已在处理中或已完成/已跳过/已阻断，跳过执行
     if (
@@ -2430,21 +1677,12 @@ export class TaskQueueManager {
     this.taskAbortControllers.set(taskId, abortController);
     await this.saveToStorage();
     const isTemplateTask = task.taskType === "template";
-    const isDeepReadTask = task.taskType === "deepRead";
-    const startedMessage = isTemplateTask
-      ? getString("task-started-template", {
-          args: { name: task.templateName || task.templateId || "" },
-        })
-      : isDeepReadTask
-        ? getString("task-started-deep-read")
-        : getString("task-started-summary");
-    const startedLabel = isTemplateTask
-      ? getString("task-stage-processing-template", {
-          args: { name: task.templateName || task.templateId || "" },
-        })
-      : isDeepReadTask
-        ? getString("task-stage-processing-deep-read")
-        : getString("task-stage-processing-summary");
+    const startedMessage = getString("task-started-template", {
+      args: { name: task.templateName || task.templateId || "" },
+    });
+    const startedLabel = getString("task-stage-processing-template", {
+      args: { name: task.templateName || task.templateId || "" },
+    });
     this.updateTaskProgress(task, task.progress, startedMessage, {
       stage: "preparing",
       label: startedLabel,
@@ -2593,126 +1831,11 @@ export class TaskQueueManager {
         return false;
       }
 
-      // 检查是否有可分析附件
-      this.updateTaskProgress(
-        task,
-        5,
-        getString("task-detail-checking-pdf-attachment"),
-        {
-          stage: "pdf-checking",
-          label: getString("progress-pdf-checking"),
-          detail: getString("task-detail-checking-pdf-attachment"),
-        },
+      throw new Error(
+        getString("task-error-template-not-found", {
+          args: { templateId: task.templateId || "" },
+        }),
       );
-      const hasAnalyzable =
-        await ContentExtractor.hasAnalyzableAttachment(item);
-      if (!hasAnalyzable) {
-        throw new Error(getNoPdfErrorMessage());
-      }
-
-      // 调用 NoteGenerator 生成笔记
-      await NoteGenerator.generateNoteForItem(
-        item,
-        undefined, // 不使用输出窗口,通过流式回调转发
-        (message: string, progress: number, meta?: TaskProgressMeta) => {
-          // 更新任务进度
-          this.updateTaskProgress(task, progress, message, meta);
-        },
-        (chunk: string) => {
-          if (this.abortingTasks.has(taskId)) {
-            return;
-          }
-          // 将增量内容广播给监听者
-          try {
-            this.notifyStream(taskId, { type: "chunk", chunk });
-          } catch (e) {
-            logTaskQueue(`流式内容广播失败: ${e}`);
-          }
-        },
-        {
-          ...(task.options || {}),
-          abortSignal: abortController.signal,
-        },
-      );
-
-      const artifactType: FixedTaskArtifactType =
-        task.taskType === "deepRead" ? "deepRead" : "summary";
-      const artifact = await TaskArtifacts.probe(artifactType, item);
-      if (!artifact.exists) {
-        if (
-          artifactType === "deepRead" &&
-          artifact.reason === "deep-read-slots-incomplete"
-        ) {
-          task.status = TaskStatus.FAILED;
-          task.progress = Math.min(task.progress || 0, 95);
-          task.completedAt = new Date();
-          task.duration = task.startedAt
-            ? Math.floor(
-                (task.completedAt.getTime() - task.startedAt.getTime()) / 1000,
-              )
-            : undefined;
-          task.error = getString("task-error-deep-read-incomplete-stop");
-          task.errorDetails = `Deep-read artifact incomplete after one execution: ${artifact.reason || "incomplete"}.`;
-          this.updateTaskProgress(task, task.progress, task.error, {
-            stage: "failed",
-            label: getString("progress-deepread-incomplete"),
-            detail: task.errorDetails,
-          });
-          this.notifyComplete(taskId, false, task.error);
-          this.notifyStream(taskId, { type: "error" });
-          logTaskQueue(
-            `AI 精读未完整，停止自动补全以避免重复 API 调用: ${task.title} (${taskId})`,
-          );
-          return false;
-        }
-
-        throw new Error(
-          artifactType === "deepRead"
-            ? getString("task-detail-deep-read-artifact-incomplete", {
-                args: { reason: artifact.reason || "incomplete" },
-              })
-            : getString("task-detail-summary-artifact-incomplete", {
-                args: { reason: artifact.reason || "incomplete" },
-              }),
-        );
-      }
-
-      if (this.abortingTasks.has(taskId) || abortController.signal.aborted) {
-        throw new Error(getString("provider-error-aborted"));
-      }
-
-      // 任务成功完成
-      task.status = TaskStatus.COMPLETED;
-      this.updateTaskProgress(
-        task,
-        100,
-        getString("task-queue-detail-task-completed"),
-        {
-          stage: "completed",
-          label: getString("progress-completed"),
-          detail: getString("task-detail-completed", {
-            args: { title: task.title },
-          }),
-        },
-      );
-      task.completedAt = new Date();
-      task.duration = Math.floor(
-        (task.completedAt.getTime() - task.startedAt!.getTime()) / 1000,
-      );
-
-      logTaskQueue(`任务完成: ${task.title} (耗时${task.duration}秒)`);
-      await this.markRelatedFixedTasksCompleted(
-        task,
-        artifactType,
-        artifactType === "deepRead"
-          ? getString("task-detail-deep-read-artifact-fixed")
-          : getString("task-detail-summary-artifact-fixed"),
-      );
-      await this.saveToStorage();
-      this.notifyComplete(taskId, true);
-      // 发送结束事件
-      this.notifyStream(taskId, { type: "finish" });
-      return false; // 非快速失败，计入批次
     } catch (error: any) {
       // 任务失败
       if (error instanceof LLMIncompleteError)
@@ -2728,9 +1851,7 @@ export class TaskQueueManager {
       const suppressTaskRetry = this.shouldSuppressTaskRetry(error, task);
 
       // 无 PDF 附件错误直接标记失败，不重试（用户需要手动添加 PDF）
-      const isNoPdfError =
-        task.error === getNoPdfErrorMessage() ||
-        task.error === getLegacyNoPdfErrorMessage();
+      const isNoPdfError = task.error === getNoPdfErrorMessage();
       const isTemplateNotFound =
         task.taskType === "template" &&
         task.error ===
@@ -2878,13 +1999,7 @@ export class TaskQueueManager {
       return true;
     }
 
-    // Summary tasks report 40% right before entering the model call. If an
-    // error happens after that point, a queue-level retry would just multiply
-    // real API requests beyond the model-platform attempt cap.
-    return (
-      (!task?.taskType || task.taskType === "summary") &&
-      (task?.progress || 0) >= 40
-    );
+    return (task?.progress || 0) >= 40;
   }
 
   private buildTaskErrorDetails(
@@ -2916,7 +2031,7 @@ export class TaskQueueManager {
       "zotero-aiuto task error details",
       `generatedAt: ${new Date().toISOString()}`,
       `taskId: ${task.id}`,
-      `taskType: ${task.taskType || "summary"}`,
+      `taskType: ${task.taskType || "template"}`,
       `itemId: ${task.itemId}`,
       `title: ${task.title}`,
       `status: ${task.status}`,
@@ -3145,73 +2260,6 @@ export class TaskQueueManager {
 
   // ==================== 持久化 ====================
 
-  private isTaskDeletedByUser(task: TaskItem): boolean {
-    const taskType = getEffectiveTaskType(task);
-    if (!isAutoSuppressibleTaskType(taskType)) return false;
-    return this.deletedFixedTasks.has(
-      getDeletedFixedTaskKey(task.itemId, taskType),
-    );
-  }
-
-  private dropDeletedFixedTasksFromMemory(): void {
-    for (const task of Array.from(this.tasks.values())) {
-      if (!this.isTaskDeletedByUser(task)) continue;
-      this.tasks.delete(task.id);
-      this.processingTasks.delete(task.id);
-      this.taskAbortControllers.delete(task.id);
-      this.abortingTasks.delete(task.id);
-      this.notifyRemoved(task.id);
-    }
-  }
-
-  private loadDeletedFixedTasksFromData(data: any): void {
-    this.deletedFixedTasks.clear();
-    for (const raw of data?.deletedFixedTasks || []) {
-      const itemId = Number(raw?.itemId);
-      const taskType = String(raw?.taskType || "") as TaskType;
-      if (!Number.isFinite(itemId)) continue;
-      if (!isAutoSuppressibleTaskType(taskType)) continue;
-      const key = getDeletedFixedTaskKey(itemId, taskType);
-      this.deletedFixedTasks.set(key, {
-        key,
-        itemId,
-        taskType,
-        deletedAt:
-          typeof raw?.deletedAt === "string"
-            ? raw.deletedAt
-            : new Date().toISOString(),
-      });
-    }
-  }
-
-  private mergeStoredDeletedFixedTasks(): void {
-    try {
-      const stored = Zotero.Prefs.get(TASK_QUEUE_PREF, true) as string;
-      if (!stored) return;
-      const data = JSON.parse(stored);
-      for (const raw of data?.deletedFixedTasks || []) {
-        const itemId = Number(raw?.itemId);
-        const taskType = String(raw?.taskType || "") as TaskType;
-        if (!Number.isFinite(itemId)) continue;
-        if (!isAutoSuppressibleTaskType(taskType)) continue;
-        const key = getDeletedFixedTaskKey(itemId, taskType);
-        if (this.clearedDeletedFixedTaskKeys.has(key)) continue;
-        if (this.deletedFixedTasks.has(key)) continue;
-        this.deletedFixedTasks.set(key, {
-          key,
-          itemId,
-          taskType,
-          deletedAt:
-            typeof raw?.deletedAt === "string"
-              ? raw.deletedAt
-              : new Date().toISOString(),
-        });
-      }
-    } catch {
-      // Ignore malformed snapshots; normal task loading will report them.
-    }
-  }
-
   /**
    * 从持久化存储加载任务队列
    *
@@ -3237,23 +2285,15 @@ export class TaskQueueManager {
         return;
       }
 
-      this.loadDeletedFixedTasksFromData(data);
-
-      // 恢复任务数据（向下兼容映射旧 summary / deepRead 任务的 templateId）
+      // 只恢复当前模板任务格式。
       this.tasks.clear();
       for (const taskData of data.tasks || []) {
-        const legacyTaskType = (taskData.taskType || "summary") as TaskType;
-        const mappedTemplateId =
-          taskData.templateId ||
-          (legacyTaskType === "deepRead"
-            ? BUILTIN_DEEP_READ_TEMPLATE_ID
-            : legacyTaskType === "summary"
-              ? BUILTIN_SUMMARY_TEMPLATE_ID
-              : undefined);
+        if (taskData?.taskType !== "template" || !taskData?.templateId) {
+          continue;
+        }
         const task: TaskItem = {
           ...taskData,
-          taskType: legacyTaskType,
-          ...(mappedTemplateId ? { templateId: mappedTemplateId } : {}),
+          taskType: "template",
           createdAt: new Date(taskData.createdAt),
           startedAt: taskData.startedAt
             ? new Date(taskData.startedAt)
@@ -3266,7 +2306,6 @@ export class TaskQueueManager {
             : undefined,
         };
 
-        // 插件重启恢复时，处理中任务无法继续执行，改为待处理重新排队
         if (resetProcessingTasks && task.status === TaskStatus.PROCESSING) {
           task.status = TaskStatus.PENDING;
           task.progress = 0;
@@ -3302,17 +2341,13 @@ export class TaskQueueManager {
     if (this.isShutDown) return;
     try {
       const savedAt = new Date().toISOString();
-      this.mergeStoredDeletedFixedTasks();
-      this.dropDeletedFixedTasksFromMemory();
       const data = {
         tasks: Array.from(this.tasks.values()),
-        deletedFixedTasks: Array.from(this.deletedFixedTasks.values()),
         savedAt,
       };
 
       Zotero.Prefs.set(TASK_QUEUE_PREF, JSON.stringify(data), true);
       this.lastLoadedSnapshotAt = savedAt;
-      this.clearedDeletedFixedTaskKeys.clear();
     } catch (error) {
       logTaskQueue(`保存任务队列失败: ${error}`);
     }

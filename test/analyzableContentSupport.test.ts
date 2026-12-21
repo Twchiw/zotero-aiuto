@@ -58,7 +58,7 @@ describe("analyzable content source support", function () {
       isAttachment: () => true,
       getField: () => "Older Snapshot",
       getFilePathAsync: async () => snapshotPath,
-    } as Zotero.Item;
+    } as unknown as Zotero.Item;
     const newerSnapshot = {
       id: 2,
       dateAdded: "2024-02-01T00:00:00Z",
@@ -66,7 +66,7 @@ describe("analyzable content source support", function () {
       isAttachment: () => true,
       getField: () => "Newer Snapshot",
       getFilePathAsync: async () => getTempPath("zotero-aiuto-newer.html"),
-    } as Zotero.Item;
+    } as unknown as Zotero.Item;
     attachments.set(1, olderSnapshot);
     attachments.set(2, newerSnapshot);
 
@@ -109,7 +109,7 @@ describe("analyzable content source support", function () {
       isAttachment: () => true,
       getField: () => "PDF",
       getFilePathAsync: async () => getTempPath("paper.pdf"),
-    } as Zotero.Item;
+    } as unknown as Zotero.Item;
     const item = { getAttachments: () => [10] } as Zotero.Item;
 
     PDFExtractor.getAllPdfAttachments = async () => [pdf];

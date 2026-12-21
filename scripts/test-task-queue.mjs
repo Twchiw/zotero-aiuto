@@ -9,9 +9,6 @@ const outfile = path.join(directory, "queue-suite.cjs");
 await build({
   stdin: {
     contents: [
-      "taskQueue.artifact-requeue",
-      "taskQueue.batch-enqueue",
-      "taskQueue.source-filter",
       "taskQueue.settings-resume",
       "taskQueue.pipeline",
       "autoScanManager",
@@ -27,7 +24,7 @@ await build({
   platform: "node",
   format: "cjs",
   define: { __env__: '"test"' },
-  // Imports initialize the theme singleton and the older artifact suite uses prefs.
+  // Imports initialize the theme singleton. All preferences stay in memory.
   // All preferences stay in memory; neither Zotero nor API requests are started.
   banner: {
     js: `const fixturePrefs = new Map();

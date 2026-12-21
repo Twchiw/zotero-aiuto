@@ -48,25 +48,26 @@ function pdfModeLabel(raw: unknown): string {
 }
 function getChanges(values: SetupPresetValues): SetupPresetChange[] {
   const endpoints = LLMEndpointManager.getEndpoints();
+  const currentEndpoint = endpoints[0];
   const currentTop =
-    endpoints[0]?.name || getString("setup-preset-value-not-configured");
+    currentEndpoint?.name || getString("setup-preset-value-not-configured");
   return [
     {
       label: getString("setup-preset-change-ai-platform"),
-      before: providerLabel(getPref("provider")),
+      before: providerLabel(currentEndpoint?.providerType),
       after: getString("setup-preset-deepseek-provider-after"),
     },
     {
       label: getString("setup-preset-change-deepseek-api-url"),
       before: String(
-        getPref("openaiCompatApiUrl") || getString("setup-preset-value-empty"),
+        currentEndpoint?.apiUrl || getString("setup-preset-value-empty"),
       ),
       after: DEEPSEEK_API_URL,
     },
     {
       label: getString("setup-preset-change-deepseek-model"),
       before: String(
-        getPref("openaiCompatModel") || getString("setup-preset-value-empty"),
+        currentEndpoint?.model || getString("setup-preset-value-empty"),
       ),
       after: values.model || DEEPSEEK_MODEL,
     },
@@ -137,10 +138,6 @@ function apply(values: SetupPresetValues): void {
     (endpoint) => endpoint.id !== DEEPSEEK_ENDPOINT_ID,
   );
 
-  setPref("provider", "openai-compat");
-  setPref("openaiCompatApiUrl", DEEPSEEK_API_URL);
-  setPref("openaiCompatApiKey", trimmedKey);
-  setPref("openaiCompatModel", model);
   setPref("llmRoutingStrategy", "priority");
   setPref("pdfProcessMode", "text");
   setPref("autoScan", true);

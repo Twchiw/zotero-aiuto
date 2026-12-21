@@ -18,7 +18,7 @@ describe("collectionAiNoteCleaner & aiNoteClassifier regression", function () {
   let prevZotero: unknown;
   let prevCollections: unknown;
   let notes: Map<number, MockNote>;
-  let clearedCalls: Array<{ itemIds: number[]; types: string[] }>;
+  let clearedCalls: Array<{ itemIds: number[] }>;
   let originalGetInstance: typeof TaskQueueManager.getInstance;
 
   function makeNote(id: number, tags: string[], html: string): MockNote {
@@ -47,12 +47,10 @@ describe("collectionAiNoteCleaner & aiNoteClassifier regression", function () {
     originalGetInstance = TaskQueueManager.getInstance;
     TaskQueueManager.getInstance = () =>
       ({
-        clearTasksForItems: async (itemIds: number[], types: string[]) => {
-          clearedCalls.push({ itemIds, types });
-          return types.length;
+        clearTasksForItems: async (itemIds: number[]) => {
+          clearedCalls.push({ itemIds });
+          return itemIds.length;
         },
-        addTask: async () => "legacy-summary",
-        addDeepReadTask: async () => "legacy-deepread",
         addTemplateTask: async () => "tpl-task",
       }) as unknown as TaskQueueManager;
 
@@ -156,11 +154,7 @@ describe("collectionAiNoteCleaner & aiNoteClassifier regression", function () {
     expect(result.deletedNotes).to.equal(3);
     expect(result.failedDeletes).to.equal(0);
     expect(clearedCalls).to.have.lengthOf(1);
-    expect(clearedCalls[0].types).to.include.members([
-      "template",
-      "summary",
-      "deepRead",
-    ]);
+    expect(clearedCalls[0].itemIds).to.deep.equal([1]);
 
     expect(notes.get(101)?.deleted).to.equal(true);
     expect(notes.get(102)?.deleted).to.equal(true);

@@ -102,12 +102,12 @@ export function buildBuiltinSummaryTemplate(): ProcessingTemplate {
 }
 
 export function buildBuiltinDeepReadTemplate(): ProcessingTemplate {
-  const legacy = getDefaultMultiRoundPromptTemplate();
-  const sequentialPhase = legacy.phases.find(
+  const multiRoundTemplate = getDefaultMultiRoundPromptTemplate();
+  const sequentialPhase = multiRoundTemplate.phases.find(
     (phase): phase is MultiRoundSequentialDynamicPhase =>
       phase.type === "sequential_dynamic",
   );
-  const independentPhases = legacy.phases.filter(
+  const independentPhases = multiRoundTemplate.phases.filter(
     (phase): phase is MultiRoundIndependentPhase =>
       phase.type === "independent",
   );

@@ -13,10 +13,6 @@ import {
   hasRunnableDeepReadSlots,
 } from "./deepReadEngine";
 import { TaskQueueManager, TaskStatus, type TaskItem } from "./taskQueue";
-import {
-  BUILTIN_DEEP_READ_TEMPLATE_ID,
-  BUILTIN_SUMMARY_TEMPLATE_ID,
-} from "./templates/builtinTemplates";
 import { readItemFieldValue } from "./templates/itemFieldService";
 import {
   evaluateSkipRulesPure,
@@ -126,23 +122,12 @@ function invalidateItemCache(itemId: number): void {
   }
 }
 
-/**
- * 判断某任务是否归属指定模板（向下兼容旧 summary / deepRead 任务）。
- */
+/** 判断任务是否归属指定模板。 */
 export function isTemplateTask(
   task: StatusTaskLike,
   templateId: string,
 ): boolean {
-  if (task.templateId) {
-    return task.templateId === templateId;
-  }
-  if (templateId === BUILTIN_SUMMARY_TEMPLATE_ID) {
-    return !task.taskType || task.taskType === "summary";
-  }
-  if (templateId === BUILTIN_DEEP_READ_TEMPLATE_ID) {
-    return task.taskType === "deepRead";
-  }
-  return false;
+  return task.templateId === templateId;
 }
 
 function templateHasWriteNoteAction(template: ProcessingTemplate): boolean {

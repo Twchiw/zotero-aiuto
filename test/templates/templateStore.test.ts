@@ -135,7 +135,7 @@ describe("templateStore & builtinTemplates", function () {
     expect(TemplateStore.getTemplate("custom-brief")).to.equal(null);
   });
 
-  it("round-trips single and collection JSON exports and converts legacy v2 deep-read exports", function () {
+  it("round-trips single and collection JSON exports", function () {
     const [summary, , taxonomy] = getBuiltinProcessingTemplates();
     const singleJson = exportTemplateJson(summary, "2026-12-19T00:00:00.000Z");
     const importedSingle = importTemplatesFromJson(singleJson);
@@ -151,58 +151,6 @@ describe("templateStore & builtinTemplates", function () {
       summary.id,
       taxonomy.id,
     ]);
-
-    const legacyExport = JSON.stringify({
-      schema: "zotero-ai-butler.multi-round-prompt-template",
-      version: 2,
-      exportedAt: "2025-01-01T00:00:00.000Z",
-      template: {
-        id: "legacy-deep-read",
-        name: "旧版精读模板",
-        description: "legacy",
-        version: 2,
-        phases: [
-          {
-            id: "phase_ch",
-            title: "逐章精读",
-            type: "sequential_dynamic",
-            contextStrategy: "full_history",
-            planningPrompt: "Plan chapters JSON",
-            fixedPrompts: [],
-            chapterTemplate: "Read {{title_zh}}",
-            maxChapters: 6,
-          },
-          {
-            id: "phase_ind",
-            title: "追问",
-            type: "independent",
-            prompts: [
-              {
-                id: "q1",
-                title: "核心创新",
-                prompt: "Innovations?",
-                order: 1,
-              },
-            ],
-          },
-        ],
-      },
-    });
-
-    const converted = importTemplatesFromJson(legacyExport);
-    expect(converted).to.have.lengthOf(1);
-    expect(converted[0].id).to.equal("legacy-deep-read");
-    expect(converted[0].steps).to.have.lengthOf(2);
-    expect(converted[0].steps[0].mode).to.equal("chapter_loop");
-    expect(converted[0].steps[0].chapterConfig?.maxChapters).to.equal(6);
-    expect(converted[0].steps[0].chapterConfig?.contextPolicy).to.equal(
-      "full_history",
-    );
-    expect(converted[0].steps[1].id).to.equal("q1");
-    expect(converted[0].finalActions[0]).to.include({
-      type: "writeNote",
-      enableSlotResume: true,
-    });
   });
 
   it("persists auto-run template order and collection whitelist/blacklist", function () {

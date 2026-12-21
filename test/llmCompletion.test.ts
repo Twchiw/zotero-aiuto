@@ -15,20 +15,7 @@ import { ProviderRegistry } from "../src/modules/llmproviders/ProviderRegistry";
 import type {
   LLMOptions,
   LLMProviderResult,
-  LLMResponse,
 } from "../src/modules/llmproviders/types";
-import { NoteGenerator } from "../src/modules/noteGenerator";
-import { LLMNoteMetadataService } from "../src/modules/llmNoteMetadata";
-import {
-  isRegularSummaryNote,
-  isDeepReadNote,
-} from "../src/modules/aiNoteClassifier";
-import {
-  TaskQueueManager,
-  TaskStatus,
-  type TaskItem,
-} from "../src/modules/taskQueue";
-import { ContentExtractor } from "../src/modules/contentExtractor";
 
 const sse = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
 function events(
@@ -431,7 +418,6 @@ describe("LLM completion", function () {
     async function service(rounds = 2) {
       prefs.set(`${config.prefsPrefix}.autoContinuationRounds`, String(rounds));
       const endpoint: LLMEndpoint = {
-        ...optionsFor("anthropic"),
         id: "completion-test",
         name: "Fixture",
         providerType: "anthropic",
@@ -620,65 +606,6 @@ describe("LLM completion", function () {
       });
     }
 
-    it("preserves partial drafts under a distinct tag and never overwrites a complete summary", async function () {
-      const saved: Array<{ tag: string; html: string }> = [];
-      const fake = Zotero as unknown as { Items: unknown; Item: unknown };
-      fake.Items = {
-        getAsync: async () => [
-          { hasTag: (tag: string) => tag === "AI-Summary", deleted: false },
-        ],
-      };
-      fake.Item = class {
-        libraryID = 1;
-        parentID = 1;
-        tag = "";
-        html = "";
-        addTag(tag: string) {
-          this.tag = tag;
-        }
-        setNote(html: string) {
-          this.html = html;
-        }
-        async saveTx() {
-          saved.push({ tag: this.tag, html: this.html });
-        }
-      };
-      const response: LLMResponse = {
-        providerId: "anthropic",
-        text: "unfinished answer",
-        completion: "partial",
-        finishReason: "max_tokens",
-      };
-      const generator = NoteGenerator as unknown as {
-        saveIncompleteDraft(
-          item: Zotero.Item,
-          title: string,
-          error: LLMIncompleteError,
-        ): Promise<void>;
-      };
-      await generator.saveIncompleteDraft(
-        { id: 1, libraryID: 1, getNotes: () => [2] } as Zotero.Item,
-        "Paper",
-        new LLMIncompleteError(response),
-      );
-      expect(saved).to.have.length(1);
-      expect(saved[0].tag).to.equal("AI-Incomplete");
-      expect(
-        isRegularSummaryNote(
-          [{ tag: saved[0].tag }],
-          saved[0].html + "<h1>[总结]</h1>",
-        ),
-      ).to.equal(false);
-      expect(
-        isDeepReadNote(
-          [{ tag: saved[0].tag }],
-          saved[0].html + "<h1>[精读] Paper</h1>",
-        ),
-      ).to.equal(false);
-      expect(
-        LLMNoteMetadataService.parseAll(saved[0].html)[0].metadata.completion,
-      ).to.equal("partial");
-    });
     for (const id of multiPdfProviderIds) {
       it(`${id}: multi-PDF continuation preserves attachments, native assistant history, and output budget`, async function () {
         currentProvider = id;
@@ -738,72 +665,6 @@ describe("LLM completion", function () {
           .and.include("first section");
       });
     }
-
-    it("marks a queue task failed, preserves retryability, and never emits success for partial generation", async function () {
-      const task: TaskItem = {
-        id: "task-1",
-        itemId: 1,
-        title: "Paper",
-        taskType: "summary",
-        status: TaskStatus.PENDING,
-        progress: 0,
-        createdAt: new Date(),
-        retryCount: 0,
-        maxRetries: 3,
-      };
-      const completed: boolean[] = [];
-      const manager = Object.assign(Object.create(TaskQueueManager.prototype), {
-        tasks: new Map([[task.id, task]]),
-        processingTasks: new Set(),
-        abortingTasks: new Set(),
-        taskAbortControllers: new Map(),
-        mergeStoredDeletedFixedTasks() {},
-        isTaskDeletedByUser() {
-          return false;
-        },
-        async saveToStorage() {},
-        updateTaskProgress(t: TaskItem, progress: number) {
-          t.progress = progress;
-        },
-        notifyStream() {},
-        notifyComplete(_id: string, success: boolean) {
-          completed.push(success);
-        },
-        buildTaskErrorDetails() {
-          return "incomplete";
-        },
-      }) as { executeTask(id: string): Promise<boolean> };
-      const originalGenerate = NoteGenerator.generateNoteForItem;
-      const originalHasAttachment = ContentExtractor.hasAnalyzableAttachment;
-      (Zotero as unknown as { Items: unknown }).Items = {
-        getAsync: async () => ({
-          id: 1,
-          isRegularItem: () => true,
-          isNote: () => false,
-          isAttachment: () => false,
-          getField: () => "Paper",
-        }),
-      };
-      ContentExtractor.hasAnalyzableAttachment = async () => true;
-      NoteGenerator.generateNoteForItem = async () => {
-        throw new LLMIncompleteError({
-          providerId: "anthropic",
-          text: "partial",
-          completion: "partial",
-          finishReason: "max_tokens",
-        });
-      };
-      try {
-        await manager.executeTask(task.id);
-        expect(task.status).to.equal(TaskStatus.FAILED);
-        expect(task.progress).to.be.lessThan(100);
-        expect(task.retryCount).to.equal(0);
-        expect(completed).to.deep.equal([false]);
-      } finally {
-        NoteGenerator.generateNoteForItem = originalGenerate;
-        ContentExtractor.hasAnalyzableAttachment = originalHasAttachment;
-      }
-    });
 
     it("user cancellation is never converted to a partial success", async function () {
       const controller = new AbortController();

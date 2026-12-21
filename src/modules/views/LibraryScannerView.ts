@@ -2279,15 +2279,10 @@ export class LibraryScannerView extends BaseView {
     let globalReady: boolean | null = null;
     const isGlobalReady = (): boolean => {
       if (globalReady !== null) return globalReady;
-      let enabled = LLMEndpointManager.getEnabledEndpoints();
-      let usable = enabled.some((ep) =>
+      const enabled = LLMEndpointManager.getEnabledEndpoints();
+      const usable = enabled.some((ep) =>
         LLMEndpointManager.isEndpointUsable(ep),
       );
-      if (!usable) {
-        LLMEndpointManager.syncLegacyPrimaryEndpointFromPrefs();
-        enabled = LLMEndpointManager.getEnabledEndpoints();
-        usable = enabled.some((ep) => LLMEndpointManager.isEndpointUsable(ep));
-      }
       globalReady = usable;
       return usable;
     };
@@ -2443,48 +2438,7 @@ export class LibraryScannerView extends BaseView {
         return;
       }
 
-      // Legacy fallback path (preserves existing summary/deepRead tests)
-      const taskIds = await this.taskQueueManager.addTasks(
-        selectedItems,
-        false,
-        {
-          summaryMode: this.scanTarget === "summary" ? "single" : "deepRead",
-        },
-      );
-
-      if (taskIds.length === 0) {
-        new ztoolkit.ProgressWindow(getString("app-name"))
-          .createLine({
-            text: await ContentExtractor.getUnavailableAttachmentMessage(
-              selectedItems,
-            ),
-            type: "default",
-          })
-          .show();
-        return;
-      }
-
-      const progressWin = new ztoolkit.ProgressWindow(getString("app-name"));
-      progressWin.createLine({
-        text: getString("library-scanner-queue-added-clean", {
-          args: { count: taskIds.length, target: targetLabel },
-        }),
-        type: "success",
-      });
-      const skippedCount = selectedItems.length - taskIds.length;
-      if (skippedCount > 0) {
-        progressWin.createLine({
-          text: getString("queue-items-without-content-skipped", {
-            args: { count: skippedCount },
-          }),
-          type: "default",
-        });
-      }
-      progressWin.show();
-
-      if (this.isVisible) {
-        MainWindow.getInstance().switchTab("tasks");
-      }
+      // Every scan now resolves to a template pipeline above.
     } catch (error) {
       this.log("[LibraryScanner] 批量添加任务失败", error);
       new ztoolkit.ProgressWindow(getString("app-name"))

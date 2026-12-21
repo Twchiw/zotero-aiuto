@@ -328,7 +328,7 @@ export class ModelPlatformSettingsPage {
     pdfRow.classList.add("ai-v2-card__row-divided");
     card.appendChild(pdfRow);
 
-    // 底部折叠区：高级解析选项（原 ApiSettingsPage 的 PDF 基础设施设置）
+    // 底部折叠区：高级解析选项（PDF 解析基础设施设置）
     const advContent = this.buildParserAdvancedContent(doc);
     const advBar = createCollapsedAdvancedBar({
       title: getString("settings-services-v2-parser-adv-title"),

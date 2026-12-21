@@ -7,18 +7,18 @@
  * - 执行密钥轮换与重试
  * - 返回统一 LLMResponse
  */
-import modelDefaults from "../utils/modelDefaults.json";
 import { getString } from "../utils/locale";
+import modelDefaults from "../utils/modelDefaults.json";
 import { getPref } from "../utils/prefs";
 import { getConfiguredSummaryPrompt } from "../utils/prompts";
 import {
   applyOutputLanguageToConversation,
   applyOutputLanguageToPrompt,
 } from "../utils/outputLanguage";
-import { ApiKeyManager, type ProviderId } from "./apiKeyManager";
 import {
   LLMEndpointManager,
   type LLMEndpoint,
+  type LLMEndpointProviderType,
   type LLMPdfProcessMode,
 } from "./llmEndpointManager";
 import { ContentExtractor } from "./contentExtractor";
@@ -107,8 +107,8 @@ export type LLMPdfFilesContent = {
   maxAttachments?: number;
 };
 
-type LLMLegacyContent = {
-  kind: "legacy";
+type LLMInlineContent = {
+  kind: "inline";
   content: string;
   isBase64: boolean;
   policy?: LLMContentPolicy;
@@ -120,7 +120,7 @@ export type LLMContentInput =
   | LLMPdfAttachmentContent
   | LLMAnalyzableAttachmentContent
   | LLMPdfFilesContent
-  | LLMLegacyContent;
+  | LLMInlineContent;
 
 export type LLMGenerationOptions = {
   temperature?: number;
@@ -199,7 +199,7 @@ type ResolvedContent = ResolvedSingleContent | ResolvedMultiFileContent;
 type ResolvedProvider = {
   id: string;
   impl: ILlmProvider;
-  endpoint?: LLMEndpoint;
+  endpoint: LLMEndpoint;
 };
 
 export class LLMApiCallError extends Error {
@@ -306,17 +306,6 @@ export class LLMService {
     return Math.min(Math.max(parsed, 0), this.MAX_AUTO_CONTINUATION_ROUNDS);
   }
 
-  static mapToKeyManagerId(providerId: string): ProviderId {
-    const id = providerId.toLowerCase();
-    if (id.includes("gemini") || id === "google") return "google";
-    if (id.includes("anthropic") || id.includes("claude")) return "anthropic";
-    if (id === "openai-compat") return "openai-compat";
-    if (id === "openrouter") return "openrouter";
-    if (id === "volcanoark") return "volcanoark";
-    if (id === "ollama") return "ollama";
-    return "openai";
-  }
-
   static resolveProvider(): ResolvedProvider {
     const endpoint = LLMEndpointManager.prepareRoute().endpoints[0];
     const providerId = endpoint.providerType;
@@ -371,15 +360,12 @@ export class LLMService {
   }
 
   static buildOptions(
-    providerId: string | LLMEndpoint,
+    endpoint: LLMEndpoint,
     generation?: LLMGenerationOptions,
     transport?: LLMTransportOptions,
     extra?: Partial<LLMOptions>,
   ): LLMOptions {
-    const endpoint = typeof providerId === "string" ? undefined : providerId;
-    const id = (
-      typeof providerId === "string" ? providerId : providerId.providerType
-    ).toLowerCase();
+    const id = endpoint.providerType.toLowerCase();
     const enableTemperature = getPref("enableTemperature") ?? false;
     const enableMaxTokens = getPref("enableMaxTokens") ?? false;
     const enableTopP = getPref("enableTopP") ?? false;
@@ -443,79 +429,17 @@ export class LLMService {
       common.vendorOptions = generation.vendorOptions;
     }
 
-    if (endpoint) {
-      common.apiUrl = endpoint.apiUrl.trim();
-      common.apiKey = endpoint.apiKey.trim();
-      common.model = endpoint.model.trim();
-      common.customHeaders = parseCustomRequestHeaders(endpoint.customHeaders);
-    } else if (id.includes("gemini") || id === "google") {
-      const keyManagerId = this.mapToKeyManagerId(id);
-      common.apiUrl = (
-        getPref("geminiApiUrl") || "https://generativelanguage.googleapis.com"
-      ).replace(/\/$/, "");
-      common.apiKey = ApiKeyManager.getCurrentKey(keyManagerId);
-      common.model = (
-        getPref("geminiModel") || modelDefaults.geminiModel
-      ).trim();
-    } else if (id.includes("anthropic") || id.includes("claude")) {
-      const keyManagerId = this.mapToKeyManagerId(id);
-      common.apiUrl = (
-        getPref("anthropicApiUrl") || "https://api.anthropic.com"
-      ).replace(/\/$/, "");
-      common.apiKey = ApiKeyManager.getCurrentKey(keyManagerId);
-      common.model = (
-        getPref("anthropicModel") || modelDefaults.anthropicModel
-      ).trim();
-    } else if (id === "openai-compat") {
-      const keyManagerId = this.mapToKeyManagerId(id);
-      common.apiUrl = (
-        getPref("openaiCompatApiUrl") ||
-        "https://api.openai.com/v1/chat/completions"
-      ).trim();
-      common.apiKey = ApiKeyManager.getCurrentKey(keyManagerId);
-      common.model = LLMEndpointManager.legacyCompatibleModel();
-    } else if (id === "openrouter") {
-      const keyManagerId = this.mapToKeyManagerId(id);
-      common.apiUrl = (
-        getPref("openRouterApiUrl") ||
-        "https://openrouter.ai/api/v1/chat/completions"
-      ).trim();
-      common.apiKey = ApiKeyManager.getCurrentKey(keyManagerId);
-      common.model = (
-        getPref("openRouterModel") || "google/gemma-3-27b-it"
-      ).trim();
-    } else if (id === "volcanoark") {
-      const keyManagerId = this.mapToKeyManagerId(id);
-      common.apiUrl = (
-        getPref("volcanoArkApiUrl") ||
-        "https://ark.cn-beijing.volces.com/api/v3/responses"
-      ).trim();
-      common.apiKey = ApiKeyManager.getCurrentKey(keyManagerId);
-      common.model = (
-        getPref("volcanoArkModel") || modelDefaults.volcanoArkModel
-      ).trim();
-    } else if (id === "ollama") {
-      const keyManagerId = this.mapToKeyManagerId(id);
-      common.apiUrl = (
-        getPref("ollamaApiUrl") || "http://localhost:11434"
-      ).trim();
-      common.apiKey = ApiKeyManager.getCurrentKey(keyManagerId);
-      common.model = (getPref("ollamaModel") || "llama3.2").trim();
-    } else {
-      const keyManagerId = this.mapToKeyManagerId(id);
-      common.apiUrl = (getPref("openaiApiUrl") || "").trim();
-      common.apiKey = ApiKeyManager.getCurrentKey(keyManagerId);
-      common.model = (
-        getPref("openaiApiModel") || modelDefaults.openaiApiModel
-      ).trim();
-    }
+    common.apiUrl = endpoint.apiUrl.trim();
+    common.apiKey = endpoint.apiKey.trim();
+    common.model = endpoint.model.trim();
+    common.customHeaders = parseCustomRequestHeaders(endpoint.customHeaders);
 
     return { ...common, ...(extra || {}) };
   }
 
   static getLLMOptions(): LLMOptions {
-    const { id, endpoint } = this.resolveProvider();
-    return this.buildOptions(endpoint || id);
+    const { endpoint } = this.resolveProvider();
+    return this.buildOptions(endpoint);
   }
 
   static async generate(request: LLMGenerateRequest): Promise<LLMResponse> {
@@ -569,14 +493,14 @@ export class LLMService {
   }
 
   static async testConnection(): Promise<string> {
-    const { id, impl, endpoint } = this.resolveProvider();
-    const options = this.buildConnectionTestOptions(id, impl, endpoint);
+    const { impl, endpoint } = this.resolveProvider();
+    const options = this.buildConnectionTestOptions(impl, endpoint);
     return impl.testConnection(options);
   }
 
   static async testConnectionWithKey(apiKey: string): Promise<string> {
-    const { id, impl, endpoint } = this.resolveProvider();
-    const options = this.buildConnectionTestOptions(id, impl, endpoint);
+    const { impl, endpoint } = this.resolveProvider();
+    const options = this.buildConnectionTestOptions(impl, endpoint);
     options.apiKey = apiKey;
     return impl.testConnection(options);
   }
@@ -585,9 +509,12 @@ export class LLMService {
     providerId?: string,
     optionsOverride?: Partial<LLMOptions>,
   ): Promise<LLMModelInfo[]> {
-    const id = ((providerId || getPref("provider") || "openai") as string)
-      .trim()
-      .toLowerCase();
+    const id = (providerId || "openai").trim().toLowerCase();
+    const endpointType = LLMEndpointManager.providerTypes().includes(
+      id as LLMEndpointProviderType,
+    )
+      ? (id as LLMEndpointProviderType)
+      : "openai";
     const impl = ProviderRegistry.get(id) || ProviderRegistry.get("openai");
     if (!impl) {
       throw new Error(
@@ -602,24 +529,19 @@ export class LLMService {
       );
     }
 
+    const endpoint = LLMEndpointManager.createEndpoint(endpointType);
     const options = this.buildOptions(
-      id,
+      endpoint,
       undefined,
       { stream: false },
-      {
-        ...(optionsOverride || {}),
-      },
+      optionsOverride,
     );
     return impl.listModels(options);
   }
 
   static async testEndpointConnection(endpoint: LLMEndpoint): Promise<string> {
     const provider = this.getProviderForEndpoint(endpoint);
-    const options = this.buildConnectionTestOptions(
-      endpoint.providerType,
-      provider,
-      endpoint,
-    );
+    const options = this.buildConnectionTestOptions(provider, endpoint);
     return provider.testConnection(options);
   }
 
@@ -1427,7 +1349,7 @@ export class LLMService {
       return { mode: "single", content: input.text, isBase64: false, warnings };
     }
 
-    if (input.kind === "legacy") {
+    if (input.kind === "inline") {
       return {
         mode: "single",
         content: input.isBase64
@@ -1805,12 +1727,11 @@ export class LLMService {
   }
 
   private static buildConnectionTestOptions(
-    providerId: string,
     provider: ILlmProvider,
-    endpoint?: LLMEndpoint,
+    endpoint: LLMEndpoint,
   ): LLMOptions {
     const options = this.buildOptions(
-      endpoint || providerId,
+      endpoint,
       undefined,
       { stream: false },
       {

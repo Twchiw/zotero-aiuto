@@ -11,7 +11,7 @@
  * 技术说明:
  * - 使用 Zotero 插件工具包(zotero-plugin-toolkit)提供的基础工具类
  * - 通过全局属性定义确保在整个插件生命周期中可以访问核心对象
- * - 遵循 Zotero 7.x 的插件架构规范
+ * - 遵循当前 Zotero 插件架构规范
  *
  * @module index
  * @author AI-Butler Team

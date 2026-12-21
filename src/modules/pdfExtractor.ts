@@ -574,37 +574,6 @@ export class PDFExtractor {
 
       await this.recordPdfFileInfo(path, diagnostics, startedAtMs);
 
-      if (
-        Zotero.isWin &&
-        String(Zotero.version).startsWith("6.") &&
-        /[^\x20-\x7e]/.test(path) &&
-        typeof Zotero.Fulltext.getPDFConverterExecAndArgs === "function"
-      ) {
-        // The legacy converter cannot open Unicode paths; avoid failing host
-        // conversion/indexing and keep private staging in the configured temp root.
-        const cachedText = await this.tryReadFulltextCache(
-          pdfAttachment,
-          diagnostics,
-          startedAtMs,
-          "fulltext-cache:unicode-path",
-        );
-        throwIfAborted(abortSignal);
-        if (cachedText) return cachedText;
-        const stagedText = await this.extractLegacyPdfFromAsciiWorkspace(
-          path,
-          diagnostics,
-          startedAtMs,
-          abortSignal,
-        );
-        throwIfAborted(abortSignal);
-        if (stagedText) return stagedText;
-        throw this.createTextExtractionError(
-          getString("pdf-error-no-extractable-text"),
-          diagnostics,
-          startedAtMs,
-        );
-      }
-
       const attachmentText = await this.tryReadAttachmentText(
         pdfAttachment,
         diagnostics,
@@ -659,29 +628,6 @@ export class PDFExtractor {
       throwIfAborted(abortSignal);
       if (repairedText) return repairedText;
 
-      const converterFailed = diagnostics.steps.some(
-        (step) =>
-          step.ok === false &&
-          step.textLength === undefined &&
-          (step.step.startsWith("attachmentText:") ||
-            step.step === "indexItems"),
-      );
-      if (
-        converterFailed &&
-        Zotero.isWin &&
-        String(Zotero.version).startsWith("6.") &&
-        typeof Zotero.Fulltext.getPDFConverterExecAndArgs === "function"
-      ) {
-        const stagedText = await this.extractLegacyPdfFromAsciiWorkspace(
-          path,
-          diagnostics,
-          startedAtMs,
-          abortSignal,
-        );
-        throwIfAborted(abortSignal);
-        if (stagedText) return stagedText;
-      }
-
       await this.tryGetIndexedState(
         pdfAttachment,
         diagnostics,
@@ -701,8 +647,7 @@ export class PDFExtractor {
           step.ok === false &&
           step.textLength === undefined &&
           (step.step.startsWith("attachmentText:") ||
-            step.step === "indexItems" ||
-            step.step === "legacy-pdf-staging"),
+            step.step === "indexItems"),
       );
       throw this.createTextExtractionError(
         failedOperation?.message
@@ -731,140 +676,6 @@ export class PDFExtractor {
         diagnostics,
         startedAtMs,
       );
-    }
-  }
-
-  private static async extractLegacyPdfFromAsciiWorkspace(
-    sourcePath: string,
-    diagnostics: PDFTextExtractionDiagnostics,
-    startedAtMs: number,
-    abortSignal?: LLMAbortSignal,
-  ): Promise<string> {
-    let directory: string | undefined;
-    let stagedPdf: string | undefined;
-    let stagedText: string | undefined;
-    try {
-      throwIfAborted(abortSignal);
-      // Zotero 6's Windows converter opens ANSI paths. Stage privately instead
-      // of renaming an attachment, mutating host APIs, or uploading its content.
-      const creationErrors: string[] = [];
-      const workspaceRoots = [
-        () => Services.dirsvc.get("TmpD", Ci.nsIFile).path,
-        () => Zotero.getTempDirectory().path,
-        () => Zotero.DataDirectory.dir,
-      ];
-      for (const workspaceRoot of workspaceRoots) {
-        let root: string;
-        try {
-          root = workspaceRoot();
-        } catch (error: unknown) {
-          if (isAbortError(error, abortSignal))
-            throw normalizeAbortError(error, abortSignal);
-          creationErrors.push(
-            error instanceof Error ? error.message : String(error),
-          );
-          continue;
-        }
-        if (!/^[\x20-\x7e]+$/.test(root)) continue;
-        const candidate = PathUtils.join(
-          root,
-          "zotero-aiuto-pdf-" + Zotero.Utilities.randomString(16),
-        );
-        try {
-          await IOUtils.makeDirectory(candidate, {
-            createAncestors: false,
-            ignoreExisting: false,
-          });
-          // Ownership starts only after exclusive creation succeeds; a collision
-          // must never trigger cleanup of another task's files.
-          directory = candidate;
-          break;
-        } catch (error: unknown) {
-          if (isAbortError(error, abortSignal))
-            throw normalizeAbortError(error, abortSignal);
-          creationErrors.push(
-            error instanceof Error ? error.message : String(error),
-          );
-        }
-      }
-      if (!directory) {
-        throw new Error(
-          "No writable ASCII-path workspace: " +
-            (creationErrors.join("; ") ||
-              "library, host temporary and system temporary roots contain non-ASCII characters"),
-        );
-      }
-      stagedPdf = PathUtils.join(directory, "input.pdf");
-      stagedText = PathUtils.join(directory, "output.txt");
-      throwIfAborted(abortSignal);
-      await IOUtils.copy(sourcePath, stagedPdf, { noOverwrite: true });
-      throwIfAborted(abortSignal);
-      const { exec, args } = Zotero.Fulltext.getPDFConverterExecAndArgs();
-      await Zotero.Utilities.Internal.exec(exec, [
-        ...args,
-        "-nopgbrk",
-        stagedPdf,
-        stagedText,
-      ]);
-      throwIfAborted(abortSignal);
-      const content = await Zotero.File.getContentsAsync(stagedText);
-      throwIfAborted(abortSignal);
-      const text =
-        typeof content === "string"
-          ? content
-          : content
-            ? new TextDecoder().decode(content as BufferSource)
-            : "";
-      const textLength = text.trim().length;
-      diagnostics.steps.push({
-        step: "legacy-pdf-staging",
-        ok: textLength > 0,
-        textLength,
-        message: textLength
-          ? "Recovered using an ASCII-path PDF copy"
-          : "Staged converter completed without extractable text",
-        elapsedMs: Date.now() - startedAtMs,
-      });
-      return textLength > 0 ? text : "";
-    } catch (error: unknown) {
-      if (isAbortError(error, abortSignal))
-        throw normalizeAbortError(error, abortSignal);
-      diagnostics.steps.push({
-        step: "legacy-pdf-staging",
-        ok: false,
-        message: error instanceof Error ? error.message : String(error),
-        elapsedMs: Date.now() - startedAtMs,
-      });
-      return "";
-    } finally {
-      // Converter cancellation cannot kill the host process; cleanup follows
-      // its completion and must also run when copy/read/conversion fails.
-      if (directory) {
-        for (const temporaryPath of [stagedText, stagedPdf, directory]) {
-          if (!temporaryPath) continue;
-          try {
-            if (temporaryPath === directory) {
-              Zotero.File.pathToFile(directory).remove(false);
-            } else {
-              await IOUtils.remove(temporaryPath, { ignoreAbsent: true });
-            }
-          } catch (error: unknown) {
-            const message =
-              error instanceof Error ? error.message : String(error);
-            diagnostics.steps.push({
-              step: "legacy-pdf-staging-cleanup",
-              ok: false,
-              message,
-              elapsedMs: Date.now() - startedAtMs,
-            });
-            ztoolkit.log(
-              "[zotero-aiuto] PDF staging cleanup failed",
-              temporaryPath,
-              message,
-            );
-          }
-        }
-      }
     }
   }
 

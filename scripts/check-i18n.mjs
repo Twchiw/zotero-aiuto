@@ -646,26 +646,6 @@ const MIGRATED_FORBIDDEN_TEXT = [
     texts: ["🧩 模型平台", "🔌 API 配置", "AI 总结提示词"],
   },
   {
-    file: "src/modules/views/settings/ApiSettingsPage.ts",
-    texts: [
-      'd.errorName || "Unknown"',
-      'd.errorMessage || error?.message || "Unknown"',
-      'd.requestUrl || "Unknown"',
-      'd.requestBody || "Unknown"',
-      "preview.textContent = `预览：",
-      "选择模型；如未获取列表，将自动获取",
-      "🔄 获取中...",
-      "正在从供应商获取模型列表",
-      "已获取 ${models.length} 个模型",
-      "获取失败：${message}",
-      "显示/隐藏密钥",
-      "添加更多密钥",
-      "删除此密钥",
-      "正在测试连接…",
-      "密钥 ${keyIndex + 1} 测试失败",
-    ],
-  },
-  {
     file: "src/modules/views/settings/GeneralDataSettingsPage.ts",
     texts: [
       "💾 数据管理",
@@ -814,14 +794,6 @@ const MIGRATED_FORBIDDEN_TEXT = [
   {
     file: "src/modules/imageNoteGenerator.ts",
     texts: ["Unsupported generated image content type:"],
-  },
-  {
-    file: "src/modules/noteGenerator.ts",
-    texts: [
-      "Template changed; resuming with the template saved in the note.",
-      "Template changed; saved note has no template snapshot, resuming with the current template.",
-      "This slot is already done; retry skipped.",
-    ],
   },
   {
     file: "src/modules/taskQueue.ts",

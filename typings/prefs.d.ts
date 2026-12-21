@@ -7,35 +7,6 @@
 declare namespace _ZoteroTypes {
   interface Prefs {
     PluginPrefsMap: {
-      "provider": string;
-      "openaiApiKey": string;
-      "openaiApiUrl": string;
-      "openaiApiModel": string;
-      "openaiCompatApiKey": string;
-      "openaiCompatApiUrl": string;
-      "openaiCompatModel": string;
-      "geminiApiUrl": string;
-      "geminiApiKey": string;
-      "geminiModel": string;
-      "anthropicApiUrl": string;
-      "anthropicApiKey": string;
-      "anthropicModel": string;
-      "openRouterApiUrl": string;
-      "openRouterApiKey": string;
-      "openRouterModel": string;
-      "volcanoArkApiUrl": string;
-      "volcanoArkApiKey": string;
-      "volcanoArkModel": string;
-      "ollamaApiUrl": string;
-      "ollamaApiKey": string;
-      "ollamaModel": string;
-      "openaiApiKeysFallback": string;
-      "openaiCompatApiKeysFallback": string;
-      "geminiApiKeysFallback": string;
-      "anthropicApiKeysFallback": string;
-      "openRouterApiKeysFallback": string;
-      "volcanoArkApiKeysFallback": string;
-      "ollamaApiKeysFallback": string;
       "maxApiSwitchCount": string;
       "failedKeyCooldown": string;
       "llmEndpoints": string;
@@ -52,7 +23,6 @@ declare namespace _ZoteroTypes {
       "enablePromptCacheOptimization": boolean;
       "requestTimeout": string;
       "autoContinuationRounds": string;
-      "migratedToGlobalV2": boolean;
       "mineruServiceMode": string;
       "mineruCustomApiUrl": string;
       "mineruCustomApiFormat": string;
@@ -67,12 +37,7 @@ declare namespace _ZoteroTypes {
       "promptLanguage": string;
       "outputLanguage": string;
       "outputLanguageDomain": string;
-      "promptVersion": number;
       "summaryPrompt": string;
-      "customPrompts": string;
-      "summaryMode": string;
-      "multiRoundPromptTemplates": string;
-      "multiRoundPromptTemplateId": string;
       "multiRoundContextStrategy": string;
       "multiRoundIndependentParallelEnabled": boolean;
       "multiRoundIndependentMaxConcurrency": number;

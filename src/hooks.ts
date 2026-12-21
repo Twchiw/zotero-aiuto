@@ -11,7 +11,6 @@
  * @module hooks
  */
 
-import modelDefaults from "./utils/modelDefaults.json";
 import { getString, initLocale } from "./utils/locale";
 import { getSelectedCollection } from "./utils/collectionSelection";
 import { registerPrefsScripts } from "./modules/preferenceScript";
@@ -45,11 +44,7 @@ import {
 import { config } from "../package.json";
 import { getPref, setPref } from "./utils/prefs";
 import { LLMEndpointManager } from "./modules/llmEndpointManager";
-import {
-  getDefaultSummaryPrompt,
-  PROMPT_VERSION,
-  shouldUpdatePrompt,
-} from "./utils/prompts";
+import { getDefaultSummaryPrompt } from "./utils/prompts";
 
 async function onStartup(isAppStartup = false) {
   await Promise.all([
@@ -124,30 +119,10 @@ function registerPrefsPane() {
 
 function initializeDefaultPrefsOnStartup() {
   const defaults: Record<string, any> = {
-    openaiApiKey: "",
-    openaiApiUrl: "https://api.openai.com/v1/responses",
-    openaiApiModel: modelDefaults.openaiApiModel,
-    openaiCompatApiUrl: "https://api.openai.com/v1/chat/completions",
-    openaiCompatApiKey: "",
-    openaiCompatModel: LLMEndpointManager.legacyCompatibleModel(),
-    openRouterApiUrl: "https://openrouter.ai/api/v1/chat/completions",
-    openRouterApiKey: "",
-    openRouterModel: "google/gemma-3-27b-it",
-    ollamaApiUrl: "http://localhost:11434",
-    ollamaApiKey: "",
-    ollamaModel: "llama3.2",
     llmEndpoints: "[]",
     llmRoutingStrategy: "priority",
     llmRoundRobinCursor: "",
-    openaiApiKeysFallback: "[]",
-    openaiCompatApiKeysFallback: "[]",
-    geminiApiKeysFallback: "[]",
-    anthropicApiKeysFallback: "[]",
-    openRouterApiKeysFallback: "[]",
-    volcanoArkApiKeysFallback: "[]",
-    ollamaApiKeysFallback: "[]",
     maxApiSwitchCount: "3",
-    failedKeyCooldown: "300000",
     temperature: "0.7",
     reasoningEffort: "default",
     stream: true,
@@ -155,7 +130,6 @@ function initializeDefaultPrefsOnStartup() {
     outputLanguage: "",
     outputLanguageDomain: "general",
     summaryPrompt: getDefaultSummaryPrompt(),
-    promptVersion: PROMPT_VERSION,
     contextMenuCollapsed: DEFAULT_CONTEXT_MENU_COLLAPSED,
     contextMenuItemVisibility: DEFAULT_CONTEXT_MENU_ITEM_VISIBILITY_PREF,
     contextMenuItemOrder: DEFAULT_CONTEXT_MENU_ITEM_ORDER_PREF,
@@ -165,17 +139,6 @@ function initializeDefaultPrefsOnStartup() {
   for (const [key, defaultValue] of Object.entries(defaults)) {
     try {
       const currentValue = getPref(key as any);
-
-      if (key === "summaryPrompt") {
-        const currentPromptVersion = getPref("promptVersion");
-        const currentPrompt = currentValue as string | undefined;
-
-        if (shouldUpdatePrompt(currentPromptVersion, currentPrompt)) {
-          setPref("summaryPrompt", defaultValue);
-          setPref("promptVersion", PROMPT_VERSION);
-          continue;
-        }
-      }
 
       if (currentValue === undefined || currentValue === null) {
         setPref(key as any, defaultValue);
@@ -994,17 +957,10 @@ function registerLibraryToolbarButton(win: Window) {
 }
 
 function ensureUsableEndpointForMenu(): boolean {
-  let enabledEndpoints = LLMEndpointManager.getEnabledEndpoints();
-  let hasUsableEndpoint = enabledEndpoints.some((endpoint) =>
+  const enabledEndpoints = LLMEndpointManager.getEnabledEndpoints();
+  const hasUsableEndpoint = enabledEndpoints.some((endpoint) =>
     LLMEndpointManager.isEndpointUsable(endpoint),
   );
-  if (!hasUsableEndpoint) {
-    LLMEndpointManager.syncLegacyPrimaryEndpointFromPrefs();
-    enabledEndpoints = LLMEndpointManager.getEnabledEndpoints();
-    hasUsableEndpoint = enabledEndpoints.some((endpoint) =>
-      LLMEndpointManager.isEndpointUsable(endpoint),
-    );
-  }
 
   if (!hasUsableEndpoint) {
     const endpointDetails =

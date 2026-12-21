@@ -36,7 +36,7 @@ export function detectDarkMode(win?: Window): boolean {
     try {
       isDark = Services.prefs.getBoolPref("zotero.theme.dark", false);
     } catch {
-      // Pref may not exist on older Zotero builds
+      // 偏好可能尚未初始化
     }
 
     if (!isDark) {
@@ -44,7 +44,7 @@ export function detectDarkMode(win?: Window): boolean {
         // Gecko ui.systemUsesDarkTheme is an integer pref: 0=light, 1=dark, 2=system
         isDark = Services.prefs.getIntPref("ui.systemUsesDarkTheme", 2) === 1;
       } catch {
-        // Fallback to matchMedia below
+        // 使用系统主题作为默认值
       }
     }
 

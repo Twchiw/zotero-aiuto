@@ -140,7 +140,7 @@ export class MineruMarkdownSaver {
         this.buildExternalItemFolderName(item),
         filename,
       ),
-      // 兼容早期版本：旧逻辑曾直接写到外部根目录下。
+      // 将路径固定在当前插件数据目录下。
       PathUtils.join(rootPath, filename),
     ];
   }
@@ -351,7 +351,7 @@ export class MineruMarkdownSaver {
       ).trim();
       if (fieldValue) return fieldValue;
     } catch {
-      // Zotero 7 等无 citationKey 标准字段的版本会抛出异常，回退到属性和 Extra 解析
+      // citationKey 可能由字段、属性或 Extra 提供，按当前 Zotero 数据模型依次读取
     }
 
     const directValue = String(

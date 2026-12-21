@@ -9,7 +9,6 @@
  */
 
 import { getString } from "../../../utils/locale";
-import modelDefaults from "../../../utils/modelDefaults.json";
 import {
   OUTPUT_LANGUAGE_DOMAINS,
   getOutputLanguage,
@@ -27,7 +26,6 @@ import {
   getDefaultPromptLanguagePreference,
   getDefaultSummaryPrompt,
   isKnownDefaultSummaryPrompt,
-  PROMPT_VERSION,
 } from "../../../utils/prompts";
 import {
   DEEP_READ_NOTE_TAG,
@@ -59,32 +57,9 @@ const DEFAULT_MARKDOWN_THEME = "github";
 const DEFAULT_UI_THEME = "auto";
 
 const EXPORT_PREF_KEYS = [
-  "provider",
   "llmEndpoints",
   "llmRoutingStrategy",
-  "openaiApiKey",
-  "openaiApiUrl",
-  "openaiApiModel",
-  "openaiCompatApiKey",
-  "openaiCompatApiUrl",
-  "openaiCompatModel",
-  "geminiApiUrl",
-  "geminiApiKey",
-  "geminiModel",
-  "anthropicApiUrl",
-  "anthropicApiKey",
-  "anthropicModel",
-  "openRouterApiUrl",
-  "openRouterApiKey",
-  "openRouterModel",
-  "volcanoArkApiUrl",
-  "volcanoArkApiKey",
-  "volcanoArkModel",
-  "ollamaApiUrl",
-  "ollamaApiKey",
-  "ollamaModel",
   "maxApiSwitchCount",
-  "failedKeyCooldown",
   "temperature",
   "enableTemperature",
   "maxTokens",
@@ -111,9 +86,6 @@ const EXPORT_PREF_KEYS = [
   "outputLanguage",
   "outputLanguageDomain",
   "summaryPrompt",
-  "customPrompts",
-  "multiRoundPromptTemplates",
-  "multiRoundPromptTemplateId",
   "processingTemplates",
   "autoRunTemplateOrder",
   "autoScanIncludeCollections",
@@ -143,7 +115,6 @@ const BOOLEAN_PREF_KEYS = new Set([
   "enableTopP",
   "stream",
   "enablePromptCacheOptimization",
-  "migratedToGlobalV2",
   "mineruSaveMarkdown",
   "mineruSaveAsAttachment",
   "mineruSyncExternal",
@@ -157,7 +128,6 @@ const BOOLEAN_PREF_KEYS = new Set([
 ]);
 
 const INTEGER_PREF_KEYS = new Set([
-  "promptVersion",
   "multiRoundIndependentMaxConcurrency",
   "maxPdfSizeMB",
 ]);
@@ -719,7 +689,6 @@ export class GeneralDataSettingsPage {
           isKnownDefaultSummaryPrompt(currentPrompt)
         ) {
           setPref("summaryPrompt", getDefaultSummaryPrompt());
-          setPref("promptVersion", PROMPT_VERSION);
         }
         this.notifySaved();
       },
@@ -1053,29 +1022,9 @@ export class GeneralDataSettingsPage {
     setPref("outputLanguage", "");
     setPref("outputLanguageDomain", "general");
     setPref("summaryPrompt", getDefaultSummaryPrompt());
-    setPref("provider", "openai-compat");
     setPref("llmEndpoints", "[]");
     setPref("llmRoutingStrategy", "priority");
     setPref("maxApiSwitchCount", "3");
-    setPref("failedKeyCooldown", "300000");
-    setPref("openaiApiUrl", "https://api.openai.com/v1/responses");
-    setPref("openaiApiKey", "");
-    setPref("openaiApiModel", modelDefaults.openaiApiModel);
-    setPref("openaiCompatApiUrl", "");
-    setPref("openaiCompatApiKey", "");
-    setPref("openaiCompatModel", "");
-    setPref("geminiApiKey", "");
-    setPref("anthropicApiKey", "");
-    setPref("openRouterApiKey", "");
-    setPref("volcanoArkApiKey", "");
-    setPref("ollamaApiKey", "");
-    clearPref("openaiApiKeysFallback");
-    clearPref("openaiCompatApiKeysFallback");
-    clearPref("geminiApiKeysFallback");
-    clearPref("anthropicApiKeysFallback");
-    clearPref("openRouterApiKeysFallback");
-    clearPref("volcanoArkApiKeysFallback");
-    clearPref("ollamaApiKeysFallback");
     setPref("temperature", "0.7");
     setPref("maxTokens", "81920");
     setPref("topP", "1.0");
@@ -1115,9 +1064,6 @@ export class GeneralDataSettingsPage {
     setPref("batchSize", "1");
     setPref("batchInterval", "60");
     setPref("autoScan", false);
-    clearPref("customPrompts");
-    clearPref("multiRoundPromptTemplates");
-    clearPref("multiRoundPromptTemplateId");
     setPref("processingTemplates", "[]");
     setPref("autoRunTemplateOrder", "[]");
     setPref("autoScanIncludeCollections", "[]");

@@ -341,15 +341,10 @@ export function openTemplateRunDialog(options: TemplateRunDialogOptions): void {
     let globalReady: boolean | null = null;
     const isGlobalReady = (): boolean => {
       if (globalReady !== null) return globalReady;
-      let enabled = LLMEndpointManager.getEnabledEndpoints();
-      let usable = enabled.some((ep) =>
+      const enabled = LLMEndpointManager.getEnabledEndpoints();
+      const usable = enabled.some((ep) =>
         LLMEndpointManager.isEndpointUsable(ep),
       );
-      if (!usable) {
-        LLMEndpointManager.syncLegacyPrimaryEndpointFromPrefs();
-        enabled = LLMEndpointManager.getEnabledEndpoints();
-        usable = enabled.some((ep) => LLMEndpointManager.isEndpointUsable(ep));
-      }
       globalReady = usable;
       return usable;
     };

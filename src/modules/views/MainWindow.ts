@@ -5,7 +5,8 @@
  *
  * 导航分组：
  * - 工作区: tasks（任务队列，含实时徽标）、scanner（批量扫描）
- * - 配置: settings:modelPlatform / api / templates / autoScan / generalData / about
+ * - 模板: template:<id> / settings:templates
+ * - 配置: settings:modelServices / automation / general / about
  *
  * @module MainWindow
  */
@@ -48,7 +49,7 @@ import {
 export const TEMPLATES_CHANGED_EVENT = "zotero-aiuto:templates-changed";
 
 /**
- * 顶层视图类型（保持向后兼容）
+ * 顶层视图类型
  */
 export type TabType = "tasks" | "settings" | "scanner";
 
@@ -168,15 +169,6 @@ export class MainWindow {
           return `template:${resolvedTemplateId}`;
         }
         return "settings:templates";
-      }
-      if (this.activeSettingsCategory === "modelPlatform") {
-        return "settings:modelServices";
-      }
-      if (this.activeSettingsCategory === "autoScan") {
-        return "settings:automation";
-      }
-      if (this.activeSettingsCategory === "generalData") {
-        return "settings:general";
       }
       return `settings:${this.activeSettingsCategory}`;
     }
@@ -1162,7 +1154,7 @@ export class MainWindow {
   }
 
   /**
-   * 切换顶层标签页（保持同步向后兼容；若当前视图重写了 canLeave 则走异步守卫）
+   * 切换顶层标签页，若当前视图重写了 canLeave 则走异步守卫
    */
   public switchTab(tabId: TabType, force: boolean = false): void {
     const targetRoute: NavRoute =

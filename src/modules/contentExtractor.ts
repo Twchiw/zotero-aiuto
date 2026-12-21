@@ -54,7 +54,7 @@ export class ContentExtractor {
   }
 
   /**
-   * 兼容旧命名。实际语义为 getPreferredAnalyzableAttachments()。
+   * 统一附件选择入口，实际语义为 getPreferredAnalyzableAttachments()。
    */
   public static async getAllAnalyzableAttachments(
     item: Zotero.Item,

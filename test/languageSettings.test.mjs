@@ -232,14 +232,12 @@ test("only changing the native template selector updates an untouched built-in p
   });
   const original = prompts.getDefaultSummaryPrompt();
   prefs.set("summaryPrompt", original);
-  prefs.set("promptVersion", 1);
   for (const language of ["中文", "English", "日本語", ""]) {
     change("outputLanguage", language);
     change("outputLanguage", language, "blur");
     assert.equal(prefs.get("outputLanguage"), language);
     assert.equal(prefs.get("promptLanguage"), "auto");
     assert.equal(prefs.get("summaryPrompt"), original);
-    assert.equal(prefs.get("promptVersion"), 1);
   }
   change("outputLanguage", "English");
   change("promptLanguage", "zh-CN");

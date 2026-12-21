@@ -6,17 +6,8 @@ import {
   type TaskItem,
 } from "../src/modules/taskQueue";
 
-type DeletedTask = {
-  key: string;
-  itemId: number;
-  taskType: "summary" | "deepRead";
-  deletedAt: string;
-};
-
 type QueueFixture = {
   tasks: Map<string, TaskItem>;
-  deletedFixedTasks: Map<string, DeletedTask>;
-  clearedDeletedFixedTaskKeys: Set<string>;
   batchSize: number;
   maxConcurrency: number;
   executionInterval: number;
@@ -35,7 +26,7 @@ const batchIntervalPref = `${config.prefsPrefix}.batchInterval`;
 function task(
   itemId: number,
   status: TaskStatus,
-  taskType: "summary" | "deepRead" = "summary",
+  taskType: "template" = "template",
 ): TaskItem {
   return {
     id: `${taskType}-${itemId}`,
@@ -47,14 +38,14 @@ function task(
     retryCount: 0,
     maxRetries: 3,
     taskType,
+    templateId: "builtin-summary",
+    templateName: "Summary",
   };
 }
 
 function createQueueFixture(): QueueFixture {
   return Object.assign(Object.create(TaskQueueManager.prototype), {
     tasks: new Map<string, TaskItem>(),
-    deletedFixedTasks: new Map<string, DeletedTask>(),
-    clearedDeletedFixedTaskKeys: new Set<string>(),
     batchSize: 1,
     maxConcurrency: 1,
     executionInterval: 60000,
@@ -258,25 +249,6 @@ describe("TaskQueue settings reload and startup resume (#467)", function () {
     expect(prefs.get(queueKey)).to.equal(nextSnapshot);
     manager.start();
     expect(intervalCalls).to.be.empty;
-  });
-
-  it("ignores pending tasks that the user deleted", function () {
-    const manager = createQueueFixture();
-    let starts = 0;
-    manager.start = () => {
-      starts++;
-      manager.isRunning = true;
-    };
-    manager.tasks.set("summary-1", task(1, TaskStatus.PENDING));
-    manager.deletedFixedTasks.set("1:summary", {
-      key: "1:summary",
-      itemId: 1,
-      taskType: "summary",
-      deletedAt: "2026-01-01T00:00:00Z",
-    });
-
-    expect(manager.resumePendingTasks()).to.equal(false);
-    expect(starts).to.equal(0);
   });
 
   it("does not start twice when the executor is already running", function () {

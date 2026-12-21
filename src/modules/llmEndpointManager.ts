@@ -1,12 +1,18 @@
 import modelDefaults from "../utils/modelDefaults.json";
 import { getString } from "../utils/locale";
-import { getPref, getUserPref, setPref } from "../utils/prefs";
+import { getPref, setPref } from "../utils/prefs";
 import { defaultCompatibleModel } from "./llmproviders/shared/generationParams";
-import type { ProviderId } from "./apiKeyManager";
 import { normalizeReasoningEffortSetting } from "./llmproviders/shared/reasoning";
 import type { LLMReasoningEffortSetting } from "./llmproviders/types";
 
-export type LLMEndpointProviderType = ProviderId;
+export type LLMEndpointProviderType =
+  | "openai"
+  | "openai-compat"
+  | "google"
+  | "anthropic"
+  | "openrouter"
+  | "volcanoark"
+  | "ollama";
 export type LLMRoutingStrategy = "priority" | "roundRobin";
 export type LLMPdfProcessMode = "base64" | "text" | "mineru";
 export type LLMEndpointPdfProcessMode = "global" | LLMPdfProcessMode;
@@ -94,8 +100,6 @@ const PROVIDER_DEFAULTS: Record<
 const PROVIDER_TYPES = Object.keys(
   PROVIDER_DEFAULTS,
 ) as LLMEndpointProviderType[];
-
-const LEGACY_PRIMARY_ENDPOINT_ID = "endpoint-legacy-primary";
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -202,17 +206,6 @@ export class LLMEndpointManager {
     return providerDefaults(providerType);
   }
 
-  static legacyCompatibleModel(): string {
-    const apiUrl = String(getPref("openaiCompatApiUrl") || "");
-    const saved = getUserPref("openaiCompatModel")?.trim();
-    if (saved) return saved;
-    // Early configurations could store a gateway's model under the OpenAI key.
-    const legacyModel =
-      !getPref("openaiCompatModel")?.trim() &&
-      getUserPref("openaiApiModel")?.trim();
-    return legacyModel || defaultCompatibleModel(apiUrl);
-  }
-
   static providerLabel(providerType: string): string {
     return this.providerDefaults(safeProviderType(providerType)).label;
   }
@@ -286,11 +279,7 @@ export class LLMEndpointManager {
   }
 
   static getEndpoints(): LLMEndpoint[] {
-    const stored = this.readStoredEndpoints();
-    if (stored.length > 0) return stored;
-    const migrated = [this.createLegacyEndpoint()];
-    this.saveEndpoints(migrated);
-    return migrated;
+    return this.readStoredEndpoints();
   }
 
   static getEnabledEndpoints(): LLMEndpoint[] {
@@ -349,11 +338,7 @@ export class LLMEndpointManager {
   }
 
   static prepareRoute(): LLMEndpointRoute {
-    let enabled = this.getEnabledEndpoints();
-    if (!enabled.some((endpoint) => this.isEndpointUsable(endpoint))) {
-      this.syncLegacyPrimaryEndpointFromPrefs();
-      enabled = this.getEnabledEndpoints();
-    }
+    const enabled = this.getEnabledEndpoints();
     if (enabled.length === 0) {
       throw new Error(getString("llm-error-no-enabled-endpoints"));
     }
@@ -404,38 +389,6 @@ export class LLMEndpointManager {
     return missing;
   }
 
-  static syncLegacyPrimaryEndpointFromPrefs(): LLMEndpoint | null {
-    const stored = this.readStoredEndpoints();
-    const legacyEndpoint = this.createLegacyEndpoint();
-
-    if (stored.length === 0) {
-      this.saveEndpoints([legacyEndpoint]);
-      return legacyEndpoint;
-    }
-
-    const index = stored.findIndex(
-      (endpoint) => endpoint.id === LEGACY_PRIMARY_ENDPOINT_ID,
-    );
-    if (index < 0) return null;
-
-    const previous = stored[index];
-    const synced: LLMEndpoint = {
-      ...legacyEndpoint,
-      createdAt: previous.createdAt,
-      enabled: previous.enabled,
-      customHeaders: previous.customHeaders || "",
-      pdfProcessMode: previous.pdfProcessMode || "global",
-    };
-
-    if (this.endpointCoreEquals(previous, synced)) {
-      return previous;
-    }
-
-    stored[index] = synced;
-    this.saveEndpoints(stored);
-    return synced;
-  }
-
   private static readStoredEndpoints(): LLMEndpoint[] {
     return parseJsonArray(getPref("llmEndpoints")).map((item, index) =>
       normalizeEndpoint(item as Partial<LLMEndpoint>, index),
@@ -444,106 +397,6 @@ export class LLMEndpointManager {
 
   private static getRoundRobinCursor(): string {
     return String(getPref("llmRoundRobinCursor") || "").trim();
-  }
-
-  private static createLegacyEndpoint(): LLMEndpoint {
-    const providerType = safeProviderType(
-      getPref("provider") || "openai-compat",
-    );
-    const defaults = this.providerDefaults(providerType);
-    const timestamp = nowIso();
-    return {
-      id: LEGACY_PRIMARY_ENDPOINT_ID,
-      name: defaults.label,
-      providerType,
-      apiUrl: this.getLegacyApiUrl(providerType) || defaults.apiUrl,
-      apiKey: this.getLegacyApiKey(providerType),
-      model:
-        providerType === "openai-compat"
-          ? this.legacyCompatibleModel()
-          : this.getLegacyModel(providerType) || defaults.model,
-      reasoningEffort: this.getLegacyReasoningEffort(providerType),
-      pdfProcessMode: "global",
-      enabled: true,
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    };
-  }
-
-  private static getLegacyApiUrl(
-    providerType: LLMEndpointProviderType,
-  ): string {
-    const keyByProvider: Record<LLMEndpointProviderType, string> = {
-      openai: "openaiApiUrl",
-      "openai-compat": "openaiCompatApiUrl",
-      google: "geminiApiUrl",
-      anthropic: "anthropicApiUrl",
-      openrouter: "openRouterApiUrl",
-      volcanoark: "volcanoArkApiUrl",
-      ollama: "ollamaApiUrl",
-    };
-    return String(getPref(keyByProvider[providerType] as any) || "").trim();
-  }
-
-  private static getLegacyApiKey(
-    providerType: LLMEndpointProviderType,
-  ): string {
-    const keyByProvider: Record<LLMEndpointProviderType, string> = {
-      openai: "openaiApiKey",
-      "openai-compat": "openaiCompatApiKey",
-      google: "geminiApiKey",
-      anthropic: "anthropicApiKey",
-      openrouter: "openRouterApiKey",
-      volcanoark: "volcanoArkApiKey",
-      ollama: "ollamaApiKey",
-    };
-    const value = String(getPref(keyByProvider[providerType] as any) || "");
-    if (providerType === "openai-compat" && !value.trim()) {
-      return String(getPref("openaiApiKey") || "").trim();
-    }
-    return value.trim();
-  }
-
-  private static getLegacyModel(providerType: LLMEndpointProviderType): string {
-    const keyByProvider: Record<LLMEndpointProviderType, string> = {
-      openai: "openaiApiModel",
-      "openai-compat": "openaiCompatModel",
-      google: "geminiModel",
-      anthropic: "anthropicModel",
-      openrouter: "openRouterModel",
-      volcanoark: "volcanoArkModel",
-      ollama: "ollamaModel",
-    };
-    const value = String(getPref(keyByProvider[providerType] as any) || "");
-    return value.trim();
-  }
-
-  private static getLegacyReasoningEffort(
-    providerType: LLMEndpointProviderType,
-  ): LLMReasoningEffortSetting {
-    const defaults = this.providerDefaults(providerType);
-    const reasoningEffort = normalizeReasoningEffortSetting(
-      getPref("reasoningEffort" as any),
-      defaults.reasoningEffort || "default",
-    );
-    return reasoningEffort === "default"
-      ? defaults.reasoningEffort || "default"
-      : reasoningEffort;
-  }
-
-  private static endpointCoreEquals(a: LLMEndpoint, b: LLMEndpoint): boolean {
-    return (
-      a.id === b.id &&
-      a.name === b.name &&
-      a.providerType === b.providerType &&
-      a.apiUrl === b.apiUrl &&
-      a.apiKey === b.apiKey &&
-      a.model === b.model &&
-      (a.customHeaders || "") === (b.customHeaders || "") &&
-      a.reasoningEffort === b.reasoningEffort &&
-      (a.pdfProcessMode || "global") === (b.pdfProcessMode || "global") &&
-      a.enabled === b.enabled
-    );
   }
 }
 

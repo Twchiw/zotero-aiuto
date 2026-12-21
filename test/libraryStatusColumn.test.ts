@@ -13,10 +13,6 @@ import {
   type StatusTaskLike,
 } from "../src/modules/libraryStatusColumn";
 import { TaskStatus } from "../src/modules/taskQueue";
-import {
-  BUILTIN_DEEP_READ_TEMPLATE_ID,
-  BUILTIN_SUMMARY_TEMPLATE_ID,
-} from "../src/modules/templates/builtinTemplates";
 import { TemplateStore } from "../src/modules/templates/templateStore";
 import type { ProcessingTemplate } from "../src/modules/templates/types";
 
@@ -148,19 +144,7 @@ describe("library status column (Phase 4A)", function () {
     globals.addon = prevAddon;
   });
 
-  it("matches template tasks and preserves backward compatibility for legacy summary/deepRead", function () {
-    expect(
-      isTemplateTask(
-        makeTask(TaskStatus.PENDING, { taskType: "summary" }),
-        BUILTIN_SUMMARY_TEMPLATE_ID,
-      ),
-    ).to.equal(true);
-    expect(
-      isTemplateTask(
-        makeTask(TaskStatus.PENDING, { taskType: "deepRead" }),
-        BUILTIN_DEEP_READ_TEMPLATE_ID,
-      ),
-    ).to.equal(true);
+  it("matches tasks by their template ID", function () {
     expect(
       isTemplateTask(
         makeTask(TaskStatus.PENDING, {

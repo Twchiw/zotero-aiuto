@@ -624,7 +624,7 @@
   scrollbar-gutter: stable;
 }
 
-/* Legacy top tab bar compatibility */
+/* Top tab bar (createMainWindowScaffold) */
 #tab-bar.zotero-aiuto-main-tabs {
   border-bottom: 1px solid var(--ai-separator);
   background: var(--ai-chrome-bg);

@@ -1,47 +1,30 @@
 /**
  * 设置视图（单栏内容容器，由 MainWindow 统一左侧 Sidebar 驱动分类切换）
  *
- * 1. modelPlatform: 模型与端点
- * 2. api: 全局与解析
- * 3. templates: 模板管理
- * 4. autoScan: 自动扫描与编排
- * 5. generalData: 通用与数据
- * 6. about: 关于
+ * 1. modelServices: 模型与服务
+ * 2. templates: 模板管理
+ * 3. automation: 自动扫描与编排
+ * 4. general: 通用与数据
+ * 5. about: 关于
  *
  * @file SettingsView.ts
  */
 
 import { BaseView } from "./BaseView";
 import { ModelPlatformSettingsPage } from "./settings/ModelPlatformSettingsPage";
-import { ApiSettingsPage } from "./settings/ApiSettingsPage";
 import { TemplatesSettingsPage } from "./settings/TemplatesSettingsPage";
 import { AutoScanSettingsPage } from "./settings/AutoScanSettingsPage";
 import { GeneralDataSettingsPage } from "./settings/GeneralDataSettingsPage";
 import { AboutPage } from "./settings/AboutPage";
 
 export type SettingCategory =
-  | "modelServices"
-  | "automation"
-  | "general"
-  | "templates"
-  | "about"
-  | "modelPlatform"
-  | "api"
-  | "autoScan"
-  | "generalData";
+  "modelServices" | "automation" | "general" | "templates" | "about";
 
 interface SettingsPageLike {
   render?: () => void;
   flushPendingSave?: () => void;
   isDirty?: () => boolean;
   canLeave?: () => Promise<boolean> | boolean;
-}
-
-function normalizeCategory(category: SettingCategory): SettingCategory {
-  if (category === "modelPlatform") return "modelServices";
-  if (category === "autoScan") return "automation";
-  if (category === "generalData") return "general";
-  return category;
 }
 
 export class SettingsView extends BaseView {
@@ -116,11 +99,10 @@ export class SettingsView extends BaseView {
    * 切换设置分类（由 MainWindow 统一 Sidebar 或外部调用，内置未保存离开守卫）
    */
   public setCategory(category: SettingCategory, force: boolean = false): void {
-    const normalized = normalizeCategory(category);
-    const changed = normalized !== this.currentCategory;
+    const changed = category !== this.currentCategory;
     if (!changed) {
-      if (this.isVisible && (force || this.renderedCategory !== normalized)) {
-        this.renderSettings(normalized);
+      if (this.isVisible && (force || this.renderedCategory !== category)) {
+        this.renderSettings(category);
         if (this.settingsContainer) {
           this.settingsContainer.scrollTop = 0;
         }
@@ -143,7 +125,7 @@ export class SettingsView extends BaseView {
       void Promise.resolve(currentPage.canLeave())
         .then((allowed) => {
           if (!allowed) return;
-          this.applyCategoryChange(normalized, force);
+          this.applyCategoryChange(category, force);
         })
         .finally(() => {
           this.isLeavingCategory = false;
@@ -151,7 +133,7 @@ export class SettingsView extends BaseView {
       return;
     }
 
-    this.applyCategoryChange(normalized, force);
+    this.applyCategoryChange(category, force);
   }
 
   private flushAllPendingSaves(): void {
@@ -164,18 +146,17 @@ export class SettingsView extends BaseView {
     category: SettingCategory,
     force: boolean = false,
   ): void {
-    const normalized = normalizeCategory(category);
-    const changed = normalized !== this.currentCategory;
+    const changed = category !== this.currentCategory;
     if (changed) {
       this.flushAllPendingSaves();
-      this.currentCategory = normalized;
+      this.currentCategory = category;
     }
 
     if (
       this.isVisible &&
-      (changed || force || this.renderedCategory !== normalized)
+      (changed || force || this.renderedCategory !== category)
     ) {
-      this.renderSettings(normalized);
+      this.renderSettings(category);
       if (this.settingsContainer) {
         this.settingsContainer.scrollTop = 0;
       }
@@ -184,18 +165,14 @@ export class SettingsView extends BaseView {
 
   private renderSettings(category: SettingCategory): void {
     if (!this.settingsContainer) return;
-    const normalized = normalizeCategory(category);
     this.flushAllPendingSaves();
     this.settingsContainer.innerHTML = "";
 
-    let page = this.pages.get(normalized);
+    let page = this.pages.get(category);
     if (!page) {
-      switch (normalized) {
+      switch (category) {
         case "modelServices":
           page = new ModelPlatformSettingsPage(this.settingsContainer);
-          break;
-        case "api":
-          page = new ApiSettingsPage(this.settingsContainer);
           break;
         case "templates":
           page = new TemplatesSettingsPage(this.settingsContainer);
@@ -211,14 +188,14 @@ export class SettingsView extends BaseView {
           break;
       }
       if (page) {
-        this.pages.set(normalized, page);
+        this.pages.set(category, page);
       }
     }
 
     if (page && typeof page.render === "function") {
       page.render();
-      this.renderedCategory = normalized;
-      if (normalized === "templates" && this.pendingTemplateId) {
+      this.renderedCategory = category;
+      if (category === "templates" && this.pendingTemplateId) {
         const target = this.pendingTemplateId;
         this.pendingTemplateId = null;
         (

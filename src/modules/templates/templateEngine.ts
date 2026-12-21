@@ -733,7 +733,7 @@ function buildContentInput(
 ): LLMContentInput {
   if (attachment) {
     return {
-      kind: "legacy",
+      kind: "inline",
       content: attachment.content,
       isBase64: attachment.isBase64,
     };

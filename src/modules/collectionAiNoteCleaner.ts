@@ -4,8 +4,12 @@ import {
   type ZoteroAiutoNoteType,
   type NoteTag,
 } from "./aiNoteClassifier";
-import { TaskQueueManager, type TaskType } from "./taskQueue";
+import { TaskQueueManager } from "./taskQueue";
 import { TemplateStore } from "./templates/templateStore";
+import {
+  BUILTIN_DEEP_READ_TEMPLATE_ID,
+  BUILTIN_SUMMARY_TEMPLATE_ID,
+} from "./templates/builtinTemplates";
 import { getString } from "../utils/locale";
 
 export type CollectionAiNoteCleanScope = "summary" | "all";
@@ -194,14 +198,8 @@ export class CollectionAiNoteCleaner {
     const manager = TaskQueueManager.getInstance();
     let clearedTasks = 0;
     for (const itemPlan of plan.itemPlans) {
-      const affectedTaskTypes = this.sortTypes(
-        itemPlan.types.filter(isRegeneratableNoteType),
-      ) as TaskType[];
-      if (affectedTaskTypes.length === 0) continue;
-      clearedTasks += await manager.clearTasksForItems(
-        [itemPlan.itemId],
-        affectedTaskTypes,
-      );
+      if (!itemPlan.types.some(isRegeneratableNoteType)) continue;
+      clearedTasks += await manager.clearTasksForItems([itemPlan.itemId]);
     }
 
     let deletedNotes = 0;
@@ -252,7 +250,14 @@ export class CollectionAiNoteCleaner {
               queued.template += 1;
             }
           } else {
-            await this.enqueueRegeneration(manager, item, type);
+            const templateId =
+              type === "summary"
+                ? BUILTIN_SUMMARY_TEMPLATE_ID
+                : BUILTIN_DEEP_READ_TEMPLATE_ID;
+            await manager.addTemplateTask(item, templateId, {
+              forceOverwrite: true,
+              source: "manual",
+            });
             queued[type] += 1;
           }
         }
@@ -293,27 +298,6 @@ export class CollectionAiNoteCleaner {
     }
 
     return items;
-  }
-
-  private static async enqueueRegeneration(
-    manager: TaskQueueManager,
-    item: Zotero.Item,
-    type: RegeneratableAiNoteType,
-  ): Promise<void> {
-    switch (type) {
-      case "summary":
-        await manager.addTask(item, false, {
-          summaryMode: "single",
-          forceOverwrite: true,
-        });
-        break;
-      case "deepRead":
-        await manager.addDeepReadTask(item, false, {
-          summaryMode: "deepRead",
-          forceOverwrite: true,
-        });
-        break;
-    }
   }
 
   private static sortTypes(

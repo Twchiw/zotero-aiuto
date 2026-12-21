@@ -13,17 +13,6 @@ async function startup(data, reason) {
   if (typeof Zotero === "undefined" || !Zotero) {
     throw new Error("zotero-aiuto: Zotero global is unavailable at startup.");
   }
-  // Zotero beta builds may append a +revision or dotted build identifier.
-  var versionMatch =
-    /^(\d+)(?:\.\d+)*(?:[-.](?:beta|dev|alpha|rc)[\w.-]*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(
-      String(Zotero.version),
-    );
-  var majorVersion = versionMatch ? Number(versionMatch[1]) : 0;
-  if (majorVersion < 7)
-    throw new Error(
-      "zotero-aiuto: requires Zotero 7 or later, got: " + Zotero.version,
-    );
-
   var missing = [];
   if (
     !Zotero.PreferencePanes ||
@@ -157,14 +146,11 @@ async function shutdown(data, reason) {
 function uninstall(data, reason) {}
 
 function loadPluginScript(uri) {
-  if (Services.scriptloader.loadSubScriptWithOptions) {
-    // Newer Gecko rejects packaged jar:file: scripts unless their trusted URL is explicitly allowed.
-    Services.scriptloader.loadSubScriptWithOptions(uri, {
-      target: pluginScope,
-      allowUnsafeURL: true,
-      charset: "UTF-8",
-    });
-  } else {
-    Services.scriptloader.loadSubScript(uri, pluginScope, "UTF-8");
-  }
+  // Zotero 11 / Gecko 153 requires the packaged script URL to be explicitly
+  // allowed when loading from the XPI.
+  Services.scriptloader.loadSubScriptWithOptions(uri, {
+    target: pluginScope,
+    allowUnsafeURL: true,
+    charset: "UTF-8",
+  });
 }

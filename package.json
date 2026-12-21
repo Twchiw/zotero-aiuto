@@ -33,8 +33,6 @@
     "test:task-queue": "node ./scripts/test-task-queue.mjs",
     "test:headers": "node ./scripts/test-request-headers.mjs",
     "test:llm-completion": "node ./scripts/test-llm-completion.mjs",
-    "test:deepread-planning": "node --test test/deepReadPlanning.test.mjs",
-    "test:llm-lifecycle": "node --test test/llmRequestLifecycle.test.mjs",
     "test:mineru": "node ./scripts/test-mineru.mjs",
     "pretest:watch": "node ./scripts/gen-env-setup.mjs",
     "test:watch": "zotero-plugin test",
@@ -44,24 +42,18 @@
     "i18n:check:build": "node ./scripts/check-i18n-build.mjs",
     "test:i18n": "node ./scripts/check-i18n.mjs",
     "test:pdf": "node --test test/pdfExtractionRecovery.test.mjs",
-    "test:deepread-recovery": "node --test test/deepReadRecovery.test.mjs",
     "test:epub": "node --test test/epubExtraction.test.mjs",
     "test:katex-assets": "node --test test/katexAssets.test.mjs",
     "test:templates": "node ./scripts/test-templates.mjs"
   },
   "dependencies": {
     "@fluent/bundle": "^0.19.1",
-    "core-js": "^3.50.0",
     "jszip": "^3.10.1",
     "katex": "^0.18.1",
     "marked": "^18.0.7",
-    "resize-observer-polyfill": "^1.5.1",
     "zotero-plugin-toolkit": "^5.2.0"
   },
   "devDependencies": {
-    "@babel/core": "^7.29.7",
-    "@babel/plugin-transform-unicode-property-regex": "^7.29.7",
-    "@babel/plugin-transform-unicode-sets-regex": "^7.29.7",
     "@types/chai": "^5.2.3",
     "@types/mocha": "^10.0.10",
     "@types/node": "^26.1.1",
