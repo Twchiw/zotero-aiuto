@@ -220,6 +220,7 @@ export type TaskStage =
   | "aborted";
 
 export interface TaskProgressMeta {
+  extractionFallback?: boolean;
   stage?: TaskStage;
   label?: string;
   detail?: string;
@@ -1738,12 +1739,15 @@ export class TaskQueueManager {
           }
         }
 
+        let extractionFallbackDetail = "";
         const result = await this.runTemplate(template, item, {
           forceOverwrite: Boolean(
             task.forceOverwrite ?? task.options?.forceOverwrite,
           ),
           abortSignal: abortController.signal,
           onProgress: (info) => {
+            if (info.extractionFallback)
+              extractionFallbackDetail = info.message;
             const mappedStage: TaskStage =
               info.stage === "skipped"
                 ? "skipped"
@@ -1811,7 +1815,12 @@ export class TaskQueueManager {
         }
 
         task.status = TaskStatus.COMPLETED;
-        task.outputSummary = this.buildTemplateOutputSummary(result);
+        task.outputSummary = [
+          this.buildTemplateOutputSummary(result),
+          extractionFallbackDetail,
+        ]
+          .filter(Boolean)
+          .join("\n");
         this.updateTaskProgress(
           task,
           100,
@@ -1894,8 +1903,15 @@ export class TaskQueueManager {
       task.workflowStage = isTaskAborted
         ? getString("progress-aborted")
         : getString("progress-failed");
+      const recoveryDetail = (error as { mineruRecoveryDetail?: unknown })
+        ?.mineruRecoveryDetail;
       task.errorDetails = isTaskAborted
-        ? getTaskAbortDetail()
+        ? [
+            getTaskAbortDetail(),
+            typeof recoveryDetail === "string" ? recoveryDetail : "",
+          ]
+            .filter(Boolean)
+            .join("\n")
         : this.buildTaskErrorDetails(task, error, failedAtStage);
       this.updateTaskProgress(
         task,

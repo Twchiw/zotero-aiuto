@@ -4,6 +4,10 @@
  * - 全部偏好设置读写统一通过 src/utils/prefs.ts（零 as any）。
  */
 
+import {
+  LLMEndpointManager,
+  type LLMPdfProcessMode,
+} from "../llmEndpointManager";
 import { getString } from "../../utils/locale";
 import { getPref, setPref } from "../../utils/prefs";
 import {
@@ -391,6 +395,18 @@ export function normalizeProcessingTemplate(raw: unknown): ProcessingTemplate {
       }),
     );
   }
+  if (
+    Object.prototype.hasOwnProperty.call(raw, "pdfModeOverride") &&
+    raw.pdfModeOverride !== "text" &&
+    raw.pdfModeOverride !== "base64" &&
+    raw.pdfModeOverride !== "mineru"
+  ) {
+    throw new Error(
+      getString("template-error-invalid-template", {
+        args: { reason: "invalid pdfModeOverride" },
+      }),
+    );
+  }
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
   if (!name) {
     throw new Error(
@@ -644,26 +660,15 @@ export function readStoredTemplates(): ProcessingTemplate[] {
   }
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      cachedStoredRaw = raw;
-      cachedStoredTemplates = [];
-      return [];
-    }
-    const result: ProcessingTemplate[] = [];
-    for (const item of parsed) {
-      try {
-        result.push(normalizeProcessingTemplate(item));
-      } catch {
-        // 忽略损坏的单条模板，不影响整体列表读取
-      }
-    }
+    if (!Array.isArray(parsed))
+      throw new Error(getString("template-error-stored-data"));
+    const result = parsed.map((item) => normalizeProcessingTemplate(item));
     cachedStoredRaw = raw;
     cachedStoredTemplates = result;
     return result.map((tpl) => cloneProcessingTemplate(tpl));
-  } catch {
-    cachedStoredRaw = raw;
-    cachedStoredTemplates = [];
-    return [];
+  } catch (error) {
+    // Never cache a failed read: repairing the preference must allow retry.
+    throw new Error(getString("template-error-stored-data"), { cause: error });
   }
 }
 
@@ -672,18 +677,97 @@ function writeStoredTemplates(templates: ProcessingTemplate[]): void {
   setPref("processingTemplates", JSON.stringify(templates));
 }
 
+function legacyPdfMode(template: ProcessingTemplate): LLMPdfProcessMode {
+  let endpoint = template.endpointId
+    ? LLMEndpointManager.getEndpoint(template.endpointId)
+    : undefined;
+  if (!endpoint) {
+    try {
+      endpoint = LLMEndpointManager.prepareRoute().endpoints[0];
+    } catch {
+      // A configuration without a runnable endpoint used the global mode.
+    }
+  }
+  return LLMEndpointManager.getEffectivePdfProcessMode(endpoint);
+}
+
+function newTemplatePdfMode(): LLMPdfProcessMode {
+  const mode = getPref("newTemplatePdfProcessMode");
+  return mode === "text" || mode === "base64" ? mode : "mineru";
+}
+
 export class TemplateStore {
   /**
    * 高频只读快照（用于 Zotero 列表状态列滚动渲染），按偏好字符串缓存，避免重复 JSON.parse 与深拷贝。
    * 调用方不得修改返回对象。
    */
-  public static listTemplatesSnapshot(): readonly ProcessingTemplate[] {
+  public static listTemplatesSnapshot(
+    freshInstall = false,
+  ): readonly ProcessingTemplate[] {
     const raw = getPref("processingTemplates") || "";
-    if (cachedMergedRaw === raw) {
+    const modesRaw = getPref("builtinTemplatePdfModes") || "";
+    const cacheKey = JSON.stringify([raw, modesRaw]);
+    if (cachedMergedRaw === cacheKey) {
       return cachedMergedTemplates;
     }
-    const merged = mergeStoredWithBuiltinTemplates(readStoredTemplates());
-    cachedMergedRaw = raw;
+    const stored = readStoredTemplates();
+    const merged = mergeStoredWithBuiltinTemplates(stored);
+    let modes: Record<string, LLMPdfProcessMode>;
+    if (modesRaw) {
+      try {
+        const parsed: unknown = JSON.parse(modesRaw);
+        if (
+          !isRecord(parsed) ||
+          Object.values(parsed).some(
+            (mode) => mode !== "text" && mode !== "base64" && mode !== "mineru",
+          )
+        )
+          throw new Error(getString("template-error-stored-data"));
+        modes = parsed as Record<string, LLMPdfProcessMode>;
+      } catch (error) {
+        throw new Error(getString("template-error-stored-data"), {
+          cause: error,
+        });
+      }
+    } else {
+      modes = {};
+      for (const builtin of getBuiltinProcessingTemplates()) {
+        const current = merged.find((template) => template.id === builtin.id)!;
+        modes[builtin.id] =
+          current.pdfModeOverride ||
+          (freshInstall && !stored.some((item) => item.id === current.id)
+            ? newTemplatePdfMode()
+            : legacyPdfMode(current));
+      }
+      // Write this separately from full templates: built-in definitions remain live.
+      setPref("builtinTemplatePdfModes", JSON.stringify(modes));
+    }
+    for (const template of merged) {
+      if (!template.pdfModeOverride) {
+        template.pdfModeOverride = getBuiltinProcessingTemplateById(template.id)
+          ? modes[template.id] || newTemplatePdfMode()
+          : legacyPdfMode(template);
+      }
+    }
+    if (stored.some((template) => !template.pdfModeOverride)) {
+      // Preserve unknown user fields and the original entries while adding the mode.
+      const entries: unknown = raw.trim() ? JSON.parse(raw) : [];
+      const migrated = (entries as Record<string, unknown>[]).map(
+        (entry, index) => ({
+          ...entry,
+          pdfModeOverride:
+            stored[index].pdfModeOverride ||
+            merged.find((template) => template.id === stored[index].id)!
+              .pdfModeOverride,
+        }),
+      );
+      setPref("processingTemplates", JSON.stringify(migrated));
+      invalidateTemplateCaches();
+    }
+    cachedMergedRaw = JSON.stringify([
+      getPref("processingTemplates") || "",
+      getPref("builtinTemplatePdfModes") || "",
+    ]);
     cachedMergedTemplates = merged;
     return merged;
   }
@@ -704,7 +788,10 @@ export class TemplateStore {
   }
 
   public static saveTemplate(template: ProcessingTemplate): ProcessingTemplate {
+    const existing = this.getTemplate(template.id);
     const normalized = normalizeProcessingTemplate(template);
+    normalized.pdfModeOverride ||=
+      existing?.pdfModeOverride || newTemplatePdfMode();
     if (getBuiltinProcessingTemplateById(normalized.id)) {
       normalized.builtin = true;
     } else {
@@ -771,18 +858,33 @@ export class TemplateStore {
         getString("template-error-builtin-not-found", { args: { id } }),
       );
     }
-    // 删除存储中的覆盖记录即可恢复为内置默认定义
-    const stored = readStoredTemplates().filter(
-      (item) => item.id !== builtin.id,
+    const previous = this.getTemplate(builtin.id);
+    const restored = cloneProcessingTemplate(builtin);
+    restored.pdfModeOverride =
+      previous?.pdfModeOverride || legacyPdfMode(restored);
+    // Preserve the selected mode independently, then remove only this override.
+    // If the second write fails, the existing override still takes precedence.
+    const modes = JSON.parse(
+      getPref("builtinTemplatePdfModes") || "{}",
+    ) as Record<string, LLMPdfProcessMode>;
+    modes[builtin.id] = restored.pdfModeOverride;
+    setPref("builtinTemplatePdfModes", JSON.stringify(modes));
+    const raw = getPref("processingTemplates") || "";
+    const entries = raw.trim() ? (JSON.parse(raw) as unknown[]) : [];
+    const stored = readStoredTemplates();
+    const remaining = entries.filter(
+      (_entry, index) => stored[index].id !== builtin.id,
     );
-    writeStoredTemplates(stored);
-    return cloneProcessingTemplate(builtin);
+    setPref("processingTemplates", JSON.stringify(remaining));
+    invalidateTemplateCaches();
+    return restored;
   }
 
   public static importTemplates(jsonStr: string): ProcessingTemplate[] {
     const imported = importTemplatesFromJson(jsonStr);
     const saved: ProcessingTemplate[] = [];
     for (const template of imported) {
+      template.pdfModeOverride ||= legacyPdfMode(template);
       saved.push(this.saveTemplate(template));
     }
     return saved;

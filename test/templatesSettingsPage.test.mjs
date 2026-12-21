@@ -601,6 +601,24 @@ test("Single-step template renders 3 v2 cards, hides step shell, and collapses a
   assert.equal(container.querySelectorAll(".ai-tpl-v2-step-card").length, 0);
   assert.ok(container.querySelector("#setting-step-prompt-0"));
 
+  // Attachment full text exposes PDF choices only while enabled.
+  const pdfSelect = container.querySelector("#setting-tpl-pdf-mode");
+  const pdfRow = pdfSelect.parentNode;
+  const pdfChip = container
+    .querySelectorAll(".ai-toggle-chip")
+    .find(
+      (chip) =>
+        chip.querySelector(".ai-toggle-chip__label")?.textContent ===
+        "settings-templates-v2-chip-pdf",
+    );
+  assert.ok(pdfChip);
+  assert.equal(pdfRow.hidden, false);
+  assert.equal(pdfSelect.querySelectorAll(".ai-select__option").length, 3);
+  pdfChip.click();
+  assert.equal(pdfRow.hidden, true);
+  pdfChip.click();
+  assert.equal(pdfRow.hidden, false);
+
   // Existing notes row is hidden when chip is off
   const inNotes = container.querySelector(".ai-tpl-v2-in-notes");
   assert.ok(inNotes);
@@ -751,7 +769,7 @@ test("Template-level inheritance overrides persist correctly to TemplateStore", 
   const pdfOptions = container.querySelectorAll(
     "#setting-tpl-pdf-mode .ai-select__option",
   );
-  pdfOptions[3].click(); // mineru
+  pdfOptions[0].click(); // mineru
 
   // Temperature -> custom
   const tempModeOptions = container.querySelectorAll(

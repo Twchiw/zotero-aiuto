@@ -46,7 +46,7 @@ import { getPref, setPref } from "./utils/prefs";
 import { LLMEndpointManager } from "./modules/llmEndpointManager";
 import { getDefaultSummaryPrompt } from "./utils/prompts";
 
-async function onStartup(isAppStartup = false) {
+async function onStartup(isAppStartup = false, freshInstall = false) {
   await Promise.all([
     Zotero.initializationPromise,
     Zotero.unlockPromise,
@@ -55,6 +55,16 @@ async function onStartup(isAppStartup = false) {
 
   initLocale();
   initializeDefaultPrefsOnStartup();
+  try {
+    TemplateStore.listTemplatesSnapshot(freshInstall);
+  } catch (error) {
+    Services.prompt.alert(
+      Zotero.getMainWindow() as any,
+      config.addonName,
+      getString("template-error-stored-data"),
+    );
+    throw error;
+  }
   registerPrefsPane();
 
   await Promise.all(

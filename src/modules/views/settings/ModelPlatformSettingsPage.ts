@@ -291,9 +291,12 @@ export class ModelPlatformSettingsPage {
     }
 
     // 行 2：PDF 默认读取方式
-    const pdfModeValue = String(getPref("pdfProcessMode") || "base64");
+    const pdfModeValue = String(
+      (getPref as (key: string) => unknown)("newTemplatePdfProcessMode") ||
+        "mineru",
+    );
     const pdfSelect = createSelect(
-      "pdfProcessMode",
+      "newTemplatePdfProcessMode",
       [
         {
           value: "base64",
@@ -308,11 +311,16 @@ export class ModelPlatformSettingsPage {
           label: getString("settings-services-v2-pdf-mode-mineru"),
         },
       ],
-      pdfModeValue === "text" || pdfModeValue === "mineru"
+      pdfModeValue === "text" ||
+        pdfModeValue === "base64" ||
+        pdfModeValue === "mineru"
         ? pdfModeValue
-        : "base64",
+        : "mineru",
       (val) => {
-        setPref("pdfProcessMode", val);
+        (setPref as (key: string, value: string) => void)(
+          "newTemplatePdfProcessMode",
+          val,
+        );
         this.saveIndicator?.showSaved();
       },
       doc,
@@ -548,6 +556,60 @@ export class ModelPlatformSettingsPage {
         label: getString("settings-api-mineru-service-label"),
         description: getString("settings-api-mineru-service-help"),
         control: serviceSelect,
+        doc,
+      }),
+    );
+
+    const retryInput = createInput(
+      "mineruRetryCount",
+      "number",
+      String((getPref as (key: string) => unknown)("mineruRetryCount") ?? 2),
+      "2",
+      doc,
+    );
+    retryInput.min = "0";
+    retryInput.step = "1";
+    retryInput.addEventListener("change", () => {
+      const count = Number.parseInt(retryInput.value, 10);
+      const normalized = Number.isFinite(count) ? Math.max(0, count) : 2;
+      retryInput.value = String(normalized);
+      (setPref as (key: string, value: number) => void)(
+        "mineruRetryCount",
+        normalized,
+      );
+      this.saveIndicator?.showSaved();
+    });
+    form.appendChild(
+      createSettingRow({
+        label: getString("settings-mineru-retry-label"),
+        control: retryInput,
+        doc,
+      }),
+    );
+    const fallbackSelect = createSelect(
+      "mineruFailureFallback",
+      [
+        { value: "text", label: getString("settings-mineru-fallback-text") },
+        { value: "stop", label: getString("settings-mineru-fallback-stop") },
+      ],
+      String(
+        (getPref as (key: string) => unknown)("mineruFailureFallback") ||
+          "text",
+      ),
+      (val) => {
+        (setPref as (key: string, value: string) => void)(
+          "mineruFailureFallback",
+          val,
+        );
+        this.saveIndicator?.showSaved();
+      },
+      doc,
+    );
+    form.appendChild(
+      createSettingRow({
+        label: getString("settings-mineru-fallback-label"),
+        description: getString("settings-mineru-fallback-help"),
+        control: fallbackSelect,
         doc,
       }),
     );

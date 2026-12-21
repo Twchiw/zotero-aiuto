@@ -327,6 +327,76 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     expect(manager.getStats().blocked).to.equal(2);
   });
 
+  it("persists a completed task's actual MinerU fallback details", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    manager.runTemplate = async (tpl, _item, opts) => {
+      opts.onProgress?.({
+        stage: "extracting",
+        progress: 20,
+        message: "MinerU: unavailable (2/2) → text",
+        extractionFallback: true,
+      });
+      opts.onProgress?.({ stage: "step", progress: 70, message: "Generating" });
+      return makeCompletedResult(tpl);
+    };
+    const id = await manager.addTemplateTask(paper, "tpl-a");
+    manager.stop();
+    await manager.executeNextBatch();
+    expect(manager.getTask(id)?.outputSummary).to.include(
+      "MinerU: unavailable (2/2) → text",
+    );
+    expect(String(prefs.get(queuePref))).to.include(
+      "MinerU: unavailable (2/2) → text",
+    );
+  });
+
+  it("persists the complete Markdown save failure and does not retry the task", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    const message =
+      "MinerU parsing completed; Markdown save failed: first disk error; retry permission denied";
+    let calls = 0;
+    manager.runTemplate = async () => {
+      calls++;
+      throw Object.assign(new Error(message), {
+        suppressTaskRetry: true,
+        mineruSaveFailure: true,
+      });
+    };
+    const id = await manager.addTemplateTask(paper, "tpl-a");
+    manager.stop();
+    await manager.executeNextBatch();
+    const task = manager.getTask(id)!;
+    expect(task.status).to.equal(TaskStatus.FAILED);
+    expect(task.error).to.equal(message);
+    expect(task.errorDetails).to.contain(message);
+    expect(task.retryCount).to.equal(0);
+    expect(String(prefs.get(queuePref))).to.contain(message);
+    expect(calls).to.equal(1);
+  });
+
+  it("persists recovery details while retaining cancelled task status", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    manager.runTemplate = async () => {
+      throw Object.assign(new Error("aborted"), {
+        name: "LLMRequestAbortError",
+        mineruRecoveryDetail: "/recovery/partial.md, attachment ID: 7",
+      });
+    };
+    const id = await manager.addTemplateTask(paper, "tpl-a");
+    manager.stop();
+    await manager.executeNextBatch();
+    const task = manager.getTask(id)!;
+    expect(task.status).to.equal(TaskStatus.FAILED);
+    expect(task.stage).to.equal("aborted");
+    expect(task.errorDetails).to.contain(
+      "/recovery/partial.md, attachment ID: 7",
+    );
+    expect(String(prefs.get(queuePref))).to.contain("/recovery/partial.md");
+  });
+
   it("passes forceOverwrite through to executeTemplate", async function () {
     const manager = createQueue();
     const paper = addPaper(1);

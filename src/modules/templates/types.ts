@@ -294,6 +294,7 @@ export interface TemplateStepResult {
 }
 
 export interface TemplateExecutionProgress {
+  extractionFallback?: boolean;
   stage:
     | "preparing"
     | "skipped"

@@ -23,6 +23,9 @@ declare namespace _ZoteroTypes {
       "enablePromptCacheOptimization": boolean;
       "requestTimeout": string;
       "autoContinuationRounds": string;
+      "mineruRetryCount": number;
+      "mineruFailureFallback": string;
+      "newTemplatePdfProcessMode": string;
       "mineruServiceMode": string;
       "mineruCustomApiUrl": string;
       "mineruCustomApiFormat": string;
@@ -63,6 +66,7 @@ declare namespace _ZoteroTypes {
       "notePrefix": string;
       "noteStrategy": string;
       "processingTemplates": string;
+      "builtinTemplatePdfModes": string;
       "autoRunTemplateOrder": string;
       "autoScanIncludeCollections": string;
       "autoScanExcludeCollections": string;

@@ -22,7 +22,7 @@
 
 import { getString } from "../utils/locale";
 import { getPref } from "../utils/prefs";
-import { isCustomMineruServer } from "./mineruConfig";
+import { MineruConfigurationError } from "./mineruConfig";
 import type { TaskProgressMeta } from "./taskQueue";
 import type { LLMAbortSignal } from "./llmproviders/types";
 import {
@@ -465,37 +465,53 @@ export class PDFExtractor {
     )
       .trim()
       .toLowerCase();
-    const mineruApiKey = (getPref("mineruApiKey") as string) || "";
-    const customMineruServer = isCustomMineruServer();
-    // 自建服务可匿名访问；官方服务仍要求 API Key。
-    if (
-      currentPdfMode === "mineru" &&
-      (customMineruServer || mineruApiKey.trim().length > 0)
-    ) {
-      ztoolkit.log(
-        "[zotero-aiuto] MinerU pdf process mode selected, routing to MineruClient for extraction...",
-      );
-      try {
-        const { MineruClient } = await import("./mineruIntegration");
+    let fallbackDetail = "";
+    if (currentPdfMode === "mineru") {
+      const configuredRetries = Number(getPref("mineruRetryCount"));
+      const retries = Number.isFinite(configuredRetries)
+        ? Math.max(0, Math.min(10, Math.floor(configuredRetries)))
+        : 2;
+      let failure = "";
+      let retriesPerformed = 0;
+      for (let attempt = 0; attempt <= retries; attempt++) {
         throwIfAborted(options.abortSignal);
-        return await MineruClient.extractMarkdown(
-          item,
-          progressCallback,
-          options,
-        );
-      } catch (e) {
-        if (isAbortError(e, options.abortSignal)) {
-          throw normalizeAbortError(e, options.abortSignal);
+        retriesPerformed = attempt;
+        try {
+          const { MineruClient } = await import("./mineruIntegration");
+          const markdown = await MineruClient.extractMarkdown(
+            item,
+            progressCallback,
+            options,
+          );
+          if (!markdown.trim())
+            throw new Error(getString("pdf-error-text-empty"));
+          return markdown;
+        } catch (error) {
+          if ((error as any)?.mineruSaveFailure) throw error;
+          if (isAbortError(error, options.abortSignal)) {
+            throw normalizeAbortError(error, options.abortSignal);
+          }
+          failure = error instanceof Error ? error.message : String(error);
+          if (error instanceof MineruConfigurationError) break;
+          const detail = `MinerU: ${failure} (${attempt}/${retries})`;
+          progressCallback?.(detail, 20, {
+            stage: "pdf-extracting",
+            label: "MinerU",
+            detail,
+          });
         }
-        if (customMineruServer) {
-          // Surface custom-server errors so a configured service is not bypassed.
-          throw e;
-        }
-        ztoolkit.log(
-          "[zotero-aiuto] MinerU extraction failed, returning to Zotero built-in extraction",
-          e,
-        );
       }
+      const detail = `MinerU: ${failure} (${retriesPerformed}/${retries})`;
+      if (getPref("mineruFailureFallback") === "stop") {
+        throw Object.assign(new Error(detail), { suppressTaskRetry: true });
+      }
+      fallbackDetail = `${detail} → ${getString("progress-pdf-zotero-index-message")}`;
+      progressCallback?.(fallbackDetail, 20, {
+        stage: "pdf-extracting",
+        label: getString("progress-pdf-extracting"),
+        detail: fallbackDetail,
+        extractionFallback: true,
+      });
     }
 
     // 若选择 Zotero 全文索引模式或MinerU失效，则使用 Zotero 全文索引提取文本
@@ -507,16 +523,34 @@ export class PDFExtractor {
         args: { title: pdfAttachment.getField("title") || "PDF" },
       }),
     });
-    const text = await this.extractTextFromPDF(
-      pdfAttachment,
-      progressCallback,
-      options.abortSignal,
-    );
+    let text: string;
+    try {
+      text = await this.extractTextFromPDF(
+        pdfAttachment,
+        progressCallback,
+        options.abortSignal,
+      );
+    } catch (error) {
+      if (isAbortError(error, options.abortSignal))
+        throw normalizeAbortError(error, options.abortSignal);
+      if (fallbackDetail && error instanceof Error) {
+        error.message = `${fallbackDetail}; ${error.message}`;
+        Object.assign(error, { suppressTaskRetry: true });
+      }
+      throw error;
+    }
     throwIfAborted(options.abortSignal);
 
     // 第四步:验证文本有效性
     if (!text || text.trim().length === 0) {
-      throw new Error(getString("pdf-error-text-empty"));
+      throw Object.assign(
+        new Error(
+          [fallbackDetail, getString("pdf-error-text-empty")]
+            .filter(Boolean)
+            .join("; "),
+        ),
+        { suppressTaskRetry: true },
+      );
     }
 
     progressCallback?.(getString("progress-pdf-text-extracted-message"), 38, {

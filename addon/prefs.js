@@ -23,6 +23,9 @@ pref("__prefsPrefix__.enablePromptCacheOptimization", true);
 pref("__prefsPrefix__.requestTimeout", "300000");
 pref("__prefsPrefix__.autoContinuationRounds", "2");
 // MinerU service configuration
+pref("__prefsPrefix__.mineruRetryCount", 2);
+pref("__prefsPrefix__.mineruFailureFallback", "text");
+pref("__prefsPrefix__.newTemplatePdfProcessMode", "mineru");
 pref("__prefsPrefix__.mineruServiceMode", "official");
 pref("__prefsPrefix__.mineruCustomApiUrl", "");
 pref("__prefsPrefix__.mineruCustomApiFormat", "file-parse");
@@ -82,6 +85,7 @@ pref("__prefsPrefix__.noteStrategy", "skip");
 
 // ==================== 统一模板与编排配置 ====================
 pref("__prefsPrefix__.processingTemplates", "[]");
+pref("__prefsPrefix__.builtinTemplatePdfModes", "");
 pref("__prefsPrefix__.autoRunTemplateOrder", "[]");
 pref("__prefsPrefix__.autoScanIncludeCollections", "[]");
 pref("__prefsPrefix__.autoScanExcludeCollections", "[]");

@@ -403,8 +403,9 @@ export async function buildTemplateContextSnapshot(
 async function extractAttachmentPayload(
   item: Zotero.Item,
   abortSignal?: LLMAbortSignal,
-  endpointId?: string,
+  _endpointId?: string,
   pdfModeOverride?: LLMPdfProcessMode,
+  onProgress?: import("../pdfExtractor").PdfExtractionProgressCallback,
 ): Promise<LoadedAttachmentPayload> {
   throwIfAborted(abortSignal);
   const enableSizeLimit = getPref("enablePdfSizeLimit");
@@ -420,17 +421,13 @@ async function extractAttachmentPayload(
     }
   }
 
-  const targetEndpoint = endpointId
-    ? LLMEndpointManager.getEndpoint(endpointId)
-    : undefined;
-  const pdfMode: LLMPdfProcessMode =
-    pdfModeOverride || LLMService.getEffectivePdfProcessMode(targetEndpoint);
+  const pdfMode: LLMPdfProcessMode = pdfModeOverride || "mineru";
   const preferBase64 = pdfMode === "base64";
   const extracted = await ContentExtractor.extractAnalyzableContentFromItem(
     item,
     preferBase64,
     pdfMode,
-    undefined,
+    onProgress,
     { abortSignal },
   );
   return {
@@ -1083,7 +1080,7 @@ export async function executeTemplate(
     });
   }
 
-  // 4. 创建会话端点（模板级绑定优先），确保附件提取时尊重该端点的 PDF 处理模式
+  // 4. 创建会话端点，PDF 处理模式由模板独立指定
   const session = createSessionEndpoint(
     template,
     hasChapterLoopStep || template.steps.length > 1,
@@ -1102,6 +1099,13 @@ export async function executeTemplate(
       options.abortSignal,
       session.endpointId,
       template.pdfModeOverride,
+      (message, progress, meta) =>
+        options.onProgress?.({
+          stage: "extracting",
+          progress,
+          message,
+          extractionFallback: meta?.extractionFallback,
+        }),
     );
   }
 

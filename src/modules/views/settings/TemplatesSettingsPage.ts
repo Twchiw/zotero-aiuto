@@ -228,12 +228,6 @@ function getLanguageDisplayLabel(lang: string): string {
   return trimmed;
 }
 
-function getPdfModeDisplayLabel(mode: "base64" | "text" | "mineru"): string {
-  if (mode === "base64") return getString("endpoint-pdf-base64-short");
-  if (mode === "text") return getString("endpoint-pdf-text-short");
-  return "MinerU";
-}
-
 function getPrimaryEndpoint(endpoints: LLMEndpoint[]): LLMEndpoint | null {
   return endpoints.find((ep) => ep.enabled) || endpoints[0] || null;
 }
@@ -593,16 +587,13 @@ export class TemplatesSettingsPage {
         ? "settings-templates-v2-adv-sampling-custom"
         : "settings-templates-v2-adv-sampling-auto",
     );
-    const pdf = draft.pdfModeOverride
-      ? getPdfModeDisplayLabel(draft.pdfModeOverride)
-      : getString("settings-templates-v2-adv-pdf-follow");
     const column = getString(
       draft.registerStatusColumn
         ? "settings-templates-v2-adv-col-on"
         : "settings-templates-v2-adv-col-off",
     );
     return getString("settings-templates-v2-adv-summary", {
-      args: { sampling, pdf, column },
+      args: { sampling, column },
     });
   }
 
@@ -1082,6 +1073,36 @@ export class TemplatesSettingsPage {
       },
     });
 
+    const pdfSelect = createSelect(
+      "tpl-pdf-mode",
+      [
+        { value: "mineru", label: "MinerU" },
+        { value: "base64", label: getString("endpoint-pdf-base64") },
+        { value: "text", label: getString("endpoint-pdf-text") },
+      ],
+      draft.pdfModeOverride || "mineru",
+      (val) => {
+        if (val === "base64" || val === "text" || val === "mineru") {
+          draft.pdfModeOverride = val;
+          this.saveImmediately();
+        }
+      },
+      this.doc,
+    );
+    const pdfRow = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-subrow",
+      children: [
+        createHtmlElement(this.doc, "label", {
+          textContent: getString("settings-templates-v2-adv-pdf-label"),
+        }),
+        pdfSelect,
+        createHtmlElement(this.doc, "p", {
+          textContent: getString("settings-templates-attachment-help"),
+        }),
+      ],
+    });
+    pdfRow.hidden = !draft.inputs.attachmentFulltext;
+
     const chipRow = createHtmlElement(this.doc, "div", {
       className: "ai-tpl-v2-chip-row",
       children: [
@@ -1100,6 +1121,7 @@ export class TemplatesSettingsPage {
           doc: this.doc,
           onChange: (checked) => {
             draft.inputs.attachmentFulltext = checked;
+            pdfRow.hidden = !checked;
             this.saveImmediately();
           },
         }),
@@ -1133,6 +1155,7 @@ export class TemplatesSettingsPage {
     });
 
     card.appendChild(body);
+    card.appendChild(pdfRow);
     card.appendChild(taxonomySubRow);
     card.appendChild(customFieldsSubRow);
 
@@ -2556,53 +2579,6 @@ export class TemplatesSettingsPage {
     const grid = createHtmlElement(this.doc, "div", {
       className: "ai-tpl-v2-adv-grid",
     });
-
-    // 1. PDF mode override
-    const endpoints = LLMEndpointManager.getEndpoints();
-    const targetEp =
-      (draft.endpointId
-        ? endpoints.find((e) => e.id === draft.endpointId)
-        : null) || getPrimaryEndpoint(endpoints);
-    const effectiveMode =
-      typeof LLMEndpointManager.getEffectivePdfProcessMode === "function"
-        ? LLMEndpointManager.getEffectivePdfProcessMode(targetEp)
-        : "base64";
-    const pdfFollowLabel = getString(
-      "settings-templates-v2-adv-pdf-follow-val",
-      { args: { mode: getPdfModeDisplayLabel(effectiveMode) } },
-    );
-
-    const pdfSelect = createSelect(
-      "tpl-pdf-mode",
-      [
-        { value: "", label: pdfFollowLabel },
-        { value: "base64", label: getString("endpoint-pdf-base64-short") },
-        { value: "text", label: getString("endpoint-pdf-text-short") },
-        { value: "mineru", label: "MinerU" },
-      ],
-      draft.pdfModeOverride || "",
-      (val) => {
-        draft.pdfModeOverride =
-          val === "base64" || val === "text" || val === "mineru"
-            ? val
-            : undefined;
-        this.saveImmediately();
-      },
-      this.doc,
-    );
-
-    grid.appendChild(
-      createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-v2-field",
-        children: [
-          createHtmlElement(this.doc, "label", {
-            className: "ai-tpl-v2-field__label",
-            textContent: getString("settings-templates-v2-adv-pdf-label"),
-          }),
-          pdfSelect,
-        ],
-      }),
-    );
 
     // 2-4. Generation overrides (auto vs custom)
     const buildOverrideSelect = (

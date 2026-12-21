@@ -99,24 +99,6 @@ function reasoningEffortOptions(): Array<{ value: string; label: string }> {
   ];
 }
 
-function localizedPdfProcessModeLabel(mode: string): string {
-  if (mode === "text") return t("endpoint-pdf-text-short");
-  if (mode === "mineru") return t("endpoint-pdf-mineru-short");
-  return t("endpoint-pdf-base64-short");
-}
-
-function pdfProcessModeOptions(): Array<{ value: string; label: string }> {
-  const globalLabel = localizedPdfProcessModeLabel(
-    LLMEndpointManager.getGlobalPdfProcessMode(),
-  );
-  return [
-    { value: "global", label: t("endpoint-pdf-global", { mode: globalLabel }) },
-    { value: "base64", label: t("endpoint-pdf-base64") },
-    { value: "text", label: t("endpoint-pdf-text") },
-    { value: "mineru", label: t("endpoint-pdf-mineru") },
-  ];
-}
-
 function endpointSupportsReasoningEffort(endpoint: LLMEndpoint): boolean {
   return (
     endpoint.providerType === "openai" ||
@@ -186,20 +168,7 @@ function buildAdvancedSummary(
 }
 
 function buildEndpointAdvancedSummary(endpoint: LLMEndpoint): string {
-  const mode = LLMEndpointManager.normalizePdfProcessMode(
-    endpoint.pdfProcessMode,
-  );
-  const modeLabel =
-    mode === "global"
-      ? t("endpoint-pdf-global", {
-          mode: localizedPdfProcessModeLabel(
-            LLMEndpointManager.getGlobalPdfProcessMode(),
-          ),
-        })
-      : localizedPdfProcessModeLabel(mode);
-  const parts = [
-    t("settings-services-v2-adv-ep-summary-pdf", { mode: modeLabel }),
-  ];
+  const parts: string[] = [];
   if (endpoint.customHeaders && endpoint.customHeaders.trim()) {
     parts.push(t("settings-services-v2-adv-ep-summary-headers"));
   }
@@ -998,30 +967,6 @@ export class EndpointSettingsPanel {
       className: "ai-v2-adv-group",
     });
 
-    const pdfModeSelect = createSelect(
-      `endpoint-${endpoint.id}-pdfProcessMode`,
-      pdfProcessModeOptions(),
-      LLMEndpointManager.normalizePdfProcessMode(endpoint.pdfProcessMode),
-      (newValue) => {
-        endpoint.pdfProcessMode =
-          LLMEndpointManager.normalizePdfProcessMode(newValue);
-        this.refreshEndpointAdvancedSummary(endpoint);
-        this.persist();
-      },
-      doc,
-    );
-    pdfModeSelect.classList.add("ai-v2-control-w-md");
-    epGroup.appendChild(
-      createSettingRow({
-        label: t("endpoint-pdf-mode-label"),
-        description: this.endpointSupportsPdfBase64(endpoint)
-          ? t("endpoint-pdf-override-help")
-          : t("endpoint-pdf-unsupported"),
-        control: pdfModeSelect,
-        doc,
-      }),
-    );
-
     if (endpointSupportsReasoningEffort(endpoint)) {
       const defaults = LLMEndpointManager.providerDefaults(
         endpoint.providerType,
@@ -1731,14 +1676,6 @@ export class EndpointSettingsPanel {
     confirmButton.addEventListener("click", submit);
 
     setTimeout(() => nameInput.focus(), 0);
-  }
-
-  private endpointSupportsPdfBase64(endpoint: LLMEndpoint): boolean {
-    try {
-      return LLMService.endpointSupportsPdfBase64(endpoint);
-    } catch {
-      return true;
-    }
   }
 
   private async testEndpoint(

@@ -177,24 +177,6 @@ export class MineruClient {
   ): Promise<string> {
     const signal = options.abortSignal;
     throwIfAborted(signal);
-    const service = getMineruServiceConfig();
-
-    if (options.persist === false || MineruMarkdownSaver.isSaveEnabled()) {
-      const cachedMarkdown = await MineruMarkdownSaver.readCachedMarkdown(item);
-      throwIfAborted(signal);
-      if (cachedMarkdown) {
-        ztoolkit.log(
-          "[MineruIntegration] Reusing saved MinerU Markdown attachment.",
-        );
-        progressCallback?.(getString("progress-mineru-cache-message"), 38, {
-          stage: "mineru-parsing",
-          label: getString("progress-mineru-cache"),
-          detail: getString("progress-mineru-cache-detail"),
-        });
-        return cachedMarkdown;
-      }
-    }
-
     // Get PDF file path
     const pdfAttachments = await PDFExtractor.getAllPdfAttachments(item);
     throwIfAborted(signal);
@@ -208,6 +190,44 @@ export class MineruClient {
       throw new Error(getString("mineru-error-pdf-path-not-found"));
     }
 
+    {
+      const cachedMarkdown = await MineruMarkdownSaver.readCachedMarkdown(
+        item,
+        pdfAttachment,
+      );
+      throwIfAborted(signal);
+      if (cachedMarkdown) {
+        if (options.persist !== false && MineruMarkdownSaver.isSaveEnabled()) {
+          try {
+            await MineruMarkdownSaver.completeCachedTargets(
+              item,
+              pdfAttachment,
+              cachedMarkdown,
+              signal,
+            );
+          } catch (error) {
+            if (error instanceof Error && error.name === "LLMRequestAbortError")
+              throw error;
+            throwIfAborted(signal);
+            throw Object.assign(
+              error instanceof Error ? error : new Error(String(error)),
+              { suppressTaskRetry: true, mineruSaveFailure: true },
+            );
+          }
+        }
+        ztoolkit.log(
+          "[MineruIntegration] Reusing saved MinerU Markdown attachment.",
+        );
+        progressCallback?.(getString("progress-mineru-cache-message"), 38, {
+          stage: "mineru-parsing",
+          label: getString("progress-mineru-cache"),
+          detail: getString("progress-mineru-cache-detail"),
+        });
+        return cachedMarkdown;
+      }
+    }
+
+    const service = getMineruServiceConfig();
     ztoolkit.log(`[MineruIntegration] Starting MinerU parsing of ${filePath}`);
     progressCallback?.(getString("progress-mineru-preparing-message"), 12, {
       stage: "mineru-uploading",
@@ -219,6 +239,14 @@ export class MineruClient {
 
     // Read PDF binary
     const fileData = await IOUtils.read(filePath);
+    let sourceDigest: string | undefined;
+    if (options.persist !== false && MineruMarkdownSaver.isSaveEnabled()) {
+      try {
+        sourceDigest = await MineruMarkdownSaver.digestBytes(fileData);
+      } catch (error) {
+        ztoolkit.log("[zotero-aiuto][MinerU] Cache fingerprint failed", error);
+      }
+    }
     throwIfAborted(signal);
 
     const result =
@@ -245,14 +273,91 @@ export class MineruClient {
                 signal,
               );
     throwIfAborted(signal);
-    if (options.persist !== false && MineruMarkdownSaver.isSaveEnabled()) {
+    if (
+      sourceDigest &&
+      options.persist !== false &&
+      MineruMarkdownSaver.isSaveEnabled()
+    ) {
       progressCallback?.(getString("progress-mineru-save-cache-message"), 39, {
         stage: "mineru-parsing",
         label: getString("progress-mineru-save-cache"),
         detail: getString("progress-mineru-save-cache-detail"),
       });
       throwIfAborted(signal);
-      await MineruMarkdownSaver.save(item, result.markdown, result.assets);
+      const saveSession = {};
+      try {
+        await MineruMarkdownSaver.save(
+          item,
+          result.markdown,
+          result.assets,
+          pdfAttachment,
+          sourceDigest,
+          saveSession,
+          signal,
+        );
+      } catch (error) {
+        if (error instanceof Error && error.name === "LLMRequestAbortError")
+          throw error;
+        throwIfAborted(signal);
+        if ((error as { preservedPending?: boolean })?.preservedPending) {
+          throw Object.assign(
+            error instanceof Error ? error : new Error(String(error)),
+            {
+              suppressTaskRetry: true,
+              mineruSaveFailure: true,
+            },
+          );
+        }
+        try {
+          await MineruMarkdownSaver.save(
+            item,
+            result.markdown,
+            result.assets,
+            pdfAttachment,
+            sourceDigest,
+            saveSession,
+            signal,
+          );
+        } catch (retryError) {
+          if (
+            retryError instanceof Error &&
+            retryError.name === "LLMRequestAbortError"
+          )
+            throw retryError;
+          throwIfAborted(signal);
+          const firstReason =
+            error instanceof Error ? error.message : String(error);
+          const reason =
+            retryError instanceof Error
+              ? retryError.message
+              : String(retryError);
+          let recoveryDetail: string;
+          try {
+            const recoveryPath = await MineruMarkdownSaver.recoverFailedSave(
+              item,
+              result.markdown,
+              saveSession,
+            );
+            recoveryDetail = getString("mineru-recovery-saved", {
+              args: { path: recoveryPath },
+            });
+          } catch (recoveryError) {
+            recoveryDetail = getString("mineru-recovery-failed", {
+              args: { reason: String(recoveryError) },
+            });
+          }
+          throwIfAborted(signal);
+          throw Object.assign(
+            new Error(
+              getString("mineru-error-save-markdown", {
+                args: { firstReason, reason: reason + recoveryDetail },
+              }),
+            ),
+            { suppressTaskRetry: true, mineruSaveFailure: true },
+          );
+        }
+      }
+      throwIfAborted(signal);
     }
     progressCallback?.(getString("progress-mineru-complete-message"), 40, {
       stage: "mineru-parsing",

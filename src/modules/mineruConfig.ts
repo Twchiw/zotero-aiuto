@@ -1,6 +1,10 @@
 import { getString } from "../utils/locale";
 import { getPref } from "../utils/prefs";
 
+export class MineruConfigurationError extends Error {
+  public readonly suppressTaskRetry = true;
+}
+
 export type MineruApiFormat = "file-parse" | "v1" | "v4" | "v4.1.7";
 
 export interface MineruServiceConfig {
@@ -25,22 +29,29 @@ export function getMineruServiceConfig(): MineruServiceConfig {
   if (!isCustomMineruServer()) {
     const apiKey = String(getPref("mineruApiKey") || "").trim();
     if (!apiKey) {
-      throw new Error(getString("mineru-error-api-key-missing"));
+      throw new MineruConfigurationError(
+        getString("mineru-error-api-key-missing"),
+      );
     }
     return { apiUrl: "https://mineru.net/api/v4", apiFormat: "v4", apiKey };
   }
 
   const rawUrl = String(getPref("mineruCustomApiUrl") || "").trim();
   if (!rawUrl) {
-    throw new Error(getString("mineru-error-server-url-missing"));
+    throw new MineruConfigurationError(
+      getString("mineru-error-server-url-missing"),
+    );
   }
   let url: URL;
   try {
     url = new URL(rawUrl);
   } catch (error) {
-    throw new Error(getString("mineru-error-server-url-invalid"), {
-      cause: error,
-    });
+    throw new MineruConfigurationError(
+      getString("mineru-error-server-url-invalid"),
+      {
+        cause: error,
+      },
+    );
   }
   if (
     !["http:", "https:"].includes(url.protocol) ||
@@ -49,7 +60,9 @@ export function getMineruServiceConfig(): MineruServiceConfig {
     url.search ||
     url.hash
   ) {
-    throw new Error(getString("mineru-error-server-url-invalid"));
+    throw new MineruConfigurationError(
+      getString("mineru-error-server-url-invalid"),
+    );
   }
 
   const apiFormat = getMineruCustomApiFormat();

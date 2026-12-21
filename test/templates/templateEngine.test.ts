@@ -771,9 +771,9 @@ describe("templateEngine", function () {
     expect(res.actionResults[0].status).to.equal("completed");
   });
 
-  it("uses bound endpoint PDF mode, sets skipOutputLanguage on pure taxonomy steps, and preserves resumed history & markdown", async function () {
+  it("uses template PDF mode, sets skipOutputLanguage on pure taxonomy steps, and preserves resumed history & markdown", async function () {
     const origGetEndpoint = LLMEndpointManager.getEndpoint;
-    let passedEndpointId: string | undefined;
+    let capturedPdfMode: string | undefined;
     let capturedSkipOutputLanguage: boolean | undefined;
 
     try {
@@ -793,18 +793,20 @@ describe("templateEngine", function () {
             } as ReturnType<typeof LLMEndpointManager.getEndpoint>)
           : undefined;
       LLMService.getEffectivePdfProcessMode = (ep) => {
-        passedEndpointId = ep?.id;
         return ep?.pdfProcessMode === "mineru" ? "mineru" : "text";
       };
       ContentExtractor.extractAnalyzableContentFromItem = async (
         _item,
         _preferBase64,
         mode,
-      ) => ({
-        content: `mode=${mode}`,
-        isBase64: false,
-        kind: "pdf",
-      });
+      ) => (
+        (capturedPdfMode = mode),
+        {
+          content: `mode=${mode}`,
+          isBase64: false,
+          kind: "pdf",
+        }
+      );
       LLMService.generateWithEndpoint = async (_epId, req) => {
         capturedSkipOutputLanguage = req.skipOutputLanguage;
         return {
@@ -823,6 +825,7 @@ describe("templateEngine", function () {
         name: "Bound Taxonomy",
         enabled: true,
         endpointId: "ep-mineru",
+        pdfModeOverride: "text",
         inputs: {
           metadataAndAbstract: true,
           itemFields: [],
@@ -857,7 +860,7 @@ describe("templateEngine", function () {
         paper as unknown as Zotero.Item,
       );
       expect(taxRes.status).to.equal("completed");
-      expect(passedEndpointId).to.equal("ep-mineru");
+      expect(capturedPdfMode).to.equal("text");
       expect(capturedSkipOutputLanguage).to.equal(true);
     } finally {
       LLMEndpointManager.getEndpoint = origGetEndpoint;
