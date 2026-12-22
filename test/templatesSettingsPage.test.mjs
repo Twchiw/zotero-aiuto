@@ -661,6 +661,49 @@ test("Multi-step chapter template renders step cards, existing notes row, and sl
   assert.ok(container.querySelector("#setting-act-note-slot-final-0"));
 });
 
+test("Step options toggle independently and disclosure styles hide collapsed bodies", () => {
+  const { TemplatesSettingsPage, document, body } = loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  page.selectTemplate("builtin-deep-read");
+
+  const disclosures = container
+    .querySelectorAll(".ai-tpl-v2-step-disclosure")
+    .map((wrap) => wrap.querySelector(".ai-disclosure"));
+  assert.equal(disclosures.length, 2);
+  const [first, second] = disclosures;
+  const trigger = first.querySelector(".ai-disclosure__trigger");
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  assert.equal(first.classList.contains("is-expanded"), false);
+  trigger.click();
+  assert.equal(trigger.getAttribute("aria-expanded"), "true");
+  assert.equal(first.classList.contains("is-expanded"), true);
+  assert.equal(second.classList.contains("is-expanded"), false);
+  trigger.click();
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  assert.equal(first.classList.contains("is-expanded"), false);
+
+  const css = readFileSync(
+    new URL("../addon/content/zotero-aiuto-theme.css", import.meta.url),
+    "utf8",
+  );
+  for (const scope of ["ai-tpl-v2-step-disclosure", "ai-tpl-v2-action-more"]) {
+    const bodyRule = css.match(
+      new RegExp(`\\.${scope} \\.ai-disclosure__body \\{([^}]*)\\}`),
+    );
+    assert.ok(bodyRule);
+    assert.doesNotMatch(bodyRule[1], /display\s*:/);
+    assert.match(
+      css,
+      new RegExp(
+        `\\.${scope} \\.ai-disclosure\\.is-expanded \\.ai-disclosure__body \\{[^}]*display:\\s*flex`,
+      ),
+    );
+  }
+});
+
 test("Autosave dispatches zotero-aiuto:templates-changed and never prompts on template switch", async () => {
   const {
     TemplatesSettingsPage,

@@ -5557,9 +5557,12 @@
 
 .ai-tpl-v2-step-disclosure .ai-disclosure__body {
   padding: 10px;
-  display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.ai-tpl-v2-step-disclosure .ai-disclosure.is-expanded .ai-disclosure__body {
+  display: flex;
 }
 
 /* Card 2 footer: Attached Collapsed Advanced Bar */
@@ -5731,9 +5734,12 @@
 
 .ai-tpl-v2-action-more .ai-disclosure__body {
   padding: 10px;
-  display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.ai-tpl-v2-action-more .ai-disclosure.is-expanded .ai-disclosure__body {
+  display: flex;
 }
 
 .ai-tpl-v2-out-add {
