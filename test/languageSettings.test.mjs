@@ -117,7 +117,8 @@ function settingsFixture(initialPrefs) {
         show() {}
       },
     },
-    setTimeout() {},
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
   };
   const locale = { getString: (id) => id };
   function load(path, imports) {
@@ -193,12 +194,27 @@ function settingsFixture(initialPrefs) {
   );
   const dataPage = new GeneralDataSettingsPage(document.body);
   dataPage.render = () => {};
-  dataPage.renderOutputLanguageSetting();
+  const outputLanguage = imports["../../../utils/outputLanguage"];
+  const { EndpointSettingsPanel } = load(
+    "modules/views/ui/EndpointSettingsPanel",
+    {
+      "../../../utils/prefs": preferences,
+      "../../../utils/locale": locale,
+      "../../../utils/outputLanguage": outputLanguage,
+      "./components": components,
+      "./theme": theme,
+    },
+  );
+  const panel = Object.create(EndpointSettingsPanel.prototype);
+  panel.pendingPrefs = new Map();
+  panel.options = {};
+  panel.appendOutputLanguageRows(document, document.body);
   return {
     queue,
     prefs,
     prompts,
     dataPage,
+    panel,
     change(id, value, event = "change") {
       const element = elements.find((node) => node.id === "setting-" + id);
       if (typeof element.setValue === "function") {
@@ -227,6 +243,7 @@ function settingsFixture(initialPrefs) {
 
 test("output language persists while custom prompts remain unchanged", async () => {
   const fixture = settingsFixture({ summaryPrompt: "Custom" });
+  fixture.change("outputLanguagePreset", "__custom__");
   fixture.change("outputLanguage", "日本語");
   const saved = JSON.parse(fixture.exportJSON());
   assert.equal(saved.outputLanguage, "日本語");
@@ -244,4 +261,16 @@ test("configuration exports omit the retired note rendering theme", () => {
   const fixture = settingsFixture({ markdownTheme: "redstriking" });
   const saved = JSON.parse(fixture.exportJSON());
   assert.equal("markdownTheme" in saved, false);
+});
+
+test("global output language presets and pending custom input save correctly", () => {
+  const fixture = settingsFixture({ outputLanguage: "English" });
+  fixture.change("outputLanguagePreset", "简体中文");
+  assert.equal(fixture.prefs.get("outputLanguage"), "简体中文");
+  fixture.change("outputLanguagePreset", "__custom__");
+  fixture.change("outputLanguage", "  Français  ", "input");
+  fixture.panel.flushPendingPersist();
+  assert.equal(fixture.prefs.get("outputLanguage"), "Français");
+  fixture.change("outputLanguagePreset", "");
+  assert.equal(fixture.prefs.get("outputLanguage"), "");
 });

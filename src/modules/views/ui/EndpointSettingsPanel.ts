@@ -10,6 +10,10 @@
 
 import type { FluentMessageId } from "../../../../typings/i10n";
 import { getString } from "../../../utils/locale";
+import {
+  getOutputLanguage,
+  normalizeOutputLanguage,
+} from "../../../utils/outputLanguage";
 import { getPref, setPref } from "../../../utils/prefs";
 import {
   LLMEndpointManager,
@@ -394,6 +398,7 @@ export class EndpointSettingsPanel {
   }
 
   private render(): void {
+    this.flushPendingPersist();
     const doc = this.getDoc();
     this.root.textContent = "";
     this.headerRefs.clear();
@@ -1059,10 +1064,89 @@ export class EndpointSettingsPanel {
     return epGroup;
   }
 
+  private appendOutputLanguageRows(doc: Document, parent: HTMLElement): void {
+    const currentValue = getOutputLanguage();
+    const zhCN = "\u7b80\u4f53\u4e2d\u6587";
+    const japanese = "\u65e5\u672c\u8a9e";
+    const presets = ["", zhCN, "English", japanese];
+    const customValue = "__custom__";
+    const initialPreset = presets.includes(currentValue)
+      ? currentValue
+      : customValue;
+    const customInput = createInput(
+      "outputLanguage",
+      "text",
+      currentValue,
+      t("settings-output-language-placeholder"),
+      doc,
+    );
+    customInput.classList.add("ai-v2-control-w-180");
+    const customRow = createSettingRow({
+      label: t("settings-output-language-custom-label"),
+      control: customInput,
+      doc,
+    });
+    customRow.style.display = initialPreset === customValue ? "" : "none";
+    const commit = (value: string) =>
+      this.commitGlobalPref("outputLanguage", normalizeOutputLanguage(value));
+    customInput.addEventListener("input", () =>
+      this.scheduleGlobalPref(
+        "outputLanguage",
+        normalizeOutputLanguage(customInput.value),
+        500,
+      ),
+    );
+    customInput.addEventListener("change", () => commit(customInput.value));
+    customInput.addEventListener("blur", () => commit(customInput.value));
+    const select = createSelect(
+      "outputLanguagePreset",
+      [
+        { value: "", label: t("settings-output-language-preset-follow") },
+        {
+          value: zhCN,
+          label: t("settings-output-language-preset-zh-cn"),
+        },
+        { value: "English", label: t("settings-output-language-preset-en") },
+        { value: japanese, label: t("settings-output-language-preset-ja") },
+        {
+          value: customValue,
+          label: t("settings-output-language-preset-custom"),
+        },
+      ],
+      initialPreset,
+      (value) => {
+        if (value === customValue) {
+          customRow.style.display = "";
+          customInput.focus();
+          return;
+        }
+        customRow.style.display = "none";
+        customInput.value = value;
+        commit(value);
+      },
+      doc,
+    );
+    select.classList.add("ai-v2-control-w-180");
+    parent.appendChild(
+      createSettingRow({
+        label: t("settings-general-v2-lang-label"),
+        control: select,
+        doc,
+      }),
+    );
+    parent.appendChild(customRow);
+  }
+
   private buildGlobalAdvancedContent(doc: Document): HTMLElement {
     const root = createHtmlElement(doc, "div", {
       className: "ai-v2-adv-sections",
     });
+
+    const languageGroup = createHtmlElement(doc, "div", {
+      className: "ai-v2-adv-group",
+    });
+    this.appendOutputLanguageRows(doc, languageGroup);
+    root.appendChild(languageGroup);
 
     // --- 组 1：全局传输与容错（卡片底部唯一共享实例，无重复 DOM ID） ---
     const globalGroup = createHtmlElement(doc, "div", {

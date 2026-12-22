@@ -4,15 +4,10 @@
  * 严格对照 design/v2/screens/general-v2.elyx：
  * - 移除重复的任务队列统计三联卡及清空任务按钮
  * - 卡片 1：外观与交互（Segmented Control 外观切换 + 入队打开主面板）
- * - 卡片 2：全局默认（输出语言）
- * - 卡片 3：数据与维护（配置导出/导入 + 清理空 AI 笔记 + 恢复默认设置）
+ * - 卡片 2：数据与维护（配置导出/导入 + 清理空 AI 笔记 + 恢复默认设置）
  */
 
 import { getString } from "../../../utils/locale";
-import {
-  getOutputLanguage,
-  setOutputLanguage,
-} from "../../../utils/outputLanguage";
 import { clearPref, getPref, setPref } from "../../../utils/prefs";
 import { getDefaultSummaryPrompt } from "../../../utils/prompts";
 import {
@@ -27,11 +22,8 @@ import { TaskQueueManager } from "../../taskQueue";
 import { TemplateStore } from "../../templates/templateStore";
 import {
   createButton,
-  createInput,
-  createInsetGroup,
   createSaveIndicator,
   createSegmentedControl,
-  createSelect,
   createSettingRow,
   createToggleSwitch,
   openConfirmSheet,
@@ -146,46 +138,13 @@ function coerceImportedPrefValue(key: string, value: unknown): unknown {
   return value === undefined || value === null ? "" : String(value);
 }
 
-const OUTPUT_LANGUAGE_ZH_CN = "\u7b80\u4f53\u4e2d\u6587";
-const OUTPUT_LANGUAGE_JA = "\u65e5\u672c\u8a9e";
-const OUTPUT_LANGUAGE_PRESET_VALUES = new Set([
-  "",
-  OUTPUT_LANGUAGE_ZH_CN,
-  "English",
-  OUTPUT_LANGUAGE_JA,
-]);
-const CUSTOM_PRESET_VALUE = "__custom__";
-
 export class GeneralDataSettingsPage {
   private container: HTMLElement;
   private saveIndicator: SaveIndicatorHandle | null = null;
-  private defaultsCollapsed = false;
   private dataCollapsed = false;
-  private outputLangTimer: ReturnType<typeof setTimeout> | null = null;
-  private pendingOutputLanguage: string | null = null;
 
   constructor(container: HTMLElement) {
     this.container = container;
-  }
-
-  public flushPendingSave(): void {
-    if (!this.outputLangTimer) return;
-    clearTimeout(this.outputLangTimer);
-    this.outputLangTimer = null;
-    const value = this.pendingOutputLanguage;
-    this.pendingOutputLanguage = null;
-    if (value !== null) {
-      setOutputLanguage(value);
-      this.notifySaved();
-    }
-  }
-
-  private cancelPendingSave(): void {
-    if (this.outputLangTimer) {
-      clearTimeout(this.outputLangTimer);
-      this.outputLangTimer = null;
-    }
-    this.pendingOutputLanguage = null;
   }
 
   private getDoc(): Document {
@@ -228,7 +187,6 @@ export class GeneralDataSettingsPage {
 
   public render(): void {
     const doc = this.getDoc();
-    this.cancelPendingSave();
     this.container.textContent = "";
 
     const saveIndicator = createSaveIndicator(doc);
@@ -258,7 +216,6 @@ export class GeneralDataSettingsPage {
     });
 
     body.appendChild(this.buildAppearanceCard(doc));
-    body.appendChild(this.buildDefaultsCard(doc));
     body.appendChild(this.buildDataCard(doc));
 
     const page = createHtmlElement(doc, "div", {
@@ -313,30 +270,6 @@ export class GeneralDataSettingsPage {
     });
     openRow.classList.add("ai-v2-card__row-divided");
     card.appendChild(openRow);
-
-    return card;
-  }
-
-  private buildDefaultsCard(doc: Document): HTMLElement {
-    const card = createHtmlElement(doc, "section", {
-      className: "ai-v2-card",
-    });
-
-    card.appendChild(
-      this.buildCardHead(
-        doc,
-        getString("settings-general-v2-card-defaults"),
-        this.defaultsCollapsed,
-        () => {
-          this.defaultsCollapsed = !this.defaultsCollapsed;
-          this.render();
-        },
-      ),
-    );
-
-    if (this.defaultsCollapsed) return card;
-
-    this.appendOutputLanguageRowsTo(doc, card, true);
 
     return card;
   }
@@ -497,117 +430,6 @@ export class GeneralDataSettingsPage {
       .catch(() => {});
   }
 
-  private appendOutputLanguageRowsTo(
-    doc: Document,
-    parent: HTMLElement,
-    compact: boolean,
-  ): void {
-    const currentValue = getOutputLanguage();
-    const initialPreset = OUTPUT_LANGUAGE_PRESET_VALUES.has(currentValue)
-      ? currentValue
-      : CUSTOM_PRESET_VALUE;
-
-    const customInput = createInput(
-      "outputLanguage",
-      "text",
-      currentValue,
-      getString("settings-output-language-placeholder"),
-      doc,
-    );
-    customInput.classList.add(
-      compact ? "ai-v2-control-w-180" : "ai-settings-control-w-lg",
-    );
-
-    const customRow = createSettingRow({
-      label: getString("settings-output-language-custom-label"),
-      control: customInput,
-      doc,
-    });
-    if (compact) customRow.classList.add("ai-v2-card__row-divided");
-    customRow.style.display =
-      initialPreset === CUSTOM_PRESET_VALUE ? "" : "none";
-
-    const commitOutputLanguage = (value: string) => {
-      this.cancelPendingSave();
-      setOutputLanguage(value);
-      this.notifySaved();
-    };
-
-    customInput.addEventListener("input", () => {
-      this.pendingOutputLanguage = customInput.value;
-      if (this.outputLangTimer) clearTimeout(this.outputLangTimer);
-      this.outputLangTimer = setTimeout(() => {
-        commitOutputLanguage(this.pendingOutputLanguage ?? customInput.value);
-      }, 500);
-    });
-    customInput.addEventListener("change", () =>
-      commitOutputLanguage(customInput.value),
-    );
-    customInput.addEventListener("blur", () =>
-      commitOutputLanguage(customInput.value),
-    );
-
-    const presetSelect = createSelect(
-      "outputLanguagePreset",
-      [
-        {
-          value: "",
-          label: getString("settings-output-language-preset-follow"),
-        },
-        {
-          value: OUTPUT_LANGUAGE_ZH_CN,
-          label: getString("settings-output-language-preset-zh-cn"),
-        },
-        {
-          value: "English",
-          label: getString("settings-output-language-preset-en"),
-        },
-        {
-          value: OUTPUT_LANGUAGE_JA,
-          label: getString("settings-output-language-preset-ja"),
-        },
-        {
-          value: CUSTOM_PRESET_VALUE,
-          label: getString("settings-output-language-preset-custom"),
-        },
-      ],
-      initialPreset,
-      (val) => {
-        if (val === CUSTOM_PRESET_VALUE) {
-          customRow.style.display = "";
-          customInput.focus();
-          return;
-        }
-        customRow.style.display = "none";
-        customInput.value = val;
-        commitOutputLanguage(val);
-      },
-      doc,
-    );
-    presetSelect.classList.add(
-      compact ? "ai-v2-control-w-180" : "ai-settings-control-w-lg",
-    );
-
-    const langRow = createSettingRow({
-      label: getString("settings-general-v2-lang-label"),
-      control: presetSelect,
-      doc,
-    });
-    if (compact) langRow.classList.add("ai-v2-card__row-divided");
-    parent.appendChild(langRow);
-    parent.appendChild(customRow);
-  }
-
-  /**
-   * 保留给既有调用/测试的辅助渲染方法
-   */
-  public renderOutputLanguageSetting(): HTMLElement {
-    const doc = this.getDoc();
-    const group = createInsetGroup({ doc });
-    this.appendOutputLanguageRowsTo(doc, group.card, false);
-    return group.root;
-  }
-
   public buildExportJson(): string {
     const data: Record<string, unknown> = {};
     EXPORT_PREF_KEYS.forEach((k) => {
@@ -708,7 +530,6 @@ export class GeneralDataSettingsPage {
   }
 
   public applyImportedJson(rawJson: string): number {
-    this.cancelPendingSave();
     const obj = JSON.parse(rawJson);
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
       throw new Error(getString("settings-data-import-object-required"));
@@ -900,7 +721,6 @@ export class GeneralDataSettingsPage {
     });
     if (!ok) return;
 
-    this.cancelPendingSave();
     setPref("outputLanguage", "");
     setPref("summaryPrompt", getDefaultSummaryPrompt());
     setPref("llmEndpoints", "[]");

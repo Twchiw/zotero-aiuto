@@ -83,7 +83,7 @@ export class ModelPlatformSettingsPage {
 
   public render(): void {
     const doc = this.container.ownerDocument || Zotero.getMainWindow().document;
-    this.endpointPanel?.cancelPendingPersist();
+    this.endpointPanel?.flushPendingPersist();
     this.container.textContent = "";
 
     const saveIndicator = createSaveIndicator(doc);

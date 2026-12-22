@@ -197,6 +197,20 @@ test("global defaults are a separate de-emphasized collapsed bar and say they ap
   );
 });
 
+test("output language belongs to model global defaults instead of general settings", () => {
+  const general = read(
+    "../src/modules/views/settings/GeneralDataSettingsPage.ts",
+  );
+  const globalDefaults = endpointPanel
+    .split("private buildGlobalAdvancedContent(doc: Document)")[1]
+    .split("private async fetchModels(")[0];
+  assert.match(
+    globalDefaults,
+    /this\.appendOutputLanguageRows\(doc, languageGroup\)/,
+  );
+  assert.doesNotMatch(general, /buildDefaultsCard|outputLanguagePreset/);
+});
+
 test("editing global defaults keeps scope, testing preserves open editors, and theme CSS busts cache", () => {
   assert.match(
     endpointPanel,
