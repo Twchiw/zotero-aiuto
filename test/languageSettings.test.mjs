@@ -239,3 +239,9 @@ test("output language persists while custom prompts remain unchanged", async () 
   assert.equal(fixture.prefs.get("outputLanguage"), "日本語");
   assert.equal(fixture.prefs.get("summaryPrompt"), "Custom");
 });
+
+test("configuration exports omit the retired note rendering theme", () => {
+  const fixture = settingsFixture({ markdownTheme: "redstriking" });
+  const saved = JSON.parse(fixture.exportJSON());
+  assert.equal("markdownTheme" in saved, false);
+});

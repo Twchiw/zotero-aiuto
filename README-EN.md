@@ -222,38 +222,7 @@ In Zotero's right-side item information pane, zotero-aiuto automatically display
 
     ![Pinned sidebar](./assets/images/固定侧边栏.png)
 
-### 9. Note Style Themes
-
-zotero-aiuto supports custom rendering styles for sidebar notes.
-
-- **Built-in themes**:
-  - **GitHub** (default): clean GitHub-style rendering.
-  - **Redstriking**: red theme suitable for highlighting important content.
-- **Theme switching**: choose a note style in UI Settings.
-
-![Note style theme selection](./assets/images/笔记样式主题选择.png)
-
-> 💡 Redstriking theme source: [Theigrams/My-Typora-Themes](https://github.com/Theigrams/My-Typora-Themes)
-
-#### 🎨 Contribute a New Theme
-
-More beautiful themes are welcome.
-
-1. Create a new CSS file under `addon/content/markdown_themes/`, for example `your-theme-name.css`.
-2. Use `#write` or `.markdown-body` as the selector prefix; the plugin adapts automatically.
-3. Add the new theme to the `BUILTIN_THEMES` array in `src/modules/themeManager.ts`:
-
-   ```typescript
-   { id: "your-theme", name: "Your Theme Name", file: "your-theme-name.css" }
-   ```
-
-4. Add the option to the theme dropdown in `src/modules/views/settings/UiSettingsPage.ts`.
-5. Add the new theme to `const themes = [` in `src/hooks.ts`.
-6. Submit a Pull Request.
-
-> Tip: Typora themes can be used directly. The plugin automatically adapts the `#write` selector.
-
-### 10. One-Image Summary
+### 9. One-Image Summary
 
 - Right-click the parent paper item and choose "Summon zotero-aiuto One-Image Summary" to try it. Configure the One-Image Summary key in Quick Settings first.
 - 🎨 **Prompt improvements welcome**: your result may look better than the example. Share your prompts and results in [Discussions](https://github.com/Twchiw/zotero-aiuto/discussions); excellent prompts may become default templates.
@@ -261,7 +230,7 @@ More beautiful themes are welcome.
 
 ![zotero-aiuto preview](./assets/images/AI管家直观效果.png)
 
-### 11. Multi-paper Literature Review Generation
+### 10. Multi-paper Literature Review Generation
 
 zotero-aiuto can analyze multiple papers under a collection and automatically generate a literature review report.
 
@@ -283,7 +252,7 @@ zotero-aiuto can analyze multiple papers under a collection and automatically ge
 
 > 📖 For detailed instructions, see the [Literature Review documentation](./docs/literature-review.md).
 
-### 12. Mind Map
+### 11. Mind Map
 
 zotero-aiuto can automatically generate paper mind maps, visualizing the structure of long papers and helping you quickly understand the paper's logic.
 

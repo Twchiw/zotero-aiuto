@@ -226,36 +226,7 @@ zotero-aiuto 完美适配 Zotero 的明暗主题切换，无论您使用亮色�
 
     ![固定侧边栏](./assets/images/固定侧边栏.png)
 
-### 9. 笔记样式主题
-
-zotero-aiuto 支持自定义侧边栏笔记的渲染样式。
-
-- **内置主题**：
-  - **GitHub** (默认) - 简洁清爽的 GitHub 风格
-  - **红印 (Redstriking)** - 红色主题，适合强调重点内容
-- **主题切换**：在 "界面设置" 中可选择笔记样式
-
-![笔记样式主题选择](./assets/images/笔记样式主题选择.png)
-
-> 💡 红印主题来源：[Theigrams/My-Typora-Themes](https://github.com/Theigrams/My-Typora-Themes)
-
-#### 🎨 贡献新主题
-
-欢迎为 zotero-aiuto 贡献更多漂亮的主题！
-
-1. 在 `addon/content/markdown_themes/` 目录下创建新的 CSS 文件（如 `your-theme-name.css`）
-2. CSS 中可使用 `#write` 或 `.markdown-body` 作为选择器前缀（会自动适配）
-3. 在 `src/modules/themeManager.ts` 的 `BUILTIN_THEMES` 数组中添加新主题：
-   ```typescript
-   { id: "your-theme", name: "您的主题名称", file: "your-theme-name.css" }
-   ```
-4. 在 `src/modules/views/settings/UiSettingsPage.ts` 的主题下拉列表中添加选项
-5. 在 `src/hooks.ts` 的 `const themes = [` 中添加新主题
-6. 提交 Pull Request！
-
-> 提示：Typora 主题可以直接使用！插件会自动适配 `#write` 选择器。
-
-### 10. 一图总结
+### 9. 一图总结
 
 - 右键论文父条目，选择 "召唤 zotero-aiuto 一图总结" 即可体验（需要提前在快捷设置中配置“一图总结”密钥哦）
 - 🎨 **欢迎优化提示词**：相信您的结果一定比示例更好看！欢迎在 [Discussion](https://github.com/Twchiw/zotero-aiuto/discussions) 中分享您的提示词和效果，优秀的提示词有机会被选为默认模板！
@@ -263,7 +234,7 @@ zotero-aiuto 支持自定义侧边栏笔记的渲染样式。
 
 ![zotero-aiuto 直观效果](./assets/images/AI管家直观效果.png)
 
-### 11. 多文献综述生成
+### 10. 多文献综述生成
 
 zotero-aiuto 支持对分类下的多篇论文进行综合分析，自动生成文献综述报告。
 
@@ -285,7 +256,7 @@ zotero-aiuto 支持对分类下的多篇论文进行综合分析，自动生成�
 
 > 📖 详细使用说明请参阅 [文献综述文档](./docs/literature-review.md)
 
-### 12. 思维导图
+### 11. 思维导图
 
 zotero-aiuto 支持自动生成论文思维导图，将长篇论文的层次结构可视化呈现，帮助您快速掌握论文脉络。
 

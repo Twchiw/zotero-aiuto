@@ -3,7 +3,7 @@
  *
  * 严格对照 design/v2/screens/general-v2.elyx：
  * - 移除重复的任务队列统计三联卡及清空任务按钮
- * - 卡片 1：外观与交互（Segmented Control 外观切换 + 入队打开主面板 + 笔记渲染主题）
+ * - 卡片 1：外观与交互（Segmented Control 外观切换 + 入队打开主面板）
  * - 卡片 2：全局默认（输出语言）
  * - 卡片 3：数据与维护（配置导出/导入 + 清理空 AI 笔记 + 恢复默认设置）
  */
@@ -25,7 +25,6 @@ import { AutoScanManager } from "../../autoScanManager";
 import { syncTemplateStatusColumns } from "../../libraryStatusColumn";
 import { TaskQueueManager } from "../../taskQueue";
 import { TemplateStore } from "../../templates/templateStore";
-import { ThemeManager } from "../../themeManager";
 import {
   createButton,
   createInput,
@@ -42,7 +41,6 @@ import {
 import { createIcon } from "../ui/icons";
 import { applyThemeToElement, createHtmlElement } from "../ui/theme";
 
-const DEFAULT_MARKDOWN_THEME = "github";
 const DEFAULT_UI_THEME = "auto";
 
 const EXPORT_PREF_KEYS = [
@@ -89,7 +87,6 @@ const EXPORT_PREF_KEYS = [
   "enablePdfSizeLimit",
   "maxPdfSizeMB",
   "theme",
-  "markdownTheme",
   "fontSize",
   "autoScroll",
   "windowWidth",
@@ -318,40 +315,6 @@ export class GeneralDataSettingsPage {
     });
     openRow.classList.add("ai-v2-card__row-divided");
     card.appendChild(openRow);
-
-    const currentMdTheme =
-      String(getPref("markdownTheme") || "") || DEFAULT_MARKDOWN_THEME;
-    const mdSelect = createSelect(
-      "markdownTheme",
-      [
-        { value: "github", label: getString("settings-ui-theme-github") },
-        {
-          value: "redstriking",
-          label: getString("settings-ui-theme-redstriking"),
-        },
-      ],
-      currentMdTheme === "redstriking" ? "redstriking" : "github",
-      (val) => {
-        setPref("markdownTheme", val);
-        try {
-          ThemeManager.getInstance().setCurrentTheme(val);
-        } catch {
-          // Best effort in tests
-        }
-        this.notifySaved();
-      },
-      doc,
-    );
-    mdSelect.classList.add("ai-v2-control-w-180");
-
-    const mdRow = createSettingRow({
-      label: getString("settings-general-v2-markdown-theme-label"),
-      description: getString("settings-general-v2-markdown-theme-desc"),
-      control: mdSelect,
-      doc,
-    });
-    mdRow.classList.add("ai-v2-card__row-divided");
-    card.appendChild(mdRow);
 
     return card;
   }
@@ -978,7 +941,6 @@ export class GeneralDataSettingsPage {
     setPref("mineruExternalPath", "");
     setPref("mineruFileNameMode", "citationKey-title");
     setPref("theme", DEFAULT_UI_THEME);
-    setPref("markdownTheme", DEFAULT_MARKDOWN_THEME);
     setPref("fontSize", "14");
     setPref("autoScroll", true);
     setPref("openTaskPanelOnSummon", false);

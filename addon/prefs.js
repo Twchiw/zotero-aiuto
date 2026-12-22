@@ -61,7 +61,6 @@ pref("__prefsPrefix__.maxPdfSizeMB", 50);
 
 // ==================== UI 配置 ====================
 pref("__prefsPrefix__.theme", "auto");
-pref("__prefsPrefix__.markdownTheme", "github");
 pref("__prefsPrefix__.fontSize", "14");
 pref("__prefsPrefix__.autoScroll", true);
 pref("__prefsPrefix__.windowWidth", "900");

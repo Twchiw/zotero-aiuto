@@ -52,7 +52,6 @@ declare namespace _ZoteroTypes {
       "enablePdfSizeLimit": boolean;
       "maxPdfSizeMB": number;
       "theme": string;
-      "markdownTheme": string;
       "fontSize": string;
       "autoScroll": boolean;
       "windowWidth": string;
