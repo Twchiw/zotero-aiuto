@@ -409,10 +409,6 @@ export class AutoScanSettingsPage {
               className: "ai-page__title",
               textContent: getString("settings-auto-v2-title"),
             }),
-            createHtmlElement(doc, "p", {
-              className: "ai-page__subtitle",
-              textContent: getString("settings-auto-v2-subtitle"),
-            }),
           ],
         }),
         createHtmlElement(doc, "div", {

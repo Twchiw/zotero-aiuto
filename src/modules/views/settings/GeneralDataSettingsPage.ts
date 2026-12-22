@@ -247,10 +247,6 @@ export class GeneralDataSettingsPage {
               className: "ai-page__title",
               textContent: getString("settings-general-v2-title"),
             }),
-            createHtmlElement(doc, "p", {
-              className: "ai-page__subtitle",
-              textContent: getString("settings-general-v2-subtitle"),
-            }),
           ],
         }),
         createHtmlElement(doc, "div", {

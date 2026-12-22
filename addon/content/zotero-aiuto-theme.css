@@ -101,7 +101,7 @@
 
   /* Layout */
   --ai-sidebar-width: 224px;
-  --ai-page-padding: 24px 28px 36px;
+  --ai-page-padding: 32px 28px 36px;
   --ai-page-max-width: 920px;
 
   font-family: var(--ai-font-sans);
@@ -2082,7 +2082,7 @@
 
 .zotero-aiuto-compact {
   --ai-sidebar-width: 196px;
-  --ai-page-padding: 18px 20px 28px;
+  --ai-page-padding: 26px 20px 28px;
 }
 
 .zotero-aiuto-compact .ai-sidebar {
@@ -2103,7 +2103,7 @@
 @media (max-width: 900px) {
   .zotero-aiuto-root {
     --ai-sidebar-width: 196px;
-    --ai-page-padding: 18px 20px 28px;
+    --ai-page-padding: 26px 20px 28px;
   }
 }
 
@@ -2113,7 +2113,7 @@
   }
 
   .ai-settings-single-pane {
-    padding: 16px 18px 24px;
+    padding: 24px 18px 24px;
   }
 
   .ai-setting-row {
@@ -2280,11 +2280,15 @@
 
 .ai-task-header__title {
   margin: 0;
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.25;
   color: var(--ai-text);
+}
+
+.zotero-aiuto-compact .ai-task-header__title {
+  font-size: 19px;
 }
 
 .ai-task-header__actions {
@@ -3320,7 +3324,14 @@
  * ===================================================================== */
 
 .ai-settings-page {
-  max-width: 880px;
+  width: 100%;
+  max-width: 960px;
+  box-sizing: border-box;
+  margin: 0 auto;
+}
+
+.ai-settings-single-pane > .ai-settings-page {
+  padding-inline: 28px;
 }
 
 .ai-settings-page .ai-group__card {
@@ -4891,7 +4902,7 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 22px 28px 28px;
+  padding: 0 28px 28px;
   max-width: 960px;
   width: 100%;
   box-sizing: border-box;
@@ -5787,7 +5798,11 @@
   }
 
   .ai-tpl-v2-page {
-    padding: 16px 16px 24px;
+    padding: 0 16px 24px;
+  }
+
+  .ai-settings-single-pane > .ai-settings-page {
+    padding-inline: 16px;
   }
 
   .ai-settings-control-w-md,

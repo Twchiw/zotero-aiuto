@@ -1517,7 +1517,6 @@ settings-templates-v2-validation-pending = Fix invalid fields to save
 
 # v2 Phase 3: Settings Pages (Model & Services, Automation, General)
 settings-services-v2-title = Model & Services
-settings-services-v2-subtitle = Connect AI models and document parsing services.
 settings-services-v2-quick-setup = Quick Setup
 settings-services-v2-add-service = Add Service
 settings-services-v2-endpoints-title = LLM Endpoints
@@ -1610,7 +1609,6 @@ settings-services-v2-parser-adv-attach-label = Multi-PDF Handling
 settings-services-v2-parser-adv-attach-desc = Scope when item has multiple PDFs
 
 settings-auto-v2-title = Automation & Scheduling
-settings-auto-v2-subtitle = Control scan scope, workflow order, and pace.
 settings-auto-v2-card-scan = Auto-Scan
 settings-auto-v2-status-running = Active
 settings-auto-v2-status-off = Off
@@ -1644,7 +1642,6 @@ settings-auto-v2-retry-desc = Max retries after a task fails
 settings-auto-v2-retry-unit = tries
 
 settings-general-v2-title = General
-settings-general-v2-subtitle = Interface preferences and template defaults.
 settings-general-v2-appearance-label = Appearance
 settings-general-v2-appearance-desc = Match system or pick a theme
 settings-general-v2-theme-auto = Auto

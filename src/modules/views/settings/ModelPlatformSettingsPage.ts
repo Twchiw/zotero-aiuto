@@ -130,10 +130,6 @@ export class ModelPlatformSettingsPage {
               className: "ai-page__title",
               textContent: getString("settings-services-v2-title"),
             }),
-            createHtmlElement(doc, "p", {
-              className: "ai-page__subtitle",
-              textContent: getString("settings-services-v2-subtitle"),
-            }),
           ],
         }),
         createHtmlElement(doc, "div", {

@@ -60,6 +60,57 @@ test("Model & Services uses symmetric external section heads and distinct block 
   assert.match(theme, /\.ai-v2-ep-list \{[\s\S]*?gap: 10px;/);
 });
 
+test("settings pages share the centered template width and omit page subtitles", () => {
+  const general = read(
+    "../src/modules/views/settings/GeneralDataSettingsPage.ts",
+  );
+  const automation = read(
+    "../src/modules/views/settings/AutoScanSettingsPage.ts",
+  );
+
+  assert.match(
+    theme,
+    /\.ai-settings-page \{[\s\S]*?width: 100%;[\s\S]*?max-width: 960px;[\s\S]*?box-sizing: border-box;[\s\S]*?margin: 0 auto;/,
+  );
+  assert.match(theme, /\.ai-tpl-v2-page \{[\s\S]*?max-width: 960px;/);
+  assert.match(theme, /\.ai-tpl-v2-page \{[^}]*padding: 0 28px 28px;/);
+  assert.match(theme, /\.ai-tpl-v2-page \{[^}]*padding: 0 16px 24px;/);
+  assert.match(theme, /--ai-page-padding: 32px 28px 36px;/);
+  assert.match(theme, /--ai-page-padding: 26px 20px 28px;/);
+  assert.match(
+    theme,
+    /\.ai-settings-single-pane \{\s*padding: 24px 18px 24px;/,
+  );
+  assert.match(
+    theme,
+    /\.ai-settings-single-pane > \.ai-settings-page \{\s*padding-inline: 28px;/,
+  );
+  assert.match(
+    theme,
+    /\.ai-settings-single-pane > \.ai-settings-page \{\s*padding-inline: 16px;/,
+  );
+  for (const source of [settingsPage, general, automation]) {
+    assert.doesNotMatch(source, /ai-page__subtitle/);
+    assert.match(source, /className: "ai-page__title"/);
+  }
+  for (const locale of [zhLocale, enLocale]) {
+    assert.doesNotMatch(
+      locale,
+      /settings-(?:services|auto|general)-v2-subtitle/,
+    );
+  }
+  assert.match(theme, /\.ai-task-header__title \{[\s\S]*?font-size: 22px;/);
+  assert.match(theme, /\.ai-page__title \{[\s\S]*?font-size: 22px;/);
+  assert.match(
+    theme,
+    /\.zotero-aiuto-compact \.ai-task-header__title \{\s*font-size: 19px;/,
+  );
+  assert.match(
+    theme,
+    /\.zotero-aiuto-compact \.ai-page__title \{\s*font-size: 19px;/,
+  );
+});
+
 test("collapsed endpoints show model and test results while keeping aligned field rows", () => {
   assert.match(endpointPanel, /className: "ai-v2-ep__model"/);
   assert.match(

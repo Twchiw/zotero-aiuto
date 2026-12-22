@@ -1517,7 +1517,6 @@ settings-templates-v2-validation-pending = 存在待修正的字段
 
 # v2 Phase 3: Settings Pages (Model & Services, Automation, General)
 settings-services-v2-title = 模型与服务
-settings-services-v2-subtitle = 连接 AI 模型与文档解析服务。
 settings-services-v2-quick-setup = 快速配置
 settings-services-v2-add-service = 添加服务
 settings-services-v2-endpoints-title = 大模型端点
@@ -1610,7 +1609,6 @@ settings-services-v2-parser-adv-attach-label = 多附件处理方式
 settings-services-v2-parser-adv-attach-desc = 条目含多个 PDF 时的读取范围
 
 settings-auto-v2-title = 自动运行与调度
-settings-auto-v2-subtitle = 决定扫描范围、运行流程与节奏。
 settings-auto-v2-card-scan = 自动扫描
 settings-auto-v2-status-running = 运行中
 settings-auto-v2-status-off = 已关闭
@@ -1644,7 +1642,6 @@ settings-auto-v2-retry-desc = 单任务失败后的重试上限
 settings-auto-v2-retry-unit = 次
 
 settings-general-v2-title = 通用
-settings-general-v2-subtitle = 界面偏好与模板默认值。
 settings-general-v2-appearance-label = 外观
 settings-general-v2-appearance-desc = 跟随 macOS 或固定主题
 settings-general-v2-theme-auto = 自动
