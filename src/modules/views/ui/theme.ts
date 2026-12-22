@@ -15,6 +15,7 @@ export const BASE_STYLE_ELEMENT_ID = "zotero-aiuto-output-css";
 export const THEME_ROOT_CLASS = "zotero-aiuto-root";
 export const THEME_DARK_CLASS = "zotero-aiuto-dark";
 export const THEME_COMPACT_CLASS = "zotero-aiuto-compact";
+const THEME_STYLE_CACHE_KEY = String(Date.now());
 
 /**
  * 按插件主题设置 -> Zotero 主题偏好 -> 系统暗色偏好 -> matchMedia 顺序检测暗黑模式
@@ -107,10 +108,30 @@ export function ensureThemeStyles(
   options?: { includeBaseStyles?: boolean },
 ): void {
   if (!doc) return;
-  const needBase =
-    Boolean(options?.includeBaseStyles) &&
-    !doc.getElementById(BASE_STYLE_ELEMENT_ID);
-  const needTheme = !doc.getElementById(THEME_STYLE_ELEMENT_ID);
+  const baseHref = `chrome://${config.addonRef}/content/outputWindow.css?v=${THEME_STYLE_CACHE_KEY}`;
+  const themeHref = `chrome://${config.addonRef}/content/zotero-aiuto-theme.css?v=${THEME_STYLE_CACHE_KEY}`;
+
+  const existingBase = doc.getElementById(
+    BASE_STYLE_ELEMENT_ID,
+  ) as HTMLLinkElement | null;
+  const existingTheme = doc.getElementById(
+    THEME_STYLE_ELEMENT_ID,
+  ) as HTMLLinkElement | null;
+
+  const needBase = Boolean(options?.includeBaseStyles) && !existingBase;
+  const needTheme = !existingTheme;
+
+  if (
+    existingBase &&
+    options?.includeBaseStyles &&
+    existingBase.getAttribute("href") !== baseHref
+  ) {
+    existingBase.setAttribute("href", baseHref);
+  }
+  if (existingTheme && existingTheme.getAttribute("href") !== themeHref) {
+    existingTheme.setAttribute("href", themeHref);
+  }
+
   if (!needBase && !needTheme) {
     return;
   }
@@ -122,7 +143,7 @@ export function ensureThemeStyles(
     const baseLink = doc.createElementNS(HTML_NS, "link") as HTMLLinkElement;
     baseLink.id = BASE_STYLE_ELEMENT_ID;
     baseLink.rel = "stylesheet";
-    baseLink.href = `chrome://${config.addonRef}/content/outputWindow.css`;
+    baseLink.href = baseHref;
     head.appendChild(baseLink);
   }
 
@@ -130,7 +151,7 @@ export function ensureThemeStyles(
     const themeLink = doc.createElementNS(HTML_NS, "link") as HTMLLinkElement;
     themeLink.id = THEME_STYLE_ELEMENT_ID;
     themeLink.rel = "stylesheet";
-    themeLink.href = `chrome://${config.addonRef}/content/zotero-aiuto-theme.css`;
+    themeLink.href = themeHref;
     head.appendChild(themeLink);
   }
 }

@@ -1489,6 +1489,7 @@ export type FluentMessageId =
   | 'settings-services-v2-adv-cooldown-label'
   | 'settings-services-v2-adv-ep-summary-headers'
   | 'settings-services-v2-adv-ep-summary-pdf'
+  | 'settings-services-v2-adv-global-scope'
   | 'settings-services-v2-adv-global-title'
   | 'settings-services-v2-adv-group-endpoint'
   | 'settings-services-v2-adv-group-global'

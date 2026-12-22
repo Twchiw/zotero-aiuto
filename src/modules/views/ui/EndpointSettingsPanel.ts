@@ -1,12 +1,11 @@
 /**
  * 模型端点配置面板（v2 设计系统）
  *
- * 严格对照 design/v2/screens/model-services-v2.elyx：
- * - 单一 insetCard 容器（「大模型端点」+ 数量徽标 + 调用顺序）
- * - 默认仅展开第 1 张端点卡片，头部显示名称 / Provider 胶囊 / 连接状态 / 开关 / 测试 / ⋯ 菜单
- * - 正文 3 列网格（API 地址 / 默认模型 / API 密钥）+ 折叠式高级连接选项
- * - 高级连接选项汇总端点级与全局的传输/容错/采样默认偏好（超时与冷却以分钟显示）
- * - 底栏显示上次测试时间与延迟 + 「查看模型」抽屉
+ * - 顶部对称分区头（「大模型端点」+ 数量徽标 + 调用顺序）
+ * - 每个端点独立成白底圆角卡片，默认展开第 1 张，折叠态显示默认模型与连接状态
+ * - 正文 3 列网格（API 地址 / 默认模型与查看模型 / API 密钥）+ 无外框嵌入式端点高级选项
+ * - 测试后在卡片底部局部刷新连接结果与复制详情操作，未测试时不渲染冗余底栏
+ * - 所有端点下方独立挂载视觉降权的「全局默认参数」折叠条（应用于所有端点）
  */
 
 import type { FluentMessageId } from "../../../../typings/i10n";
@@ -45,7 +44,6 @@ import { createHtmlElement } from "./theme";
 export type EndpointPanelOptions = {
   modalHost?: HTMLElement;
   onChange?: () => void;
-  showTitle?: boolean;
   showAddButton?: boolean;
 };
 
@@ -64,7 +62,7 @@ type EndpointTestResult = {
 type EndpointHeaderRefs = {
   card: HTMLElement;
   statusPill: HTMLElement;
-  footText: HTMLElement;
+  modelSummary: HTMLElement;
 };
 
 function t(
@@ -144,7 +142,7 @@ function formatTestTime(date: Date): string {
 function buildAdvancedSummary(
   pendingPrefs?: Map<string, string | boolean>,
 ): string {
-  const parts: string[] = [];
+  const parts: string[] = [t("settings-services-v2-adv-global-scope")];
   const streamVal = pendingPrefs?.has("stream")
     ? pendingPrefs.get("stream")
     : getPref("stream");
@@ -190,7 +188,6 @@ function normalizeInteger(
 export class EndpointSettingsPanel {
   private root: HTMLElement;
   private endpoints: LLMEndpoint[];
-  private cardCollapsed = false;
   private expandedEndpointIds = new Set<string>();
   private expandedAdvancedIds = new Set<string>();
   private globalAdvancedExpanded = false;
@@ -209,7 +206,7 @@ export class EndpointSettingsPanel {
       options.modalHost?.ownerDocument || Zotero.getMainWindow().document;
     this.root = createHtmlElement(baseDoc, "section", {
       id: "zotero-aiuto-endpoint-settings-panel",
-      className: "ai-v2-card ai-endpoint-panel-v2",
+      className: "ai-v2-endpoints-panel",
     });
     this.endpoints = LLMEndpointManager.getEndpoints();
     // 默认仅展开第 1 张端点卡片，保持首屏清爽
@@ -376,36 +373,23 @@ export class EndpointSettingsPanel {
     }
   }
 
-  private applyFootText(endpoint: LLMEndpoint, footText: HTMLElement): void {
-    const result = this.testResults.get(endpoint.id);
-    if (!result) {
-      footText.className = "ai-v2-ep__foot-text";
-      footText.textContent = t("settings-services-v2-foot-untested");
-      footText.title = "";
-      return;
-    }
-    if (result.ok) {
-      footText.className = "ai-v2-ep__foot-text is-ok";
-      footText.textContent = t("settings-services-v2-foot-ok", {
-        time: result.timeText,
-        ms: result.latencyMs,
-      });
-    } else {
-      footText.className = "ai-v2-ep__foot-text is-error";
-      footText.textContent = t("settings-services-v2-foot-fail", {
-        time: result.timeText,
-        ms: result.latencyMs,
-      });
-    }
-    footText.title = result.details;
-  }
-
   private updateHeaderStatus(endpoint: LLMEndpoint): void {
     const refs = this.headerRefs.get(endpoint.id);
     if (!refs) return;
     refs.card.classList.toggle("is-disabled", !endpoint.enabled);
     this.applyStatusPill(endpoint, refs.statusPill);
-    this.applyFootText(endpoint, refs.footText);
+    const model = this.getEndpointModelSummary(endpoint);
+    refs.modelSummary.textContent = model;
+    refs.modelSummary.title = model;
+  }
+
+  private getEndpointModelSummary(endpoint: LLMEndpoint): string {
+    const configuredModel = (endpoint.model || "").trim();
+    if (configuredModel) return configuredModel;
+    if (endpoint.providerType === "openai-compat") {
+      return defaultCompatibleModel(endpoint.apiUrl);
+    }
+    return LLMEndpointManager.providerDefaults(endpoint.providerType).model;
   }
 
   private render(): void {
@@ -414,35 +398,6 @@ export class EndpointSettingsPanel {
     this.headerRefs.clear();
     this.endpointAdvancedBars.clear();
     this.globalAdvancedBar = null;
-
-    // 卡片头：左侧可折叠标题 + 数量蓝胶囊；右侧调用顺序下拉
-    const collapseBtn = createHtmlElement(doc, "button", {
-      className: "ai-v2-card__head-toggle",
-      attributes: {
-        type: "button",
-        "aria-expanded": this.cardCollapsed ? "false" : "true",
-      },
-      children: [
-        createIcon(this.cardCollapsed ? "chevron-right" : "chevron-down", {
-          size: 13,
-          doc,
-        }),
-        createHtmlElement(doc, "span", {
-          className: "ai-v2-card__title",
-          textContent: t("settings-services-v2-endpoints-title"),
-        }),
-        createHtmlElement(doc, "span", {
-          className: "ai-pill ai-pill--info",
-          textContent: t("settings-services-v2-endpoints-count", {
-            count: this.endpoints.length,
-          }),
-        }),
-      ],
-    });
-    collapseBtn.addEventListener("click", () => {
-      this.cardCollapsed = !this.cardCollapsed;
-      this.render();
-    });
 
     const routeSelect = createSelect(
       "llmRoutingStrategy",
@@ -465,7 +420,23 @@ export class EndpointSettingsPanel {
     );
     routeSelect.classList.add("ai-v2-route-select");
 
-    const headRight = createHtmlElement(doc, "div", {
+    const sectionHeadLeft = createHtmlElement(doc, "div", {
+      className: "ai-v2-section-head__left",
+      children: [
+        createHtmlElement(doc, "h3", {
+          className: "ai-v2-card__title ai-v2-section-head__title",
+          textContent: t("settings-services-v2-endpoints-title"),
+        }),
+        createHtmlElement(doc, "span", {
+          className: "ai-pill ai-pill--info",
+          textContent: t("settings-services-v2-endpoints-count", {
+            count: this.endpoints.length,
+          }),
+        }),
+      ],
+    });
+
+    const sectionHeadRight = createHtmlElement(doc, "div", {
       className: "ai-v2-card__head-right",
       children: [
         createHtmlElement(doc, "span", {
@@ -477,7 +448,7 @@ export class EndpointSettingsPanel {
     });
 
     if (this.options.showAddButton) {
-      headRight.appendChild(
+      sectionHeadRight.appendChild(
         createButton({
           id: "zotero-aiuto-add-endpoint-button",
           label: t("settings-services-v2-add-service"),
@@ -490,40 +461,31 @@ export class EndpointSettingsPanel {
       );
     }
 
-    const cardHead = createHtmlElement(doc, "div", {
-      className: "ai-v2-card__head",
-      children: [collapseBtn, headRight],
+    const sectionHead = createHtmlElement(doc, "div", {
+      className: "ai-v2-section-head",
+      children: [sectionHeadLeft, sectionHeadRight],
     });
 
-    this.root.appendChild(cardHead);
+    const list = createHtmlElement(doc, "div", {
+      className: "ai-v2-ep-list",
+    });
+    this.endpoints.forEach((endpoint, index) => {
+      list.appendChild(this.renderEndpointCard(endpoint, index));
+    });
 
-    if (!this.cardCollapsed) {
-      const list = createHtmlElement(doc, "div", {
-        className: "ai-v2-ep-list",
-      });
-      this.endpoints.forEach((endpoint, index) => {
-        list.appendChild(this.renderEndpointCard(endpoint, index));
-      });
-      this.root.appendChild(list);
-
-      const globalAdvBar = createCollapsedAdvancedBar({
-        title: t("settings-services-v2-adv-global-title"),
-        summary: buildAdvancedSummary(this.pendingPrefs),
-        expanded: this.globalAdvancedExpanded,
-        content: this.buildGlobalAdvancedContent(doc),
-        doc,
-        onToggle: (expanded) => {
-          this.globalAdvancedExpanded = expanded;
-        },
-      });
-      this.globalAdvancedBar = globalAdvBar;
-      this.root.appendChild(
-        createHtmlElement(doc, "div", {
-          className: "ai-v2-card__adv-wrap",
-          children: [globalAdvBar.root],
-        }),
-      );
-    }
+    const globalAdvBar = createCollapsedAdvancedBar({
+      title: t("settings-services-v2-adv-global-title"),
+      summary: buildAdvancedSummary(this.pendingPrefs),
+      expanded: this.globalAdvancedExpanded,
+      content: this.buildGlobalAdvancedContent(doc),
+      doc,
+      onToggle: (expanded) => {
+        this.globalAdvancedExpanded = expanded;
+      },
+    });
+    globalAdvBar.root.classList.add("ai-v2-global-defaults-card");
+    this.globalAdvancedBar = globalAdvBar;
+    this.root.append(sectionHead, list, globalAdvBar.root);
   }
 
   private renderEndpointCard(
@@ -532,11 +494,12 @@ export class EndpointSettingsPanel {
   ): HTMLElement {
     const doc = this.getDoc();
     const isExpanded = this.expandedEndpointIds.has(endpoint.id);
+    const hasFooter = this.testResults.has(endpoint.id);
     const card = createHtmlElement(doc, "article", {
       id: `endpoint-card-${endpoint.id}`,
       className: `ai-v2-ep${isExpanded ? " is-expanded" : ""}${
         endpoint.enabled ? "" : " is-disabled"
-      }`,
+      }${hasFooter ? " has-footer" : ""}`,
       attributes: {
         "data-zotero-aiuto-endpoint-name": endpoint.name || "",
       },
@@ -550,6 +513,12 @@ export class EndpointSettingsPanel {
 
     const statusPill = createHtmlElement(doc, "span", {
       className: "ai-pill",
+    });
+
+    const modelSummary = createHtmlElement(doc, "span", {
+      className: "ai-v2-ep__model",
+      textContent: this.getEndpointModelSummary(endpoint),
+      title: this.getEndpointModelSummary(endpoint),
     });
 
     const identity = createHtmlElement(doc, "div", {
@@ -573,7 +542,7 @@ export class EndpointSettingsPanel {
           className: "ai-pill",
           textContent: shortProviderLabel(endpoint.providerType),
         }),
-        statusPill,
+        modelSummary,
       ],
     });
 
@@ -592,10 +561,6 @@ export class EndpointSettingsPanel {
         endpoint.enabled ? t("endpoint-enabled") : t("endpoint-disabled")
       }`,
     );
-
-    const footText = createHtmlElement(doc, "span", {
-      className: "ai-v2-ep__foot-text",
-    });
 
     const testButton = createButton({
       id: `endpoint-test-button-${endpoint.id}`,
@@ -627,7 +592,7 @@ export class EndpointSettingsPanel {
 
     const actions = createHtmlElement(doc, "div", {
       className: "ai-v2-ep__actions",
-      children: [toggle, testButton, moreButton],
+      children: [statusPill, toggle, testButton, moreButton],
     });
 
     const header = createHtmlElement(doc, "div", {
@@ -645,16 +610,15 @@ export class EndpointSettingsPanel {
     this.headerRefs.set(endpoint.id, {
       card,
       statusPill,
-      footText,
+      modelSummary,
     });
     this.updateHeaderStatus(endpoint);
 
     if (isExpanded) {
-      const { body, footer } = this.renderEndpointBodyAndFooter(
-        endpoint,
-        footText,
-      );
-      card.append(body, footer);
+      card.appendChild(this.renderEndpointBody(endpoint));
+    }
+    if (this.testResults.has(endpoint.id)) {
+      card.appendChild(this.renderEndpointFooter(endpoint));
     }
 
     return card;
@@ -770,10 +734,7 @@ export class EndpointSettingsPanel {
     this.rerender();
   }
 
-  private renderEndpointBodyAndFooter(
-    endpoint: LLMEndpoint,
-    footText: HTMLElement,
-  ): { body: HTMLElement; footer: HTMLElement } {
+  private renderEndpointBody(endpoint: LLMEndpoint): HTMLElement {
     const doc = this.getDoc();
 
     // 1. 三列核心配置网格：API 地址 / 默认模型 / API 密钥
@@ -868,13 +829,34 @@ export class EndpointSettingsPanel {
       children: [keyInput, keyEyeBtn],
     });
 
-    const makeCompactField = (label: string, control: HTMLElement) =>
+    const browseBtn = createButton({
+      label: t("settings-services-v2-browse-models"),
+      variant: "subtle",
+      size: "sm",
+      className: "ai-v2-field__action",
+      doc,
+    });
+    browseBtn.setAttribute("aria-expanded", "false");
+
+    const makeCompactField = (
+      label: string,
+      control: HTMLElement,
+      htmlFor?: string,
+      action?: HTMLElement,
+    ) =>
       createHtmlElement(doc, "div", {
         className: "ai-v2-field",
         children: [
-          createHtmlElement(doc, "label", {
-            className: "ai-v2-field__label",
-            textContent: label,
+          createHtmlElement(doc, "div", {
+            className: "ai-v2-field__label-row",
+            children: [
+              createHtmlElement(doc, "label", {
+                className: "ai-v2-field__label",
+                textContent: label,
+                ...(htmlFor ? { attributes: { for: htmlFor } } : {}),
+              }),
+              action || null,
+            ],
           }),
           control,
         ],
@@ -883,13 +865,26 @@ export class EndpointSettingsPanel {
     const grid = createHtmlElement(doc, "div", {
       className: "ai-v2-ep__grid",
       children: [
-        makeCompactField(t("settings-services-v2-field-url"), urlInput),
-        makeCompactField(t("settings-services-v2-field-model"), modelInput),
-        makeCompactField(t("settings-services-v2-field-key"), keyWrap),
+        makeCompactField(
+          t("settings-services-v2-field-url"),
+          urlInput,
+          urlInput.id,
+        ),
+        makeCompactField(
+          t("settings-services-v2-field-model"),
+          modelInput,
+          modelInput.id,
+          browseBtn,
+        ),
+        makeCompactField(
+          t("settings-services-v2-field-key"),
+          keyWrap,
+          keyInput.id,
+        ),
       ],
     });
 
-    // 2. 折叠式当前端点高级连接选项（仅含端点专属配置）
+    // 2. 折叠式当前端点高级连接选项（仅含端点专属配置，无外围边框）
     const advContent = this.buildEndpointAdvancedContent(doc, endpoint);
     const advBar = createCollapsedAdvancedBar({
       title: t("settings-services-v2-adv-group-endpoint"),
@@ -902,25 +897,61 @@ export class EndpointSettingsPanel {
         else this.expandedAdvancedIds.delete(endpoint.id);
       },
     });
+    advBar.root.classList.add("ai-v2-endpoint-advanced");
     this.endpointAdvancedBars.set(endpoint.id, advBar);
 
-    // 3. 按需展开的模型列表抽屉
+    // 3. 按需展开的模型列表抽屉（紧跟默认模型网格下方）
     const modelDrawer = createHtmlElement(doc, "div", {
       className: "ai-endpoint-models",
     });
-
-    const body = createHtmlElement(doc, "div", {
-      className: "ai-v2-ep__body",
-      children: [grid, advBar.root, modelDrawer],
+    browseBtn.addEventListener("click", () => {
+      if (modelDrawer.classList.contains("is-open")) {
+        modelDrawer.classList.remove("is-open");
+        browseBtn.setAttribute("aria-expanded", "false");
+        const span = browseBtn.querySelector("span") || browseBtn;
+        span.textContent = t("settings-services-v2-browse-models");
+        return;
+      }
+      void this.fetchModels(endpoint, modelDrawer, modelInput, browseBtn);
     });
 
-    // 4. 底栏：上次测试结果与延迟 + 复制详情（若有）+ 查看模型
+    const fieldsWrap = createHtmlElement(doc, "div", {
+      className: "ai-v2-ep__fields",
+      children: [grid, modelDrawer],
+    });
+
+    return createHtmlElement(doc, "div", {
+      className: "ai-v2-ep__body",
+      children: [fieldsWrap, advBar.root],
+    });
+  }
+
+  private renderEndpointFooter(endpoint: LLMEndpoint): HTMLElement {
+    const doc = this.getDoc();
+    const testResult = this.testResults.get(endpoint.id);
+    if (!testResult) {
+      return createHtmlElement(doc, "div");
+    }
+
     const footLeft = createHtmlElement(doc, "div", {
       className: "ai-v2-ep__foot-left",
-      children: [footText],
+      children: [
+        createHtmlElement(doc, "span", {
+          className: `ai-v2-ep__foot-text ${testResult.ok ? "is-ok" : "is-error"}`,
+          textContent: testResult.ok
+            ? t("settings-services-v2-foot-ok", {
+                time: testResult.timeText,
+                ms: testResult.latencyMs,
+              })
+            : t("settings-services-v2-foot-fail", {
+                time: testResult.timeText,
+                ms: testResult.latencyMs,
+              }),
+          title: testResult.details,
+        }),
+      ],
     });
 
-    const testResult = this.testResults.get(endpoint.id);
     if (testResult && !testResult.ok && testResult.details) {
       footLeft.appendChild(
         createButton({
@@ -935,28 +966,12 @@ export class EndpointSettingsPanel {
       );
     }
 
-    const browseBtn = createButton({
-      label: t("settings-services-v2-browse-models"),
-      variant: "subtle",
-      size: "sm",
-      doc,
-    });
-    browseBtn.addEventListener("click", () => {
-      if (modelDrawer.classList.contains("is-open")) {
-        modelDrawer.classList.remove("is-open");
-        const span = browseBtn.querySelector("span") || browseBtn;
-        span.textContent = t("settings-services-v2-browse-models");
-        return;
-      }
-      void this.fetchModels(endpoint, modelDrawer, modelInput, browseBtn);
-    });
-
     const footer = createHtmlElement(doc, "div", {
       className: "ai-v2-ep__foot",
-      children: [footLeft, browseBtn],
+      children: [footLeft],
     });
 
-    return { body, footer };
+    return footer;
   }
 
   private buildEndpointAdvancedContent(
@@ -1415,6 +1430,7 @@ export class EndpointSettingsPanel {
 
     const btnLabel = browseBtn.querySelector("span") || browseBtn;
     btnLabel.textContent = t("settings-services-v2-hide-models");
+    browseBtn.setAttribute("aria-expanded", "true");
     browseBtn.disabled = true;
     try {
       this.persist();
@@ -1456,6 +1472,7 @@ export class EndpointSettingsPanel {
     const resetBrowseLabel = () => {
       const span = browseBtn.querySelector("span") || browseBtn;
       span.textContent = t("settings-services-v2-browse-models");
+      browseBtn.setAttribute("aria-expanded", "false");
     };
 
     if (models.length === 0) {
@@ -1691,31 +1708,37 @@ export class EndpointSettingsPanel {
       this.persist();
       const result = await LLMService.testEndpointConnection(endpoint);
       const latencyMs = Math.max(1, Date.now() - startedAt);
-      this.testResults.set(endpoint.id, {
-        ok: true,
-        latencyMs,
-        timeText: formatTestTime(new Date()),
-        details: result || t("endpoint-connection-success"),
-      });
+      if (this.endpoints.some((item) => item.id === endpoint.id)) {
+        this.testResults.set(endpoint.id, {
+          ok: true,
+          latencyMs,
+          timeText: formatTestTime(new Date()),
+          details: result || t("endpoint-connection-success"),
+        });
+      }
     } catch (error: any) {
       const latencyMs = Math.max(1, Date.now() - startedAt);
-      this.testResults.set(endpoint.id, {
-        ok: false,
-        latencyMs,
-        timeText: formatTestTime(new Date()),
-        details: error?.message || String(error),
-      });
+      if (this.endpoints.some((item) => item.id === endpoint.id)) {
+        this.testResults.set(endpoint.id, {
+          ok: false,
+          latencyMs,
+          timeText: formatTestTime(new Date()),
+          details: error?.message || String(error),
+        });
+      }
     } finally {
       if (testButton.isConnected) {
         testButton.disabled = false;
         labelEl.textContent = t("settings-services-v2-test-btn");
       }
-      if (this.root.isConnected) {
-        if (this.expandedEndpointIds.has(endpoint.id)) {
-          this.render();
-        } else {
-          this.updateHeaderStatus(endpoint);
-        }
+      const card = this.headerRefs.get(endpoint.id)?.card;
+      if (card?.isConnected) {
+        this.updateHeaderStatus(endpoint);
+        card.classList.add("has-footer");
+        const previous = card.querySelector(".ai-v2-ep__foot");
+        const footer = this.renderEndpointFooter(endpoint);
+        if (previous) previous.replaceWith(footer);
+        else card.appendChild(footer);
       }
     }
   }

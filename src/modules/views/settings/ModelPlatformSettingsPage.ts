@@ -1,10 +1,10 @@
 /**
  * 模型与服务设置页面（v2 设计系统）
  *
- * 严格对照 design/v2/screens/model-services-v2.elyx：
+ * 严格对照既有 v2 设计系统：
  * - 页头：标题「模型与服务」+ 单行副标题 + 保存指示 + 快速配置 + 添加服务
- * - 卡片 1：大模型端点（EndpointSettingsPanel v2）
- * - 卡片 2：文档解析（MinerU 云端/自建解析折叠配置 + PDF 默认读取方式 + 高级解析选项折叠栏）
+ * - 区块 1：大模型端点（外部同级分区头 + 独立端点卡片 + 降权全局默认参数折叠条）
+ * - 区块 2：文档解析（外部同级分区头 + 白底圆角 .ai-v2-card：MinerU 云端/自建解析折叠配置 + PDF 默认读取方式 + 高级解析选项折叠栏）
  */
 
 import { getString } from "../../../utils/locale";
@@ -46,7 +46,6 @@ function normalizeInteger(
 export class ModelPlatformSettingsPage {
   private container: HTMLElement;
   private endpointPanel: EndpointSettingsPanel | null = null;
-  private parserCollapsed = false;
   private mineruExpanded = false;
   private parserAdvExpanded = false;
   private saveIndicator: SaveIndicatorHandle | null = null;
@@ -92,7 +91,6 @@ export class ModelPlatformSettingsPage {
 
     const endpointPanel = new EndpointSettingsPanel({
       modalHost: this.container,
-      showTitle: false,
       showAddButton: false,
       onChange: () => saveIndicator.showSaved(),
     });
@@ -146,10 +144,10 @@ export class ModelPlatformSettingsPage {
     });
 
     const body = createHtmlElement(doc, "div", {
-      className: "ai-page__body ai-v2-page-body",
+      className: "ai-page__body ai-v2-page-body ai-v2-services-body",
     });
     body.appendChild(endpointPanel.getElement());
-    body.appendChild(this.buildParserCard(doc));
+    body.appendChild(this.buildParserSection(doc));
 
     const page = createHtmlElement(doc, "div", {
       className: "ai-page ai-settings-page",
@@ -188,31 +186,9 @@ export class ModelPlatformSettingsPage {
     });
   }
 
-  private buildParserCard(doc: Document): HTMLElement {
-    const card = createHtmlElement(doc, "section", {
-      className: "ai-v2-card",
-    });
-
-    const collapseBtn = createHtmlElement(doc, "button", {
-      className: "ai-v2-card__head-toggle",
-      attributes: {
-        type: "button",
-        "aria-expanded": this.parserCollapsed ? "false" : "true",
-      },
-      children: [
-        createIcon(this.parserCollapsed ? "chevron-right" : "chevron-down", {
-          size: 13,
-          doc,
-        }),
-        createHtmlElement(doc, "span", {
-          className: "ai-v2-card__title",
-          textContent: getString("settings-services-v2-parser-title"),
-        }),
-      ],
-    });
-    collapseBtn.addEventListener("click", () => {
-      this.parserCollapsed = !this.parserCollapsed;
-      this.render();
+  private buildParserSection(doc: Document): HTMLElement {
+    const section = createHtmlElement(doc, "section", {
+      className: "ai-v2-parser-section",
     });
 
     const configBtn = createButton({
@@ -223,22 +199,34 @@ export class ModelPlatformSettingsPage {
       size: "sm",
       doc,
       onClick: () => {
-        this.parserCollapsed = false;
         this.mineruExpanded = !this.mineruExpanded;
         this.render();
       },
     });
-
-    card.appendChild(
-      createHtmlElement(doc, "div", {
-        className: "ai-v2-card__head",
-        children: [collapseBtn, configBtn],
-      }),
+    configBtn.setAttribute(
+      "aria-expanded",
+      this.mineruExpanded ? "true" : "false",
     );
 
-    if (this.parserCollapsed) {
-      return card;
-    }
+    const sectionHead = createHtmlElement(doc, "div", {
+      className: "ai-v2-section-head",
+      children: [
+        createHtmlElement(doc, "div", {
+          className: "ai-v2-section-head__left",
+          children: [
+            createHtmlElement(doc, "h3", {
+              className: "ai-v2-card__title ai-v2-section-head__title",
+              textContent: getString("settings-services-v2-parser-title"),
+            }),
+          ],
+        }),
+        configBtn,
+      ],
+    });
+
+    const card = createHtmlElement(doc, "div", {
+      className: "ai-v2-card",
+    });
 
     // 行 1：MinerU 云端解析
     const statusPill = createHtmlElement(doc, "span", {
@@ -272,7 +260,7 @@ export class ModelPlatformSettingsPage {
       }),
       doc,
     });
-    mineruRow.classList.add("ai-v2-parser-row", "ai-v2-card__row-divided");
+    mineruRow.classList.add("ai-v2-parser-row");
     mineruRow.addEventListener("click", (event) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest?.("button")) return;
@@ -348,16 +336,13 @@ export class ModelPlatformSettingsPage {
         this.parserAdvExpanded = expanded;
       },
     });
+    advBar.root.classList.add("ai-v2-card-advanced");
     this.parserAdvBar = advBar;
 
-    card.appendChild(
-      createHtmlElement(doc, "div", {
-        className: "ai-v2-card__adv-wrap",
-        children: [advBar.root],
-      }),
-    );
+    card.appendChild(advBar.root);
+    section.append(sectionHead, card);
 
-    return card;
+    return section;
   }
 
   private testMineruConfig(): void {
