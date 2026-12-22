@@ -88,12 +88,13 @@ function endpointProviderOptions(): Array<{ value: string; label: string }> {
 
 function reasoningEffortOptions(): Array<{ value: string; label: string }> {
   return [
-    { value: "default", label: t("endpoint-reasoning-default") },
     { value: "none", label: t("endpoint-reasoning-none") },
+    { value: "minimal", label: t("endpoint-reasoning-minimal") },
     { value: "low", label: t("endpoint-reasoning-low") },
     { value: "medium", label: t("endpoint-reasoning-medium") },
     { value: "high", label: t("endpoint-reasoning-high") },
     { value: "xhigh", label: t("endpoint-reasoning-xhigh") },
+    { value: "max", label: t("endpoint-reasoning-max") },
   ];
 }
 

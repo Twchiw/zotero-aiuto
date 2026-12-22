@@ -7,6 +7,7 @@ const VALID_REASONING_EFFORTS = new Set<string>([
   "medium",
   "high",
   "xhigh",
+  "max",
 ]);
 
 export function normalizeReasoningEffortSetting(

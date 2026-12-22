@@ -1,5 +1,7 @@
 import { expect } from "chai";
 import { OpenAICompatProvider } from "../src/modules/llmproviders/OpenAICompatProvider";
+import { compatibleChatParams } from "../src/modules/llmproviders/shared/generationParams";
+import { normalizeReasoningEffortSetting } from "../src/modules/llmproviders/shared/reasoning";
 import { OpenAIProvider } from "../src/modules/llmproviders/OpenAIProvider";
 import type { LLMOptions } from "../src/modules/llmproviders/types";
 
@@ -17,7 +19,25 @@ const pdf = {
   base64Content: "JVBERi0K",
 };
 
-describe("OpenAI-compatible token limits (#438)", function () {
+describe("OpenAI-compatible token limits and reasoning (#438)", function () {
+  it("retains and sends each standard effort to compatible endpoints", function () {
+    for (const effort of [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]) {
+      expect(normalizeReasoningEffortSetting(effort)).to.equal(effort);
+      expect(
+        compatibleChatParams("custom-model", {
+          reasoningEffort: effort as LLMOptions["reasoningEffort"],
+        }),
+      ).to.have.property("reasoning_effort", effort);
+    }
+  });
   const provider = new OpenAICompatProvider();
   const originals = new Map<string, unknown>();
   let tokenField: "max_tokens" | "max_completion_tokens";

@@ -57,7 +57,7 @@ const PROVIDER_DEFAULTS: Record<
     labelKey: "llm-endpoint-provider-openai-compat",
     apiUrl: "https://api.openai.com/v1/chat/completions",
     model: modelDefaults.openaiCompatModel,
-    reasoningEffort: "default",
+    reasoningEffort: "none",
   },
   openai: {
     labelKey: "llm-endpoint-provider-openai",
@@ -81,7 +81,7 @@ const PROVIDER_DEFAULTS: Record<
     labelKey: "llm-endpoint-provider-openrouter",
     apiUrl: "https://openrouter.ai/api/v1/chat/completions",
     model: "google/gemma-3-27b-it",
-    reasoningEffort: "default",
+    reasoningEffort: "none",
   },
   volcanoark: {
     labelKey: "llm-endpoint-provider-volcanoark",
@@ -159,6 +159,13 @@ function normalizeEndpoint(
   const defaults = providerDefaults(providerType);
   const apiUrl = String(raw.apiUrl || defaults.apiUrl).trim();
   const createdAt = raw.createdAt || nowIso();
+  const effort = normalizeReasoningEffortSetting(
+    raw.reasoningEffort,
+    defaults.reasoningEffort || "default",
+  );
+  const supportsReasoning = ["openai", "openai-compat", "openrouter"].includes(
+    providerType,
+  );
   return {
     id: String(raw.id || "").trim() || makeEndpointId(),
     name:
@@ -173,10 +180,8 @@ function normalizeEndpoint(
         : defaults.model),
     customHeaders:
       typeof raw.customHeaders === "string" ? raw.customHeaders.trim() : "",
-    reasoningEffort: normalizeReasoningEffortSetting(
-      raw.reasoningEffort,
-      defaults.reasoningEffort || "default",
-    ),
+    reasoningEffort:
+      supportsReasoning && effort === "default" ? "none" : effort,
     pdfProcessMode: normalizeEndpointPdfProcessMode(raw.pdfProcessMode),
     enabled: raw.enabled !== false,
     createdAt,

@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import { config } from "../package.json";
+import { getString } from "../src/utils/locale";
 import {
   LLMEndpointManager,
   type LLMEndpoint,
@@ -85,7 +86,31 @@ describe("LLMEndpointManager", function () {
     const endpoints = LLMEndpointManager.getEndpoints();
 
     expect(endpoints[0].reasoningEffort).to.equal("high");
-    expect(endpoints[1].reasoningEffort).to.equal("default");
+    expect(endpoints[1].reasoningEffort).to.equal("none");
+  });
+
+  it("keeps all selectable efforts and maps the old default to none", function () {
+    const values = [
+      "none",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ] as const;
+    LLMEndpointManager.saveEndpoints([
+      ...values.map((reasoningEffort) => ({
+        ...makeEndpoint(reasoningEffort),
+        reasoningEffort,
+      })),
+      { ...makeEndpoint("default"), reasoningEffort: "default" },
+    ]);
+    expect(
+      LLMEndpointManager.getEndpoints().map(
+        (endpoint) => endpoint.reasoningEffort,
+      ),
+    ).to.deep.equal([...values, "none"]);
   });
 
   it("normalizes endpoint PDF modes and resolves global fallback", function () {
@@ -158,7 +183,7 @@ describe("LLMEndpointManager", function () {
     LLMEndpointManager.saveEndpoints([makeEndpoint("a", false)]);
 
     expect(() => LLMEndpointManager.prepareRoute()).to.throw(
-      "未配置可用的 LLM Endpoint",
+      getString("llm-error-no-enabled-endpoints"),
     );
   });
 

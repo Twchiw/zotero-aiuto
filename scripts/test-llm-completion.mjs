@@ -10,6 +10,7 @@ await build({
   stdin: {
     contents: [
       "llmCompletion",
+      "llmEndpointManager",
       "geminiProvider",
       "anthropicProvider",
       "openaiCompatProvider",
