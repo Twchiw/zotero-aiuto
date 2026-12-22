@@ -690,12 +690,16 @@ export class TemplateStore {
   ): readonly ProcessingTemplate[] {
     const raw = getPref("processingTemplates") || "";
     const modesRaw = getPref("builtinTemplatePdfModes") || "";
-    const cacheKey = JSON.stringify([raw, modesRaw]);
+    const deletedRaw = getPref("deletedBuiltinTemplateIds") || "[]";
+    const cacheKey = JSON.stringify([raw, modesRaw, deletedRaw]);
     if (cachedMergedRaw === cacheKey) {
       return cachedMergedTemplates;
     }
     const stored = readStoredTemplates();
-    const merged = mergeStoredWithBuiltinTemplates(stored);
+    const deleted: string[] = JSON.parse(deletedRaw);
+    const merged = mergeStoredWithBuiltinTemplates(stored).filter(
+      (template) => !deleted.includes(template.id),
+    );
     let modes: Record<string, LLMPdfProcessMode>;
     if (modesRaw) {
       try {
@@ -716,7 +720,8 @@ export class TemplateStore {
     } else {
       modes = {};
       for (const builtin of getBuiltinProcessingTemplates()) {
-        const current = merged.find((template) => template.id === builtin.id)!;
+        const current =
+          merged.find((template) => template.id === builtin.id) || builtin;
         modes[builtin.id] =
           current.pdfModeOverride ||
           (freshInstall && !stored.some((item) => item.id === current.id)
@@ -751,6 +756,7 @@ export class TemplateStore {
     cachedMergedRaw = JSON.stringify([
       getPref("processingTemplates") || "",
       getPref("builtinTemplatePdfModes") || "",
+      getPref("deletedBuiltinTemplateIds") || "[]",
     ]);
     cachedMergedTemplates = merged;
     return merged;
@@ -781,6 +787,15 @@ export class TemplateStore {
     } else {
       delete normalized.builtin;
     }
+    const deleted: string[] = JSON.parse(
+      getPref("deletedBuiltinTemplateIds") || "[]",
+    );
+    if (deleted.includes(normalized.id)) {
+      setPref(
+        "deletedBuiltinTemplateIds",
+        JSON.stringify(deleted.filter((id) => id !== normalized.id)),
+      );
+    }
     const stored = readStoredTemplates();
     const index = stored.findIndex((item) => item.id === normalized.id);
     if (index >= 0) {
@@ -794,12 +809,16 @@ export class TemplateStore {
 
   public static deleteTemplate(id: string): boolean {
     const targetId = id.trim();
-    if (!targetId || getBuiltinProcessingTemplateById(targetId)) {
-      return false;
-    }
+    if (!targetId || !this.getTemplate(targetId)) return false;
     const stored = readStoredTemplates();
     const filtered = stored.filter((item) => item.id !== targetId);
-    if (filtered.length === stored.length) return false;
+    if (getBuiltinProcessingTemplateById(targetId)) {
+      const deleted: string[] = JSON.parse(
+        getPref("deletedBuiltinTemplateIds") || "[]",
+      );
+      if (!deleted.includes(targetId)) deleted.push(targetId);
+      setPref("deletedBuiltinTemplateIds", JSON.stringify(deleted));
+    }
     writeStoredTemplates(filtered);
     // 清理 autoRunTemplateOrder 中的孤儿引用与依赖引用
     const order = this.getAutoRunTemplateOrder();
@@ -843,6 +862,13 @@ export class TemplateStore {
       );
     }
     const previous = this.getTemplate(builtin.id);
+    const deleted: string[] = JSON.parse(
+      getPref("deletedBuiltinTemplateIds") || "[]",
+    );
+    setPref(
+      "deletedBuiltinTemplateIds",
+      JSON.stringify(deleted.filter((entry) => entry !== builtin.id)),
+    );
     const restored = cloneProcessingTemplate(builtin);
     restored.pdfModeOverride =
       previous?.pdfModeOverride || legacyPdfMode(restored);
@@ -862,6 +888,24 @@ export class TemplateStore {
     setPref("processingTemplates", JSON.stringify(remaining));
     invalidateTemplateCaches();
     return restored;
+  }
+
+  public static restoreBuiltinTemplates(): void {
+    const builtins = getBuiltinProcessingTemplates();
+    const ids = new Set(builtins.map((item) => item.id));
+    const stored = readStoredTemplates();
+    const raw = getPref("processingTemplates") || "";
+    const entries = raw.trim() ? (JSON.parse(raw) as unknown[]) : [];
+    const custom = entries.filter(
+      (_entry, index) => !ids.has(stored[index].id),
+    );
+    const modes = Object.fromEntries(
+      builtins.map((item) => [item.id, newTemplatePdfMode()]),
+    );
+    setPref("builtinTemplatePdfModes", JSON.stringify(modes));
+    setPref("processingTemplates", JSON.stringify(custom));
+    setPref("deletedBuiltinTemplateIds", "[]");
+    invalidateTemplateCaches();
   }
 
   public static importTemplates(jsonStr: string): ProcessingTemplate[] {

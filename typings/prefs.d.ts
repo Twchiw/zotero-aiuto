@@ -64,6 +64,7 @@ declare namespace _ZoteroTypes {
       "notePrefix": string;
       "noteStrategy": string;
       "processingTemplates": string;
+      "deletedBuiltinTemplateIds": string;
       "builtinTemplatePdfModes": string;
       "autoRunTemplateOrder": string;
       "autoScanIncludeCollections": string;

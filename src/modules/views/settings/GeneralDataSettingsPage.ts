@@ -24,6 +24,7 @@ import {
 import { AutoScanManager } from "../../autoScanManager";
 import { syncTemplateStatusColumns } from "../../libraryStatusColumn";
 import { TaskQueueManager } from "../../taskQueue";
+import { TemplateStore } from "../../templates/templateStore";
 import { ThemeManager } from "../../themeManager";
 import {
   createButton,
@@ -73,6 +74,8 @@ const EXPORT_PREF_KEYS = [
   "outputLanguage",
   "summaryPrompt",
   "processingTemplates",
+  "deletedBuiltinTemplateIds",
+  "builtinTemplatePdfModes",
   "autoRunTemplateOrder",
   "autoScanIncludeCollections",
   "autoScanExcludeCollections",
@@ -444,6 +447,23 @@ export class GeneralDataSettingsPage {
     emptyNotesRow.classList.add("ai-v2-card__row-divided");
     card.appendChild(emptyNotesRow);
 
+    const restoreRow = createSettingRow({
+      label: getString("sidebar-templates-restore-builtins"),
+      description: getString("settings-general-restore-templates-desc"),
+      control: createButton({
+        label: getString("sidebar-templates-restore-builtins"),
+        variant: "secondary",
+        size: "sm",
+        doc,
+        onClick: () => {
+          void this.restoreBuiltinTemplates();
+        },
+      }),
+      doc,
+    });
+    restoreRow.classList.add("ai-v2-card__row-divided");
+    card.appendChild(restoreRow);
+
     const resetRow = createSettingRow({
       label: getString("settings-general-v2-reset-label"),
       description: getString("settings-general-v2-reset-desc"),
@@ -462,6 +482,20 @@ export class GeneralDataSettingsPage {
     card.appendChild(resetRow);
 
     return card;
+  }
+
+  private async restoreBuiltinTemplates(): Promise<void> {
+    const confirmed = await openConfirmSheet({
+      title: getString("sidebar-templates-restore-builtins-title"),
+      message: getString("sidebar-templates-restore-builtins-message"),
+      confirmLabel: getString("sidebar-templates-restore-builtins"),
+      doc: this.getDoc(),
+    });
+    if (!confirmed) return;
+    TemplateStore.restoreBuiltinTemplates();
+    syncTemplateStatusColumns();
+    this.notifyTemplatesReloaded();
+    this.notifySaved();
   }
 
   private applyLiveUiTheme(doc: Document): void {
@@ -960,6 +994,8 @@ export class GeneralDataSettingsPage {
     setPref("batchInterval", "60");
     setPref("autoScan", false);
     setPref("processingTemplates", "[]");
+    setPref("deletedBuiltinTemplateIds", "[]");
+    setPref("builtinTemplatePdfModes", "");
     setPref("autoRunTemplateOrder", "[]");
     setPref("autoScanIncludeCollections", "[]");
     setPref("autoScanExcludeCollections", "[]");

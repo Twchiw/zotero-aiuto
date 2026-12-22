@@ -18,6 +18,7 @@ describe("templateStore & builtinTemplates", function () {
   beforeEach(function () {
     setPref("processingTemplates", "[]");
     setPref("builtinTemplatePdfModes", "");
+    setPref("deletedBuiltinTemplateIds", "[]");
     setPref("autoRunTemplateOrder", "[]");
     setPref("autoScanIncludeCollections", "[]");
     setPref("autoScanExcludeCollections", "[]");
@@ -426,6 +427,37 @@ describe("templateStore & builtinTemplates", function () {
     expect(TemplateStore.getTemplate("custom-brief")).to.equal(null);
   });
 
+  it("restores deleted and edited builtins while preserving custom templates and empty lists", function () {
+    const builtins = TemplateStore.listTemplates();
+    const custom = TemplateStore.saveTemplate({
+      ...builtins[0],
+      id: "custom-restore",
+      name: "Custom",
+    });
+    TemplateStore.saveTemplate({ ...builtins[0], name: "Edited" });
+    expect(TemplateStore.deleteTemplate(builtins[1].id)).to.equal(true);
+    TemplateStore.restoreBuiltinTemplates();
+    TemplateStore.restoreBuiltinTemplates();
+    expect(
+      JSON.parse(getPref("processingTemplates") as string),
+    ).to.have.lengthOf(1);
+    const restored = TemplateStore.listTemplates();
+    expect(restored).to.have.lengthOf(builtins.length + 1);
+    expect(restored.find((item) => item.id === builtins[0].id)?.name).to.equal(
+      builtins[0].name,
+    );
+    expect(restored.find((item) => item.id === builtins[1].id)).to.exist;
+    expect(restored.find((item) => item.id === custom.id)?.name).to.equal(
+      "Custom",
+    );
+    for (const item of restored)
+      expect(TemplateStore.deleteTemplate(item.id)).to.equal(true);
+    expect(TemplateStore.listTemplates()).to.deep.equal([]);
+    expect(TemplateStore.listTemplates()).to.deep.equal([]);
+    TemplateStore.restoreBuiltinTemplates();
+    expect(TemplateStore.listTemplates()).to.have.lengthOf(builtins.length);
+  });
+
   it("round-trips single and collection JSON exports", function () {
     const [summary, , taxonomy] = getBuiltinProcessingTemplates();
     const singleJson = exportTemplateJson(summary, "2026-12-19T00:00:00.000Z");
@@ -591,7 +623,7 @@ describe("templateStore & builtinTemplates", function () {
     ).to.throw();
   });
 
-  it("strips spoofed builtin flag on custom templates, blocks deleting builtins, and validates existingNotes regex", function () {
+  it("strips spoofed builtin flags, deletes builtins, and validates existingNotes regex", function () {
     const spoofed = TemplateStore.saveTemplate({
       id: "custom-spoof",
       name: "Spoofed",
@@ -623,18 +655,16 @@ describe("templateStore & builtinTemplates", function () {
       true,
     );
 
-    // Built-in templates cannot be deleted via deleteTemplate and remain in autoRunTemplateOrder
+    // Deleting built-ins clears auto-run references
     TemplateStore.saveAutoRunTemplateOrder([
       { templateId: BUILTIN_SUMMARY_TEMPLATE_ID, enabled: true },
     ]);
     const summary = TemplateStore.getTemplate(BUILTIN_SUMMARY_TEMPLATE_ID)!;
     TemplateStore.saveTemplate({ ...summary, name: "Edited Summary" });
     expect(TemplateStore.deleteTemplate(BUILTIN_SUMMARY_TEMPLATE_ID)).to.equal(
-      false,
+      true,
     );
-    expect(TemplateStore.getAutoRunTemplateOrder()).to.deep.equal([
-      { templateId: BUILTIN_SUMMARY_TEMPLATE_ID, enabled: true },
-    ]);
+    expect(TemplateStore.getAutoRunTemplateOrder()).to.deep.equal([]);
 
     // Invalid existingNotes regex is rejected
     expect(() =>

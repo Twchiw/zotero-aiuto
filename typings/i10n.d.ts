@@ -1198,6 +1198,7 @@ export type FluentMessageId =
   | 'settings-general-backup-title'
   | 'settings-general-data-description'
   | 'settings-general-data-title'
+  | 'settings-general-restore-templates-desc'
   | 'settings-general-section-danger'
   | 'settings-general-section-danger-desc'
   | 'settings-general-section-data'

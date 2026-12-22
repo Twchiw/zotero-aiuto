@@ -1384,7 +1384,7 @@ sidebar-templates-add = New template
 sidebar-templates-more = Template actions
 sidebar-templates-restore-builtins = Restore built-in templates
 sidebar-templates-restore-builtins-title = Restore Built-in Templates
-sidebar-templates-restore-builtins-message = Restore all built-in templates to their default settings? Custom templates will not be deleted.
+sidebar-templates-restore-builtins-message = Restore missing built-in templates and overwrite all edits to built-in templates? Custom templates will be preserved.
 sidebar-templates-restore-builtins-success = Restored { $count } built-in template(s) to default
 sidebar-templates-empty = No templates
 sidebar-footer-about-title = About { $name }
@@ -1702,3 +1702,5 @@ mineru-recovery-failed = ; Markdown recovery failed: { $reason }
 mineru-cancel-attachment-saved = Zotero attachment saved (ID: { $id })
 mineru-cancel-attachment-incomplete = Zotero attachment incomplete (ID: { $id })
 mineru-cancel-external-incomplete = External sync cancelled before completion
+
+settings-general-restore-templates-desc = Restore missing built-in templates and reset them to their defaults.

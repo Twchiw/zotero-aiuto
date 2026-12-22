@@ -908,9 +908,7 @@ export class MainWindow {
     if (!confirmed) return;
 
     const builtins = getBuiltinProcessingTemplates();
-    for (const builtin of builtins) {
-      TemplateStore.resetBuiltinTemplate(builtin.id);
-    }
+    TemplateStore.restoreBuiltinTemplates();
     const nextId =
       this.activeTemplateId && TemplateStore.getTemplate(this.activeTemplateId)
         ? this.activeTemplateId

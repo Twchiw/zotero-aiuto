@@ -1384,7 +1384,7 @@ sidebar-templates-add = 新建模板
 sidebar-templates-more = 模板操作
 sidebar-templates-restore-builtins = 恢复内置模板
 sidebar-templates-restore-builtins-title = 恢复内置模板
-sidebar-templates-restore-builtins-message = 将所有内置模板恢复为默认配置？自定义模板不会被删除。
+sidebar-templates-restore-builtins-message = 将恢复缺失的内置模板，并覆盖对内置模板的所有修改。自定义模板会保留。是否继续？
 sidebar-templates-restore-builtins-success = 已恢复 { $count } 个内置模板为默认配置
 sidebar-templates-empty = 暂无模板
 sidebar-footer-about-title = 关于 { $name }
@@ -1702,3 +1702,5 @@ mineru-recovery-failed = ；Markdown 恢复失败：{ $reason }
 mineru-cancel-attachment-saved = Zotero 附件已保存（ID：{ $id }）
 mineru-cancel-attachment-incomplete = Zotero 附件尚未完成（ID：{ $id }）
 mineru-cancel-external-incomplete = 外部同步已取消，尚未完成
+
+settings-general-restore-templates-desc = 恢复缺失的内置模板，并将内置模板重置为默认内容。

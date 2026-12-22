@@ -829,7 +829,8 @@ export class TemplatesSettingsPage {
         icon: "rotate-ccw",
         onClick: () => void this.handleResetBuiltin(),
       });
-    } else {
+    }
+    {
       items.push({
         label: getString("settings-templates-delete"),
         icon: "trash",
@@ -914,7 +915,7 @@ export class TemplatesSettingsPage {
   }
 
   private async handleDelete(): Promise<void> {
-    if (!this.draft || this.draft.builtin) return;
+    if (!this.draft) return;
     const ok = await openConfirmSheet({
       title: getString("settings-templates-delete-title"),
       message: getString("settings-templates-delete-confirm", {
