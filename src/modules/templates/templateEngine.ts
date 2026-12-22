@@ -1164,6 +1164,9 @@ export async function executeTemplate(
           content: buildContentInput(attachmentPayload),
           skipOutputLanguage: true,
           conversation: [{ role: "user", content: renderedPlanningPrompt }],
+          generation: {
+            reasoningEffort: template.generationOverrides?.reasoningEffort,
+          },
           transport: { abortSignal: options.abortSignal },
         });
         lastResponse = planningResponse;

@@ -693,10 +693,12 @@ describe("templateEngine", function () {
     });
 
     const conversationLengths: number[] = [];
+    const reasoningEfforts: Array<string | undefined> = [];
     let callCount = 0;
     LLMService.chat = async (req) => {
       callCount++;
       conversationLengths.push(req.conversation.length);
+      reasoningEfforts.push(req.generation?.reasoningEffort);
       if (callCount === 1) {
         return {
           text: JSON.stringify({
@@ -729,6 +731,7 @@ describe("templateEngine", function () {
       id: "tpl-cap-history",
       name: "章节上限与历史",
       enabled: true,
+      generationOverrides: { reasoningEffort: "high" },
       inputs: {
         metadataAndAbstract: true,
         itemFields: [],
@@ -780,6 +783,7 @@ describe("templateEngine", function () {
     expect(res.stepResults[0].chapters).to.have.lengthOf(2);
     // 规划 1 条消息；第 1 章 1 条；第 2 章带入第 1 章的问答共 3 条
     expect(conversationLengths).to.deep.equal([1, 1, 3]);
+    expect(reasoningEfforts).to.deep.equal(["high", "high", "high"]);
     expect(handlerCalledWith).to.include("Body 2");
     expect(handlerCalledWith).to.include("Body 3");
     expect(res.actionResults[0].status).to.equal("completed");

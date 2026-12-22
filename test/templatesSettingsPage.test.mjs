@@ -352,6 +352,7 @@ function loadPageModule() {
       name: "DeepSeek",
       providerType: "openai-compat",
       model: "deepseek-chat",
+      reasoningEffort: "minimal",
       enabled: true,
       pdfProcessMode: "text",
     },
@@ -360,6 +361,7 @@ function loadPageModule() {
       name: "OpenAI Responses",
       providerType: "openai-responses",
       model: "gpt-4.1",
+      reasoningEffort: "high",
       enabled: true,
       pdfProcessMode: "base64",
     },
@@ -947,4 +949,74 @@ test("Generation overrides preserve temperature=0 and reject empty maxOutputToke
   // Blur restores previous valid value
   maxTokInput.dispatchEvent(new Event("blur"));
   assert.equal(maxTokInput.value, "2048");
+});
+
+test("Reasoning effort override can be set and cleared back to inheritance without changing other overrides", () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  page.draft.generationOverrides = { temperature: 0.2 };
+  const select = container.querySelector("#setting-tpl-reasoning-effort");
+  assert.ok(select);
+  assert.equal(select.getValue(), "");
+
+  select.querySelectorAll(".ai-select__option")[5].click(); // high
+  let saved = templatesStore.find((t) => t.id === "builtin-summary");
+  assert.equal(saved.generationOverrides.reasoningEffort, "high");
+
+  // Clearing the template override must omit the key so LLMService can fall
+  // through to endpoint and global settings. Other overrides survive.
+  const rerenderedSelect = container.querySelector(
+    "#setting-tpl-reasoning-effort",
+  );
+  rerenderedSelect.querySelectorAll(".ai-select__option")[0].click();
+  saved = templatesStore.find((t) => t.id === "builtin-summary");
+  assert.equal(saved.generationOverrides.reasoningEffort, undefined);
+  assert.equal(saved.generationOverrides.temperature, 0.2);
+});
+
+test("Reasoning effort selector saves and displays every supported level", () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  const levels = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+  for (const [index, level] of levels.entries()) {
+    let select = container.querySelector("#setting-tpl-reasoning-effort");
+    select.querySelectorAll(".ai-select__option")[index + 1].click();
+    const saved = templatesStore.find((t) => t.id === "builtin-summary");
+    assert.equal(saved.generationOverrides.reasoningEffort, level);
+    select = container.querySelector("#setting-tpl-reasoning-effort");
+    assert.equal(select.getValue(), level);
+  }
+});
+
+test("Reasoning inheritance displays the current model's setting", () => {
+  const { TemplatesSettingsPage, document, body } = loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  const label = () =>
+    container.querySelector("#setting-tpl-reasoning-effort .ai-select__value")
+      .textContent;
+  assert.equal(
+    label(),
+    'settings-templates-v2-reasoning-inherit:{"value":"minimal"}',
+  );
+  container
+    .querySelectorAll("#setting-tpl-endpoint .ai-select__option")[2]
+    .click();
+  assert.equal(
+    label(),
+    'settings-templates-v2-reasoning-inherit-selected:{"value":"high"}',
+  );
 });

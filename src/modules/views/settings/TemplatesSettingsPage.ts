@@ -1879,6 +1879,7 @@ export class TemplatesSettingsPage {
       (val) => {
         draft.endpointId = val || undefined;
         this.saveImmediately();
+        this.render();
       },
       this.doc,
     );
@@ -1976,7 +1977,61 @@ export class TemplatesSettingsPage {
       ],
     });
 
-    grid.append(modelField, langField);
+    // Template override is optional: omitting it preserves the endpoint/global
+    // ?? inheritance chain in LLMService.
+    const reasoningEffort = draft.generationOverrides?.reasoningEffort;
+    const inheritedEndpoint = boundEndpointId
+      ? endpoints.find((endpoint) => endpoint.id === boundEndpointId)
+      : primaryEp;
+    const inheritedEffort = inheritedEndpoint
+      ? inheritedEndpoint.reasoningEffort || "default"
+      : getString("settings-templates-v2-inherit-unset");
+    const reasoningField = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-field",
+      children: [
+        createHtmlElement(this.doc, "label", {
+          className: "ai-tpl-v2-field__label",
+          textContent: getString(
+            "settings-templates-v2-field-reasoning-effort",
+          ),
+        }),
+        createSelect(
+          "tpl-reasoning-effort",
+          [
+            {
+              value: "",
+              label: getString(
+                boundEndpointId
+                  ? "settings-templates-v2-reasoning-inherit-selected"
+                  : "settings-templates-v2-reasoning-inherit",
+                { args: { value: inheritedEffort } },
+              ),
+            },
+            ...["none", "minimal", "low", "medium", "high", "xhigh", "max"].map(
+              (value) => ({ value, label: value }),
+            ),
+          ],
+          reasoningEffort || "",
+          (value) => {
+            if (value) {
+              draft.generationOverrides = {
+                ...(draft.generationOverrides || {}),
+                reasoningEffort: value as NonNullable<typeof reasoningEffort>,
+              };
+            } else if (draft.generationOverrides) {
+              delete draft.generationOverrides.reasoningEffort;
+              if (Object.keys(draft.generationOverrides).length === 0) {
+                draft.generationOverrides = undefined;
+              }
+            }
+            this.saveImmediately();
+          },
+          this.doc,
+        ),
+      ],
+    });
+
+    grid.append(modelField, langField, reasoningField);
     return grid;
   }
 
