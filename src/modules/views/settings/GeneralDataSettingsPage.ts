@@ -293,7 +293,6 @@ export class GeneralDataSettingsPage {
     card.appendChild(
       createSettingRow({
         label: getString("settings-general-v2-appearance-label"),
-        description: getString("settings-general-v2-appearance-desc"),
         control: themeControl.element,
         doc,
       }),
@@ -301,7 +300,6 @@ export class GeneralDataSettingsPage {
 
     const openRow = createSettingRow({
       label: getString("settings-general-v2-open-panel-label"),
-      description: getString("settings-general-v2-open-panel-desc"),
       control: createToggleSwitch({
         id: "setting-openTaskPanelOnSummon",
         checked: Boolean(getPref("openTaskPanelOnSummon") ?? false),
@@ -364,7 +362,6 @@ export class GeneralDataSettingsPage {
 
     const exportRow = createSettingRow({
       label: getString("settings-general-v2-config-label"),
-      description: getString("settings-general-v2-config-desc"),
       control: createHtmlElement(doc, "div", {
         className: "ai-v2-row-actions",
         children: [
@@ -391,7 +388,6 @@ export class GeneralDataSettingsPage {
 
     const emptyNotesRow = createSettingRow({
       label: getString("settings-general-v2-empty-notes-label"),
-      description: getString("settings-general-v2-empty-notes-desc"),
       control: createButton({
         label: getString("settings-general-v2-empty-notes-btn"),
         variant: "secondary",
@@ -408,7 +404,6 @@ export class GeneralDataSettingsPage {
 
     const restoreRow = createSettingRow({
       label: getString("sidebar-templates-restore-builtins"),
-      description: getString("settings-general-restore-templates-desc"),
       control: createButton({
         label: getString("sidebar-templates-restore-builtins"),
         variant: "secondary",
@@ -425,7 +420,6 @@ export class GeneralDataSettingsPage {
 
     const resetRow = createSettingRow({
       label: getString("settings-general-v2-reset-label"),
-      description: getString("settings-general-v2-reset-desc"),
       control: createButton({
         label: getString("settings-general-v2-reset-btn"),
         variant: "danger-outline",
@@ -596,7 +590,6 @@ export class GeneralDataSettingsPage {
 
     const langRow = createSettingRow({
       label: getString("settings-general-v2-lang-label"),
-      description: getString("settings-general-v2-lang-desc"),
       control: presetSelect,
       doc,
     });

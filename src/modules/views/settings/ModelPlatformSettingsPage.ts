@@ -249,7 +249,6 @@ export class ModelPlatformSettingsPage {
       label: isCustomMineruServer()
         ? getString("settings-services-v2-mineru-custom-title")
         : getString("settings-services-v2-mineru-title"),
-      description: getString("settings-services-v2-mineru-desc"),
       control: createHtmlElement(doc, "div", {
         className: "ai-v2-row-actions",
         children: [statusPill, testBtn],
@@ -313,7 +312,6 @@ export class ModelPlatformSettingsPage {
 
     const pdfRow = createSettingRow({
       label: getString("settings-services-v2-pdf-default-label"),
-      description: getString("settings-services-v2-pdf-default-desc"),
       control: pdfSelect,
       doc,
     });
@@ -388,7 +386,6 @@ export class ModelPlatformSettingsPage {
     inner.appendChild(
       createSettingRow({
         label: getString("settings-services-v2-parser-adv-download-label"),
-        description: getString("settings-services-v2-parser-adv-download-desc"),
         control: createToggleSwitch({
           id: "setting-autoDownloadMissingPdf",
           checked: (getPref("autoDownloadMissingPdf") ?? true) === true,
@@ -426,7 +423,6 @@ export class ModelPlatformSettingsPage {
     inner.appendChild(
       createSettingRow({
         label: getString("settings-services-v2-parser-adv-size-label"),
-        description: getString("settings-services-v2-parser-adv-size-desc"),
         control: createHtmlElement(doc, "div", {
           className: "ai-settings-inline",
           children: [
@@ -482,7 +478,6 @@ export class ModelPlatformSettingsPage {
     inner.appendChild(
       createSettingRow({
         label: getString("settings-services-v2-parser-adv-attach-label"),
-        description: getString("settings-services-v2-parser-adv-attach-desc"),
         control: attachSelect,
         doc,
       }),
@@ -535,7 +530,6 @@ export class ModelPlatformSettingsPage {
     form.appendChild(
       createSettingRow({
         label: getString("settings-api-mineru-service-label"),
-        description: getString("settings-api-mineru-service-help"),
         control: serviceSelect,
         doc,
       }),
@@ -589,7 +583,6 @@ export class ModelPlatformSettingsPage {
     form.appendChild(
       createSettingRow({
         label: getString("settings-mineru-fallback-label"),
-        description: getString("settings-mineru-fallback-help"),
         control: fallbackSelect,
         doc,
       }),
@@ -608,7 +601,6 @@ export class ModelPlatformSettingsPage {
     customWrap.appendChild(
       createSettingRow({
         label: getString("settings-api-mineru-server-url-label"),
-        description: getString("settings-api-mineru-server-url-help"),
         control: customUrl,
         stacked: true,
         doc,
@@ -636,7 +628,6 @@ export class ModelPlatformSettingsPage {
     customWrap.appendChild(
       createSettingRow({
         label: getString("settings-api-mineru-format-label"),
-        description: getString("settings-api-mineru-format-help"),
         control: formatSelect,
         doc,
       }),
@@ -644,7 +635,6 @@ export class ModelPlatformSettingsPage {
     customWrap.appendChild(
       createSettingRow({
         label: getString("settings-api-mineru-custom-key-label"),
-        description: getString("settings-api-mineru-custom-key-help"),
         control: this.createPasswordControl(
           doc,
           "mineruCustomApiKey",
@@ -659,7 +649,6 @@ export class ModelPlatformSettingsPage {
 
     const officialKeyRow = createSettingRow({
       label: getString("settings-api-mineru-key-label"),
-      description: getString("settings-api-mineru-key-help"),
       control: this.createPasswordControl(
         doc,
         "mineruApiKey",
@@ -687,7 +676,6 @@ export class ModelPlatformSettingsPage {
     modelSelect.classList.add("ai-settings-control-w-lg");
     const modelRow = createSettingRow({
       label: getString("settings-api-mineru-model-version-label"),
-      description: getString("settings-api-mineru-model-version-help"),
       control: modelSelect,
       doc,
     });
@@ -702,7 +690,6 @@ export class ModelPlatformSettingsPage {
     form.appendChild(
       createSettingRow({
         label: getString("settings-api-mineru-save-markdown-label"),
-        description: getString("settings-api-mineru-save-markdown-help"),
         control: markdownToggle,
         doc,
       }),
@@ -716,7 +703,6 @@ export class ModelPlatformSettingsPage {
     form.appendChild(
       createSettingRow({
         label: getString("settings-api-mineru-save-attachment-label"),
-        description: getString("settings-api-mineru-save-attachment-help"),
         control: attachmentToggle,
         doc,
       }),
@@ -730,7 +716,6 @@ export class ModelPlatformSettingsPage {
     form.appendChild(
       createSettingRow({
         label: getString("settings-api-mineru-sync-external-label"),
-        description: getString("settings-api-mineru-sync-external-help"),
         control: syncToggle,
         doc,
       }),
@@ -764,7 +749,6 @@ export class ModelPlatformSettingsPage {
     form.appendChild(
       createSettingRow({
         label: getString("settings-api-mineru-external-path-label"),
-        description: getString("settings-api-mineru-external-path-help"),
         control: createHtmlElement(doc, "div", {
           className: "ai-settings-inline ai-settings-inline--grow",
           children: [externalPath, browse],
@@ -798,7 +782,6 @@ export class ModelPlatformSettingsPage {
     form.appendChild(
       createSettingRow({
         label: getString("settings-api-mineru-filename-mode-label"),
-        description: getString("settings-api-mineru-filename-mode-help"),
         control: fileNameSelect,
         doc,
       }),

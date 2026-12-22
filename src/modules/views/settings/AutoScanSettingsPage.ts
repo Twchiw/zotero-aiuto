@@ -503,7 +503,6 @@ export class AutoScanSettingsPage {
 
     const row1 = createSettingRow({
       label: getString("settings-auto-v2-scope-label"),
-      description: getString("settings-auto-v2-scope-desc"),
       control: scopeSelect,
       doc,
     });
@@ -561,7 +560,6 @@ export class AutoScanSettingsPage {
 
     const row2 = createSettingRow({
       label: getString("settings-auto-v2-exclude-label"),
-      description: getString("settings-auto-v2-exclude-desc"),
       control: excludeBtn,
       doc,
     });
@@ -756,7 +754,6 @@ export class AutoScanSettingsPage {
     if (enabledRows.length >= 2) {
       const strictRow = createSettingRow({
         label: getString("settings-auto-v2-strict-deps-label"),
-        description: getString("settings-auto-v2-strict-deps-desc"),
         control: createToggleSwitch({
           id: "setting-autoRunStrictDeps",
           checked: this.isStrictDependencies(),
@@ -834,7 +831,6 @@ export class AutoScanSettingsPage {
 
     const batchRow = createSettingRow({
       label: getString("settings-auto-v2-batch-label"),
-      description: getString("settings-auto-v2-batch-desc"),
       control: makeCompactNumber(
         "batchSize",
         "batchSize",
@@ -848,7 +844,6 @@ export class AutoScanSettingsPage {
 
     const intervalRow = createSettingRow({
       label: getString("settings-auto-v2-interval-label"),
-      description: getString("settings-auto-v2-interval-desc"),
       control: makeCompactNumber(
         "batchInterval",
         "batchInterval",
@@ -862,7 +857,6 @@ export class AutoScanSettingsPage {
 
     const retryRow = createSettingRow({
       label: getString("settings-auto-v2-retry-label"),
-      description: getString("settings-auto-v2-retry-desc"),
       control: makeCompactNumber(
         "maxRetries",
         "maxRetries",

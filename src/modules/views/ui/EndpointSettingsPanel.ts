@@ -1078,7 +1078,6 @@ export class EndpointSettingsPanel {
     globalGroup.appendChild(
       createSettingRow({
         label: t("settings-services-v2-adv-stream"),
-        description: t("settings-services-v2-adv-stream-desc"),
         control: createToggleSwitch({
           id: "setting-stream",
           checked: getPref("stream") !== false,
@@ -1092,7 +1091,6 @@ export class EndpointSettingsPanel {
     globalGroup.appendChild(
       createSettingRow({
         label: t("settings-services-v2-adv-cache-label"),
-        description: t("settings-services-v2-adv-cache-desc"),
         control: createToggleSwitch({
           id: "setting-enablePromptCacheOptimization",
           checked: getPref("enablePromptCacheOptimization") === true,
@@ -1188,7 +1186,6 @@ export class EndpointSettingsPanel {
     globalGroup.appendChild(
       createSettingRow({
         label: t("settings-services-v2-adv-timeout-label"),
-        description: t("settings-services-v2-adv-timeout-desc"),
         control: makeMinutePrefControl(
           "requestTimeoutMinutes",
           "requestTimeout",
@@ -1201,7 +1198,6 @@ export class EndpointSettingsPanel {
     globalGroup.appendChild(
       createSettingRow({
         label: t("settings-services-v2-adv-continuation-label"),
-        description: t("settings-services-v2-adv-continuation-desc"),
         control: makeUnitNumber(
           "autoContinuationRounds",
           String(getPref("autoContinuationRounds") ?? "2"),
@@ -1225,7 +1221,6 @@ export class EndpointSettingsPanel {
     globalGroup.appendChild(
       createSettingRow({
         label: t("settings-services-v2-adv-max-switch-label"),
-        description: t("settings-services-v2-adv-max-switch-desc"),
         control: makeUnitNumber(
           "maxApiSwitchCount",
           readPrefString("maxApiSwitchCount", "3"),
@@ -1249,7 +1244,6 @@ export class EndpointSettingsPanel {
     globalGroup.appendChild(
       createSettingRow({
         label: t("settings-services-v2-adv-cooldown-label"),
-        description: t("settings-services-v2-adv-cooldown-desc"),
         control: makeMinutePrefControl(
           "failedKeyCooldownMinutes",
           "failedKeyCooldown",
@@ -1298,7 +1292,6 @@ export class EndpointSettingsPanel {
     samplingGroup.appendChild(
       createSettingRow({
         label: t("settings-services-v2-adv-temp-label"),
-        description: t("settings-services-v2-adv-temp-desc"),
         control: createHtmlElement(doc, "div", {
           className: "ai-settings-inline",
           children: [
@@ -1343,7 +1336,6 @@ export class EndpointSettingsPanel {
     samplingGroup.appendChild(
       createSettingRow({
         label: t("settings-services-v2-adv-max-tokens-label"),
-        description: t("settings-services-v2-adv-max-tokens-desc"),
         control: createHtmlElement(doc, "div", {
           className: "ai-settings-inline",
           children: [
@@ -1389,7 +1381,6 @@ export class EndpointSettingsPanel {
     samplingGroup.appendChild(
       createSettingRow({
         label: t("settings-services-v2-adv-top-p-label"),
-        description: t("settings-services-v2-adv-top-p-desc"),
         control: createHtmlElement(doc, "div", {
           className: "ai-settings-inline",
           children: [
