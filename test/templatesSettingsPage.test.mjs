@@ -221,7 +221,6 @@ function loadPageModule() {
   const savedTemplates = [];
   const prefs = new Map([
     ["outputLanguage", "简体中文"],
-    ["outputLanguageDomain", "general"],
     ["temperature", "0.7"],
     ["topP", "1.0"],
     ["maxTokens", "8192"],
@@ -759,12 +758,6 @@ test("Template-level inheritance overrides persist correctly to TemplateStore", 
   );
   langOptions[2].click(); // English
 
-  // Discipline domain override
-  const domainOptions = container.querySelectorAll(
-    "#setting-tpl-output-language-domain .ai-select__option",
-  );
-  domainOptions[3].click(); // engineering
-
   // PDF parsing mode override
   const pdfOptions = container.querySelectorAll(
     "#setting-tpl-pdf-mode .ai-select__option",
@@ -799,7 +792,6 @@ test("Template-level inheritance overrides persist correctly to TemplateStore", 
   const saved = templatesStore.find((t) => t.id === "builtin-summary");
   assert.equal(saved.endpointId, "ep-openai");
   assert.equal(saved.outputLanguage, "English");
-  assert.equal(saved.outputLanguageDomain, "engineering");
   assert.equal(saved.pdfModeOverride, "mineru");
   assert.equal(saved.generationOverrides.temperature, 0.25);
   assert.equal(saved.generationOverrides.maxOutputTokens, 4096);

@@ -193,7 +193,6 @@ function settingsFixture(initialPrefs) {
   );
   const dataPage = new GeneralDataSettingsPage(document.body);
   dataPage.render = () => {};
-  dataPage.renderDefaultPromptLanguageSetting();
   dataPage.renderOutputLanguageSetting();
   return {
     queue,
@@ -226,56 +225,17 @@ function settingsFixture(initialPrefs) {
   };
 }
 
-test("only changing the native template selector updates an untouched built-in prompt", () => {
-  const { change, prefs, prompts } = settingsFixture({
-    promptLanguage: "auto",
-  });
-  const original = prompts.getDefaultSummaryPrompt();
-  prefs.set("summaryPrompt", original);
-  for (const language of ["中文", "English", "日本語", ""]) {
-    change("outputLanguage", language);
-    change("outputLanguage", language, "blur");
-    assert.equal(prefs.get("outputLanguage"), language);
-    assert.equal(prefs.get("promptLanguage"), "auto");
-    assert.equal(prefs.get("summaryPrompt"), original);
-  }
-  change("outputLanguage", "English");
-  change("promptLanguage", "zh-CN");
-  assert.equal(prefs.get("summaryPrompt"), prompts.DEFAULT_SUMMARY_PROMPT);
-  assert.equal(prefs.get("outputLanguage"), "English");
-  prefs.set("summaryPrompt", "My own template");
-  change("promptLanguage", "en-US");
-  assert.equal(prefs.get("summaryPrompt"), "My own template");
-});
-
-test("language settings round-trip through export, reset and import, including older backups", async () => {
-  const fixture = settingsFixture({
-    promptLanguage: "zh-CN",
-    summaryPrompt: "Custom",
-  });
-  const { change, dataPage, prefs, prompts } = fixture;
-  change("outputLanguage", " 日本語 ");
-  change("outputLanguageDomain", "law");
-  const backup = fixture.exportJSON();
-  const saved = {
-    promptLanguage: "zh-CN",
-    outputLanguage: "日本語",
-    outputLanguageDomain: "law",
-    summaryPrompt: "Custom",
-  };
-  for (const [key, value] of Object.entries(saved))
-    assert.equal(JSON.parse(backup)[key], value);
-  await dataPage.resetAll();
-  assert.deepEqual(fixture.queue.tasks, []);
-  assert.equal(prefs.get("promptLanguage"), "auto");
-  assert.equal(prefs.get("summaryPrompt"), prompts.DEFAULT_SUMMARY_PROMPT_EN);
-  assert.equal(prefs.get("outputLanguage"), "");
-  assert.equal(prefs.get("outputLanguageDomain"), "general");
-  fixture.importJSON(backup);
-  for (const [key, value] of Object.entries(saved))
-    assert.equal(prefs.get(key), value);
-  fixture.importJSON(JSON.stringify({ promptLanguage: "en" }));
-  assert.equal(prompts.getDefaultPromptLanguagePreference(), "en-US");
-  assert.equal(prefs.get("outputLanguage"), "日本語");
-  assert.equal(prefs.get("outputLanguageDomain"), "law");
+test("output language persists while custom prompts remain unchanged", async () => {
+  const fixture = settingsFixture({ summaryPrompt: "Custom" });
+  fixture.change("outputLanguage", "日本語");
+  const saved = JSON.parse(fixture.exportJSON());
+  assert.equal(saved.outputLanguage, "日本語");
+  assert.equal(saved.summaryPrompt, "Custom");
+  assert.equal("promptLanguage" in saved, false);
+  assert.equal("outputLanguageDomain" in saved, false);
+  await fixture.dataPage.resetAll();
+  assert.equal(fixture.prefs.get("outputLanguage"), "");
+  fixture.importJSON(JSON.stringify(saved));
+  assert.equal(fixture.prefs.get("outputLanguage"), "日本語");
+  assert.equal(fixture.prefs.get("summaryPrompt"), "Custom");
 });

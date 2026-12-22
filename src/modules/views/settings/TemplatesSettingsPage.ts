@@ -11,10 +11,6 @@
 
 import { getString } from "../../../utils/locale";
 import { getPref } from "../../../utils/prefs";
-import {
-  OUTPUT_LANGUAGE_DOMAINS,
-  type OutputLanguageDomain,
-} from "../../../utils/outputLanguage";
 import { LLMEndpointManager, type LLMEndpoint } from "../../llmEndpointManager";
 import { syncTemplateStatusColumns } from "../../libraryStatusColumn";
 import {
@@ -97,17 +93,6 @@ const CHAPTER_EXTRA_CHIPS: string[] = [
   "{{title_zh}}",
   "{{title_en}}",
 ];
-
-const DOMAIN_LABEL_KEYS: Record<OutputLanguageDomain, string> = {
-  general: "settings-output-language-domain-general",
-  science: "settings-output-language-domain-science",
-  engineering: "settings-output-language-domain-engineering",
-  arts: "settings-output-language-domain-arts",
-  business: "settings-output-language-domain-business",
-  humanities: "settings-output-language-domain-humanities",
-  medicine: "settings-output-language-domain-medicine",
-  law: "settings-output-language-domain-law",
-};
 
 type GenerationOverrideKey = "temperature" | "maxOutputTokens" | "topP";
 
@@ -1991,48 +1976,7 @@ export class TemplatesSettingsPage {
       ],
     });
 
-    // 3. Output Language Domain
-    const globalDomainRaw = String(
-      getPref("outputLanguageDomain") || "general",
-    ).trim();
-    const globalDomainKey =
-      DOMAIN_LABEL_KEYS[globalDomainRaw as OutputLanguageDomain] ||
-      DOMAIN_LABEL_KEYS.general;
-    const followDomainLabel = getString(
-      "settings-templates-v2-follow-global-val",
-      { args: { value: getString(globalDomainKey) } },
-    );
-
-    const domainSelect = createSelect(
-      "tpl-output-language-domain",
-      [
-        { value: "", label: followDomainLabel },
-        ...OUTPUT_LANGUAGE_DOMAINS.map((domain) => ({
-          value: domain,
-          label: getString(DOMAIN_LABEL_KEYS[domain]),
-        })),
-      ],
-      draft.outputLanguageDomain || "",
-      (value) => {
-        draft.outputLanguageDomain = (value || undefined) as
-          OutputLanguageDomain | undefined;
-        this.saveImmediately();
-      },
-      this.doc,
-    );
-
-    const domainField = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-v2-field",
-      children: [
-        createHtmlElement(this.doc, "label", {
-          className: "ai-tpl-v2-field__label",
-          textContent: getString("settings-templates-v2-field-domain"),
-        }),
-        domainSelect,
-      ],
-    });
-
-    grid.append(modelField, langField, domainField);
+    grid.append(modelField, langField);
     return grid;
   }
 

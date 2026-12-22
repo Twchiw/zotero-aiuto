@@ -5,7 +5,6 @@ import {
   applyOutputLanguageToPrompt,
   buildOutputLanguageDirective,
   normalizeOutputLanguage,
-  normalizeOutputLanguageDomain,
 } from "../src/utils/outputLanguage";
 
 // 刻意不替换全局 Zotero：套件运行在真实 Zotero 进程内，在模块作用域改写
@@ -25,12 +24,6 @@ describe("output language control", function () {
     );
   });
 
-  it("falls back to the general profile for unknown disciplines", function () {
-    expect(normalizeOutputLanguageDomain("Science")).to.equal("science");
-    expect(normalizeOutputLanguageDomain("astrology")).to.equal("general");
-    expect(normalizeOutputLanguageDomain(undefined)).to.equal("general");
-  });
-
   it("produces no directive when the setting is empty", function () {
     expect(buildOutputLanguageDirective("")).to.equal("");
     const prompt = "Summarize this paper.";
@@ -39,53 +32,24 @@ describe("output language control", function () {
     );
   });
 
-  it("builds a Chinese directive with science-specific rules", function () {
-    const directive = buildOutputLanguageDirective("简体中文", "science");
-    expect(directive).to.contain("<output-language>");
-    expect(directive).to.contain("目标语言：简体中文");
-    expect(directive).to.contain("理");
-    expect(directive).to.contain("消融实验");
-    expect(directive).to.contain("SI");
-    expect(directive).to.contain("最终答案必须全部使用简体中文书写");
-  });
-
-  it("switches discipline rules without changing the target language", function () {
-    const science = buildOutputLanguageDirective("简体中文", "science");
-    const arts = buildOutputLanguageDirective("简体中文", "arts");
-    const business = buildOutputLanguageDirective("简体中文", "business");
-    expect(arts).to.contain("布面油画");
-    expect(arts).not.to.contain("消融实验");
-    expect(business).to.contain("代理成本");
-    expect(science).not.to.contain("代理成本");
-  });
-
-  it("supports the medicine and law profiles", function () {
-    const medicine = buildOutputLanguageDirective("简体中文", "medicine");
-    expect(medicine).to.contain("mg/kg");
-    expect(medicine).to.contain("ICD");
-    const law = buildOutputLanguageDirective("简体中文", "law");
-    expect(law).to.contain("判例");
-    expect(law).to.contain("shall");
-    const lawEn = buildOutputLanguageDirective("English", "law");
-    expect(lawEn).to.contain("Target language: English");
-    expect(lawEn).to.contain("consideration");
-  });
-
-  it("renders the directive in English for non-Chinese targets", function () {
-    const directive = buildOutputLanguageDirective("日本語", "engineering");
-    expect(directive).to.contain("Target language: 日本語");
-    expect(directive).to.contain("OUTPUT LANGUAGE");
-    expect(directive).to.contain("MOSFET");
+  it("preserves general language fidelity rules without discipline injection", function () {
+    const zh = buildOutputLanguageDirective("简体中文");
+    expect(zh).to.contain("目标语言：简体中文");
+    expect(zh).to.contain("忠实于原文");
+    expect(zh).not.to.contain("学科口径：");
+    const en = buildOutputLanguageDirective("English");
+    expect(en).to.contain("Target language: English");
+    expect(en).to.contain("Stay faithful");
+    expect(en).not.to.contain("Discipline profile:");
   });
 
   it("injects the rule into single-turn prompts exactly once", function () {
     const prompt = "Explain the argument.";
-    const context = { language: "English", domain: "humanities" as const };
+    const context = { language: "English" };
     const once = applyOutputLanguageToPrompt(prompt, context);
     const twice = applyOutputLanguageToPrompt(once, context);
     expect(once).to.contain(prompt);
     expect(once).to.contain("Target language: English");
-    expect(once).to.contain("habitus");
     expect(twice).to.equal(once);
     expect(once.split("<output-language>").length - 1).to.equal(1);
   });
@@ -99,7 +63,6 @@ describe("output language control", function () {
     ];
     const next = applyOutputLanguageToConversation(conversation, {
       language: "简体中文",
-      domain: "general",
     });
     expect(next).to.have.length(4);
     expect(next[0].content).to.equal("system prompt");
@@ -109,14 +72,13 @@ describe("output language control", function () {
     expect(conversation[1].content).to.equal("chapter prompt");
     const again = applyOutputLanguageToConversation(next, {
       language: "简体中文",
-      domain: "general",
     });
     expect(again[1].content).to.equal(next[1].content);
   });
 
   it("respects explicit opt-out and machine-readable tasks", function () {
     const prompt = "return json";
-    const context = { language: "简体中文", domain: "general" as const };
+    const context = { language: "简体中文" };
     expect(
       applyOutputLanguageToPrompt(prompt, {
         ...context,
@@ -142,7 +104,7 @@ describe("output language control", function () {
   });
 
   it("covers summary, table, literature review, mindmap and chat tasks", function () {
-    const base = { language: "English", domain: "science" as const };
+    const base = { language: "English" };
     for (const task of ["summary", "table", "literature-review", "mindmap"]) {
       expect(
         applyOutputLanguageToPrompt("task prompt", { ...base, task }),
@@ -157,9 +119,9 @@ describe("output language control", function () {
 
   it("honours an explicit empty language even when the pref has a value", function () {
     const prompt = "keep as is";
-    expect(
-      applyOutputLanguageToPrompt(prompt, { language: "", domain: "science" }),
-    ).to.equal(prompt);
+    expect(applyOutputLanguageToPrompt(prompt, { language: "" })).to.equal(
+      prompt,
+    );
     expect(
       applyOutputLanguageToConversation(
         [{ role: "user" as const, content: "keep" }],

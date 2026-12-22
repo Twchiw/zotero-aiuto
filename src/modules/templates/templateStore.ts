@@ -436,22 +436,6 @@ export function normalizeProcessingTemplate(raw: unknown): ProcessingTemplate {
     ...(typeof raw.outputLanguage === "string"
       ? { outputLanguage: raw.outputLanguage.trim() }
       : {}),
-    ...(typeof raw.outputLanguageDomain === "string" &&
-    [
-      "general",
-      "science",
-      "engineering",
-      "arts",
-      "business",
-      "humanities",
-      "medicine",
-      "law",
-    ].includes(raw.outputLanguageDomain)
-      ? {
-          outputLanguageDomain:
-            raw.outputLanguageDomain as ProcessingTemplate["outputLanguageDomain"],
-        }
-      : {}),
     ...(isRecord(raw.generationOverrides)
       ? {
           generationOverrides: Object.fromEntries(

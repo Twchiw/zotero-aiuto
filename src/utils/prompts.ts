@@ -1,6 +1,5 @@
 import deepReadPromptDefaults from "../defaults/prompts/deep-read.json";
 import { getString } from "./locale";
-import { getPref } from "./prefs";
 
 /**
  * ================================================================
@@ -50,93 +49,7 @@ import { getPref } from "./prefs";
  *
  * @const {string} DEFAULT_SUMMARY_PROMPT 默认提示词文本
  */
-export type DefaultPromptLanguage = "auto" | "zh-CN" | "en-US";
-export type ResolvedDefaultPromptLanguage = "zh-CN" | "en-US";
-
-export function normalizeDefaultPromptLanguage(
-  value: unknown,
-): DefaultPromptLanguage | undefined {
-  const normalized = String(value || "")
-    .trim()
-    .toLowerCase();
-  if (!normalized) return undefined;
-  if (normalized === "auto" || normalized === "system") return "auto";
-  if (
-    normalized === "zh" ||
-    normalized === "zh-cn" ||
-    normalized === "chinese"
-  ) {
-    return "zh-CN";
-  }
-  if (
-    normalized === "en" ||
-    normalized === "en-us" ||
-    normalized === "english"
-  ) {
-    return "en-US";
-  }
-  return undefined;
-}
-
-export function getDefaultPromptLanguagePreference(): DefaultPromptLanguage {
-  try {
-    return (
-      normalizeDefaultPromptLanguage(getPref("promptLanguage" as any)) || "auto"
-    );
-  } catch {
-    return "auto";
-  }
-}
-
-function getCurrentLocaleTag(): string {
-  try {
-    const zoteroLocale = (globalThis as any).Zotero?.locale;
-    if (zoteroLocale) return String(zoteroLocale);
-  } catch {
-    // Ignore and try other Zotero/Firefox locale APIs.
-  }
-
-  try {
-    const servicesLocale = (globalThis as any).Services?.locale;
-    const appLocale =
-      servicesLocale?.appLocaleAsBCP47 ||
-      servicesLocale?.requestedLocale ||
-      servicesLocale?.getAppLocaleAsBCP47?.();
-    if (appLocale) return String(appLocale);
-  } catch {
-    // Ignore and fall back below.
-  }
-
-  try {
-    const intlLocale = (globalThis as any).Services?.prefs?.getStringPref?.(
-      "intl.locale.requested",
-      "",
-    );
-    if (intlLocale) return String(intlLocale).split(",")[0];
-  } catch {
-    // Ignore and fall back below.
-  }
-
-  return "zh-CN";
-}
-
-export function getResolvedDefaultPromptLanguage(): ResolvedDefaultPromptLanguage {
-  const preference = getDefaultPromptLanguagePreference();
-  if (preference === "zh-CN" || preference === "en-US") {
-    return preference;
-  }
-  return getCurrentLocaleTag().toLowerCase().startsWith("zh")
-    ? "zh-CN"
-    : "en-US";
-}
-
-function shouldUseEnglishDefaultPrompts(): boolean {
-  return getResolvedDefaultPromptLanguage() === "en-US";
-}
-
 export const DEFAULT_SUMMARY_PROMPT = `帮我用中文讲一下这篇论文，讲的越详细越好，我有这个领域的通用基础，但是没有这个小方向的基础。输出的时候只包含关于论文的讲解，不要包含寒暄的内容。开始时先用一段话总结这篇论文的核心内容。`;
-
-export const DEFAULT_SUMMARY_PROMPT_EN = `Explain this paper in English in as much detail as possible. I have general background knowledge in this field, but not necessarily in this specific subarea. Only output the explanation of the paper; do not include greetings or small talk. Start with one paragraph summarizing the core idea of the paper.`;
 
 /**
  * 系统角色提示词
@@ -212,22 +125,16 @@ ${text}
  * ```
  */
 export function getDefaultSummaryPrompt(): string {
-  return shouldUseEnglishDefaultPrompts()
-    ? DEFAULT_SUMMARY_PROMPT_EN
-    : DEFAULT_SUMMARY_PROMPT;
+  return DEFAULT_SUMMARY_PROMPT;
 }
 
 export function isKnownDefaultSummaryPrompt(value?: string): boolean {
-  return isKnownDefaultPrompt(value, [
-    DEFAULT_SUMMARY_PROMPT,
-    DEFAULT_SUMMARY_PROMPT_EN,
-  ]);
+  return isKnownDefaultPrompt(value, [DEFAULT_SUMMARY_PROMPT]);
 }
 
 export function getConfiguredSummaryPrompt(value?: string): string {
-  return resolveConfiguredDefaultPrompt(value, getDefaultSummaryPrompt(), [
+  return resolveConfiguredDefaultPrompt(value, DEFAULT_SUMMARY_PROMPT, [
     DEFAULT_SUMMARY_PROMPT,
-    DEFAULT_SUMMARY_PROMPT_EN,
   ]);
 }
 
@@ -372,97 +279,11 @@ function normalizeDeepReadPromptTemplate(
 const DEEP_READ_PROMPT_DEFAULTS =
   deepReadPromptDefaults as DeepReadPromptDefaults;
 
-const DEEP_READ_PROMPT_DEFAULTS_EN: DeepReadPromptDefaults = {
-  chapterFallbacks: [
-    { id: "ch1", title_zh: "Introduction", title_en: "Introduction" },
-    { id: "ch2", title_zh: "Main Body", title_en: "Main Body" },
-  ],
-  template: {
-    id: "default-v2-chapter-reading",
-    name: "Default: two-stage deep reading",
-    description:
-      "Parse the chapter JSON first, then read chapters in order. Follow-up questions complete the paper-level understanding.",
-    version: 2,
-    prompts: [],
-    phases: [
-      {
-        id: "chapter_reading",
-        title: "Chapter-by-chapter reading",
-        type: "sequential_dynamic",
-        description:
-          "Based on the original paper, detect its chapter structure first, then read each chapter deeply in order. Each round carries the previous reading context, using either Full Context or Minimal Context as configured, so the reading stays coherent and avoids repetition. This phase runs serially and does not support parallel execution.",
-        contextStrategy: "last_round",
-        planningPromptLines: [
-          "Read the full paper and identify its main chapter structure. Return JSON only; do not output explanations.",
-          "",
-          "The return format must be:",
-          "{",
-          '  "chapters": [',
-          '    { "id": "ch1", "title_zh": "Introduction", "title_en": "Introduction" },',
-          '    { "id": "ch2", "title_zh": "Related Work or Method", "title_en": "Related Work or Method" }',
-          "  ]",
-          "}",
-          "",
-          "Requirements:",
-          "1. Prefer the section titles used in the original paper.",
-          "2. If a title is not in English, provide a concise English translation and keep the original meaning.",
-          '3. Plan reading units only from the supplied full paper; no minimum chapter count is required. If the paper is readable but has no explicit section headings (for example, a Letter or short article), read it as one unit: {"chapters":[{"id":"whole_paper","title_zh":"全文","title_en":"Whole paper"}]}. This describes the reading scope, not an invented original section. Return {"chapters":[]} only if the full paper is missing or unreadable. Never invent Introduction or Main Body headings absent from the paper.',
-          "4. The JSON fields are used directly in the chapter reading prompt template: title_zh maps to {{title_zh}}, title_en maps to {{title_en}}, and id is only an internal identifier.",
-        ],
-        fixedPrompts: [],
-        chapterTemplateLines: [
-          "Read the chapter “{{title_en}}” in depth.",
-          "",
-          "Organize the answer around these questions:",
-          "1. What role does this chapter play in the whole paper?",
-          "2. What key concepts, arguments, methods, or technical details does it introduce?",
-          "3. What must the reader understand here before reading later chapters?",
-          "4. If this chapter contains formulas, experimental settings, or definitions, explain them clearly in plain English.",
-          "",
-          "Output requirements:",
-          "- Use Markdown.",
-          "- Do not include greetings or repeat the task statement.",
-          "- Start headings at level 3, for example “### Role of this chapter”.",
-          "- Make the explanation understandable to a reader who has general field knowledge but lacks background in this specific subarea.",
-        ],
-      },
-      {
-        id: "deep_questions",
-        title: "Focused follow-up",
-        type: "independent",
-        description:
-          "Each follow-up reads the full paper independently without carrying context from other rounds.",
-        parallelizable: false,
-        maxConcurrency: 1,
-        prompts: [
-          {
-            id: "q_core_contribution",
-            title: "Core contribution",
-            prompt:
-              "Based on the full paper, explain in English what the paper's core contribution is and why it matters. Output Markdown and start headings at level 3.",
-            order: 1,
-          },
-          {
-            id: "q_limits_questions",
-            title: "Limits and questions",
-            prompt:
-              "Based on the full paper, list the most important limitations, risks, or unresolved questions. Output Markdown and start headings at level 3.",
-            order: 2,
-          },
-        ],
-      },
-    ],
-  },
-};
-
 export const DEFAULT_CHAPTER_FALLBACKS: ChapterInfo[] =
   DEEP_READ_PROMPT_DEFAULTS.chapterFallbacks;
 
 export const DEFAULT_MULTI_ROUND_PROMPT_TEMPLATE: MultiRoundPromptTemplate =
   normalizeDeepReadPromptTemplate(DEEP_READ_PROMPT_DEFAULTS);
-
-const DEFAULT_MULTI_ROUND_PROMPT_TEMPLATE_EN: MultiRoundPromptTemplate =
-  normalizeDeepReadPromptTemplate(DEEP_READ_PROMPT_DEFAULTS_EN);
 
 const defaultChapterReadingPhase =
   DEFAULT_MULTI_ROUND_PROMPT_TEMPLATE.phases.find(
@@ -477,11 +298,7 @@ export const DEFAULT_MULTI_ROUND_CHAPTER_TEMPLATE =
   defaultChapterReadingPhase?.chapterTemplate ?? "";
 
 export function getDefaultMultiRoundPromptTemplate(): MultiRoundPromptTemplate {
-  return cloneMultiRoundPromptTemplate(
-    shouldUseEnglishDefaultPrompts()
-      ? DEFAULT_MULTI_ROUND_PROMPT_TEMPLATE_EN
-      : DEFAULT_MULTI_ROUND_PROMPT_TEMPLATE,
-  );
+  return cloneMultiRoundPromptTemplate(DEFAULT_MULTI_ROUND_PROMPT_TEMPLATE);
 }
 
 export function getBuiltinMultiRoundPromptTemplates(): MultiRoundPromptTemplate[] {

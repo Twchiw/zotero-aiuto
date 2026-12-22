@@ -4,29 +4,17 @@
  * 严格对照 design/v2/screens/general-v2.elyx：
  * - 移除重复的任务队列统计三联卡及清空任务按钮
  * - 卡片 1：外观与交互（Segmented Control 外观切换 + 入队打开主面板 + 笔记渲染主题）
- * - 卡片 2：全局默认（输出语言 + 学科口径 + 内置提示词语言）
+ * - 卡片 2：全局默认（输出语言）
  * - 卡片 3：数据与维护（配置导出/导入 + 清理空 AI 笔记 + 恢复默认设置）
  */
 
 import { getString } from "../../../utils/locale";
 import {
-  OUTPUT_LANGUAGE_DOMAINS,
   getOutputLanguage,
-  getOutputLanguageDomain,
   setOutputLanguage,
-  setOutputLanguageDomain,
-  type OutputLanguageDomain,
 } from "../../../utils/outputLanguage";
 import { clearPref, getPref, setPref } from "../../../utils/prefs";
-import {
-  getPromptLanguageOptions,
-  normalizePromptLanguageSelection,
-} from "../../../utils/promptLanguageSelect";
-import {
-  getDefaultPromptLanguagePreference,
-  getDefaultSummaryPrompt,
-  isKnownDefaultSummaryPrompt,
-} from "../../../utils/prompts";
+import { getDefaultSummaryPrompt } from "../../../utils/prompts";
 import {
   DEEP_READ_NOTE_TAG,
   SUMMARY_NOTE_TAG,
@@ -82,9 +70,7 @@ const EXPORT_PREF_KEYS = [
   "mineruSyncExternal",
   "mineruExternalPath",
   "mineruFileNameMode",
-  "promptLanguage",
   "outputLanguage",
-  "outputLanguageDomain",
   "summaryPrompt",
   "processingTemplates",
   "autoRunTemplateOrder",
@@ -169,17 +155,6 @@ const OUTPUT_LANGUAGE_PRESET_VALUES = new Set([
   OUTPUT_LANGUAGE_JA,
 ]);
 const CUSTOM_PRESET_VALUE = "__custom__";
-
-const OUTPUT_LANGUAGE_DOMAIN_LABEL_IDS: Record<OutputLanguageDomain, string> = {
-  general: "settings-output-language-domain-general",
-  science: "settings-output-language-domain-science",
-  engineering: "settings-output-language-domain-engineering",
-  arts: "settings-output-language-domain-arts",
-  business: "settings-output-language-domain-business",
-  humanities: "settings-output-language-domain-humanities",
-  medicine: "settings-output-language-domain-medicine",
-  law: "settings-output-language-domain-law",
-};
 
 export class GeneralDataSettingsPage {
   private container: HTMLElement;
@@ -402,17 +377,6 @@ export class GeneralDataSettingsPage {
     if (this.defaultsCollapsed) return card;
 
     this.appendOutputLanguageRowsTo(doc, card, true);
-
-    const promptSelect = this.buildPromptLanguageSelect(doc);
-    promptSelect.classList.add("ai-v2-control-w-180");
-    const promptRow = createSettingRow({
-      label: getString("settings-general-v2-prompt-lang-label"),
-      description: getString("settings-general-v2-prompt-lang-desc"),
-      control: promptSelect,
-      doc,
-    });
-    promptRow.classList.add("ai-v2-card__row-divided");
-    card.appendChild(promptRow);
 
     return card;
   }
@@ -646,73 +610,6 @@ export class GeneralDataSettingsPage {
     if (compact) langRow.classList.add("ai-v2-card__row-divided");
     parent.appendChild(langRow);
     parent.appendChild(customRow);
-
-    const domainSelect = createSelect(
-      "outputLanguageDomain",
-      OUTPUT_LANGUAGE_DOMAINS.map((domain) => ({
-        value: domain,
-        label: getString(OUTPUT_LANGUAGE_DOMAIN_LABEL_IDS[domain]),
-      })),
-      getOutputLanguageDomain(),
-      (value) => {
-        setOutputLanguageDomain(value);
-        this.notifySaved();
-      },
-      doc,
-    );
-    domainSelect.classList.add(
-      compact ? "ai-v2-control-w-180" : "ai-settings-control-w-lg",
-    );
-    const domainRow = createSettingRow({
-      label: getString("settings-general-v2-domain-label"),
-      description: getString("settings-general-v2-domain-desc"),
-      control: domainSelect,
-      doc,
-    });
-    if (compact) domainRow.classList.add("ai-v2-card__row-divided");
-    parent.appendChild(domainRow);
-  }
-
-  private buildPromptLanguageSelect(doc?: Document) {
-    const currentSelection = getDefaultPromptLanguagePreference();
-    return createSelect(
-      "promptLanguage",
-      getPromptLanguageOptions((key) => getString(key as any)),
-      currentSelection,
-      (value) => {
-        const nextSelection = normalizePromptLanguageSelection(value);
-        setPref("promptLanguage", nextSelection);
-
-        const currentPrompt = getPref("summaryPrompt") as string | undefined;
-        if (
-          !currentPrompt?.trim() ||
-          isKnownDefaultSummaryPrompt(currentPrompt)
-        ) {
-          setPref("summaryPrompt", getDefaultSummaryPrompt());
-        }
-        this.notifySaved();
-      },
-      doc || this.getDoc(),
-    );
-  }
-
-  /**
-   * 保留给既有调用/测试的辅助渲染方法
-   */
-  public renderDefaultPromptLanguageSetting(): HTMLElement {
-    const doc = this.getDoc();
-    const group = createInsetGroup({ doc });
-    const select = this.buildPromptLanguageSelect(doc);
-    select.classList.add("ai-settings-control-w-lg");
-    group.appendRow(
-      createSettingRow({
-        label: getString("settings-prompts-language-label"),
-        description: getString("settings-prompts-language-help"),
-        control: select,
-        doc,
-      }),
-    );
-    return group.root;
   }
 
   /**
@@ -1018,9 +915,7 @@ export class GeneralDataSettingsPage {
     if (!ok) return;
 
     this.cancelPendingSave();
-    setPref("promptLanguage", "auto");
     setPref("outputLanguage", "");
-    setPref("outputLanguageDomain", "general");
     setPref("summaryPrompt", getDefaultSummaryPrompt());
     setPref("llmEndpoints", "[]");
     setPref("llmRoutingStrategy", "priority");

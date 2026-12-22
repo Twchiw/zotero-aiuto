@@ -23,6 +23,22 @@ describe("templateStore & builtinTemplates", function () {
     setPref("autoScanExcludeCollections", "[]");
   });
 
+  it("keeps built-in prompts Chinese through cached template reads", function () {
+    const zotero = globalThis.Zotero as any;
+    const previousLocale = zotero.locale;
+    try {
+      zotero.locale = "en-US";
+      const first = TemplateStore.getTemplate(BUILTIN_SUMMARY_TEMPLATE_ID)!;
+      const cached = TemplateStore.getTemplate(BUILTIN_SUMMARY_TEMPLATE_ID)!;
+      expect(first.steps[0].promptTemplate).to.include("中文");
+      expect(cached.steps[0].promptTemplate).to.equal(
+        first.steps[0].promptTemplate,
+      );
+    } finally {
+      zotero.locale = previousLocale;
+    }
+  });
+
   it("freezes legacy endpoint modes while applying the new default only to new templates", function () {
     const oldGet = LLMEndpointManager.getEndpoint;
     const oldRoute = LLMEndpointManager.prepareRoute;
@@ -335,7 +351,6 @@ describe("templateStore & builtinTemplates", function () {
       enabled: true,
       endpointId: "ep-fast",
       outputLanguage: "English",
-      outputLanguageDomain: "science",
       generationOverrides: {
         temperature: 0.2,
         topP: 0.8,
@@ -377,7 +392,6 @@ describe("templateStore & builtinTemplates", function () {
     );
     expect(TemplateStore.getTemplate("custom-brief")).to.include({
       outputLanguage: "English",
-      outputLanguageDomain: "science",
       pdfModeOverride: "text",
     });
     expect(
@@ -390,7 +404,6 @@ describe("templateStore & builtinTemplates", function () {
     const roundTrip = importTemplatesFromJson(
       exportTemplateJson(TemplateStore.getTemplate("custom-brief")!),
     )[0];
-    expect(roundTrip.outputLanguageDomain).to.equal("science");
     expect(roundTrip.generationOverrides?.maxOutputTokens).to.equal(4096);
     expect(roundTrip.pdfModeOverride).to.equal("text");
     expect(custom.id).to.equal("custom-brief");

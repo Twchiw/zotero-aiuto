@@ -2,13 +2,11 @@
 import {
   DEFAULT_CHAPTER_FALLBACKS,
   DEFAULT_SUMMARY_PROMPT,
-  DEFAULT_SUMMARY_PROMPT_EN,
   buildUserMessage,
   generateChapterPrompts,
   getConfiguredSummaryPrompt,
   getDefaultMultiRoundPromptTemplate,
   getDefaultSummaryPrompt,
-  getResolvedDefaultPromptLanguage,
   getBuiltinMultiRoundPromptTemplates,
   mergeMultiRoundPromptTemplates,
   parseChapterStructure,
@@ -415,34 +413,15 @@ describe("multi-round prompt templates v2", function () {
       expect(isKnownDefaultSummaryPrompt(DEFAULT_SUMMARY_PROMPT)).to.equal(
         true,
       );
-      expect(isKnownDefaultSummaryPrompt(DEFAULT_SUMMARY_PROMPT_EN)).to.equal(
-        true,
-      );
       expect(getConfiguredSummaryPrompt(DEFAULT_SUMMARY_PROMPT)).to.equal(
-        DEFAULT_SUMMARY_PROMPT_EN,
+        DEFAULT_SUMMARY_PROMPT,
       );
       expect(getConfiguredSummaryPrompt(undefined)).to.equal(
-        DEFAULT_SUMMARY_PROMPT_EN,
-      );
-    });
-
-    it("allows overriding default prompt language to Chinese in an English UI", function () {
-      (globalThis as any).Zotero = {
-        Prefs: {
-          get(key: string) {
-            return key.endsWith(".promptLanguage") ? "zh-CN" : undefined;
-          },
-        },
-      };
-
-      expect(getResolvedDefaultPromptLanguage()).to.equal("zh-CN");
-      expect(getDefaultSummaryPrompt()).to.equal(DEFAULT_SUMMARY_PROMPT);
-      expect(getConfiguredSummaryPrompt(DEFAULT_SUMMARY_PROMPT_EN)).to.equal(
         DEFAULT_SUMMARY_PROMPT,
       );
     });
 
-    it("does not include Chinese title placeholders in the English chapter prompt", function () {
+    it("uses Chinese chapter placeholders regardless of interface locale", function () {
       const template = getDefaultMultiRoundPromptTemplate();
       const chapterPhase = template.phases.find(
         (phase) => phase.type === "sequential_dynamic",
@@ -450,8 +429,7 @@ describe("multi-round prompt templates v2", function () {
 
       expect(chapterPhase?.type).to.equal("sequential_dynamic");
       if (chapterPhase?.type === "sequential_dynamic") {
-        expect(chapterPhase.chapterTemplate).to.include("{{title_en}}");
-        expect(chapterPhase.chapterTemplate).to.not.include("{{title_zh}}");
+        expect(chapterPhase.chapterTemplate).to.include("{{title_zh}}");
       }
     });
   });

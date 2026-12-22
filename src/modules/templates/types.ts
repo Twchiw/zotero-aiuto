@@ -4,7 +4,6 @@ import type { CollectionNode } from "../zoteroItemTaxonomy";
 import type { NoteTag } from "../aiNoteClassifier";
 import type { LLMGenerationOptions } from "../llmService";
 import type { LLMPdfProcessMode } from "../llmEndpointManager";
-import type { OutputLanguageDomain } from "../../utils/outputLanguage";
 
 export const TEMPLATE_NOTE_TAG_PREFIX = "AI-Template:";
 export const PROCESSING_TEMPLATE_EXPORT_SCHEMA =
@@ -161,7 +160,6 @@ export interface ProcessingTemplate {
   endpointId?: string;
   /** 模板级输出偏好，省略时继承全局设置 */
   outputLanguage?: string;
-  outputLanguageDomain?: OutputLanguageDomain;
   /** 模板级生成参数，省略的字段继承全局默认 */
   generationOverrides?: Pick<
     LLMGenerationOptions,

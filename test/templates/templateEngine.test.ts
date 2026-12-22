@@ -230,11 +230,16 @@ describe("templateEngine", function () {
       throw new Error("Should not touch PDF!");
     };
 
-    const calls: Array<{ endpointId?: string; prompt: string; text: string }> =
-      [];
+    const calls: Array<{
+      endpointId?: string;
+      prompt: string;
+      text: string;
+      language?: string;
+    }> = [];
     LLMService.generateWithEndpoint = async (endpointId, req) => {
       calls.push({
         endpointId,
+        language: req.outputLanguage,
         prompt: req.prompt || "",
         text: req.content.kind === "text" ? req.content.text : "",
       });
@@ -270,6 +275,7 @@ describe("templateEngine", function () {
 
     const paper = env.createPaperItem({});
     const template: ProcessingTemplate = {
+      outputLanguage: "日本語",
       id: "multi-no-pdf",
       name: "多轮元数据模板",
       enabled: true,
@@ -343,6 +349,11 @@ describe("templateEngine", function () {
     expect(result.status).to.equal("completed");
     expect(calls).to.have.lengthOf(3);
     expect(calls[0].endpointId).to.equal("ep-bound-1");
+    expect(calls.map((call) => call.language)).to.deep.equal([
+      "日本語",
+      "日本語",
+      "日本語",
+    ]);
     expect(calls[0].text).to.equal("");
     expect(calls[0].prompt).to.include("Key=vaswani2017");
     expect(calls[0].prompt).to.include("Tags=NLP");
@@ -534,7 +545,9 @@ describe("templateEngine", function () {
     ]);
 
     const chatCalls: string[] = [];
+    const chatLanguages: Array<string | undefined> = [];
     LLMService.chat = async (req) => {
+      chatLanguages.push(req.outputLanguage);
       const lastMsg = req.conversation[req.conversation.length - 1].content;
       chatCalls.push(lastMsg);
       return {
@@ -606,6 +619,7 @@ describe("templateEngine", function () {
     expect(res.resumed).to.equal(true);
     // 跳过规划与已完成的 ch1，仅执行 ch2
     expect(chatCalls).to.have.lengthOf(1);
+    expect(chatLanguages).to.deep.equal([undefined]);
     expect(chatCalls[0]).to.include("Read 方法 (Method)");
     expect(note.html).to.include("Intro already done.");
     expect(note.html).to.include("Method analysis completed.");

@@ -37,9 +37,7 @@ declare namespace _ZoteroTypes {
       "mineruSyncExternal": boolean;
       "mineruExternalPath": string;
       "mineruFileNameMode": string;
-      "promptLanguage": string;
       "outputLanguage": string;
-      "outputLanguageDomain": string;
       "summaryPrompt": string;
       "multiRoundContextStrategy": string;
       "multiRoundIndependentParallelEnabled": boolean;
