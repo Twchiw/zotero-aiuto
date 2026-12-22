@@ -6430,11 +6430,18 @@
 .ai-v2-col-picker__bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
 .ai-v2-col-picker__bar .ai-search {
-  flex: 1 1 auto;
+  flex: 1 1 160px;
+}
+
+.ai-v2-col-picker__bar .ai-pill,
+.ai-v2-col-picker__bar .ai-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .ai-v2-col-picker__list {
