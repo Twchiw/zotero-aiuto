@@ -14,3 +14,8 @@
 
 - 开发与打包：`npm start` 本地调试，`npm run build` 生产构建（自动运行 i18n、架构守卫与 `tsc --noEmit`，产物在 `.scaffold/build/zotero-aiuto.xpi`）。
 - 检查与测试：`npm run lint:check` 格式与静态检查；按模块运行 `npm run test:guards`、`npm run test:templates`、`npm run test:task-queue`、`npm run test:notes`、`npm run test:ui`、`npm run test:llm-completion`。
+
+## Git 提交与分支规范
+
+- 小步提交：每完成一个独立小功能、修复或文档阶段就提交一次 commit，保持变更聚焦、可回溯。
+- 合并到主分支：阶段开发与全量验证通过后，及时合并到 main 主分支并保持工作树干净。
