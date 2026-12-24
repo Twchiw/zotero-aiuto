@@ -43,12 +43,26 @@ function appendEnvPlaceholders(vendorId) {
   console.log("Appended .env placeholders for", upper);
 }
 
-const tmpl = `import { ProviderRegistry } from './ProviderRegistry';
-import type { ILlmProvider } from './ILlmProvider';
-import type { LLMOptions, LLMProviderResult, ProgressCb, ConversationMessage } from './types';
+const tmpl = `import { ProviderRegistry } from "./ProviderRegistry";
+import type { ILlmProvider } from "./ILlmProvider";
+import type {
+  ConversationMessage,
+  LLMOptions,
+  LLMProviderCapabilities,
+  LLMProviderResult,
+  ProgressCb,
+} from "./types";
 
 export class ${className} implements ILlmProvider {
-  readonly id = '${vendorId}';
+  readonly id = "${vendorId}";
+  readonly capabilities: LLMProviderCapabilities = {
+    supportsText: true,
+    supportsStreaming: true,
+    supportsPdfBase64: false,
+    maxPdfFiles: 0,
+    supportsSystemPrompt: true,
+    supportedParams: ["temperature", "topP", "maxTokens", "stream"],
+  };
 
   async generateSummary(
     content: string,
@@ -58,10 +72,14 @@ export class ${className} implements ILlmProvider {
     onProgress?: ProgressCb,
   ): Promise<LLMProviderResult> {
     // TODO: map options to vendor API, handle stream/non-stream
-    // For now, just echo
-    const text = isBase64 ? '[base64 content omitted]' : content.slice(0, 80);
-    if (onProgress) onProgress(text);
-    return { text, completion: "complete", finishReason: "stop", recovery: "none" };
+    const text = isBase64 ? "[base64 content omitted]" : content.slice(0, 80);
+    if (onProgress) await onProgress(text);
+    return {
+      text,
+      completion: "complete",
+      finishReason: "stop",
+      recovery: "none",
+    };
   }
 
   async chat(
@@ -71,27 +89,39 @@ export class ${className} implements ILlmProvider {
     options: LLMOptions,
     onProgress?: ProgressCb,
   ): Promise<LLMProviderResult> {
-    const text = (conversation[conversation.length - 1]?.content || '').slice(0, 80);
-    if (onProgress) onProgress(text);
-    return { text, completion: "complete", finishReason: "stop", recovery: "none" };
+    const text = (conversation[conversation.length - 1]?.content || "").slice(
+      0,
+      80,
+    );
+    if (onProgress) await onProgress(text);
+    return {
+      text,
+      completion: "complete",
+      finishReason: "stop",
+      recovery: "none",
+    };
   }
 
   async testConnection(options: LLMOptions): Promise<string> {
     // TODO: perform a tiny request; return human-readable result
-    return 'OK (stub)';
+    return "OK (stub)";
   }
 }
 
 ProviderRegistry.register(new ${className}());
+
+export default ${className};
 `;
 
-const testTmpl = `import { expect } from 'chai';
-import { ProviderRegistry } from '../src/modules/llmproviders/ProviderRegistry';
+const testTmpl = `import { expect } from "chai";
+import "../src/modules/llmproviders/${className}";
+import { ProviderRegistry } from "../src/modules/llmproviders/ProviderRegistry";
 
-describe('${vendorId} provider scaffold', () => {
-  it('should be registered', () => {
-    const p = ProviderRegistry.get('${vendorId}');
+describe("${vendorId} provider scaffold", () => {
+  it("should be registered with capabilities", () => {
+    const p = ProviderRegistry.get("${vendorId}");
     expect(p).to.exist;
+    expect(p?.capabilities.supportsText).to.equal(true);
   });
 });
 `;

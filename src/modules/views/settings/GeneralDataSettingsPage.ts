@@ -8,7 +8,12 @@
  */
 
 import { getString } from "../../../utils/locale";
-import { clearPref, getPref, setPref } from "../../../utils/prefs";
+import {
+  getPref,
+  setPref,
+  type PluginPrefsMap,
+  type PrefKey,
+} from "../../../utils/prefs";
 import { getDefaultSummaryPrompt } from "../../../utils/prompts";
 import {
   DEEP_READ_NOTE_TAG,
@@ -35,7 +40,7 @@ import { applyThemeToElement, createHtmlElement } from "../ui/theme";
 
 const DEFAULT_UI_THEME = "auto";
 
-const EXPORT_PREF_KEYS = [
+const EXPORT_PREF_KEYS: readonly PrefKey[] = [
   "llmEndpoints",
   "llmRoutingStrategy",
   "maxApiSwitchCount",
@@ -50,6 +55,9 @@ const EXPORT_PREF_KEYS = [
   "enablePromptCacheOptimization",
   "requestTimeout",
   "autoContinuationRounds",
+  "mineruRetryCount",
+  "mineruFailureFallback",
+  "newTemplatePdfProcessMode",
   "mineruServiceMode",
   "mineruCustomApiUrl",
   "mineruCustomApiFormat",
@@ -87,7 +95,7 @@ const EXPORT_PREF_KEYS = [
   "noteStrategy",
 ];
 
-const BOOLEAN_PREF_KEYS = new Set([
+const BOOLEAN_PREF_KEYS: ReadonlySet<PrefKey> = new Set<PrefKey>([
   "enableTemperature",
   "enableMaxTokens",
   "enableTopP",
@@ -105,7 +113,8 @@ const BOOLEAN_PREF_KEYS = new Set([
   "contextMenuCollapsed",
 ]);
 
-const INTEGER_PREF_KEYS = new Set([
+const INTEGER_PREF_KEYS: ReadonlySet<PrefKey> = new Set<PrefKey>([
+  "mineruRetryCount",
   "multiRoundIndependentMaxConcurrency",
   "maxPdfSizeMB",
 ]);
@@ -119,7 +128,7 @@ function normalizeUiThemePref(raw: unknown): "auto" | "light" | "dark" {
 }
 
 function coerceImportedPrefValue(key: string, value: unknown): unknown {
-  if (BOOLEAN_PREF_KEYS.has(key)) {
+  if (BOOLEAN_PREF_KEYS.has(key as PrefKey)) {
     if (typeof value === "boolean") return value;
     if (typeof value === "string") {
       const lower = value.trim().toLowerCase();
@@ -128,7 +137,7 @@ function coerceImportedPrefValue(key: string, value: unknown): unknown {
     }
     return Boolean(value);
   }
-  if (INTEGER_PREF_KEYS.has(key)) {
+  if (INTEGER_PREF_KEYS.has(key as PrefKey)) {
     const parsed =
       typeof value === "number"
         ? value
@@ -434,7 +443,7 @@ export class GeneralDataSettingsPage {
     const data: Record<string, unknown> = {};
     EXPORT_PREF_KEYS.forEach((k) => {
       try {
-        data[k] = getPref(k as any);
+        data[k] = getPref(k);
       } catch {
         return;
       }
@@ -742,6 +751,9 @@ export class GeneralDataSettingsPage {
     setPref("autoDownloadMissingPdf", true);
     setPref("enablePdfSizeLimit", false);
     setPref("maxPdfSizeMB", 50);
+    setPref("mineruRetryCount", 2);
+    setPref("mineruFailureFallback", "text");
+    setPref("newTemplatePdfProcessMode", "mineru");
     setPref("mineruServiceMode", "official");
     setPref("mineruCustomApiUrl", "");
     setPref("mineruCustomApiFormat", "file-parse");

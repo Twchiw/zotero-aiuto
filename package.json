@@ -22,7 +22,7 @@
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "start": "zotero-plugin serve",
-    "prebuild": "node ./scripts/check-i18n.mjs",
+    "prebuild": "node ./scripts/check-i18n.mjs && node ./scripts/check-repo-guards.mjs",
     "build": "zotero-plugin build && tsc --noEmit",
     "postbuild": "node ./scripts/check-i18n-build.mjs",
     "lint:check": "prettier --check . && node --require ./scripts/eslint-typescript-compat.cjs ./node_modules/eslint/bin/eslint.js .",
@@ -30,6 +30,9 @@
     "release": "zotero-plugin release",
     "pretest": "node ./scripts/check-i18n.mjs && node ./scripts/gen-env-setup.mjs",
     "test": "zotero-plugin test --exit-on-finish",
+    "test:guards": "node --test test/repoGuards.test.mjs",
+    "test:notes": "node ./scripts/test-notes.mjs",
+    "test:ui": "node --test test/languageSettings.test.mjs test/modelPlatformSettingsLayout.test.mjs test/providerOptIn.test.mjs test/templatesSettingsPage.test.mjs",
     "test:task-queue": "node ./scripts/test-task-queue.mjs",
     "test:headers": "node ./scripts/test-request-headers.mjs",
     "test:llm-completion": "node ./scripts/test-llm-completion.mjs",

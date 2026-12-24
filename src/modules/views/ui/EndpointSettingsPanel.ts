@@ -1223,7 +1223,7 @@ export class EndpointSettingsPanel {
     ): number => {
       const raw = this.pendingPrefs.has(prefKey)
         ? this.pendingPrefs.get(prefKey)
-        : getPref(prefKey as any);
+        : getPref(prefKey);
       return msToMinutes(raw, fallbackMinutes);
     };
 
@@ -1237,7 +1237,7 @@ export class EndpointSettingsPanel {
       };
       return makeUnitNumber(
         id,
-        String(msToMinutes(getPref(prefKey as any), fallbackMinutes)),
+        String(msToMinutes(getPref(prefKey), fallbackMinutes)),
         t("settings-services-v2-adv-unit-min"),
         { min: "0.1", step: "0.1" },
         (val) => {

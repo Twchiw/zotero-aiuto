@@ -63,7 +63,7 @@ export interface MineruSaveSession {
 
 export class MineruMarkdownSaver {
   public static isSaveEnabled(): boolean {
-    return Boolean(getPref("mineruSaveMarkdown" as any));
+    return Boolean(getPref("mineruSaveMarkdown"));
   }
 
   private static async fingerprint(pdf: Zotero.Item): Promise<string> {
@@ -123,8 +123,8 @@ export class MineruMarkdownSaver {
         const content = await this.matchesCache(path, marker);
         if (content) return content;
       }
-      if (getPref("mineruSyncExternal" as any)) {
-        const root = String(getPref("mineruExternalPath" as any) || "").trim();
+      if (getPref("mineruSyncExternal")) {
+        const root = String(getPref("mineruExternalPath") || "").trim();
         if (root) {
           const paths = [
             this.getFingerprintPath(root, item, pdf, digest),
@@ -148,10 +148,7 @@ export class MineruMarkdownSaver {
     markdown: string,
     signal?: LLMAbortSignal,
   ): Promise<void> {
-    if (
-      !getPref("mineruSaveAsAttachment" as any) &&
-      !getPref("mineruSyncExternal" as any)
-    )
+    if (!getPref("mineruSaveAsAttachment") && !getPref("mineruSyncExternal"))
       return;
     throwIfAborted(signal);
     const digest = await this.fingerprint(pdf);
@@ -175,7 +172,7 @@ export class MineruMarkdownSaver {
         break;
       }
     }
-    const root = String(getPref("mineruExternalPath" as any) || "").trim();
+    const root = String(getPref("mineruExternalPath") || "").trim();
     if (root) {
       const path = this.getFingerprintPath(root, item, pdf, digest);
       if ((await this.matchesCache(path, marker)) === markdown) {
@@ -232,7 +229,7 @@ export class MineruMarkdownSaver {
         JSON.stringify(assets.map((asset) => asset.relativePath)),
       );
       const marked = `${this.marker(pdf, digest)}\n<!-- zotero-aiuto:assets:${manifest} -->\n${markdown}`;
-      if (getPref("mineruSaveAsAttachment" as any) && !session.attachmentId) {
+      if (getPref("mineruSaveAsAttachment") && !session.attachmentId) {
         const attachment = await this.saveAsZoteroAttachment(
           item,
           marked,
@@ -243,7 +240,7 @@ export class MineruMarkdownSaver {
         if (attachment) session.attachmentId = attachment.id;
       }
       throwIfAborted(signal);
-      if (getPref("mineruSyncExternal" as any) && !session.externalPath) {
+      if (getPref("mineruSyncExternal") && !session.externalPath) {
         externalStarted = true;
         const externalPath = await this.saveToExternalFolder(
           item,
@@ -435,7 +432,7 @@ export class MineruMarkdownSaver {
     session: MineruSaveSession,
     signal?: LLMAbortSignal,
   ): Promise<string | null> {
-    const rootPath = String(getPref("mineruExternalPath" as any) || "").trim();
+    const rootPath = String(getPref("mineruExternalPath") || "").trim();
     if (!rootPath) throw new Error(getString("mineru-error-external-path"));
     throwIfAborted(signal);
     const targetPath = this.getFingerprintPath(rootPath, item, pdf, digest);

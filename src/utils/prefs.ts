@@ -18,13 +18,13 @@
  * 使用示例:
  * ```typescript
  * // 读取配置
- * const openaiApiKey = getPref("openaiApiKey");
+ * const endpointsJson = getPref("llmEndpoints");
  *
  * // 设置配置
- * setPref("openaiApiKey", "sk-xxxxx");
+ * setPref("stream", true);
  *
  * // 清除配置
- * clearPref("openaiApiKey");
+ * clearPref("summaryPrompt");
  * ```
  *
  * @module prefs
@@ -37,12 +37,13 @@ import { config } from "../../package.json";
  * 插件偏好设置映射类型
  * 定义了所有可用的配置项及其类型
  */
-type PluginPrefsMap = _ZoteroTypes.Prefs["PluginPrefsMap"];
+export type PluginPrefsMap = _ZoteroTypes.Prefs["PluginPrefsMap"];
+export type PrefKey = keyof PluginPrefsMap;
 
 /**
  * 配置键前缀
  * 所有配置项都会自动添加此前缀,形成完整的配置键
- * 例如: "extensions.zotero.zotero-aiuto.openaiApiKey"
+ * 例如: `${config.prefsPrefix}.llmEndpoints`
  */
 const PREFS_PREFIX = config.prefsPrefix;
 
@@ -65,8 +66,8 @@ const PREFS_PREFIX = config.prefsPrefix;
  *
  * @example
  * ```typescript
- * // 读取 API 密钥(类型: string)
- * const openaiApiKey = getPref("openaiApiKey");
+ * // 读取路由策略(类型: string)
+ * const strategy = getPref("llmRoutingStrategy");
  *
  * // 读取流式开关(类型: boolean)
  * const streamEnabled = getPref("stream");
@@ -106,11 +107,8 @@ export function getUserPref<K extends keyof PluginPrefsMap>(key: K) {
  *
  * @example
  * ```typescript
- * // 设置 API 密钥
- * setPref("openaiApiKey", "sk-xxxxx");
- *
- * // 设置模型名称
- * setPref("openaiApiModel", "gpt-4");
+ * // 设置路由策略
+ * setPref("llmRoutingStrategy", "priority");
  *
  * // 设置流式开关
  * setPref("stream", true);
@@ -142,13 +140,10 @@ export function setPref<K extends keyof PluginPrefsMap>(
  *
  * @example
  * ```typescript
- * // 清除 API 密钥
- * clearPref("openaiApiKey");
- *
  * // 清除自定义提示词(恢复到默认提示词)
  * clearPref("summaryPrompt");
  * ```
  */
-export function clearPref(key: string) {
+export function clearPref<K extends PrefKey>(key: K) {
   return Zotero.Prefs.clear(`${PREFS_PREFIX}.${key}`, true);
 }

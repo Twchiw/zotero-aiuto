@@ -235,7 +235,7 @@ export class LLMEndpointManager {
   }
 
   static getGlobalPdfProcessMode(): LLMPdfProcessMode {
-    return normalizeGlobalPdfProcessMode(getPref("pdfProcessMode" as any));
+    return normalizeGlobalPdfProcessMode(getPref("pdfProcessMode"));
   }
 
   static getEffectivePdfProcessMode(
@@ -337,7 +337,7 @@ export class LLMEndpointManager {
   }
 
   static getMaxAttemptCount(): number {
-    const raw = String(getPref("maxApiSwitchCount" as any) || "3");
+    const raw = String(getPref("maxApiSwitchCount") || "3");
     const parsed = parseInt(raw, 10);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 3;
   }

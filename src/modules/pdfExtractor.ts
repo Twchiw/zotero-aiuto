@@ -156,8 +156,7 @@ export class PDFExtractor {
     }
 
     const autoDownloadMissingPdf =
-      ((getPref("autoDownloadMissingPdf" as any) as boolean | undefined) ??
-        true) === true;
+      (getPref("autoDownloadMissingPdf") ?? true) === true;
     if (!autoDownloadMissingPdf) {
       return false;
     }

@@ -26,9 +26,8 @@ import { LLMIncompleteError } from "./llmproviders/shared/completion";
  * @author AI-Butler Team
  */
 
-import { config } from "../../package.json";
 import { getString } from "../utils/locale";
-import { getPref } from "../utils/prefs";
+import { getPref, setPref } from "../utils/prefs";
 import { ContentExtractor } from "./contentExtractor";
 import { PDFExtractor, PDFTextExtractionError } from "./pdfExtractor";
 import type {
@@ -44,8 +43,6 @@ import type {
   TemplateExecutionOptions,
   TemplateExecutionResult,
 } from "./templates/types";
-
-const TASK_QUEUE_PREF = `${config.prefsPrefix}.taskQueue`;
 
 function logTaskQueue(...args: Parameters<ZToolkit["log"]>): void {
   try {
@@ -2283,7 +2280,7 @@ export class TaskQueueManager {
    */
   private loadFromStorage(resetProcessingTasks: boolean): void {
     try {
-      const stored = Zotero.Prefs.get(TASK_QUEUE_PREF, true) as string;
+      const stored = getPref("taskQueue");
       if (!stored) {
         return;
       }
@@ -2362,7 +2359,7 @@ export class TaskQueueManager {
         savedAt,
       };
 
-      Zotero.Prefs.set(TASK_QUEUE_PREF, JSON.stringify(data), true);
+      setPref("taskQueue", JSON.stringify(data));
       this.lastLoadedSnapshotAt = savedAt;
     } catch (error) {
       logTaskQueue(`保存任务队列失败: ${error}`);

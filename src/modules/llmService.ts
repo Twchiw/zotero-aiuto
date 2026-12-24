@@ -297,7 +297,7 @@ export class LLMService {
 
   static getAutoContinuationRounds(): number {
     const raw =
-      (getPref("autoContinuationRounds" as any) as string) ||
+      getPref("autoContinuationRounds") ||
       String(this.DEFAULT_AUTO_CONTINUATION_ROUNDS);
     const parsed = parseInt(raw, 10);
     if (!Number.isFinite(parsed)) return this.DEFAULT_AUTO_CONTINUATION_ROUNDS;
@@ -373,8 +373,7 @@ export class LLMService {
       requestTimeoutMs: transport?.timeoutMs ?? this.getRequestTimeout(),
       requestTotalTimeoutMs: transport?.totalTimeoutMs,
       abortSignal: transport?.abortSignal,
-      enablePromptCache:
-        (getPref("enablePromptCacheOptimization" as any) as boolean) === true,
+      enablePromptCache: getPref("enablePromptCacheOptimization") === true,
       onActivity: transport?.onStatus
         ? ({ kind, diagnostics }) => {
             const content = kind === "content";
@@ -416,7 +415,7 @@ export class LLMService {
       normalizeReasoningEffortSetting(
         generation?.reasoningEffort ??
           endpoint?.reasoningEffort ??
-          getPref("reasoningEffort" as any),
+          getPref("reasoningEffort"),
         "default",
       ),
     );

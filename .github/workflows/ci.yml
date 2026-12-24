@@ -44,20 +44,26 @@ jobs:
         run: npm install
       - name: Run Build
         run: npm run build
-      - name: Check deep-read planning failures
-        run: npm run test:deepread-planning
+      - name: Check repository architectural guards
+        run: npm run test:guards
+      - name: Check note classification, metadata, slot HTML, and markdown
+        run: npm run test:notes
       - name: Check PDF extraction recovery
         run: npm run test:pdf
-      - name: Check deep-read note recovery
-        run: npm run test:deepread-recovery
       - name: Check EPUB extraction and compatibility
         run: npm run test:epub
       - name: Check renderer-matched KaTeX assets
         run: npm run test:katex-assets
+      - name: Check LLM completion, providers, and request headers
+        run: npm run test:llm-completion
+      - name: Check MinerU integration
+        run: npm run test:mineru
       - name: Check unified template engine and integration
         run: npm run test:templates
       - name: Check task queue and pipeline orchestration
         run: npm run test:task-queue
+      - name: Check UI layout and settings regressions
+        run: npm run test:ui
       - name: Upload build result
         uses: actions/upload-artifact@v4
         with:

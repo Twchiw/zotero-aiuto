@@ -21,7 +21,7 @@ export interface PdfFileInfo {
 
 export interface ILlmProvider {
   readonly id: string;
-  readonly capabilities?: LLMProviderCapabilities;
+  readonly capabilities: LLMProviderCapabilities;
 
   generateSummary(
     content: string,

@@ -42,6 +42,7 @@ declare namespace _ZoteroTypes {
       "multiRoundContextStrategy": string;
       "multiRoundIndependentParallelEnabled": boolean;
       "multiRoundIndependentMaxConcurrency": number;
+      "taskQueue": string;
       "maxRetries": string;
       "batchSize": string;
       "batchInterval": string;

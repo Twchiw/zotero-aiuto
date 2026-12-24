@@ -49,6 +49,7 @@ pref("__prefsPrefix__.multiRoundIndependentParallelEnabled", false);
 pref("__prefsPrefix__.multiRoundIndependentMaxConcurrency", 1);
 
 // ==================== 任务队列配置 ====================
+pref("__prefsPrefix__.taskQueue", "");
 pref("__prefsPrefix__.maxRetries", "3");
 pref("__prefsPrefix__.batchSize", "1");
 pref("__prefsPrefix__.batchInterval", "60");
