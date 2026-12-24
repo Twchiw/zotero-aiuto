@@ -1,317 +1,104 @@
 # Zotero Plugin: **zotero-aiuto**
 
-A fork of [Zotero AI Butler by Steven Jianhao Li](https://github.com/steven-jianhao-li/zotero-AI-Butler). The DOI and citation below refer to the upstream project.
+An independent, streamlined fork of [Zotero AI Butler by Steven Jianhao Li](https://github.com/steven-jianhao-li/zotero-AI-Butler), rebuilt for **Zotero 11** around **unified multi-template AI literature processing and pipeline orchestration**. The DOI and citation below belong to the upstream project.
 
 <!-- Badges -->
 <p>
     <a href="https://github.com/Twchiw/zotero-aiuto/releases/latest"><img src="https://img.shields.io/github/v/release/Twchiw/zotero-aiuto" alt="Latest Release"></a>
     <a href="https://github.com/Twchiw/zotero-aiuto/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FTwchiw%2Fzotero-aiuto%2Fdownload-stats%2Fdownloads.json" alt="Downloads"></a>
-    <a href="https://img.shields.io/badge/Using-Zotero%20Plugin%20Template-blue?style=flat-square&logo=github"><img src="https://img.shields.io/badge/Using-Zotero%20Plugin%20Template-blue?style=flat-square&logo=github" alt="Using Zotero Plugin Template"></a>
+    <a href="https://img.shields.io/badge/Zotero-11%2B-cc2936?style=flat-square"><img src="https://img.shields.io/badge/Zotero-11%2B-cc2936?style=flat-square" alt="Zotero 11+"></a>
     <a href="https://github.com/Twchiw/zotero-aiuto/stargazers"><img src="https://img.shields.io/github/stars/Twchiw/zotero-aiuto?style=social" alt="Stars"></a>
     <a href="https://github.com/Twchiw/zotero-aiuto/network/members"><img src="https://img.shields.io/github/forks/Twchiw/zotero-aiuto?style=social" alt="Forks"></a>
     <a href="https://doi.org/10.5281/zenodo.20457937"><img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.20457937-blue" alt="DOI"></a>
 </p>
-</div>
 
 **Language / 语言**: [简体中文](./README.md) | English
 
-> Privacy statement: This project is a third-party open-source Zotero plugin. It does not provide any LLM proxy service. Users need to apply for and configure their own LLM API keys before using it. This plugin never collects, stores, or uploads any personal data, literature, or API keys. All interaction requests are sent directly from your local device to the LLM provider you configure.
+> Privacy statement: This is a local, open-source third-party Zotero plugin with no proxy service. You configure your own LLM API keys; the plugin never collects, stores, or uploads your personal data, library items, or keys. All requests go directly from your machine to the providers you configure.
 
-> If this plugin helps your research, you are welcome to [cite it](https://github.com/Twchiw/zotero-aiuto#%E5%A6%82%E4%BD%95%E5%BC%95%E7%94%A8) or acknowledge it in your paper.
+## 📖 [Open the Documentation Wiki (Chinese)](./docs/README.md)
 
-## [Open the **zotero-aiuto Wiki** — setup and user guide](./docs/README.md)
+- [🚀 Quick Start](./docs/quick-start.md)
+- [🧩 Templates & Automation](./docs/templates.md)
+- [🔑 API & Parsing Setup](./docs/api-configuration.md)
+- [🌐 Output Language](./docs/output-language.md)
+- [❓ FAQ](./docs/faq.md) · [🔧 Troubleshooting](./docs/troubleshooting.md)
 
-> **Downloading papers feels great; opening them to read is another story.**
-> **When papers are hard to chew, let the assistant break them down first.**
+---
 
-Do the papers you plan to read later eventually become papers you never read?
-Do long academic articles remain hard to grasp even when translation tools are available?
+## Core Capabilities
 
-Are these problems blocking your literature reading?
+### 1. Unified Multi-Template Processing Pipelines
 
-- Pain point 1: Too many papers, too little time. Even with AI assistance, sending papers to AI one by one is inefficient.
-- Pain point 2: You forget after reading and have to reread repeatedly. After finishing a paper with effort, two days later you may need to start from the beginning again.
-- Pain point 3: Papers are too long. Even with translation plugins, it is still difficult to capture the key points.
+Single-round summaries, chapter-by-chapter deep reads, field extraction, auto-tagging, and collection assignment all share one customizable **ProcessingTemplate** engine:
 
-Do not worry. Your research assistant, `zotero-aiuto`, is here.
+- **3 editable built-in templates** (with one-click reset to defaults):
+  - **Single-Round Paper Summary**: Generates a structured Markdown note from the paper attachment and metadata.
+  - **Chapter-by-Chapter Deep Read**: Plans paper sections, analyzes each chapter sequentially, and appends core-contribution and limitation reviews, with incremental `zab:slot` checkpoint resume after interruption.
+  - **Auto Tagging & Collection Assignment**: Runs purely on metadata, abstract, existing tags, and library tag/collection trees without requiring a PDF attachment.
+- **Composable context inputs & template variables**: Mix metadata/abstracts, standard Zotero item fields, `Extra` key-value pairs, filtered existing child notes (to consume earlier templates' outputs), item tags, full library tags, full collection hierarchy trees, and attachment full text.
+- **Rich output actions**: Write notes (custom title templates, overwrite / append / create new), write standard fields or `Extra` keys, add structured tags (reuse-first with optional creation), and assign collections (multi-collection, bounded subcollection creation under chosen roots, optional removal from inbox/source collections).
+- **4 skip condition types & force rerun**: Combine field/`Extra` non-empty, note title template/regex match, non-empty tags, and target collection membership with `OR` or `AND` logic. Unfinished `zab:slot` deep-read notes automatically resume instead of being skipped; right-click **Run Custom / Force…** bypasses skip rules on demand.
+- **JSON import/export**: Share or back up single templates or your entire template set.
 
-It is your always-on, tireless, and loyal research assistant. Add papers to Zotero as usual, and leave the repetitive work to it. The assistant automatically performs close reading, breaks down the paper, and turns it into structured notes so you can quickly understand the paper.
+### 2. Ordered Multi-Template Chains & Automation
 
-**Version 5.0 introduces the zotero-aiuto Agent: your personal assistant can now find papers, read them, and carry out research on your behalf!**
+- **Event-driven auto-scan & orchestration**: Automatically processes newly added items with collection whitelist/blacklist filtering and an ordered auto-run template chain. Templates for the same item execute strictly sequentially so downstream templates read notes, fields, tags, and collections just written upstream.
+- **Strict predecessor dependencies**: A `SKIPPED` upstream template does not block downstream templates; a `FAILED` upstream template blocks only downstream templates that explicitly depend on it (`BLOCKED`).
+- **Attachment-aware scheduling**: Metadata-only templates start immediately on import; attachment-dependent templates wait with backoff and optionally download missing cloud PDFs.
+- **Three ways to run**: Right-click menu (**Run Auto Template Pipeline**, **Run Custom / Force…**, or single-template shortcuts), **Batch Runner** (scan and backfill by collection tree), and background **Auto-Scan**.
+- **Dynamic library status columns**: One fixed overall status column plus optional per-template dynamic columns registered directly in the Zotero item tree.
 
-![zotero-aiuto Agent](./assets/images/Agent功能.png)
+### 3. Multimodal Parsing & Multi-Provider Endpoint Routing
 
-## 🎖️ Core Features
+- **7 provider integrations**: Native support for **Google Gemini**, **OpenAI Responses**, **Anthropic Claude**, **OpenAI-Compatible**, **OpenRouter**, **Volcano Ark**, and local **Ollama**, with **Priority** / **Round Robin** routing, custom JSON request headers, prompt-cache optimization, and automatic continuation on truncation.
+- **Three-tier overrides**: Configure defaults globally under **Models & Services**, override per endpoint, and override per template (endpoint binding, PDF processing mode, output language, reasoning effort, and generation parameters).
+- **3 PDF modes + native EPUB & snapshots**: Choose **PDF Base64**, **Zotero 11 text extraction**, or **MinerU OCR** (official v4 or self-hosted `file-parse` / `v1` / `v4` servers with SHA-256 cached Markdown attachments and external folder sync), alongside native Zotero 11 EPUB and web snapshot extraction.
 
-1. **zotero-aiuto Agent (new in 5.0)**: Your personal assistant can now carry out research on its own: you ask the questions, and it finds papers, checks the evidence, and brings you answers! [Usage guide](./docs/agent.md)
-2. **Automated processing**: Automatically scans newly added PDF papers, uses LLMs to generate structured Markdown notes, and saves them alongside the Zotero item for later review.
-3. **Close paper reading**: If paper summaries help you read a paper "thin", close reading helps you read it "thick". Great papers deserve chapter-by-chapter reading. The assistant expands the background, methods, experiments, and conclusions layer by layer to help you dig into details and understand the ideas.
-4. **Multimodal support**: Supports Base64 PDF upload, preserving formulas, figures, tables, and complex layouts. Chinese and English papers are supported, and even image-only PDFs can be read and summarized.
-5. **One-Image Summary**: Summarize a paper with one image. Use Nano Banana Pro to generate an academic-poster-style image for each paper, helping you build a quick mental knowledge map. One image can be worth a thousand words.
-6. **Mind maps**: Automatically generates paper mind maps and visualizes the hierarchy of long papers. Supports zooming, PNG export, and OPML outline export for reuse in other tools.
-7. **Multi-paper literature review**: Right-click a collection to analyze multiple papers, automatically generate a literature review report, create an independent report item, and link all original PDFs.
-8. **Immersive reading**: Built-in zotero-aiuto sidebar with LaTeX rendering and follow-up questions. Read the original paper, view explanations, and ask the LLM questions at any time. You can also pin the zotero-aiuto sidebar so switching papers does not interrupt your flow.
-9. **Open-source platform**: zotero-aiuto aims to provide a free and customizable intelligent paper-management platform. All prompts can be customized; how to read papers is up to you. Multiple LLM APIs are supported; which model to use is also up to you. zotero-aiuto itself has no paid channel.
+![Generated note in Zotero](./assets/images/Zotero中由AI管家生成的笔记.png)
 
-![zotero-aiuto preview](./assets/images/AI管家直观效果.png)
+---
 
-Google Gemini 3 Pro is recommended for paper summarization. Gemini explanations are often easy to understand.
+## 🚀 Installation & Quick Start
 
-> No free Google Gemini 3 Pro API? See [my gcli2api setup guide](https://github.com/steven-jianhao-li/zotero-AI-Butler/discussions/54#discussioncomment-15199692) and deploy [gcli2api](https://github.com/su-kaka/gcli2api) to obtain a personal Gemini 3 Pro access quota.
+### Requirements
 
-> **You focus on thinking; `zotero-aiuto` clears the reading obstacles.**
+- **Zotero 11** (`11.0-beta.14` or newer `11.*`)
 
-## ✨ Feature Overview
+### Install
 
-### ✦ zotero-aiuto Agent (New in 5.0)
+1. Download the latest `.xpi` from [GitHub Releases](https://github.com/Twchiw/zotero-aiuto/releases).
+2. Open Zotero → **Tools → Add-ons**.
+3. Drag and drop the `.xpi` file into the Add-ons Manager.
 
-Version 5.0 introduces the zotero-aiuto Agent: your personal assistant can now find papers, read them, and carry out research on your behalf!
+### Setup
 
-zotero-aiuto preserves the native Base64 PDF reading capability that coding agents strip away, letting the model process figures and formulas directly, with planning, tool use, agent teamwork, and context compaction all included!
+1. Click the **zotero-aiuto** toolbar button (or go to **Edit → Settings → zotero-aiuto**) to open the main window.
+2. Go to **Settings → Models & Services**, add an endpoint, and click **Test**.
+3. Right-click items in your library to run a template or open **Run Custom / Force…**, or enable **Automation & Scheduling** for hands-free processing.
 
-Just ask your research question and leave the rest to your assistant! [Usage guide (Chinese)](./docs/agent.md)
+---
 
-### 1. Intelligent Note Generation and Review
+## 🛠️ Development & Build
 
-zotero-aiuto's core mission is to use LLMs such as Gemini or OpenAI to read papers deeply and automatically organize the summary into clear Markdown notes saved under the Zotero item.
+```bash
+npm install
+npm run build        # Runs i18n checks, repo guards, esbuild bundle, and tsc --noEmit -> .scaffold/build/zotero-aiuto.xpi
+npm run test:guards  # Repository architecture and preference parity guards
+npm run test:templates && npm run test:task-queue && npm run test:notes && npm run test:ui
+```
 
-- Automatic note saving: Generated notes are saved under the corresponding Zotero item and behave like native Zotero notes.
-  - Reviewing notes: Click the note item to view it.
-    ![zotero-aiuto note in Zotero](./assets/images/Zotero中由AI管家生成的笔记.png)
-  - Side-by-side reading: Open the note while reading the original paper.
-    ![Generated note beside the paper](./assets/images/生成的笔记在阅读论文时可并排查看.png)
+---
 
-### 2. Three Flexible Ways to Trigger Tasks
+## Contributors & Acknowledgments
 
-zotero-aiuto provides three ways to fetch and analyze your papers.
-
-- Method 1: Right-click wake-up (instant processing)
-  - Right-click a paper item and choose "Summon zotero-aiuto for Analysis".
-  - The task enters the queue immediately. Click **Details** to view the LLM response process in real time.
-
-![Right-click menu to start analysis](./assets/images/右键菜单中唤醒AI管家进行分析.gif)
-
-- **Multi-round re-reading**: If you want a more detailed re-analysis of a paper that already has a summary, or want to switch modes, choose **zotero-aiuto Multi-round Re-reading** from the right-click menu, then choose **Multi-round Stitching** or **Multi-round Summary**. This overwrites the existing AI note.
-
-- Method 2: Autopilot (automatic processing for new literature)
-  - Disabled by default to minimize impact on Zotero performance.
-  - Enable it in Dashboard -> UI Settings -> Auto-scan new literature.
-  - After enabled, when you drag a new PDF into Zotero, the assistant waits for Zotero metadata retrieval to finish and then starts analysis automatically.
-  - The setting is persisted after Zotero restarts.
-
-![Auto-scan new literature](./assets/images/在仪表盘中开启自动扫描新文献功能后，AI管家会自动处理新添加的论文.gif)
-
-- Method 3: Batch processing (backfill old papers)
-  - In the Dashboard, click "Scan Unanalyzed Papers". zotero-aiuto finds papers without AI notes and lists them according to your Zotero collection structure.
-  - Select papers freely, including collection-level selection, and click "Add to Queue".
-  - zotero-aiuto processes the backlog in the background at the speed you configured.
-
-![Batch scan and add to queue](./assets/images/批量扫描未分析论文并添加到任务队列.gif)
-
-### 3. zotero-aiuto Main Interface
-
-zotero-aiuto has a main page for managing tasks and configuration. Open it in either way:
-
-a. Zotero top menu: Edit -> Settings -> zotero-aiuto tab.
-b. Right-click any item -> zotero-aiuto Dashboard.
-
-The main interface has five pages: Dashboard, AI Summary, Agent, Task Queue, and Quick Settings.
-
-- Dashboard: statistics and quick actions.
-
-![Dashboard page](./assets/images/仪表盘页面.png)
-
-- AI Summary: browse and read generated paper notes.
-- zotero-aiuto Agent (Agent tab, new in 5.0): ask your assistant a research question and follow its answers and progress. The tab sits between AI Summary and Task Queue.
-
-- Task Queue: manage and monitor all paper analysis tasks. Paper analysis follows a producer-consumer workflow. You can view pending, running, completed, or failed tasks here.
-
-![Task queue page](./assets/images/任务队列页面.png)
-
-- Quick Settings: the configuration center.
-  - API settings: currently supports OpenAI, Gemini, Anthropic, OpenAI-compatible services such as SiliconFlow, and other providers. After adding keys, click "Test Connection" to verify availability.
-    ![API settings and test](./assets/images/API配置与连接测试.png)
-  - Processing speed: control how many papers are processed per minute to avoid API rate limits.
-  - PDF processing mode: choose multimodal processing (Base64) or text extraction. Base64 is suitable for multimodal LLMs and lets the model directly "see" the PDF, improving understanding of figures, formulas, and tables. Text extraction is suitable for models without multimodal support.
-    ![Speed and PDF processing settings](./assets/images/设置任务处理速度与PDF处理方式.png)
-  - Prompt templates: built-in prompt templates with user customization.
-    ![Prompt template settings](./assets/images/提示词模板设置.png)
-
-### 4. Chat and Follow-up Questions (Pre-release)
-
-zotero-aiuto supports multi-turn chat, allowing users to ask follow-up questions based on generated AI summaries.
-
-![Enable follow-up chat](assets/images/打开后续对话功能.png)
-![Follow-up chat example](assets/images/后续对话功能示例.png)
-
-### 5. Multi-platform API Support
-
-zotero-aiuto supports multiple mainstream LLM platforms:
-
-| Platform              | Recommended Model           | Notes                                                                                         |
-| --------------------- | --------------------------- | --------------------------------------------------------------------------------------------- |
-| **Google Gemini**     | gemini-3.8-flash            | 🌟 Recommended. Strong multimodal capability and accurate PDF understanding                   |
-| **OpenAI**            | gpt-6.2-sol                 | Official new API                                                                              |
-| **Anthropic Claude**  | claude-sonnet-5-5           | Strong overall capability                                                                     |
-| **OpenAI Compatible** | Custom                      | Legacy OpenAI-style Chat Completions API, supporting third-party services such as SiliconFlow |
-| **Volcano Ark**       | doubao-seed-2-0-lite-260428 | 🆕 2 million free tokens per day, supports Doubao models                                      |
-| **Ollama**            | llama3.2                    | Local or LAN model service; use text extraction or MinerU for PDF processing                  |
-
-![Multi-platform API settings](./assets/images/多平台API配置.png)
-
-### 6. Prompt Preset Management
-
-zotero-aiuto provides powerful prompt management:
-
-- **Built-in presets**: several common prompt templates with one-click switching.
-- **Custom presets**: save and manage your own prompt templates.
-- **Live preview**: preview variable replacement while editing, such as `{{title}}` and `{{authors}}`.
-- **One-click restore**: restore system default prompts at any time.
-
-![Prompt template settings](./assets/images/提示词模板设置.png)
-
-#### Multi-round Chat and Summary Modes
-
-zotero-aiuto supports multi-round prompt configuration. Users can customize each round of prompts, such as research background and questions, methods and techniques, experiment design and results, and conclusions and outlook. The final output can combine multiple rounds into a complete summary.
-
-| Mode                      | Description                                                       | Token Cost | Suitable For                        |
-| ------------------------- | ----------------------------------------------------------------- | ---------- | ----------------------------------- |
-| **Single turn**           | Generate a complete summary in one pass                           | Lowest     | Quick reading, limited time         |
-| **Multi-round stitching** | Ask in-depth questions round by round and concatenate all answers | Higher     | Deep reading and detailed analysis  |
-| **Multi-round summary**   | Summarize and refine after multi-round chat                       | Medium     | Balance between depth and concision |
-
-- **Multi-round prompt configuration**: customize each round of prompts.
-- **Final summary prompt**: configure the final aggregation prompt in multi-round summary mode.
-
-![Multi-round mode settings](./assets/images/多轮对话模式设置.png)
-
-### 7. Theme Adaptation
-
-zotero-aiuto adapts to Zotero light and dark themes, keeping the interface comfortable in either mode.
-
-![Light and dark theme adaptation](./assets/images/明暗主题适配.png)
-
-### 8. Sidebar AI Note Preview
-
-In Zotero's right-side item information pane, zotero-aiuto automatically displays AI notes for the current item for quick browsing.
-
-- **Automatic detection**: finds and displays notes generated by zotero-aiuto.
-- **Styled rendering**: renders notes with polished CSS and supports multiple themes.
-- **Collapse/expand**: click the title bar to collapse or expand the note area.
-- **Resizable height**: drag the bottom handle to adjust height; settings are saved automatically.
-- **Font scaling**: click the +/− buttons in the title bar to adjust font size.
-- **Quick generation**: if there is no AI note, summon zotero-aiuto with one click.
-
-![Sidebar AI note preview](./assets/images/侧边栏AI笔记预览.png)
-
-- **Sidebar follow-up questions**:
-  - **Full follow-up (save history)**: open the chat window for deeper questions; the conversation is saved to the note.
-  - **Quick follow-up** lets you ask in the sidebar, copy a reply, or save a question and its answer to a note.
-
-![Sidebar follow-up](./assets/images/侧边栏追问.png)
-
-- **LaTeX rendering**: the sidebar supports KaTeX rendering for LaTeX math formulas.
-  - **Automatic rendering**: recognizes and renders `$...$` inline formulas and `$$...$$` block formulas.
-  - **Horizontal scrolling**: long formulas get a horizontal scrollbar to avoid overflow.
-  - **Dark mode adaptation**: formula rendering works with Zotero light and dark themes.
-
-![Sidebar LaTeX rendering](./assets/images/侧边栏LaTeX公式渲染.png)
-
-- **Pinned sidebar**: use Zotero's built-in pin feature to keep the zotero-aiuto sidebar open while browsing papers.
-  - **How to use**: right-click the zotero-aiuto icon at the far right of the sidebar and click "Pin This Pane". Right-click again and click "Unpin This Pane" to unpin.
-
-    ![Pinned sidebar](./assets/images/固定侧边栏.png)
-
-### 9. One-Image Summary
-
-- Right-click the parent paper item and choose "Summon zotero-aiuto One-Image Summary" to try it. Configure the One-Image Summary key in Quick Settings first.
-- 🎨 **Prompt improvements welcome**: your result may look better than the example. Share your prompts and results in [Discussions](https://github.com/Twchiw/zotero-aiuto/discussions); excellent prompts may become default templates.
-- **Automatic One-Image Summary**: enable "Automatically add One-Image Summary" in the One-Image Summary settings page. After enabled, the system automatically generates a one-image summary whenever an AI paper summary is completed. This feature is disabled by default and requires secondary confirmation because it may consume significant API cost.
-
-![zotero-aiuto preview](./assets/images/AI管家直观效果.png)
-
-### 10. Multi-paper Literature Review Generation
-
-zotero-aiuto can analyze multiple papers under a collection and automatically generate a literature review report.
-
-**How to use**:
-
-1. Right-click any **collection** and choose **zotero-aiuto Literature Review**.
-2. Set the review name and custom prompt on the configuration page.
-3. Select papers to include in the review; multiple PDFs are supported.
-4. Click "Generate Review".
-
-**Generated content**:
-
-- Creates a new "Report" type item.
-- Adds all selected PDFs as linked attachments to the report.
-- Attachment naming format: `[first 30 characters of paper title] original attachment name`.
-- Automatically generates a comprehensive literature review note.
-
-![Literature Review Interface](assets/images/literature-review-config.png)
-
-> 📖 For detailed instructions, see the [Literature Review documentation](./docs/literature-review.md).
-
-### 11. Mind Map
-
-zotero-aiuto can automatically generate paper mind maps, visualizing the structure of long papers and helping you quickly understand the paper's logic.
-
-**Features**:
-
-- **Automatic generation**: generates a structured mind map from AI analysis, covering core sections such as background, methods, key results, and conclusions.
-- **Interactive operations**: zoom in, zoom out, fit to canvas, and freely explore the paper structure.
-- **Adjustable height**: drag the bottom handle to adjust the mind map area's height; settings are saved automatically.
-- **Export**:
-  - **PNG export**: high-resolution 2x image, suitable for sharing and archiving.
-  - **OPML export**: standard outline format importable into other mind-map tools such as XMind and Mubu.
-
-**How to use**:
-
-1. Right-click a paper item and choose **Summon zotero-aiuto to Generate Mind Map**.
-2. Wait for AI analysis to finish. The mind map appears automatically in the sidebar.
-3. Use the toolbar buttons to zoom, export, and more.
-
-![Mind map feature](./assets/images/思维导图功能.png)
-
-**Customization**:
-
-In Quick Settings -> Mind Map, configure:
-
-- **Prompt template**: customize the mind map structure beyond the default categories.
-- **Export path**: set the default export directory; desktop by default.
-
-## 🚀 Installation and Quick Start
-
-### Install the Plugin
-
-1. Visit the GitHub Releases page of this project.
-2. Download the latest `.xpi` release file.
-3. Open Zotero desktop and click Tools -> Plugins in the top menu.
-4. Drag the downloaded `.xpi` file into the plugin window to install.
-
-### Quick Setup and Use
-
-1. Right-click any paper -> zotero-aiuto Dashboard -> open the Settings tab.
-2. Configure API: enter your API key (Gemini recommended) and click Test Connection.
-3. Enable auto-scan: go to UI Settings and check Auto-scan new literature.
-
-> Now, when you drag in a new PDF paper, zotero-aiuto will generate close-reading notes in about one minute, depending on model speed.
-
-**Try the zotero-aiuto Agent**: Open the **Agent** tab in the dashboard, choose a model that supports tool calling, and tell your assistant what you want to research. [Usage guide (Chinese)](./docs/agent.md)
-
-### Contributors
-
-Thanks to the following contributors for supporting and improving this project:
+Built upon the upstream [Zotero AI Butler](https://github.com/steven-jianhao-li/zotero-AI-Butler) project and its contributors, as well as [Zotero Plugin Template](https://github.com/zotero/zotero-plugin-template) and [zotero-ainote](https://github.com/BlueBlueKitty/zotero-ainote).
 
 <a href="https://contrib.rocks/image?repo=steven-jianhao-li/zotero-AI-Butler">
   <img src="https://contrib.rocks/image?repo=steven-jianhao-li/zotero-AI-Butler" />
 </a>
 
-## How to Cite
-
-If this plugin helps your research, you are welcome to cite or acknowledge it in your paper. Your support keeps the project moving forward.
-
-**BibTeX:**
+## Citation (Upstream Project)
 
 ```bibtex
 @software{li_zotero_ai_butler,
@@ -324,17 +111,8 @@ If this plugin helps your research, you are welcome to cite or acknowledge it in
 }
 ```
 
-## Acknowledgements
+## License
 
-Thanks to these open-source projects:
-
-- [Zotero Plugin Template](https://github.com/zotero/zotero-plugin-template)
-- [zotero-ainote](https://github.com/BlueBlueKitty/zotero-ainote)
-
-Special thanks to `BlueBlueKitty`, the author of `zotero-ainote`, whose project provided valuable code references. Because this project differs significantly from `zotero-ainote` in implementation, it was not forked directly; instead, it was rebuilt based on `Zotero Plugin Template`. If you are interested, please star `zotero-ainote` as well.
-
-## ⭐ Star History
-
-If this project helps you, please consider giving it a ⭐️.
+Licensed under [AGPL-3.0-or-later](./LICENSE).
 
 [![Star History Chart](https://api.star-history.com/svg?repos=Twchiw/zotero-aiuto&type=Date)](https://star-history.com/#Twchiw/zotero-aiuto&Date)
