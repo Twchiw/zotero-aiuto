@@ -557,7 +557,7 @@ summary-complete-all = ✅ All { $total } items processed!
 summary-complete-partial = ✅ Completed { $success }/{ $total } items
 summary-stopped-message = ⏸️ Processing stopped - succeeded: { $success }, failed: { $failed }, not processed: { $notProcessed }
 # Main window fallback UI
-main-window-title = zotero-aiuto - Intelligent Literature Assistant
+main-window-title = Aiuto Intelligent Literature Processing Tool
 main-window-feature-in-development = This feature is under development...
 main-window-coming-soon = Coming soon
 main-window-error-open-dialog-unavailable = Cannot open zotero-aiuto window: openDialog is not available on Zotero main window

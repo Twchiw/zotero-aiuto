@@ -47,6 +47,7 @@ export type SidebarFooterDescriptor = {
 export type UnifiedWindowScaffoldOptions = {
   brandLabel?: string;
   brandIcon?: IconName;
+  brandIconSrc?: string;
   footer?: SidebarFooterDescriptor;
 };
 
@@ -149,14 +150,24 @@ export function createUnifiedWindowScaffold<T extends string>(
 
   if (options?.brandLabel) {
     const brandMark = createHtmlElement(doc, "div", {
-      className: "ai-sidebar__brand-mark",
+      className: options.brandIconSrc
+        ? "ai-sidebar__brand-mark ai-sidebar__brand-mark--image"
+        : "ai-sidebar__brand-mark",
       attributes: { "aria-hidden": "true" },
       children: [
-        createIcon(options.brandIcon || "sparkles", {
-          size: 14,
-          strokeWidth: 1.8,
-          doc,
-        }),
+        options.brandIconSrc
+          ? createHtmlElement(doc, "img", {
+              className: "ai-sidebar__brand-image",
+              attributes: {
+                src: options.brandIconSrc,
+                alt: "",
+              },
+            })
+          : createIcon(options.brandIcon || "sparkles", {
+              size: 14,
+              strokeWidth: 1.8,
+              doc,
+            }),
       ],
     });
     const brandText = createHtmlElement(doc, "div", {

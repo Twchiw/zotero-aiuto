@@ -937,8 +937,8 @@ export class MainWindow {
           void this.navigateToRoute(route);
         },
         {
-          brandLabel: config.addonName,
-          brandIcon: "sparkles",
+          brandLabel: "Aiuto",
+          brandIconSrc: `chrome://${config.addonRef}/content/icons/logo.png`,
           footer: {
             label: `${config.addonName} v${version}`,
             icon: "about",

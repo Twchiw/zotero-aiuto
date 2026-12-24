@@ -557,7 +557,7 @@ summary-complete-all = ✅ 所有 { $total } 个条目处理完成！
 summary-complete-partial = ✅ 完成 { $success }/{ $total } 个条目
 summary-stopped-message = ⏸️ 已停止处理 - 成功: { $success }, 失败: { $failed }, 未处理: { $notProcessed }
 # Main window fallback UI
-main-window-title = zotero-aiuto - 智能文献助手
+main-window-title = Aiuto 智能文献处理工具
 main-window-feature-in-development = 该功能正在开发中...
 main-window-coming-soon = 敬请期待
 main-window-error-open-dialog-unavailable = 无法打开 zotero-aiuto 窗口：Zotero 主窗口不支持 openDialog
