@@ -26,7 +26,10 @@ import {
   importTemplatesFromJson,
   TemplateStore,
 } from "../templates/templateStore";
-import { getBuiltinProcessingTemplates } from "../templates/builtinTemplates";
+import {
+  createBlankProcessingTemplate,
+  getBuiltinProcessingTemplates,
+} from "../templates/builtinTemplates";
 import type { ProcessingTemplate } from "../templates/types";
 import {
   createUnifiedWindowScaffold,
@@ -614,44 +617,7 @@ export class MainWindow {
     while (existingIds.has(id)) {
       id = `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     }
-    const newTemplate: ProcessingTemplate = {
-      id,
-      name: getString("settings-templates-default-new-name"),
-      description: "",
-      enabled: true,
-      inputs: {
-        metadataAndAbstract: true,
-        itemFields: [],
-        extraKeys: [],
-        itemTags: false,
-        libraryAllTags: false,
-        libraryAllCollections: false,
-        attachmentFulltext: false,
-      },
-      skipRules: {
-        enabled: false,
-        logic: "OR",
-        conditions: [],
-      },
-      steps: [
-        {
-          id: "step-1",
-          name: getString("settings-templates-default-new-name"),
-          mode: "single",
-          includeInMergedOutput: true,
-          promptTemplate: "{{title}}\n\n{{abstract}}",
-        },
-      ],
-      finalActions: [
-        {
-          type: "writeNote",
-          titleTemplate: "[AI] {{title}}",
-          writeMode: "overwrite",
-          contentSource: "merged",
-        },
-      ],
-      registerStatusColumn: true,
-    };
+    const newTemplate = createBlankProcessingTemplate(id);
 
     const saved = TemplateStore.saveTemplate(newTemplate);
     this.activeTemplateId = saved.id;

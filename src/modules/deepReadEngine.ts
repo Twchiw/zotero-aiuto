@@ -311,6 +311,19 @@ export function isDeepReadSlotDone(noteHtml: string, slotId: string): boolean {
   return getDeepReadSlotStatus(noteHtml, slotId) === "done";
 }
 
+export function extractDoneDeepReadSlotHtml(
+  noteHtml: string,
+  slotId: string,
+): string | null {
+  const escaped = escapeRegExp(slotId);
+  const match = noteHtml.match(
+    new RegExp(
+      `<!-- ${DEEP_READ_SLOT_PREFIX}:${escaped}:done -->\\s*([\\s\\S]*?)\\s*<!-- ${DEEP_READ_SLOT_PREFIX}:${escaped}:end -->`,
+    ),
+  );
+  return match?.[1] ?? null;
+}
+
 export function hasDeepReadV2Slots(noteHtml: string): boolean {
   return noteHtml.includes(`<!-- ${DEEP_READ_SLOT_PREFIX}:`);
 }

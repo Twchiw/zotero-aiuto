@@ -275,8 +275,7 @@ export class ModelPlatformSettingsPage {
 
     // 行 2：PDF 默认读取方式
     const pdfModeValue = String(
-      (getPref as (key: string) => unknown)("newTemplatePdfProcessMode") ||
-        "mineru",
+      getPref("newTemplatePdfProcessMode") || "mineru",
     );
     const pdfSelect = createSelect(
       "newTemplatePdfProcessMode",
@@ -300,10 +299,7 @@ export class ModelPlatformSettingsPage {
         ? pdfModeValue
         : "mineru",
       (val) => {
-        (setPref as (key: string, value: string) => void)(
-          "newTemplatePdfProcessMode",
-          val,
-        );
+        setPref("newTemplatePdfProcessMode", val);
         this.saveIndicator?.showSaved();
       },
       doc,
@@ -538,7 +534,7 @@ export class ModelPlatformSettingsPage {
     const retryInput = createInput(
       "mineruRetryCount",
       "number",
-      String((getPref as (key: string) => unknown)("mineruRetryCount") ?? 2),
+      String(getPref("mineruRetryCount") ?? 2),
       "2",
       doc,
     );
@@ -548,10 +544,7 @@ export class ModelPlatformSettingsPage {
       const count = Number.parseInt(retryInput.value, 10);
       const normalized = Number.isFinite(count) ? Math.max(0, count) : 2;
       retryInput.value = String(normalized);
-      (setPref as (key: string, value: number) => void)(
-        "mineruRetryCount",
-        normalized,
-      );
+      setPref("mineruRetryCount", normalized);
       this.saveIndicator?.showSaved();
     });
     form.appendChild(
@@ -567,15 +560,9 @@ export class ModelPlatformSettingsPage {
         { value: "text", label: getString("settings-mineru-fallback-text") },
         { value: "stop", label: getString("settings-mineru-fallback-stop") },
       ],
-      String(
-        (getPref as (key: string) => unknown)("mineruFailureFallback") ||
-          "text",
-      ),
+      String(getPref("mineruFailureFallback") || "text"),
       (val) => {
-        (setPref as (key: string, value: string) => void)(
-          "mineruFailureFallback",
-          val,
-        );
+        setPref("mineruFailureFallback", val);
         this.saveIndicator?.showSaved();
       },
       doc,

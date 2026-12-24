@@ -319,6 +319,23 @@ export function checkSourcePrefAndConfigDiscipline(files, pluginConfig) {
         `${rel}: untyped literal pref bypass "${m[0]}" is forbidden; declare key in addon/prefs.js and typings/prefs.d.ts`,
       );
     }
+
+    const wrappedPrefCastRe =
+      /\(\s*(?:getPref|setPref|getUserPref|clearPref)\s+as\s+[^)]+\)/g;
+    while ((m = wrappedPrefCastRe.exec(cleaned)) !== null) {
+      errors.push(
+        `${rel}: wrapped pref cast "${m[0]}" is forbidden; use typed getPref/setPref/getUserPref/clearPref directly`,
+      );
+    }
+
+    if (
+      rel !== "src/modules/deepReadEngine.ts" &&
+      /<!--\s*zab:slot:/.test(cleaned)
+    ) {
+      errors.push(
+        `${rel}: raw zab:slot HTML marker parsing is forbidden outside src/modules/deepReadEngine.ts; reuse deepReadEngine / inspectZoteroAiutoNote helpers`,
+      );
+    }
   }
 
   return errors;

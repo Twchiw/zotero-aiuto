@@ -132,9 +132,13 @@ test("checkSourcePrefAndConfigDiscipline: honors valid exemptions and comments w
     {
       path: "src/modules/special [file] (v2).ts",
       content: `
-        /* Comment mentioning Zotero.Prefs.get and zotero-aiuto@github.com */
+        /* Comment mentioning Zotero.Prefs.get and zotero-aiuto@github.com and <!-- zab:slot:x:done --> */
         const x = getPref("stream");
       `,
+    },
+    {
+      path: "src/modules/deepReadEngine.ts",
+      content: `const re = /<!-- zab:slot:([^:]+):done -->/;`,
     },
   ];
   assert.deepEqual(
@@ -150,6 +154,8 @@ test("checkSourcePrefAndConfigDiscipline: honors valid exemptions and comments w
         const id = "zotero-aiuto@github.com";
         const v = Zotero.Prefs.get(key, true);
         const w = getPref("maxRetries" as any);
+        const y = (getPref as (k: string) => unknown)("stream");
+        const z = /<!-- zab:slot:([^:]+):pending -->/;
       `,
     },
   ];
@@ -160,6 +166,8 @@ test("checkSourcePrefAndConfigDiscipline: honors valid exemptions and comments w
   assert.ok(errors.some((e) => e.includes("hardcoded prefsPrefix")));
   assert.ok(errors.some((e) => e.includes("hardcoded addonID")));
   assert.ok(errors.some((e) => e.includes("untyped literal pref bypass")));
+  assert.ok(errors.some((e) => e.includes("wrapped pref cast")));
+  assert.ok(errors.some((e) => e.includes("raw zab:slot HTML marker parsing")));
 });
 
 test("checkLlmArchitectureBoundaries: enforces ProviderRegistry isolation and provider registration parity", () => {

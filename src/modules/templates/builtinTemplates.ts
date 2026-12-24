@@ -47,6 +47,51 @@ export function cloneProcessingTemplate(
   return JSON.parse(JSON.stringify(template)) as ProcessingTemplate;
 }
 
+/**
+ * Canonical factory for a new user-created blank template.
+ */
+export function createBlankProcessingTemplate(id: string): ProcessingTemplate {
+  const defaultName = getString("settings-templates-default-new-name");
+  return {
+    id,
+    name: defaultName,
+    description: "",
+    enabled: true,
+    inputs: {
+      metadataAndAbstract: true,
+      itemFields: [],
+      extraKeys: [],
+      itemTags: false,
+      libraryAllTags: false,
+      libraryAllCollections: false,
+      attachmentFulltext: false,
+    },
+    skipRules: {
+      enabled: false,
+      logic: "OR",
+      conditions: [],
+    },
+    steps: [
+      {
+        id: "step-1",
+        name: defaultName,
+        mode: "single",
+        includeInMergedOutput: true,
+        promptTemplate: "{{title}}\n\n{{abstract}}",
+      },
+    ],
+    finalActions: [
+      {
+        type: "writeNote",
+        titleTemplate: "[AI] {{title}}",
+        writeMode: "overwrite",
+        contentSource: "merged",
+      },
+    ],
+    registerStatusColumn: true,
+  };
+}
+
 export function buildBuiltinSummaryTemplate(): ProcessingTemplate {
   return {
     id: BUILTIN_SUMMARY_TEMPLATE_ID,

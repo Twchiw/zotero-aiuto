@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import {
   classifyZoteroAiutoNote,
+  inspectZoteroAiutoNote,
   isDeepReadNote,
   isRegularSummaryNote,
 } from "../src/modules/aiNoteClassifier";
@@ -69,5 +70,73 @@ describe("AI note classifier", function () {
 
     expect(isRegularSummaryNote(tags, deepReadHtml)).to.equal(false);
     expect(isDeepReadNote(tags, deepReadHtml)).to.equal(true);
+  });
+
+  it("inspects AI note categories together with zab:slot completeness", function () {
+    const completeSlots = [
+      "<h1>Deep Read</h1>",
+      "<!-- zab:slot:ch1:done --><p>A</p><!-- zab:slot:ch1:end -->",
+      "<!-- zab:slot:ch2:done --><p>B</p><!-- zab:slot:ch2:end -->",
+    ].join("\n");
+    const incompleteSlots = [
+      "<h1>Deep Read</h1>",
+      "<!-- zab:slot:ch1:done --><p>A</p><!-- zab:slot:ch1:end -->",
+      "<!-- zab:slot:ch2:pending --><p>Waiting</p><!-- zab:slot:ch2:end -->",
+    ].join("\n");
+
+    expect(
+      inspectZoteroAiutoNote([{ tag: "AI-Summary" }], "<p>ok</p>"),
+    ).to.deep.equal({
+      category: "summary",
+      hasSlots: false,
+      isComplete: true,
+      templateIds: [],
+    });
+
+    expect(
+      inspectZoteroAiutoNote([{ tag: "AI-DeepRead" }], completeSlots),
+    ).to.deep.equal({
+      category: "deepRead",
+      hasSlots: true,
+      isComplete: true,
+      templateIds: [],
+    });
+
+    expect(
+      inspectZoteroAiutoNote([{ tag: "AI-DeepRead" }], incompleteSlots),
+    ).to.deep.equal({
+      category: "deepRead",
+      hasSlots: true,
+      isComplete: false,
+      templateIds: [],
+    });
+
+    expect(
+      inspectZoteroAiutoNote(
+        [{ tag: "AI-Template:builtin-deep-read" }],
+        incompleteSlots,
+      ),
+    ).to.deep.equal({
+      category: "template",
+      hasSlots: true,
+      isComplete: false,
+      templateIds: ["builtin-deep-read"],
+    });
+
+    expect(inspectZoteroAiutoNote([], incompleteSlots)).to.deep.equal({
+      category: "deepRead",
+      hasSlots: true,
+      isComplete: false,
+      templateIds: [],
+    });
+
+    expect(
+      inspectZoteroAiutoNote([{ tag: "reading" }], "<p>User note</p>"),
+    ).to.deep.equal({
+      category: null,
+      hasSlots: false,
+      isComplete: false,
+      templateIds: [],
+    });
   });
 });

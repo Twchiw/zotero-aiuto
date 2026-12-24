@@ -3,6 +3,7 @@ import {
   BUILTIN_AUTO_TAXONOMY_TEMPLATE_ID,
   BUILTIN_DEEP_READ_TEMPLATE_ID,
   BUILTIN_SUMMARY_TEMPLATE_ID,
+  createBlankProcessingTemplate,
   getBuiltinProcessingTemplates,
 } from "../../src/modules/templates/builtinTemplates";
 import {
@@ -699,5 +700,21 @@ describe("templateStore & builtinTemplates", function () {
         finalActions: [],
       }),
     ).to.throw();
+  });
+
+  it("createBlankProcessingTemplate produces canonical defaults without double-escaped newlines", function () {
+    const tpl = createBlankProcessingTemplate("custom-blank-1");
+    expect(tpl.id).to.equal("custom-blank-1");
+    expect(tpl.enabled).to.equal(true);
+    expect(tpl.registerStatusColumn).to.equal(true);
+    expect(tpl.skipRules).to.deep.equal({
+      enabled: false,
+      logic: "OR",
+      conditions: [],
+    });
+    expect(tpl.steps).to.have.length(1);
+    expect(tpl.steps[0].id).to.equal("step-1");
+    expect(tpl.steps[0].promptTemplate).to.equal("{{title}}\n\n{{abstract}}");
+    expect(tpl.steps[0].promptTemplate).to.not.include("\\n");
   });
 });

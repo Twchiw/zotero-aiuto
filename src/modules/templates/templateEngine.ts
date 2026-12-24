@@ -17,7 +17,11 @@ import {
 } from "../../utils/prompts";
 import { AiNoteService } from "../aiNoteService";
 import { ContentExtractor } from "../contentExtractor";
-import type { DeepReadSlot } from "../deepReadEngine";
+import {
+  extractDoneDeepReadSlotHtml,
+  isDeepReadSlotDone,
+  type DeepReadSlot,
+} from "../deepReadEngine";
 import {
   LLMEndpointManager,
   type LLMPdfProcessMode,
@@ -927,14 +931,9 @@ export function extractSlotInnerMarkdown(
   noteHtml: string,
   slotId: string,
 ): string {
-  const escaped = slotId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = noteHtml.match(
-    new RegExp(
-      `<!-- zab:slot:${escaped}:done -->\\s*([\\s\\S]*?)\\s*<!-- zab:slot:${escaped}:end -->`,
-    ),
-  );
-  if (!match?.[1]) return "";
-  const withoutSlotHeading = match[1].replace(
+  const innerHtml = extractDoneDeepReadSlotHtml(noteHtml, slotId);
+  if (!innerHtml) return "";
+  const withoutSlotHeading = innerHtml.replace(
     /^\s*<h2\b[^>]*>[\s\S]*?<\/h2>\s*/i,
     "",
   );
@@ -992,8 +991,7 @@ function isPureTaxonomyStep(
 }
 
 function isSlotDoneInHtml(noteHtml: string, slotId: string): boolean {
-  const escaped = slotId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`<!-- zab:slot:${escaped}:done -->`).test(noteHtml);
+  return isDeepReadSlotDone(noteHtml, slotId);
 }
 
 /**
