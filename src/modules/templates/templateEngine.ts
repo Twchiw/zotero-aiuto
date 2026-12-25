@@ -12,11 +12,15 @@
 import { getString } from "../../utils/locale";
 import { getPref } from "../../utils/prefs";
 import {
+  clampDeepReadChapterLimit,
   parseChapterStructureResult,
   type ChapterInfo,
 } from "../../utils/prompts";
 import { AiNoteService } from "../aiNoteService";
-import { ContentExtractor } from "../contentExtractor";
+import {
+  ContentExtractor,
+  type AnalyzableTextSource,
+} from "../contentExtractor";
 import {
   extractDoneDeepReadSlotHtml,
   isDeepReadSlotDone,
@@ -61,21 +65,38 @@ import {
 } from "./itemFieldService";
 import { evaluateSkipRules, extractNoteTitle } from "./skipRuleEngine";
 import {
+  CHAPTER_PLAN_RESPONSE_FORMAT,
+  buildChapterPlanningSystemPrompt,
+  buildChapterPlanningUserPrompt,
+  enrichChaptersWithHeadingTree,
+  isStructuredOutputUnsupportedError,
+} from "./chapterPlanner";
+import {
+  formatHeadingTreeForPlanning,
+  parseMarkdownHeadingTree,
+} from "./markdownHeadingTree";
+import {
+  appendTemplateSlotsToNoteHtml,
   buildTemplateChapterSkeletonHtml,
   extractTemplatePlanMetadata,
   fillDeepReadSlot,
+  finalizeTemplateSlotNote,
   findResumableTemplateNote,
+  getDeepReadSlotStatus,
   hasDeepReadV2Slots,
   markDeepReadSlotRunning,
   resetRunningDeepReadSlots,
   saveTemplateSkeletonNote,
   updateTemplateSlotNote,
+  upsertTemplatePlanMetadataComment,
   writeTemplateNote,
+  type AppendTemplateSlotItem,
 } from "./templateNoteWriter";
 import {
   assembleMergedOutput,
   buildChapterSectionTitle,
   buildEmptyContextSnapshot,
+  buildStepSectionTitle,
   formatIsoDate,
   formatMergedSection,
   renderTemplateString,
@@ -100,6 +121,7 @@ import type {
 interface LoadedAttachmentPayload {
   content: string;
   isBase64: boolean;
+  textSource?: AnalyzableTextSource;
 }
 
 interface SessionEndpointState {
@@ -439,6 +461,7 @@ async function extractAttachmentPayload(
   return {
     content: extracted.content,
     isBase64: extracted.isBase64,
+    textSource: extracted.textSource,
   };
 }
 
@@ -979,7 +1002,7 @@ export function extractSlotInnerMarkdown(
   const innerHtml = extractDoneDeepReadSlotHtml(noteHtml, slotId);
   if (!innerHtml) return "";
   const withoutSlotHeading = innerHtml.replace(
-    /^\s*<h2\b[^>]*>[\s\S]*?<\/h2>\s*/i,
+    /^\s*<h[23]\b[^>]*>[\s\S]*?<\/h[23]>\s*/i,
     "",
   );
   return htmlBlockToMarkdown(withoutSlotHeading);
@@ -1033,7 +1056,9 @@ function isPureStructuredJsonStep(
     const sources = [
       later.promptTemplate,
       later.sectionTitleTemplate || "",
-      later.chapterConfig?.planningPrompt || "",
+      later.chapterConfig?.planningPreference ||
+        later.chapterConfig?.planningPrompt ||
+        "",
     ];
     return sources.some(
       (tpl) =>
@@ -1173,6 +1198,59 @@ export async function executeTemplate(
   let lastResponse: LLMResponse | undefined;
   let activeResumeNote: Zotero.Item | null = resumableNote?.note || null;
   let activeResumeHtml = resumableNote?.html || "";
+  const stepPlans: Record<string, ChapterInfo[]> = {};
+  const existingPlanMeta = activeResumeHtml
+    ? extractTemplatePlanMetadata(activeResumeHtml)
+    : null;
+  if (existingPlanMeta?.stepPlans) {
+    Object.assign(stepPlans, existingPlanMeta.stepPlans);
+  }
+  const slotManagedStepIds = new Set<string>();
+  const pendingSingleStepSlots: Array<{
+    step: TemplateStep;
+    slotId: string;
+    title: string;
+    output: string;
+  }> = [];
+
+  const resolveSingleStepSlotId = (
+    stepId: string,
+    noteHtml: string,
+  ): string => {
+    const prefixed = `step_${stepId}`.replace(/[^A-Za-z0-9_-]+/g, "_");
+    if (noteHtml && getDeepReadSlotStatus(noteHtml, prefixed) !== null) {
+      return prefixed;
+    }
+    const raw = stepId.replace(/[^A-Za-z0-9_-]+/g, "_");
+    if (noteHtml && getDeepReadSlotStatus(noteHtml, raw) !== null) {
+      return raw;
+    }
+    return prefixed;
+  };
+
+  const buildUpcomingSingleSlots = (
+    currentStepIndex: number,
+    noteHtml: string,
+  ): AppendTemplateSlotItem[] => {
+    const items: AppendTemplateSlotItem[] = [];
+    for (let i = currentStepIndex + 1; i < template.steps.length; i++) {
+      const candidate = template.steps[i];
+      if (candidate.mode !== "single" || !candidate.includeInMergedOutput) {
+        continue;
+      }
+      const title =
+        buildStepSectionTitle(candidate, contextSnapshot)
+          .replace(/^#+\s*/, "")
+          .trim() || candidate.name;
+      items.push({
+        id: resolveSingleStepSlotId(candidate.id, noteHtml),
+        title,
+        headingLevel: 2,
+      });
+    }
+    return items;
+  };
+
   const totalSteps = template.steps.length;
 
   for (let stepIndex = 0; stepIndex < totalSteps; stepIndex++) {
@@ -1191,12 +1269,22 @@ export async function executeTemplate(
         );
       }
 
+      const maxChapters = clampDeepReadChapterLimit(cfg.maxChapters || 12);
+
       // 6a. 读取或规划章节结构 JSON
       let chapters: ChapterInfo[] = [];
+      let restoredFromPlanMeta = false;
       if (activeResumeHtml) {
         const planMeta = extractTemplatePlanMetadata(activeResumeHtml);
-        if (planMeta?.chapters?.length) {
+        if (planMeta?.stepPlans?.[step.id]?.length) {
+          chapters = planMeta.stepPlans[step.id];
+          restoredFromPlanMeta = true;
+        } else if (
+          planMeta?.chapters?.length &&
+          (!planMeta.stepId || planMeta.stepId === step.id)
+        ) {
           chapters = planMeta.chapters;
+          restoredFromPlanMeta = true;
         }
       }
 
@@ -1210,23 +1298,103 @@ export async function executeTemplate(
           stepId: step.id,
           stepName: step.name,
         });
-        const renderedPlanningPrompt = renderTemplateString(
-          cfg.planningPrompt,
-          contextSnapshot,
+
+        const planningPreference = cfg.planningPreference?.trim() || "";
+        const headingTree =
+          attachmentPayload?.textSource === "mineru-markdown" &&
+          !attachmentPayload.isBase64
+            ? parseMarkdownHeadingTree(attachmentPayload.content)
+            : null;
+        const headingTreeText = headingTree?.usable
+          ? formatHeadingTreeForPlanning(headingTree)
+          : "";
+        const canUseHeadingTree = Boolean(
+          headingTree?.usable && headingTreeText,
         );
-        const planningResponse = await callModelChat(session, {
-          content: buildContentInput(attachmentPayload),
-          skipOutputLanguage: true,
-          conversation: [{ role: "user", content: renderedPlanningPrompt }],
-          generation: {
-            reasoningEffort: template.generationOverrides?.reasoningEffort,
-          },
-          transport: { abortSignal: options.abortSignal },
-        });
-        lastResponse = planningResponse;
-        const parsed = parseChapterStructureResult(planningResponse.text);
-        if (parsed.source === "fallback") {
-          const preview = planningResponse.text
+
+        const runChapterPlanAttempt = async (useHeadingTree: boolean) => {
+          const systemPrompt = buildChapterPlanningSystemPrompt({
+            maxChapters,
+            planningPreference,
+            hasHeadingTree: useHeadingTree,
+          });
+          const userPrompt = buildChapterPlanningUserPrompt({
+            title: contextSnapshot.title,
+            abstract: contextSnapshot.abstract,
+            headingTreeText: useHeadingTree ? headingTreeText : undefined,
+            maxChapters,
+          });
+          const contentInput: LLMContentInput = useHeadingTree
+            ? { kind: "text", text: "" }
+            : buildContentInput(attachmentPayload);
+
+          const chatReq: LLMChatRequest = {
+            content: contentInput,
+            skipOutputLanguage: true,
+            conversation: [{ role: "user", content: userPrompt }],
+            generation: {
+              systemPrompt,
+              responseFormat: CHAPTER_PLAN_RESPONSE_FORMAT,
+              reasoningEffort: template.generationOverrides?.reasoningEffort,
+            },
+            transport: { abortSignal: options.abortSignal },
+          };
+
+          let response: LLMResponse;
+          try {
+            response = await callModelChat(session, chatReq);
+          } catch (error) {
+            if (
+              !isAbortError(error, options.abortSignal) &&
+              isStructuredOutputUnsupportedError(error)
+            ) {
+              response = await callModelChat(session, {
+                ...chatReq,
+                generation: {
+                  systemPrompt,
+                  reasoningEffort:
+                    template.generationOverrides?.reasoningEffort,
+                },
+              });
+            } else {
+              throw error;
+            }
+          }
+
+          return {
+            response,
+            parsed: parseChapterStructureResult(response.text, maxChapters),
+          };
+        };
+
+        let usedHeadingTree = false;
+        let attempt = canUseHeadingTree
+          ? await runChapterPlanAttempt(true)
+          : await runChapterPlanAttempt(false);
+
+        if (canUseHeadingTree) {
+          if (attempt.parsed.status === "chapters") {
+            usedHeadingTree = true;
+          } else {
+            attempt = await runChapterPlanAttempt(false);
+          }
+        }
+
+        lastResponse = attempt.response;
+        const parsed = attempt.parsed;
+
+        if (parsed.status === "empty") {
+          throw Object.assign(
+            new Error(getString("template-error-chapter-planning-empty")),
+            {
+              name: "TemplateChapterPlanningEmptyError",
+              suppressTaskRetry: true,
+            },
+          );
+        }
+
+        if (parsed.status === "invalid") {
+          const preview = attempt.response.text
             .replace(/\s+/g, " ")
             .trim()
             .slice(0, 400);
@@ -1237,14 +1405,69 @@ export async function executeTemplate(
             { name: "TemplateChapterPlanningError", suppressTaskRetry: true },
           );
         }
-        const maxChapters = Math.max(
-          1,
-          Math.min(24, Math.round(cfg.maxChapters || 12)),
-        );
+
         chapters = parsed.chapters.slice(0, maxChapters);
+        if (usedHeadingTree && headingTree) {
+          chapters = enrichChaptersWithHeadingTree(chapters, headingTree);
+        }
+
+        if (cfg.confirmChaptersBeforeRun === true && !restoredFromPlanMeta) {
+          options.onProgress?.({
+            stage: "chapter-confirming",
+            progress: stepBaseProgress,
+            message: getString("template-progress-chapter-confirming", {
+              args: { step: step.name },
+            }),
+            stepId: step.id,
+            stepName: step.name,
+          });
+          const request = {
+            itemTitle: contextSnapshot.title || template.name,
+            stepId: step.id,
+            stepName: step.name,
+            chapters,
+            maxChapters,
+            usedHeadingTree,
+          };
+          let confirmed: ChapterInfo[] | null = null;
+          if (options.confirmChapters) {
+            confirmed = await options.confirmChapters(request);
+          } else if (
+            typeof Zotero !== "undefined" &&
+            typeof Zotero.getMainWindow === "function"
+          ) {
+            const { openChapterConfirmDialog } = await import(
+              "../views/ChapterConfirmDialog"
+            );
+            confirmed = await openChapterConfirmDialog({
+              itemTitle: request.itemTitle,
+              stepName: request.stepName,
+              chapters: request.chapters,
+              maxChapters: request.maxChapters,
+              usedHeadingTree: request.usedHeadingTree,
+              abortSignal: options.abortSignal,
+            });
+          } else {
+            confirmed = chapters;
+          }
+
+          if (!confirmed || confirmed.length === 0) {
+            throw Object.assign(
+              new Error(getString("template-error-chapter-confirm-cancelled")),
+              { name: "AbortError", suppressTaskRetry: true },
+            );
+          }
+          chapters = confirmed;
+        }
       }
 
-      // 6b. 若启用 zab:slot 续跑且尚未创建骨架笔记，创建之
+      stepPlans[step.id] = chapters;
+
+      // 6b. 若启用 zab:slot 续跑且尚未创建骨架笔记，创建或无损补齐之
+      const stepSectionHeading = buildStepSectionTitle(step, contextSnapshot)
+        .replace(/^#+\s*/, "")
+        .trim();
+      const chapterHeadingLevel: 2 | 3 = stepSectionHeading ? 3 : 2;
       const plannedSlots: DeepReadSlot[] = chapters.map((chapter, idx) => {
         const chapterIndex = idx + 1;
         const slotId =
@@ -1264,14 +1487,16 @@ export async function executeTemplate(
           prompt: renderTemplateString(step.promptTemplate, contextSnapshot, {
             stepName: step.name,
             chapter_index: String(chapterIndex),
-            title_zh: chapter.title_zh || "",
-            title_en: chapter.title_en || "",
+            chapter_title_zh: chapter.chapter_title_zh || "",
+            chapter_title_en: chapter.chapter_title_en || "",
           }),
           phaseId: step.id,
           phaseTitle: step.name,
           phaseType:
             cfg.contextPolicy === "none" ? "independent" : "sequential_dynamic",
           status: "pending",
+          headingLevel: chapterHeadingLevel,
+          ...(stepSectionHeading ? { sectionHeading: stepSectionHeading } : {}),
         };
       });
 
@@ -1283,14 +1508,48 @@ export async function executeTemplate(
           ).trim() ||
           contextSnapshot.title ||
           template.name;
+        const upcomingSingleSlots = buildUpcomingSingleSlots(
+          stepIndex,
+          activeResumeHtml,
+        );
+        const priorSingleSlots: AppendTemplateSlotItem[] =
+          pendingSingleStepSlots.map((entry) => ({
+            id: entry.slotId,
+            title: entry.title,
+            headingLevel: 2,
+          }));
+        const allInitialSlots: AppendTemplateSlotItem[] = [
+          ...priorSingleSlots,
+          ...plannedSlots.map((slot) => ({
+            id: slot.id,
+            title: slot.title,
+            headingLevel: slot.headingLevel,
+            sectionHeading: slot.sectionHeading,
+          })),
+          ...upcomingSingleSlots,
+        ];
+
         if (!activeResumeNote || !hasDeepReadV2Slots(activeResumeHtml)) {
-          const skeletonHtml = buildTemplateChapterSkeletonHtml({
+          let skeletonHtml = buildTemplateChapterSkeletonHtml({
             title: noteTitle,
             templateId: template.id,
             stepId: step.id,
             chapters,
-            slots: plannedSlots,
+            stepPlans,
+            slots: allInitialSlots,
           });
+          for (const entry of pendingSingleStepSlots) {
+            skeletonHtml = fillDeepReadSlot(
+              skeletonHtml,
+              entry.slotId,
+              entry.output,
+              entry.title,
+              "done",
+              2,
+            );
+            slotManagedStepIds.add(entry.step.id);
+          }
+          pendingSingleStepSlots.length = 0;
           activeResumeNote = await saveTemplateSkeletonNote({
             item: parentItem,
             templateId: template.id,
@@ -1300,7 +1559,28 @@ export async function executeTemplate(
             existingNote: activeResumeNote,
           });
           activeResumeHtml = skeletonHtml;
+        } else {
+          activeResumeHtml = await updateTemplateSlotNote({
+            parentItem,
+            templateId: template.id,
+            note: activeResumeNote,
+            updater: (html) => {
+              const withSlots = appendTemplateSlotsToNoteHtml(
+                html,
+                allInitialSlots,
+              );
+              return upsertTemplatePlanMetadataComment(withSlots, {
+                templateId: template.id,
+                stepId: existingPlanMeta?.stepId || step.id,
+                chapters: existingPlanMeta?.chapters?.length
+                  ? existingPlanMeta.chapters
+                  : chapters,
+                stepPlans,
+              });
+            },
+          });
         }
+        slotManagedStepIds.add(step.id);
       }
 
       // 6c. 逐章执行（支持 contextPolicy 与可选独立章节并发）
@@ -1327,8 +1607,8 @@ export async function executeTemplate(
           {
             stepName: step.name,
             chapter_index: String(chapterIndex),
-            title_zh: chapter.title_zh || "",
-            title_en: chapter.title_en || "",
+            chapter_title_zh: chapter.chapter_title_zh || "",
+            chapter_title_en: chapter.chapter_title_en || "",
           },
         );
 
@@ -1379,14 +1659,16 @@ export async function executeTemplate(
               index: chapterIndex,
               total: chapters.length,
               title:
-                chapter.title_zh || chapter.title_en || `Ch ${chapterIndex}`,
+                chapter.chapter_title_zh ||
+                chapter.chapter_title_en ||
+                `Ch ${chapterIndex}`,
             },
           }),
           stepId: step.id,
           stepName: step.name,
           chapterIndex,
           chapterTotal: chapters.length,
-          chapterTitle: chapter.title_zh || chapter.title_en,
+          chapterTitle: chapter.chapter_title_zh || chapter.chapter_title_en,
         });
 
         if (activeResumeNote) {
@@ -1395,7 +1677,12 @@ export async function executeTemplate(
             templateId: template.id,
             note: activeResumeNote,
             updater: (html) =>
-              markDeepReadSlotRunning(html, slot.id, slot.title),
+              markDeepReadSlotRunning(
+                html,
+                slot.id,
+                slot.title,
+                chapterHeadingLevel,
+              ),
           });
         }
 
@@ -1442,6 +1729,7 @@ export async function executeTemplate(
                   chapterOutput,
                   slot.title,
                   "done",
+                  chapterHeadingLevel,
                 ),
             });
           }
@@ -1471,7 +1759,14 @@ export async function executeTemplate(
                 templateId: template.id,
                 note: activeResumeNote,
                 updater: (html) =>
-                  fillDeepReadSlot(html, slot.id, message, slot.title, "error"),
+                  fillDeepReadSlot(
+                    html,
+                    slot.id,
+                    message,
+                    slot.title,
+                    "error",
+                    chapterHeadingLevel,
+                  ),
               });
             }
           }
@@ -1500,10 +1795,13 @@ export async function executeTemplate(
         }
       }
 
-      const combinedChapterMarkdown = chapterResults
+      const chapterBlocks = chapterResults
         .map((res) => formatMergedSection(res.sectionTitle, res.output))
         .join("\n\n")
         .trim();
+      const combinedChapterMarkdown = stepSectionHeading
+        ? formatMergedSection(`## ${stepSectionHeading}`, chapterBlocks)
+        : chapterBlocks;
 
       contextSnapshot.stepOutputs[step.id] = combinedChapterMarkdown;
       contextSnapshot.previousOutput = combinedChapterMarkdown;
@@ -1538,6 +1836,7 @@ export async function executeTemplate(
         stepName: step.name,
         mode: step.mode,
         output: combinedChapterMarkdown,
+        sectionTitle: stepSectionHeading ? `## ${stepSectionHeading}` : undefined,
         includedInMergedOutput: step.includeInMergedOutput,
         chapters: chapterResults,
         actionResults: stepActionResults,
@@ -1547,6 +1846,60 @@ export async function executeTemplate(
     }
 
     // single 步骤
+    const renderedSectionTitle = buildStepSectionTitle(step, contextSnapshot);
+    const singleSlotTitle =
+      renderedSectionTitle.replace(/^#+\s*/, "").trim() || step.name;
+    const managedBySlot = Boolean(
+      slotResumeAction && step.includeInMergedOutput,
+    );
+    const singleSlotId = managedBySlot
+      ? resolveSingleStepSlotId(step.id, activeResumeHtml)
+      : "";
+
+    if (
+      managedBySlot &&
+      activeResumeNote &&
+      activeResumeHtml &&
+      isSlotDoneInHtml(activeResumeHtml, singleSlotId)
+    ) {
+      const resumedOutput = extractSlotInnerMarkdown(
+        activeResumeHtml,
+        singleSlotId,
+      );
+      slotManagedStepIds.add(step.id);
+      contextSnapshot.stepOutputs[step.id] = resumedOutput;
+      contextSnapshot.previousOutput = resumedOutput;
+      mergedEntries.push({
+        step,
+        content: resumedOutput,
+        sectionTitle: renderedSectionTitle || undefined,
+      });
+      const currentMerged = assembleMergedOutput(mergedEntries);
+      contextSnapshot.mergedOutput = currentMerged;
+      const stepActionResults = await executeActionList({
+        template,
+        item: parentItem,
+        actions: step.actions || [],
+        contextSnapshot,
+        step,
+        stepOutputs: contextSnapshot.stepOutputs,
+        mergedOutput: currentMerged,
+        response: lastResponse,
+        abortSignal: options.abortSignal,
+        actionHandlers: options.actionHandlers,
+      });
+      stepResults.push({
+        stepId: step.id,
+        stepName: step.name,
+        mode: step.mode,
+        output: resumedOutput,
+        sectionTitle: renderedSectionTitle || undefined,
+        includedInMergedOutput: step.includeInMergedOutput,
+        actionResults: stepActionResults,
+      });
+      continue;
+    }
+
     options.onProgress?.({
       stage: "step",
       progress: stepBaseProgress,
@@ -1557,33 +1910,107 @@ export async function executeTemplate(
       stepName: step.name,
     });
 
+    if (managedBySlot && activeResumeNote) {
+      activeResumeHtml = await updateTemplateSlotNote({
+        parentItem,
+        templateId: template.id,
+        note: activeResumeNote,
+        updater: (html) => {
+          const withSlot = appendTemplateSlotsToNoteHtml(html, [
+            { id: singleSlotId, title: singleSlotTitle, headingLevel: 2 },
+          ]);
+          return markDeepReadSlotRunning(
+            withSlot,
+            singleSlotId,
+            singleSlotTitle,
+            2,
+          );
+        },
+      });
+    }
+
     const renderedPrompt = renderTemplateString(
       step.promptTemplate,
       contextSnapshot,
     );
-    const renderedSectionTitle = step.sectionTitleTemplate
-      ? renderTemplateString(step.sectionTitleTemplate, contextSnapshot).trim()
-      : undefined;
 
-    const response = await callModelGenerate(session, {
-      task: "custom",
-      skipOutputLanguage: isPureStructuredJsonStep(template, step, stepIndex),
-      outputLanguage: template.outputLanguage,
-      prompt: renderedPrompt,
-      content: buildContentInput(attachmentPayload),
-      generation: template.generationOverrides,
-      transport: { abortSignal: options.abortSignal },
-      onProgress: (chunk) => options.onStreamChunk?.(chunk, step.id),
-    });
-    lastResponse = response;
-    const outputText = response.text.trim();
+    let response: LLMResponse;
+    let outputText: string;
+    try {
+      response = await callModelGenerate(session, {
+        task: "custom",
+        skipOutputLanguage: isPureStructuredJsonStep(template, step, stepIndex),
+        outputLanguage: template.outputLanguage,
+        prompt: renderedPrompt,
+        content: buildContentInput(attachmentPayload),
+        generation: template.generationOverrides,
+        transport: { abortSignal: options.abortSignal },
+        onProgress: (chunk) => options.onStreamChunk?.(chunk, step.id),
+      });
+      lastResponse = response;
+      outputText = response.text.trim();
+
+      if (managedBySlot && activeResumeNote) {
+        activeResumeHtml = await updateTemplateSlotNote({
+          parentItem,
+          templateId: template.id,
+          note: activeResumeNote,
+          updater: (html) =>
+            fillDeepReadSlot(
+              html,
+              singleSlotId,
+              outputText,
+              singleSlotTitle,
+              "done",
+              2,
+            ),
+        });
+        slotManagedStepIds.add(step.id);
+      } else if (managedBySlot) {
+        pendingSingleStepSlots.push({
+          step,
+          slotId: singleSlotId,
+          title: singleSlotTitle,
+          output: outputText,
+        });
+      }
+    } catch (error) {
+      if (managedBySlot && activeResumeNote) {
+        if (isAbortError(error, options.abortSignal)) {
+          activeResumeHtml = await updateTemplateSlotNote({
+            parentItem,
+            templateId: template.id,
+            note: activeResumeNote,
+            updater: (html) => resetRunningDeepReadSlots(html),
+          });
+        } else {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          activeResumeHtml = await updateTemplateSlotNote({
+            parentItem,
+            templateId: template.id,
+            note: activeResumeNote,
+            updater: (html) =>
+              fillDeepReadSlot(
+                html,
+                singleSlotId,
+                message,
+                singleSlotTitle,
+                "error",
+                2,
+              ),
+          });
+        }
+      }
+      throw error;
+    }
 
     contextSnapshot.stepOutputs[step.id] = outputText;
     contextSnapshot.previousOutput = outputText;
     mergedEntries.push({
       step,
       content: outputText,
-      sectionTitle: renderedSectionTitle,
+      sectionTitle: renderedSectionTitle || undefined,
     });
 
     const currentMerged = assembleMergedOutput(mergedEntries);
@@ -1607,7 +2034,7 @@ export async function executeTemplate(
       stepName: step.name,
       mode: step.mode,
       output: outputText,
-      sectionTitle: renderedSectionTitle,
+      sectionTitle: renderedSectionTitle || undefined,
       includedInMergedOutput: step.includeInMergedOutput,
       actionResults: stepActionResults,
       response,
@@ -1624,12 +2051,25 @@ export async function executeTemplate(
     message: getString("template-progress-actions"),
   });
 
-  // 若启用了 zab:slot 续跑且仅包含一个 chapter_loop 步骤，保留已逐章写入的骨架笔记而不破坏 slot 标记；
-  // 若还有额外合并内容（如第二阶段追问），则按 writeNote 策略更新同一笔记。
-  const canKeepSlotNoteAsIs =
+  // 当启用了 zab:slot 续跑且全部纳入合并输出的步骤均已由 zab:slot 骨架管理完成时，
+  // 无损收尾笔记（补齐标签、移除 AI-Incomplete、附加来源注释），不以 mergedOutput 覆盖销毁槽位与元数据。
+  const mergedSteps = template.steps.filter(
+    (step) => step.includeInMergedOutput,
+  );
+  const allMergedStepsManagedBySlots =
     Boolean(slotResumeAction && activeResumeNote) &&
-    template.steps.length === 1 &&
-    template.steps[0].mode === "chapter_loop";
+    mergedSteps.length > 0 &&
+    mergedSteps.every((step) => slotManagedStepIds.has(step.id));
+
+  if (allMergedStepsManagedBySlots && slotResumeAction && activeResumeNote) {
+    activeResumeHtml = await finalizeTemplateSlotNote({
+      parentItem,
+      templateId: template.id,
+      note: activeResumeNote,
+      noteTags: slotResumeAction.noteTags,
+      response: lastResponse,
+    });
+  }
 
   const finalActionResults = await executeActionList({
     template,
@@ -1641,7 +2081,7 @@ export async function executeTemplate(
     response: lastResponse,
     abortSignal: options.abortSignal,
     actionHandlers: options.actionHandlers,
-    skipWriteNoteAction: canKeepSlotNoteAsIs ? slotResumeAction : null,
+    skipWriteNoteAction: allMergedStepsManagedBySlots ? slotResumeAction : null,
     existingNoteOverride: activeResumeNote,
   });
 

@@ -11,17 +11,22 @@ import type { ChapterInfo } from "../../utils/prompts";
 import {
   getTemplateIdsFromNoteTags,
   hasNoteTag,
+  INCOMPLETE_NOTE_TAG,
   type NoteTag,
 } from "../aiNoteClassifier";
 import { AiNoteService } from "../aiNoteService";
 import {
+  appendTemplateSlotsToNoteHtml,
+  DEEP_READ_PLAN_META_PREFIX,
   DEEP_READ_SLOT_PREFIX,
   fillDeepReadSlot,
+  getDeepReadSlotStatus,
   hasDeepReadV2Slots,
   hasRunnableDeepReadSlots,
   markDeepReadSlotRunning,
   repairDeepReadSlotMath,
   resetRunningDeepReadSlots,
+  type AppendTemplateSlotItem,
   type DeepReadSlot,
 } from "../deepReadEngine";
 import {
@@ -52,6 +57,7 @@ export interface TemplatePlanMetadata {
   templateId: string;
   stepId: string;
   chapters: ChapterInfo[];
+  stepPlans?: Record<string, ChapterInfo[]>;
 }
 
 export interface TemplateWriteResult {
@@ -83,6 +89,68 @@ function stripLeadingDuplicateTitle(markdown: string, title: string): string {
       .trimStart();
   }
   return markdown;
+}
+
+/**
+ * 将新/旧章节条目规范化为新版 ChapterInfo（兼容既有用户旧笔记中的 title_zh / title_en）。
+ */
+function normalizePlanChapterEntry(
+  raw: unknown,
+  index: number,
+): ChapterInfo | null {
+  if (!raw || typeof raw !== "object") return null;
+  const entry = raw as Record<string, unknown>;
+  const rawZh =
+    typeof entry.chapter_title_zh === "string"
+      ? entry.chapter_title_zh
+      : typeof entry.title_zh === "string"
+        ? entry.title_zh
+        : "";
+  const rawEn =
+    typeof entry.chapter_title_en === "string"
+      ? entry.chapter_title_en
+      : typeof entry.title_en === "string"
+        ? entry.title_en
+        : "";
+  const titleZh = rawZh.trim();
+  const titleEn = rawEn.trim();
+  if (!titleZh && !titleEn) return null;
+
+  const id =
+    typeof entry.id === "string" && entry.id.trim()
+      ? entry.id.trim()
+      : `ch${index + 1}`;
+  const normalized: ChapterInfo = {
+    id,
+    chapter_title_zh: titleZh || titleEn,
+    chapter_title_en: titleEn,
+  };
+  if (Array.isArray(entry.sourceHeadingIds)) {
+    const ids = entry.sourceHeadingIds
+      .map((item) => (typeof item === "string" ? item.trim() : ""))
+      .filter(Boolean);
+    if (ids.length > 0) {
+      normalized.sourceHeadingIds = ids;
+    }
+  }
+  if (
+    typeof entry.charCount === "number" &&
+    Number.isFinite(entry.charCount) &&
+    entry.charCount >= 0
+  ) {
+    normalized.charCount = Math.round(entry.charCount);
+  }
+  return normalized;
+}
+
+function normalizePlanChapters(raw: unknown): ChapterInfo[] {
+  if (!Array.isArray(raw)) return [];
+  const result: ChapterInfo[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const normalized = normalizePlanChapterEntry(raw[i], i);
+    if (normalized) result.push(normalized);
+  }
+  return result;
 }
 
 /**
@@ -181,7 +249,26 @@ export function buildTemplatePlanMetadataComment(
 }
 
 /**
+ * 纯函数：更新或插入笔记 HTML 中的 `zab:template-plan` 元数据注释。
+ */
+export function upsertTemplatePlanMetadataComment(
+  noteHtml: string,
+  meta: TemplatePlanMetadata,
+): string {
+  const comment = buildTemplatePlanMetadataComment(meta);
+  const pattern = new RegExp(
+    `<!-- ${TEMPLATE_PLAN_META_PREFIX}:[\\s\\S]*? -->`,
+  );
+  if (pattern.test(noteHtml)) {
+    return noteHtml.replace(pattern, () => comment);
+  }
+  return `${comment}\n${noteHtml}`;
+}
+
+/**
  * 纯函数：从笔记 HTML 读取模板章节规划元数据。
+ * 兼容新版 `zab:template-plan`（chapter_title_zh/en + stepPlans）、
+ * 旧版 `zab:template-plan`（title_zh/en）以及旧版 `zab:deep-read-plan`。
  */
 export function extractTemplatePlanMetadata(
   noteHtml: string,
@@ -194,55 +281,90 @@ export function extractTemplatePlanMetadata(
     try {
       const parsed = JSON.parse(decodeURIComponent(templateMatch[1]));
       if (parsed && Array.isArray(parsed.chapters)) {
+        const stepPlans: Record<string, ChapterInfo[]> = {};
+        if (parsed.stepPlans && typeof parsed.stepPlans === "object") {
+          for (const [k, v] of Object.entries(
+            parsed.stepPlans as Record<string, unknown>,
+          )) {
+            const list = normalizePlanChapters(v);
+            if (list.length > 0) {
+              stepPlans[k] = list;
+            }
+          }
+        }
         return {
           templateId:
             typeof parsed.templateId === "string" ? parsed.templateId : "",
           stepId: typeof parsed.stepId === "string" ? parsed.stepId : "",
-          chapters: parsed.chapters,
+          chapters: normalizePlanChapters(parsed.chapters),
+          ...(Object.keys(stepPlans).length > 0 ? { stepPlans } : {}),
         };
       }
     } catch {
       return null;
     }
   }
+
+  const legacyMatch = html.match(
+    new RegExp(`<!-- ${DEEP_READ_PLAN_META_PREFIX}:([\\s\\S]*?) -->`),
+  );
+  if (legacyMatch?.[1]) {
+    try {
+      const parsed = JSON.parse(decodeURIComponent(legacyMatch[1]));
+      if (parsed && Array.isArray(parsed.chapters)) {
+        return {
+          templateId:
+            typeof parsed.templateId === "string" ? parsed.templateId : "",
+          stepId: "",
+          chapters: normalizePlanChapters(parsed.chapters),
+        };
+      }
+    } catch {
+      return null;
+    }
+  }
+
   return null;
 }
 
 /**
- * 纯函数：构造模板 `chapter_loop` 的 zab:slot 骨架笔记 HTML。
+ * 纯函数：构造模板 `chapter_loop` 与纳入合并输出步骤的统一 zab:slot 骨架笔记 HTML。
  */
 export function buildTemplateChapterSkeletonHtml(params: {
   title: string;
   templateId: string;
   stepId: string;
   chapters: ChapterInfo[];
-  slots: DeepReadSlot[];
+  stepPlans?: Record<string, ChapterInfo[]>;
+  slots: Array<DeepReadSlot | AppendTemplateSlotItem>;
 }): string {
-  const parts: string[] = [
-    buildTemplatePlanMetadataComment({
-      templateId: params.templateId,
-      stepId: params.stepId,
-      chapters: params.chapters,
-    }),
+  const meta: TemplatePlanMetadata = {
+    templateId: params.templateId,
+    stepId: params.stepId,
+    chapters: params.chapters,
+    ...(params.stepPlans && Object.keys(params.stepPlans).length > 0
+      ? { stepPlans: params.stepPlans }
+      : {}),
+  };
+  const header = [
+    buildTemplatePlanMetadataComment(meta),
     `<h1>${escapeHtml(params.title.trim() || "AI Note")}</h1>`,
-  ];
+  ].join("\n");
 
-  for (let index = 0; index < params.slots.length; index++) {
-    const slot = params.slots[index];
-    parts.push(
-      [
-        `<!-- ${TEMPLATE_SLOT_PREFIX}:${slot.id}:pending -->`,
-        `<h2>${escapeHtml(slot.title)}</h2>`,
-        `<p>${getString("deep-read-slot-waiting-placeholder")}</p>`,
-        `<!-- ${TEMPLATE_SLOT_PREFIX}:${slot.id}:end -->`,
-      ].join("\n"),
-    );
-    if (index < params.slots.length - 1) {
-      parts.push("<hr/>");
-    }
+  if (!params.slots.length) {
+    return header;
   }
 
-  return parts.join("\n");
+  const slotsHtml = appendTemplateSlotsToNoteHtml(
+    "",
+    params.slots.map((slot) => ({
+      id: slot.id,
+      title: slot.title,
+      headingLevel: slot.headingLevel,
+      sectionHeading: slot.sectionHeading,
+    })),
+  );
+  return `${header}\n${slotsHtml}`;
 }
 
 function resolveTemplateNoteTags(
@@ -275,6 +397,23 @@ function ensureNoteTags(note: Zotero.Item, tags: string[]): void {
       note.addTag(tag);
     }
   }
+}
+
+function removeIncompleteNoteTag(note: Zotero.Item): void {
+  const current = (note.getTags?.() || []) as Array<{
+    tag: string;
+    type?: number;
+  }>;
+  if (!current.some((t) => t.tag === INCOMPLETE_NOTE_TAG)) return;
+  if (typeof note.removeTag === "function") {
+    note.removeTag(INCOMPLETE_NOTE_TAG);
+    return;
+  }
+  note.setTags?.(
+    current
+      .filter((t) => t.tag !== INCOMPLETE_NOTE_TAG)
+      .map((t) => ({ tag: t.tag, type: t.type ?? 0 })),
+  );
 }
 
 async function listChildNoteRecords(
@@ -405,6 +544,48 @@ export async function updateTemplateSlotNote(params: {
 }
 
 /**
+ * 无损收尾 `zab:slot` 骨架笔记：
+ * - 确保模板标签完整
+ * - 移除 `AI-Incomplete` 标签（如有）
+ * - 可选附加 `LLMNoteMetadataService` 来源注释而不破坏 `zab:slot` 与 `zab:template-plan`
+ */
+export async function finalizeTemplateSlotNote(params: {
+  parentItem: Zotero.Item;
+  templateId: string;
+  note: Zotero.Item;
+  noteTags?: string[];
+  response?: LLMResponse | null;
+}): Promise<string> {
+  const lockScope = `template:${params.templateId}`;
+  const allTags = resolveTemplateNoteTags(params.templateId, params.noteTags);
+
+  return AiNoteService.withNoteWriteLock(
+    params.parentItem,
+    lockScope,
+    async () => {
+      let currentHtml = repairDeepReadSlotMath(
+        String(params.note.getNote?.() || ""),
+      );
+      if (
+        params.response &&
+        !currentHtml.includes("ZOTERO_AIUTO_LLM_BLOCK_BEGIN::v1::")
+      ) {
+        const metadata = LLMNoteMetadataService.fromResponse(
+          "custom",
+          params.response,
+        );
+        currentHtml = LLMNoteMetadataService.wrapHtml(currentHtml, metadata);
+      }
+      params.note.setNote(currentHtml);
+      ensureNoteTags(params.note, allTags);
+      removeIncompleteNoteTag(params.note);
+      await params.note.saveTx();
+      return currentHtml;
+    },
+  );
+}
+
+/**
  * 按模板 writeNote 动作写入笔记（复用并发写锁、Markdown 渲染与 LLM 元数据服务）。
  */
 export async function writeTemplateNote(params: {
@@ -511,10 +692,13 @@ export async function writeTemplateNote(params: {
 }
 
 export {
+  appendTemplateSlotsToNoteHtml,
   fillDeepReadSlot,
+  getDeepReadSlotStatus,
   markDeepReadSlotRunning,
   resetRunningDeepReadSlots,
   repairDeepReadSlotMath,
   hasDeepReadV2Slots,
   hasRunnableDeepReadSlots,
+  type AppendTemplateSlotItem,
 };
