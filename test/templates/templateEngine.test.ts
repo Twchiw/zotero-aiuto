@@ -7,6 +7,7 @@ import {
   extractSlotInnerMarkdown,
 } from "../../src/modules/templates/templateEngine";
 import {
+  appendTemplateSlotsToNoteHtml,
   buildTemplateChapterSkeletonHtml,
   buildTemplatePlanMetadataComment,
   extractTemplatePlanMetadata,
@@ -15,6 +16,8 @@ import {
 } from "../../src/modules/templates/templateNoteWriter";
 import {
   CHAPTER_PLAN_RESPONSE_FORMAT,
+  buildChapterPlanJsonSchema,
+  buildChapterPlanResponseFormat,
   isStructuredOutputUnsupportedError,
 } from "../../src/modules/templates/chapterPlanner";
 import { INCOMPLETE_NOTE_TAG } from "../../src/modules/aiNoteClassifier";
@@ -198,7 +201,24 @@ function installFakeZotero() {
     },
   } as unknown as typeof Zotero;
 
+  async function createNote(
+    parent: { id: number; libraryID: number },
+    html: string,
+    tags: string[] = [],
+  ) {
+    const note = new FakeZoteroItem("note");
+    note.libraryID = parent.libraryID;
+    note.parentID = parent.id;
+    note.setNote(html);
+    for (const tag of tags) {
+      note.addTag(tag);
+    }
+    await note.saveTx();
+    return note as unknown as FakeNote;
+  }
+
   return {
+    createNote,
     createPaperItem,
     createdNotes,
     itemsById,
@@ -1920,5 +1940,581 @@ describe("templateEngine", function () {
       chapter_title_zh: "老章节",
       chapter_title_en: "Old Chapter",
     });
+  });
+
+  it("enforces strict OpenAI JSON schema parity for both heading-tree and full-text planning", function () {
+    const assertStrictSchema = (node: unknown) => {
+      if (!node || typeof node !== "object") return;
+      const obj = node as Record<string, unknown>;
+      if (obj.type === "object") {
+        expect(obj.additionalProperties).to.equal(false);
+        const props = Object.keys(
+          (obj.properties || {}) as Record<string, unknown>,
+        ).sort();
+        const req = [...((obj.required || []) as string[])].sort();
+        expect(req).to.deep.equal(props);
+        for (const value of Object.values(
+          (obj.properties || {}) as Record<string, unknown>,
+        )) {
+          assertStrictSchema(value);
+        }
+      }
+      if (obj.type === "array" && obj.items) {
+        assertStrictSchema(obj.items);
+      }
+    };
+
+    const fullTextSchema = buildChapterPlanJsonSchema(false);
+    const treeSchema = buildChapterPlanJsonSchema(true);
+    assertStrictSchema(fullTextSchema);
+    assertStrictSchema(treeSchema);
+
+    const fullItems = (fullTextSchema.properties as Record<string, any>)
+      .chapters.items.properties as Record<string, unknown>;
+    const treeItems = (treeSchema.properties as Record<string, any>).chapters
+      .items.properties as Record<string, unknown>;
+    expect(Object.keys(fullItems)).to.deep.equal([
+      "id",
+      "chapter_title_zh",
+      "chapter_title_en",
+    ]);
+    expect(Object.keys(treeItems)).to.deep.equal([
+      "id",
+      "chapter_title_zh",
+      "chapter_title_en",
+      "sourceHeadingIds",
+    ]);
+    expect(buildChapterPlanResponseFormat(true).strict).to.equal(true);
+  });
+
+  it("unwraps LLMApiExhaustedError.lastError without swallowing unrelated 400s and disables retry on structured-output probe", async function () {
+    const nestedSupportedErr = {
+      name: "LLMApiExhaustedError",
+      message: "All endpoints failed",
+      lastError: {
+        name: "LLMApiCallError",
+        message: "Endpoint failed",
+        requestDiagnostics: { httpStatus: 400 },
+        originalError: {
+          message: "json_schema response_format is not enabled",
+        },
+      },
+    };
+    const wrappedCauseErr = new Error("Wrapper", {
+      cause: new Error("invalid schema for structured_output"),
+    });
+    expect(isStructuredOutputUnsupportedError(nestedSupportedErr)).to.equal(
+      true,
+    );
+    expect(isStructuredOutputUnsupportedError(wrappedCauseErr)).to.equal(true);
+
+    // Must not swallow unrelated 400 errors
+    expect(
+      isStructuredOutputUnsupportedError({
+        status: 400,
+        message: "invalid_request_error: context length exceeded",
+      }),
+    ).to.equal(false);
+    expect(
+      isStructuredOutputUnsupportedError({
+        status: 400,
+        message: "Unsupported PDF attachment",
+      }),
+    ).to.equal(false);
+    expect(
+      isStructuredOutputUnsupportedError({
+        status: 400,
+        message: "unsupported parameter: temperature",
+      }),
+    ).to.equal(false);
+
+    ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+      content: "Paper text",
+      isBase64: false,
+      kind: "pdf",
+      textSource: "zotero-pdf-text",
+    });
+
+    const retryFlags: Array<boolean | undefined> = [];
+    let callIdx = 0;
+    LLMService.chat = async (req) => {
+      callIdx++;
+      if (callIdx <= 2) {
+        retryFlags.push(req.transport?.retry);
+      }
+      if (callIdx === 1) {
+        throw nestedSupportedErr;
+      }
+      if (callIdx === 2) {
+        return {
+          text: JSON.stringify({
+            chapters: [
+              {
+                id: "ch1",
+                chapter_title_zh: "引言",
+                chapter_title_en: "Introduction",
+              },
+            ],
+          }),
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-25T00:00:00.000Z",
+          warnings: [],
+        };
+      }
+      return {
+        text: "Analysis.",
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-25T00:00:00.000Z",
+        warnings: [],
+      };
+    };
+
+    const paper = env.createPaperItem({});
+    const template: ProcessingTemplate = {
+      id: "tpl-probe-retry",
+      name: "Probe Retry",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: true,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "ch",
+          name: "Chapters",
+          mode: "chapter_loop",
+          includeInMergedOutput: true,
+          promptTemplate: "Read {{chapter_title_zh}}",
+          chapterConfig: { maxChapters: 12, contextPolicy: "none" },
+        },
+      ],
+      finalActions: [],
+    };
+    await executeTemplate(template, paper as unknown as Zotero.Item);
+    expect(retryFlags).to.deep.equal([false, undefined]);
+  });
+
+  it("overwrites existing matching note on forceOverwrite without creating duplicates, and leaves append mode non-skeleton", async function () {
+    ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+      content: "Paper text",
+      isBase64: false,
+      kind: "pdf",
+      textSource: "zotero-pdf-text",
+    });
+
+    const mockChatForOneChapter = () => {
+      let n = 0;
+      LLMService.chat = async () => {
+        n++;
+        if (n === 1) {
+          return {
+            text: JSON.stringify({
+              chapters: [
+                {
+                  id: "ch1",
+                  chapter_title_zh: "引言",
+                  chapter_title_en: "Introduction",
+                },
+              ],
+            }),
+            providerId: "openai",
+            providerName: "Mock",
+            model: "m",
+            generatedAt: "2026-12-25T00:00:00.000Z",
+            warnings: [],
+          };
+        }
+        return {
+          text: `Chapter output run ${n}`,
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-25T00:00:00.000Z",
+          warnings: [],
+        };
+      };
+    };
+
+    const paper = env.createPaperItem({});
+    const overwriteTemplate: ProcessingTemplate = {
+      id: "tpl-overwrite-resume",
+      name: "Overwrite Resume",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: true,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "ch",
+          name: "Chapters",
+          mode: "chapter_loop",
+          includeInMergedOutput: true,
+          promptTemplate: "Read {{chapter_title_zh}}",
+          chapterConfig: { maxChapters: 12, contextPolicy: "none" },
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeNote",
+          titleTemplate: "[精读] {{title}}",
+          writeMode: "overwrite",
+          contentSource: "merged",
+          enableSlotResume: true,
+        },
+      ],
+    };
+
+    mockChatForOneChapter();
+    await executeTemplate(overwriteTemplate, paper as unknown as Zotero.Item);
+    expect(paper.getNotes()).to.have.lengthOf(1);
+    const firstNoteId = paper.getNotes()[0];
+
+    // Force overwrite rerun must reuse the exact same note id
+    mockChatForOneChapter();
+    await executeTemplate(overwriteTemplate, paper as unknown as Zotero.Item, {
+      forceOverwrite: true,
+    });
+    expect(paper.getNotes()).to.have.lengthOf(1);
+    expect(paper.getNotes()[0]).to.equal(firstNoteId);
+
+    // Append mode + enableSlotResume must append to existing note without creating a skeleton note
+    const appendPaper = env.createPaperItem({ id: 22 });
+    const existing = await env.createNote(
+      appendPaper,
+      "<h1>[精读] Paper</h1><p>Old</p>",
+      [getTemplateNoteTag("tpl-append-resume")],
+    );
+    mockChatForOneChapter();
+    await executeTemplate(
+      {
+        ...overwriteTemplate,
+        id: "tpl-append-resume",
+        finalActions: [
+          {
+            type: "writeNote",
+            titleTemplate: "[精读] {{title}}",
+            writeMode: "append",
+            contentSource: "merged",
+            enableSlotResume: true,
+          },
+        ],
+      },
+      appendPaper as unknown as Zotero.Item,
+    );
+    expect(appendPaper.getNotes()).to.have.lengthOf(1);
+    expect(existing.html).to.include("Old");
+    expect(existing.html).to.not.include("zab:template-plan:");
+    expect(existing.html).to.not.include("zab:slot:");
+  });
+
+  it("preserves multi chapter_loop slot order, excludes non-merged chapter_loop, and handles step-level contentSource:step", async function () {
+    ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+      content: "Paper text",
+      isBase64: false,
+      kind: "pdf",
+      textSource: "zotero-pdf-text",
+    });
+
+    const paper = env.createPaperItem({});
+    let chatCalls = 0;
+    LLMService.chat = async () => {
+      chatCalls++;
+      if (chatCalls % 2 === 1) {
+        return {
+          text: JSON.stringify({
+            chapters: [
+              {
+                id: "ch1",
+                chapter_title_zh: `章${chatCalls}`,
+                chapter_title_en: `Ch${chatCalls}`,
+              },
+            ],
+          }),
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-25T00:00:00.000Z",
+          warnings: [],
+        };
+      }
+      return {
+        text: `Chapter body ${chatCalls}`,
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-25T00:00:00.000Z",
+        warnings: [],
+      };
+    };
+    LLMService.generate = async (req) => ({
+      text: `Single body: ${req.prompt}`,
+      providerId: "openai",
+      providerName: "Mock",
+      model: "m",
+      generatedAt: "2026-12-25T00:00:00.000Z",
+      warnings: [],
+    });
+
+    const multiLoopTemplate: ProcessingTemplate = {
+      id: "tpl-multi-loop",
+      name: "Multi Loop",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: true,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "hidden_loop",
+          name: "Hidden Loop",
+          mode: "chapter_loop",
+          includeInMergedOutput: false,
+          promptTemplate: "Scratch {{chapter_title_zh}}",
+          chapterConfig: { maxChapters: 12, contextPolicy: "none" },
+        },
+        {
+          id: "loop_a",
+          name: "Loop A",
+          mode: "chapter_loop",
+          includeInMergedOutput: true,
+          promptTemplate: "A {{chapter_title_zh}}",
+          chapterConfig: { maxChapters: 12, contextPolicy: "none" },
+        },
+        {
+          id: "mid_single",
+          name: "Mid Single",
+          mode: "single",
+          sectionTitleTemplate: "## Mid",
+          includeInMergedOutput: true,
+          promptTemplate: "MID",
+        },
+        {
+          id: "loop_b",
+          name: "Loop B",
+          mode: "chapter_loop",
+          includeInMergedOutput: true,
+          promptTemplate: "B {{chapter_title_zh}}",
+          chapterConfig: { maxChapters: 12, contextPolicy: "none" },
+        },
+        {
+          id: "end_single",
+          name: "End Single",
+          mode: "single",
+          sectionTitleTemplate: "## End",
+          includeInMergedOutput: true,
+          promptTemplate: "END",
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeNote",
+          titleTemplate: "[精读] {{title}}",
+          writeMode: "overwrite",
+          contentSource: "merged",
+          enableSlotResume: true,
+        },
+      ],
+    };
+
+    const res = await executeTemplate(
+      multiLoopTemplate,
+      paper as unknown as Zotero.Item,
+    );
+    expect(res.status).to.equal("completed");
+    expect(paper.getNotes()).to.have.lengthOf(1);
+    const html = env.createdNotes[0].html;
+    expect(html).to.not.include("hidden_loop_ch1");
+    const posA = html.indexOf("zab:slot:loop_a_ch1:done");
+    const posMid = html.indexOf("zab:slot:step_mid_single:done");
+    const posB = html.indexOf("zab:slot:loop_b_ch1:done");
+    const posEnd = html.indexOf("zab:slot:step_end_single:done");
+    expect(posA).to.be.greaterThan(-1);
+    expect(posMid).to.be.greaterThan(posA);
+    expect(posB).to.be.greaterThan(posMid);
+    expect(posEnd).to.be.greaterThan(posB);
+
+    // Step-level writeNote with contentSource: "step" manages only its target step and finalizes in place
+    const stepPaper = env.createPaperItem({ id: 30 });
+    chatCalls = 0;
+    const stepOwnedTemplate: ProcessingTemplate = {
+      ...multiLoopTemplate,
+      id: "tpl-step-owned",
+      steps: [
+        {
+          id: "target_loop",
+          name: "Target Loop",
+          mode: "chapter_loop",
+          includeInMergedOutput: true,
+          promptTemplate: "T {{chapter_title_zh}}",
+          chapterConfig: { maxChapters: 12, contextPolicy: "none" },
+          actions: [
+            {
+              type: "writeNote",
+              titleTemplate: "[单步] {{title}}",
+              noteTags: ["AI-StepNote"],
+              writeMode: "overwrite",
+              contentSource: "step",
+              stepId: "target_loop",
+              enableSlotResume: true,
+            },
+          ],
+        },
+        {
+          id: "other_single",
+          name: "Other Single",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "OTHER",
+        },
+      ],
+      finalActions: [],
+    };
+
+    const stepRes = await executeTemplate(
+      stepOwnedTemplate,
+      stepPaper as unknown as Zotero.Item,
+    );
+    expect(stepRes.status).to.equal("completed");
+    expect(stepPaper.getNotes()).to.have.lengthOf(1);
+    const stepNote = env.createdNotes[env.createdNotes.length - 1];
+    expect(stepNote.html).to.include("zab:slot:target_loop_ch1:done");
+    expect(stepNote.html).to.not.include("step_other_single");
+    expect(stepNote.tags.map((t) => t.tag)).to.include("AI-StepNote");
+    expect(stepRes.stepResults[0].actionResults[0]).to.include({
+      type: "writeNote",
+      status: "completed",
+      noteId: stepNote.id,
+      detail: "slot-resume-updated",
+    });
+  });
+
+  it("resumes legacy v2 zab:deep-read-plan notes by matching chapter_ch* slot ids without duplicating slots", async function () {
+    ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+      content: "Paper text",
+      isBase64: false,
+      kind: "pdf",
+      textSource: "zotero-pdf-text",
+    });
+
+    const paper = env.createPaperItem({});
+    const legacyPlanComment = `<!-- ${DEEP_READ_PLAN_META_PREFIX}:${encodeURIComponent(
+      JSON.stringify({
+        templateId: "tpl-legacy-resume",
+        chapters: [
+          { id: "ch1", title_zh: "旧引言", title_en: "Old Intro" },
+          { id: "ch2", title_zh: "旧方法", title_en: "Old Method" },
+        ],
+      }),
+    )} -->`;
+    const baseSkeleton = fillDeepReadSlot(
+      appendTemplateSlotsToNoteHtml(
+        `${legacyPlanComment}\n<h1>[精读] Paper</h1>`,
+        [
+          { id: "chapter_ch1", title: "1. 旧引言", headingLevel: 2 },
+          { id: "chapter_ch2", title: "2. 旧方法", headingLevel: 2 },
+        ],
+      ),
+      "chapter_ch1",
+      "Done chapter 1 body.",
+      "1. 旧引言",
+      "done",
+      2,
+    );
+    const legacyNote = await env.createNote(paper, baseSkeleton, [
+      getTemplateNoteTag("tpl-legacy-resume"),
+      INCOMPLETE_NOTE_TAG,
+    ]);
+
+    const callsSeen: Array<Array<{ role: string; content: string }>> = [];
+    LLMService.chat = async (req) => {
+      callsSeen.push(req.conversation);
+      return {
+        text: "Resumed chapter 2 body.",
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-25T00:00:00.000Z",
+        warnings: [],
+      };
+    };
+
+    const template: ProcessingTemplate = {
+      id: "tpl-legacy-resume",
+      name: "Legacy Resume",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: true,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "chapter_reading",
+          name: "逐章精读",
+          mode: "chapter_loop",
+          includeInMergedOutput: true,
+          promptTemplate: "Read {{chapter_title_zh}}",
+          chapterConfig: { maxChapters: 12, contextPolicy: "last_round" },
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeNote",
+          titleTemplate: "[精读] {{title}}",
+          writeMode: "overwrite",
+          contentSource: "merged",
+          enableSlotResume: true,
+        },
+      ],
+    };
+
+    const res = await executeTemplate(
+      template,
+      paper as unknown as Zotero.Item,
+    );
+    expect(res.status).to.equal("completed");
+    expect(res.resumed).to.equal(true);
+    expect(callsSeen).to.have.lengthOf(1);
+    expect(callsSeen[0]).to.deep.equal([
+      { role: "user", content: "Read 旧引言" },
+      { role: "assistant", content: "Done chapter 1 body." },
+      { role: "user", content: "Read 旧方法" },
+    ]);
+    expect(legacyNote.html).to.include("zab:slot:chapter_ch1:done");
+    expect(legacyNote.html).to.include("zab:slot:chapter_ch2:done");
+    expect(legacyNote.html).to.not.include("zab:slot:chapter_reading_ch1");
+    expect(legacyNote.html).to.not.include("zab:slot:chapter_reading_ch2");
+    expect(legacyNote.html).to.not.include(":pending");
+    expect(legacyNote.tags.map((t) => t.tag)).to.not.include(
+      INCOMPLETE_NOTE_TAG,
+    );
   });
 });

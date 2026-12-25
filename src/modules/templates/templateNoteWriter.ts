@@ -480,6 +480,30 @@ export async function findResumableTemplateNote(params: {
 }
 
 /**
+ * 查找 overwrite 模式下匹配的既有模板笔记，避免强制重跑或关闭跳过规则时新建重复笔记。
+ */
+export async function findMatchingTemplateNoteForOverwrite(params: {
+  item: Zotero.Item;
+  templateId: string;
+  titleTemplate: string;
+  context: TemplateContextSnapshot;
+}): Promise<Zotero.Item | null> {
+  const parentItem =
+    (await AiNoteService.resolveParentItem(params.item)) || params.item;
+  const records = await listChildNoteRecords(parentItem);
+  const templateTag = getTemplateNoteTag(params.templateId);
+  const renderedTitle =
+    renderTemplateString(params.titleTemplate, params.context).trim() ||
+    params.context.title ||
+    params.context.templateName;
+  const match = findMatchingTemplateNoteCandidate(records, {
+    renderedTitle,
+    templateTag,
+  });
+  return match?.note || null;
+}
+
+/**
  * 在写锁保护下创建或更新 `chapter_loop` 骨架笔记。
  */
 export async function saveTemplateSkeletonNote(params: {

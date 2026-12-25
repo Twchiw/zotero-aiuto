@@ -65,7 +65,7 @@ import {
 } from "./itemFieldService";
 import { evaluateSkipRules, extractNoteTitle } from "./skipRuleEngine";
 import {
-  CHAPTER_PLAN_RESPONSE_FORMAT,
+  buildChapterPlanResponseFormat,
   buildChapterPlanningSystemPrompt,
   buildChapterPlanningUserPrompt,
   enrichChaptersWithHeadingTree,
@@ -81,6 +81,7 @@ import {
   extractTemplatePlanMetadata,
   fillDeepReadSlot,
   finalizeTemplateSlotNote,
+  findMatchingTemplateNoteForOverwrite,
   findResumableTemplateNote,
   getDeepReadSlotStatus,
   hasDeepReadV2Slots,
@@ -546,22 +547,75 @@ async function callModelChat(
   return LLMService.chat(request);
 }
 
-function findSlotResumeNoteAction(
+interface SlotResumeNoteBinding {
+  action: WriteNoteAction;
+  ownerStepId?: string;
+}
+
+function findSlotResumeNoteBinding(
   template: ProcessingTemplate,
-): WriteNoteAction | null {
+): SlotResumeNoteBinding | null {
   const finalAction = template.finalActions.find(
     (action): action is WriteNoteAction =>
-      action.type === "writeNote" && action.enableSlotResume === true,
+      action.type === "writeNote" &&
+      action.enableSlotResume === true &&
+      action.writeMode !== "append",
   );
-  if (finalAction) return finalAction;
+  if (finalAction) {
+    return { action: finalAction };
+  }
   for (const step of template.steps) {
     const stepAction = (step.actions || []).find(
       (action): action is WriteNoteAction =>
-        action.type === "writeNote" && action.enableSlotResume === true,
+        action.type === "writeNote" &&
+        action.enableSlotResume === true &&
+        action.writeMode !== "append",
     );
-    if (stepAction) return stepAction;
+    if (stepAction) {
+      return { action: stepAction, ownerStepId: step.id };
+    }
   }
   return null;
+}
+
+function isStepManagedBySlotResume(
+  step: TemplateStep,
+  binding: SlotResumeNoteBinding | null,
+): boolean {
+  if (!binding) return false;
+  if (binding.action.contentSource === "step") {
+    const targetStepId = (
+      binding.action.stepId ||
+      binding.ownerStepId ||
+      ""
+    ).trim();
+    return Boolean(targetStepId && step.id === targetStepId);
+  }
+  return step.includeInMergedOutput === true;
+}
+
+function normalizeSlotId(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9_-]+/g, "_");
+}
+
+function resolveChapterSlotId(
+  stepId: string,
+  chapterId: string,
+  existingHtml: string,
+): string {
+  const candidates = [
+    normalizeSlotId(`${stepId}_${chapterId}`),
+    normalizeSlotId(`chapter_${chapterId}`),
+    normalizeSlotId(chapterId),
+  ];
+  if (existingHtml) {
+    for (const candidate of candidates) {
+      if (getDeepReadSlotStatus(existingHtml, candidate) !== null) {
+        return candidate;
+      }
+    }
+  }
+  return candidates[0];
 }
 
 function resolveActionContent(
@@ -1104,13 +1158,23 @@ export async function executeTemplate(
   );
 
   // 2. 逐章断点续跑优先于跳过规则
-  const slotResumeAction = findSlotResumeNoteAction(template);
+  const slotResumeBinding = findSlotResumeNoteBinding(template);
+  const slotResumeAction = slotResumeBinding?.action || null;
   const hasChapterLoopStep = template.steps.some(
     (step) => step.mode === "chapter_loop",
   );
+  const hasManagedChapterLoopStep = template.steps.some(
+    (step) =>
+      step.mode === "chapter_loop" &&
+      isStepManagedBySlotResume(step, slotResumeBinding),
+  );
   let resumableNote: { note: Zotero.Item; html: string } | null = null;
 
-  if (!options.forceOverwrite && slotResumeAction && hasChapterLoopStep) {
+  if (
+    !options.forceOverwrite &&
+    slotResumeAction &&
+    hasManagedChapterLoopStep
+  ) {
     resumableNote = await findResumableTemplateNote({
       item: parentItem,
       templateId: template.id,
@@ -1197,6 +1261,7 @@ export async function executeTemplate(
   let lastResponse: LLMResponse | undefined;
   let activeResumeNote: Zotero.Item | null = resumableNote?.note || null;
   let activeResumeHtml = resumableNote?.html || "";
+  let slotNoteFinalized = false;
   const stepPlans: Record<string, ChapterInfo[]> = {};
   const existingPlanMeta = activeResumeHtml
     ? extractTemplatePlanMetadata(activeResumeHtml)
@@ -1212,15 +1277,36 @@ export async function executeTemplate(
     output: string;
   }> = [];
 
+  const isSlotResumeContentReady = (
+    binding: SlotResumeNoteBinding | null,
+  ): boolean => {
+    if (!binding || !activeResumeNote) return false;
+    if (binding.action.contentSource === "step") {
+      const targetStepId = (
+        binding.action.stepId ||
+        binding.ownerStepId ||
+        ""
+      ).trim();
+      return Boolean(targetStepId && slotManagedStepIds.has(targetStepId));
+    }
+    const mergedSteps = template.steps.filter(
+      (step) => step.includeInMergedOutput,
+    );
+    return (
+      mergedSteps.length > 0 &&
+      mergedSteps.every((step) => slotManagedStepIds.has(step.id))
+    );
+  };
+
   const resolveSingleStepSlotId = (
     stepId: string,
     noteHtml: string,
   ): string => {
-    const prefixed = `step_${stepId}`.replace(/[^A-Za-z0-9_-]+/g, "_");
+    const prefixed = normalizeSlotId(`step_${stepId}`);
     if (noteHtml && getDeepReadSlotStatus(noteHtml, prefixed) !== null) {
       return prefixed;
     }
-    const raw = stepId.replace(/[^A-Za-z0-9_-]+/g, "_");
+    const raw = normalizeSlotId(stepId);
     if (noteHtml && getDeepReadSlotStatus(noteHtml, raw) !== null) {
       return raw;
     }
@@ -1231,9 +1317,18 @@ export async function executeTemplate(
     currentStepIndex: number,
     noteHtml: string,
   ): AppendTemplateSlotItem[] => {
+    if (
+      !slotResumeBinding ||
+      slotResumeBinding.action.contentSource === "step"
+    ) {
+      return [];
+    }
     const items: AppendTemplateSlotItem[] = [];
     for (let i = currentStepIndex + 1; i < template.steps.length; i++) {
       const candidate = template.steps[i];
+      if (candidate.mode === "chapter_loop") {
+        break;
+      }
       if (candidate.mode !== "single" || !candidate.includeInMergedOutput) {
         continue;
       }
@@ -1333,10 +1428,10 @@ export async function executeTemplate(
             conversation: [{ role: "user", content: userPrompt }],
             generation: {
               systemPrompt,
-              responseFormat: CHAPTER_PLAN_RESPONSE_FORMAT,
+              responseFormat: buildChapterPlanResponseFormat(useHeadingTree),
               reasoningEffort: template.generationOverrides?.reasoningEffort,
             },
-            transport: { abortSignal: options.abortSignal },
+            transport: { abortSignal: options.abortSignal, retry: false },
           };
 
           let response: LLMResponse;
@@ -1354,6 +1449,7 @@ export async function executeTemplate(
                   reasoningEffort:
                     template.generationOverrides?.reasoningEffort,
                 },
+                transport: { abortSignal: options.abortSignal },
               });
             } else {
               throw error;
@@ -1452,7 +1548,11 @@ export async function executeTemplate(
           if (!confirmed || confirmed.length === 0) {
             throw Object.assign(
               new Error(getString("template-error-chapter-confirm-cancelled")),
-              { name: "AbortError", suppressTaskRetry: true },
+              {
+                name: "AbortError",
+                suppressTaskRetry: true,
+                chapterConfirmCancelled: true,
+              },
             );
           }
           chapters = confirmed;
@@ -1462,17 +1562,22 @@ export async function executeTemplate(
       stepPlans[step.id] = chapters;
 
       // 6b. 若启用 zab:slot 续跑且尚未创建骨架笔记，创建或无损补齐之
+      const chapterManagedBySlot = isStepManagedBySlotResume(
+        step,
+        slotResumeBinding,
+      );
       const stepSectionHeading = buildStepSectionTitle(step, contextSnapshot)
         .replace(/^#+\s*/, "")
         .trim();
       const chapterHeadingLevel: 2 | 3 = stepSectionHeading ? 3 : 2;
       const plannedSlots: DeepReadSlot[] = chapters.map((chapter, idx) => {
         const chapterIndex = idx + 1;
-        const slotId =
-          `${step.id}_${chapter.id || `ch${chapterIndex}`}`.replace(
-            /[^A-Za-z0-9_-]+/g,
-            "_",
-          );
+        const chapterId = chapter.id || `ch${chapterIndex}`;
+        const slotId = resolveChapterSlotId(
+          step.id,
+          chapterId,
+          chapterManagedBySlot ? activeResumeHtml : "",
+        );
         const sectionTitle = buildChapterSectionTitle(
           step,
           chapter,
@@ -1498,7 +1603,7 @@ export async function executeTemplate(
         };
       });
 
-      if (slotResumeAction) {
+      if (chapterManagedBySlot && slotResumeAction) {
         const noteTitle =
           renderTemplateString(
             slotResumeAction.titleTemplate,
@@ -1548,13 +1653,23 @@ export async function executeTemplate(
             slotManagedStepIds.add(entry.step.id);
           }
           pendingSingleStepSlots.length = 0;
+          const overwriteTarget =
+            activeResumeNote ||
+            (slotResumeAction.writeMode === "overwrite"
+              ? await findMatchingTemplateNoteForOverwrite({
+                  item: parentItem,
+                  templateId: template.id,
+                  titleTemplate: slotResumeAction.titleTemplate,
+                  context: contextSnapshot,
+                })
+              : null);
           activeResumeNote = await saveTemplateSkeletonNote({
             item: parentItem,
             templateId: template.id,
             title: noteTitle,
             html: skeletonHtml,
             noteTags: slotResumeAction.noteTags,
-            existingNote: activeResumeNote,
+            existingNote: overwriteTarget,
           });
           activeResumeHtml = skeletonHtml;
         } else {
@@ -1611,6 +1726,7 @@ export async function executeTemplate(
         );
 
         if (
+          chapterManagedBySlot &&
           activeResumeNote &&
           activeResumeHtml &&
           isSlotDoneInHtml(activeResumeHtml, slot.id)
@@ -1669,7 +1785,7 @@ export async function executeTemplate(
           chapterTitle: chapter.chapter_title_zh || chapter.chapter_title_en,
         });
 
-        if (activeResumeNote) {
+        if (chapterManagedBySlot && activeResumeNote) {
           activeResumeHtml = await updateTemplateSlotNote({
             parentItem,
             templateId: template.id,
@@ -1715,7 +1831,7 @@ export async function executeTemplate(
             ];
           }
 
-          if (activeResumeNote) {
+          if (chapterManagedBySlot && activeResumeNote) {
             activeResumeHtml = await updateTemplateSlotNote({
               parentItem,
               templateId: template.id,
@@ -1741,7 +1857,7 @@ export async function executeTemplate(
             status: "completed",
           };
         } catch (error) {
-          if (activeResumeNote) {
+          if (chapterManagedBySlot && activeResumeNote) {
             if (isAbortError(error, options.abortSignal)) {
               activeResumeHtml = await updateTemplateSlotNote({
                 parentItem,
@@ -1811,6 +1927,31 @@ export async function executeTemplate(
       const currentMerged = assembleMergedOutput(mergedEntries);
       contextSnapshot.mergedOutput = currentMerged;
 
+      const shouldFinalizeStepOwnedSlot =
+        Boolean(
+          slotResumeBinding &&
+          slotResumeAction &&
+          activeResumeNote &&
+          slotResumeBinding.ownerStepId === step.id &&
+          step.actions?.includes(slotResumeAction),
+        ) && isSlotResumeContentReady(slotResumeBinding);
+
+      if (
+        shouldFinalizeStepOwnedSlot &&
+        !slotNoteFinalized &&
+        slotResumeAction &&
+        activeResumeNote
+      ) {
+        activeResumeHtml = await finalizeTemplateSlotNote({
+          parentItem,
+          templateId: template.id,
+          note: activeResumeNote,
+          noteTags: slotResumeAction.noteTags,
+          response: lastResponse,
+        });
+        slotNoteFinalized = true;
+      }
+
       const stepActionResults = await executeActionList({
         template,
         item: parentItem,
@@ -1822,10 +1963,9 @@ export async function executeTemplate(
         response: lastResponse,
         abortSignal: options.abortSignal,
         actionHandlers: options.actionHandlers,
-        skipWriteNoteAction:
-          slotResumeAction && step.actions?.includes(slotResumeAction)
-            ? slotResumeAction
-            : null,
+        skipWriteNoteAction: shouldFinalizeStepOwnedSlot
+          ? slotResumeAction
+          : null,
         existingNoteOverride: activeResumeNote,
       });
 
@@ -1849,12 +1989,57 @@ export async function executeTemplate(
     const renderedSectionTitle = buildStepSectionTitle(step, contextSnapshot);
     const singleSlotTitle =
       renderedSectionTitle.replace(/^#+\s*/, "").trim() || step.name;
-    const managedBySlot = Boolean(
-      slotResumeAction && step.includeInMergedOutput,
-    );
+    const managedBySlot = isStepManagedBySlotResume(step, slotResumeBinding);
     const singleSlotId = managedBySlot
       ? resolveSingleStepSlotId(step.id, activeResumeHtml)
       : "";
+
+    const runSingleStepActions = async (
+      currentMerged: string,
+      stepResponse: LLMResponse | undefined,
+    ) => {
+      const shouldFinalizeStepOwnedSlot =
+        Boolean(
+          slotResumeBinding &&
+          slotResumeAction &&
+          activeResumeNote &&
+          slotResumeBinding.ownerStepId === step.id &&
+          step.actions?.includes(slotResumeAction),
+        ) && isSlotResumeContentReady(slotResumeBinding);
+
+      if (
+        shouldFinalizeStepOwnedSlot &&
+        !slotNoteFinalized &&
+        slotResumeAction &&
+        activeResumeNote
+      ) {
+        activeResumeHtml = await finalizeTemplateSlotNote({
+          parentItem,
+          templateId: template.id,
+          note: activeResumeNote,
+          noteTags: slotResumeAction.noteTags,
+          response: stepResponse,
+        });
+        slotNoteFinalized = true;
+      }
+
+      return executeActionList({
+        template,
+        item: parentItem,
+        actions: step.actions || [],
+        contextSnapshot,
+        step,
+        stepOutputs: contextSnapshot.stepOutputs,
+        mergedOutput: currentMerged,
+        response: stepResponse,
+        abortSignal: options.abortSignal,
+        actionHandlers: options.actionHandlers,
+        skipWriteNoteAction: shouldFinalizeStepOwnedSlot
+          ? slotResumeAction
+          : null,
+        existingNoteOverride: activeResumeNote,
+      });
+    };
 
     if (
       managedBySlot &&
@@ -1876,18 +2061,10 @@ export async function executeTemplate(
       });
       const currentMerged = assembleMergedOutput(mergedEntries);
       contextSnapshot.mergedOutput = currentMerged;
-      const stepActionResults = await executeActionList({
-        template,
-        item: parentItem,
-        actions: step.actions || [],
-        contextSnapshot,
-        step,
-        stepOutputs: contextSnapshot.stepOutputs,
-        mergedOutput: currentMerged,
-        response: lastResponse,
-        abortSignal: options.abortSignal,
-        actionHandlers: options.actionHandlers,
-      });
+      const stepActionResults = await runSingleStepActions(
+        currentMerged,
+        lastResponse,
+      );
       stepResults.push({
         stepId: step.id,
         stepName: step.name,
@@ -2016,18 +2193,10 @@ export async function executeTemplate(
     const currentMerged = assembleMergedOutput(mergedEntries);
     contextSnapshot.mergedOutput = currentMerged;
 
-    const stepActionResults = await executeActionList({
-      template,
-      item: parentItem,
-      actions: step.actions || [],
-      contextSnapshot,
-      step,
-      stepOutputs: contextSnapshot.stepOutputs,
-      mergedOutput: currentMerged,
+    const stepActionResults = await runSingleStepActions(
+      currentMerged,
       response,
-      abortSignal: options.abortSignal,
-      actionHandlers: options.actionHandlers,
-    });
+    );
 
     stepResults.push({
       stepId: step.id,
@@ -2051,17 +2220,21 @@ export async function executeTemplate(
     message: getString("template-progress-actions"),
   });
 
-  // 当启用了 zab:slot 续跑且全部纳入合并输出的步骤均已由 zab:slot 骨架管理完成时，
+  // 当启用了 zab:slot 续跑且目标输出步骤均已由 zab:slot 骨架管理完成时，
   // 无损收尾笔记（补齐标签、移除 AI-Incomplete、附加来源注释），不以 mergedOutput 覆盖销毁槽位与元数据。
-  const mergedSteps = template.steps.filter(
-    (step) => step.includeInMergedOutput,
-  );
-  const allMergedStepsManagedBySlots =
-    Boolean(slotResumeAction && activeResumeNote) &&
-    mergedSteps.length > 0 &&
-    mergedSteps.every((step) => slotManagedStepIds.has(step.id));
+  const shouldFinalizeFinalSlotNote =
+    Boolean(
+      slotResumeBinding &&
+      slotResumeBinding.ownerStepId === undefined &&
+      activeResumeNote,
+    ) && isSlotResumeContentReady(slotResumeBinding);
 
-  if (allMergedStepsManagedBySlots && slotResumeAction && activeResumeNote) {
+  if (
+    shouldFinalizeFinalSlotNote &&
+    !slotNoteFinalized &&
+    slotResumeAction &&
+    activeResumeNote
+  ) {
     activeResumeHtml = await finalizeTemplateSlotNote({
       parentItem,
       templateId: template.id,
@@ -2069,6 +2242,7 @@ export async function executeTemplate(
       noteTags: slotResumeAction.noteTags,
       response: lastResponse,
     });
+    slotNoteFinalized = true;
   }
 
   const finalActionResults = await executeActionList({
@@ -2081,7 +2255,7 @@ export async function executeTemplate(
     response: lastResponse,
     abortSignal: options.abortSignal,
     actionHandlers: options.actionHandlers,
-    skipWriteNoteAction: allMergedStepsManagedBySlots ? slotResumeAction : null,
+    skipWriteNoteAction: shouldFinalizeFinalSlotNote ? slotResumeAction : null,
     existingNoteOverride: activeResumeNote,
   });
 

@@ -176,7 +176,7 @@ export function renderTemplateString(
 function stripLeadingHeadingMarkers(text: string): string {
   return text
     .trim()
-    .replace(/^#{1,6}[ \t]+/, "")
+    .replace(/^#{1,6}(?:[ \t]+|$)/, "")
     .replace(/[ \t]+#+$/, "")
     .trim();
 }
@@ -212,7 +212,7 @@ export function buildChapterSectionTitle(
   chapterIndex: number,
   context: TemplateContextSnapshot,
 ): string {
-  const hasStepHeading = Boolean(step.sectionTitleTemplate?.trim());
+  const hasStepHeading = Boolean(buildStepSectionTitle(step, context));
   const level = hasStepHeading ? 3 : 2;
   const prefix = "#".repeat(level);
   const pattern = step.chapterConfig?.chapterTitleTemplate?.trim();

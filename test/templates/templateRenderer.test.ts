@@ -142,6 +142,18 @@ describe("templateRenderer", function () {
     expect(
       buildChapterSectionTitle(stepWithSectionHeading, chapter, 1, context),
     ).to.equal("### 1. 引言");
+
+    // Empty-variable sectionTitleTemplate must not skip H2 -> H3
+    const stepEmptyRenderedHeading: TemplateStep = {
+      ...stepWithSectionHeading,
+      sectionTitleTemplate: "## {{unknownVar}}",
+    };
+    expect(buildStepSectionTitle(stepEmptyRenderedHeading, context)).to.equal(
+      "",
+    );
+    expect(
+      buildChapterSectionTitle(stepEmptyRenderedHeading, chapter, 1, context),
+    ).to.equal("## 1. 引言");
   });
 
   it("deduplicates equivalent leading headings and shifts body headings in formatMergedSection", function () {
