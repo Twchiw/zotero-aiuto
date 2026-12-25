@@ -17,6 +17,7 @@ await build({
       "zoteroItemTaxonomy",
       "taxonomyActionExecutor",
       "templateEngine",
+      "markdownHeadingTree",
       "collectionAiNoteCleaner",
       "pipelineIntegration",
     ]
