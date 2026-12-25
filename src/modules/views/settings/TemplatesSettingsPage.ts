@@ -73,6 +73,12 @@ import {
   THEME_ROOT_CLASS,
 } from "../ui/theme";
 
+const METADATA_DEPENDENT_FIELDS = new Set([
+  "abstractNote",
+  "publicationTitle",
+  "DOI",
+]);
+
 const TEMPLATES_CHANGED_EVENT = "zotero-aiuto:templates-changed";
 const AUTOSAVE_DEBOUNCE_MS = 450;
 
@@ -377,6 +383,7 @@ export class TemplatesSettingsPage {
   private extraKeyLoading = false;
   private extraKeyLoadError = false;
   private extraKeyLoadPromise: Promise<ExtraKeyOption[]> | null = null;
+  private extraKeyLoadRequestId = 0;
   private extraKeyListeners = new Set<() => void>();
   private activeFloatingClose: (() => void) | null = null;
 
@@ -391,6 +398,7 @@ export class TemplatesSettingsPage {
   private generationErrorEls = new Map<GenerationOverrideKey, HTMLElement>();
   private advancedBarHandle: CollapsedAdvancedBarHandle | null = null;
   private skipSummaryBtnEl: HTMLButtonElement | null = null;
+  private metadataChipEl: ToggleChipElement | null = null;
   private customFieldsChipEl: ToggleChipElement | null = null;
   private customFieldsSubRowEl: HTMLElement | null = null;
   private refreshCustomFieldsContent: (() => void) | null = null;
@@ -418,6 +426,7 @@ export class TemplatesSettingsPage {
   }
 
   public flushPendingSave(): void {
+    this.closeActiveFloatingPanel();
     if (this.autoSaveTimer) {
       clearTimeout(this.autoSaveTimer);
       this.autoSaveTimer = null;
@@ -432,6 +441,7 @@ export class TemplatesSettingsPage {
   }
 
   public async canLeave(): Promise<boolean> {
+    this.closeActiveFloatingPanel();
     this.flushPendingSave();
     if (!this.hasValidationError) return true;
     const confirmed = await openConfirmSheet({
@@ -486,6 +496,7 @@ export class TemplatesSettingsPage {
     this.generationErrorEls.clear();
     this.advancedBarHandle = null;
     this.skipSummaryBtnEl = null;
+    this.metadataChipEl = null;
     this.customFieldsChipEl = null;
     this.customFieldsSubRowEl = null;
     this.refreshCustomFieldsContent = null;
@@ -1253,18 +1264,21 @@ export class TemplatesSettingsPage {
     });
     pdfRow.hidden = !draft.inputs.attachmentFulltext;
 
+    const metadataChip = createToggleChip({
+      label: getString("settings-templates-input-metadata"),
+      checked: draft.inputs.metadataAndAbstract,
+      doc: this.doc,
+      onChange: (checked) => {
+        draft.inputs.metadataAndAbstract = checked;
+        this.saveImmediately();
+      },
+    });
+    this.metadataChipEl = metadataChip;
+
     const chipRow = createHtmlElement(this.doc, "div", {
       className: "ai-tpl-v2-chip-row",
       children: [
-        createToggleChip({
-          label: getString("settings-templates-input-metadata"),
-          checked: draft.inputs.metadataAndAbstract,
-          doc: this.doc,
-          onChange: (checked) => {
-            draft.inputs.metadataAndAbstract = checked;
-            this.saveImmediately();
-          },
-        }),
+        metadataChip,
         createToggleChip({
           label: getString("settings-templates-v2-chip-pdf"),
           checked: draft.inputs.attachmentFulltext,
@@ -3769,7 +3783,8 @@ export class TemplatesSettingsPage {
         buildStepSelectOptions(action.sourceStepId, true),
         action.sourceStepId || "",
         (val) => {
-          action.sourceStepId = val || undefined;
+          action.sourceStepId = val || "";
+          delete action.stepId;
           this.saveImmediately();
         },
         this.doc,
@@ -3850,8 +3865,16 @@ export class TemplatesSettingsPage {
           ],
           mapping.targetType,
           (val) => {
-            mapping.targetType =
-              val === "extraKey" ? "extraKey" : "standardField";
+            const nextType = val === "extraKey" ? "extraKey" : "standardField";
+            mapping.targetType = nextType;
+            if (
+              nextType === "standardField" &&
+              !listStandardFieldOptions().some(
+                (opt) => opt.name === mapping.fieldName,
+              )
+            ) {
+              mapping.fieldName = "";
+            }
             this.saveImmediately();
             this.render();
           },
@@ -3876,7 +3899,7 @@ export class TemplatesSettingsPage {
                 },
                 () => this.saveImmediately(),
                 `act-fld-map-name-${idx}-${mIdx}`,
-                draft.inputs.extraKeys,
+                () => draft.inputs.extraKeys,
               );
 
         const writeModeSelect = createSelect(
@@ -3970,7 +3993,16 @@ export class TemplatesSettingsPage {
       ],
       action.targetType,
       (val) => {
-        action.targetType = val === "extraKey" ? "extraKey" : "standardField";
+        const nextType = val === "extraKey" ? "extraKey" : "standardField";
+        action.targetType = nextType;
+        if (
+          nextType === "standardField" &&
+          !listStandardFieldOptions().some(
+            (opt) => opt.name === action.fieldName,
+          )
+        ) {
+          action.fieldName = "";
+        }
         this.saveImmediately();
         this.render();
       },
@@ -3995,7 +4027,7 @@ export class TemplatesSettingsPage {
             },
             () => this.saveImmediately(),
             `act-fld-name-final-${idx}`,
-            draft.inputs.extraKeys,
+            () => draft.inputs.extraKeys,
           );
 
     const modeSelect = createSelect(
@@ -4121,6 +4153,8 @@ export class TemplatesSettingsPage {
   ): Promise<ExtraKeyOption[]> {
     const libraryID = this.getUserLibraryId();
     if (libraryID === null) {
+      this.extraKeyLoadRequestId++;
+      this.extraKeyLoadPromise = null;
       this.extraKeyOptionsCache = [];
       this.extraKeyLoading = false;
       this.extraKeyLoadError = false;
@@ -4139,21 +4173,31 @@ export class TemplatesSettingsPage {
       clearLibraryExtraKeysCache(libraryID);
     }
 
+    const requestId = ++this.extraKeyLoadRequestId;
     this.extraKeyLoading = true;
     this.extraKeyLoadError = false;
     this.notifyExtraKeyListeners();
 
     const task = listLibraryExtraKeys(libraryID, { forceRefresh })
       .then((options) => {
+        if (this.extraKeyLoadRequestId !== requestId) {
+          return this.extraKeyOptionsCache || [];
+        }
         this.extraKeyOptionsCache = Array.isArray(options) ? options : [];
         this.extraKeyLoadError = false;
         return this.extraKeyOptionsCache;
       })
       .catch(() => {
+        if (this.extraKeyLoadRequestId !== requestId) {
+          return this.extraKeyOptionsCache || [];
+        }
         this.extraKeyLoadError = true;
         return this.extraKeyOptionsCache || [];
       })
       .finally(() => {
+        if (this.extraKeyLoadRequestId !== requestId) {
+          return;
+        }
         if (this.extraKeyLoadPromise === task) {
           this.extraKeyLoadPromise = null;
         }
@@ -4208,11 +4252,15 @@ export class TemplatesSettingsPage {
       maxWidth?: number;
       matchAnchorWidth?: boolean;
       className?: string;
+      ariaTarget?: HTMLElement;
+      focusTarget?: HTMLElement;
       onClose?: () => void;
     },
   ): () => void {
     this.closeActiveFloatingPanel();
 
+    const ariaTarget = options?.ariaTarget ?? anchor;
+    const focusTarget = options?.focusTarget ?? ariaTarget;
     const win = this.doc.defaultView || null;
     const panel = createHtmlElement(this.doc, "div", {
       className: options?.className
@@ -4226,6 +4274,7 @@ export class TemplatesSettingsPage {
     const detach = () => {
       this.doc.removeEventListener("mousedown", onOutsideClick, true);
       this.doc.removeEventListener("keydown", onKeyDown, true);
+      this.doc.removeEventListener("scroll", onScroll, true);
       win?.removeEventListener?.("resize", onResize);
     };
 
@@ -4236,7 +4285,7 @@ export class TemplatesSettingsPage {
         this.activeFloatingClose = null;
       }
       detach();
-      anchor.setAttribute("aria-expanded", "false");
+      ariaTarget.setAttribute("aria-expanded", "false");
       if (panel.parentNode) {
         panel.parentNode.removeChild(panel);
       }
@@ -4244,6 +4293,11 @@ export class TemplatesSettingsPage {
     };
 
     const onOutsideClick = (e: Event) => {
+      if (closed) return;
+      if (!anchor.isConnected) {
+        close();
+        return;
+      }
       const target = e.target as Node | null;
       if (target && (panel.contains(target) || anchor.contains(target))) {
         return;
@@ -4252,15 +4306,38 @@ export class TemplatesSettingsPage {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (closed) return;
+      if (!anchor.isConnected) {
+        close();
+        return;
+      }
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
         close();
-        anchor.focus?.();
+        focusTarget.focus?.();
       }
     };
 
+    const onScroll = (e: Event) => {
+      if (closed) return;
+      if (!anchor.isConnected) {
+        close();
+        return;
+      }
+      const target = e.target as Node | null;
+      if (target && (target === panel || panel.contains(target))) {
+        return;
+      }
+      close();
+    };
+
     const onResize = () => {
+      if (closed) return;
+      if (!anchor.isConnected) {
+        close();
+        return;
+      }
       close();
     };
 
@@ -4306,10 +4383,11 @@ export class TemplatesSettingsPage {
       panel.style.left = `${Math.round(left)}px`;
     }
 
-    anchor.setAttribute("aria-expanded", "true");
+    ariaTarget.setAttribute("aria-expanded", "true");
     this.activeFloatingClose = close;
     this.doc.addEventListener("mousedown", onOutsideClick, true);
     this.doc.addEventListener("keydown", onKeyDown, true);
+    this.doc.addEventListener("scroll", onScroll, true);
     if (win && typeof win.addEventListener === "function") {
       win.addEventListener("resize", onResize);
     }
@@ -4998,7 +5076,7 @@ export class TemplatesSettingsPage {
     onInput: (next: string) => void,
     onCommit: () => void,
     idSuffix: string,
-    pinnedKeys: string[],
+    getPinnedKeys: () => string[],
   ): HTMLElement {
     const wrap = createHtmlElement(this.doc, "div", {
       className: "ai-tpl-extra-combo",
@@ -5135,7 +5213,7 @@ export class TemplatesSettingsPage {
         const { pinned, others } = mergeExtraKeyCandidates(
           this.extraKeyOptionsCache || [],
           configured,
-          pinnedKeys,
+          getPinnedKeys(),
         );
         const filteredPinned = pinned.filter((entry) =>
           matchesSearchQuery(query, entry.key),
@@ -5195,12 +5273,12 @@ export class TemplatesSettingsPage {
         minWidth: 230,
         maxWidth: 340,
         matchAnchorWidth: true,
+        ariaTarget: toggleBtn,
+        focusTarget: toggleBtn,
         onClose: () => {
           this.extraKeyListeners.delete(listener);
-          toggleBtn.setAttribute("aria-expanded", "false");
         },
       });
-      toggleBtn.setAttribute("aria-expanded", "true");
 
       panelBody.append(header, listWrap);
       void this.ensureLibraryExtraKeysLoaded(false);
@@ -5284,16 +5362,38 @@ export class TemplatesSettingsPage {
     const listWrap = createHtmlElement(this.doc, "div", {
       className: "ai-tpl-float-picker__list ai-tpl-insert-panel__list",
     });
+    const fieldsListWrap = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-insert-panel__fields-list",
+    });
+    const extraHeader = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-float-picker__group-header",
+      children: [
+        createHtmlElement(this.doc, "span", {
+          className: "ai-tpl-float-picker__group-label",
+          textContent: getString("settings-templates-v2-vars-group-extra"),
+        }),
+        refreshBtn,
+      ],
+    });
+    const customExtraRow = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-insert-panel__custom-extra",
+      children: [customExtraInput, customExtraBtn],
+    });
+    const extraListWrap = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-insert-panel__extra-list",
+    });
+    listWrap.append(fieldsListWrap, extraHeader, customExtraRow, extraListWrap);
 
     const renderContent = () => {
-      listWrap.textContent = "";
+      fieldsListWrap.textContent = "";
+      extraListWrap.textContent = "";
 
       // Group 1: Standard fields
       const matchedFields = standardOptions.filter((opt) =>
         matchesSearchQuery(query, opt.label, opt.name, opt.shortVariable),
       );
       if (matchedFields.length > 0) {
-        listWrap.appendChild(
+        fieldsListWrap.appendChild(
           createHtmlElement(this.doc, "div", {
             className: "ai-tpl-float-picker__group-label",
             textContent: getString("settings-templates-v2-vars-group-fields"),
@@ -5329,34 +5429,25 @@ export class TemplatesSettingsPage {
                 skipSave: true,
               });
             }
+            const enabledMetadata =
+              METADATA_DEPENDENT_FIELDS.has(opt.name) &&
+              !draft.inputs.metadataAndAbstract;
+            if (enabledMetadata) {
+              draft.inputs.metadataAndAbstract = true;
+              this.metadataChipEl?.setChecked(true, false);
+            }
             insertTextAtCursor(textarea, token, onInserted);
+            if (enabledMetadata) {
+              this.saveImmediately();
+            }
           });
-          listWrap.appendChild(btn);
+          fieldsListWrap.appendChild(btn);
         }
       }
 
       // Group 2: Extra keys
-      const extraHeader = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-float-picker__group-header",
-        children: [
-          createHtmlElement(this.doc, "span", {
-            className: "ai-tpl-float-picker__group-label",
-            textContent: getString("settings-templates-v2-vars-group-extra"),
-          }),
-          refreshBtn,
-        ],
-      });
-      listWrap.appendChild(extraHeader);
-
-      listWrap.appendChild(
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-insert-panel__custom-extra",
-          children: [customExtraInput, customExtraBtn],
-        }),
-      );
-
       if (this.extraKeyLoading) {
-        listWrap.appendChild(
+        extraListWrap.appendChild(
           createHtmlElement(this.doc, "div", {
             className: "ai-tpl-col-empty",
             textContent: getString("settings-templates-v2-extra-loading"),
@@ -5366,7 +5457,7 @@ export class TemplatesSettingsPage {
       }
 
       if (this.extraKeyLoadError) {
-        listWrap.appendChild(
+        extraListWrap.appendChild(
           createHtmlElement(this.doc, "div", {
             className: "ai-tpl-col-empty ai-tpl-extra-picker__error",
             textContent: getString("settings-templates-v2-extra-error"),
@@ -5408,11 +5499,11 @@ export class TemplatesSettingsPage {
           ev.stopPropagation();
           insertExtraKey(entry.key);
         });
-        listWrap.appendChild(btn);
+        extraListWrap.appendChild(btn);
       }
 
       if (extraCandidates.length === 0 && !this.extraKeyLoadError) {
-        listWrap.appendChild(
+        extraListWrap.appendChild(
           createHtmlElement(this.doc, "div", {
             className: "ai-tpl-col-empty",
             textContent: getString(

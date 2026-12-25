@@ -358,14 +358,14 @@ describe("itemFieldService", function () {
       ...prevZotero,
       Items: {
         getAll: async (
-          _libId: number,
+          _libId?: number,
           onlyTopLevel?: boolean,
           includeDeleted?: boolean,
-          asArray?: boolean,
+          asIDs?: boolean,
         ) => {
           expect(onlyTopLevel).to.equal(true);
           expect(includeDeleted).to.equal(false);
-          expect(asArray).to.equal(true);
+          expect(asIDs).to.equal(false);
           getAllCalls++;
           return mockItems;
         },
@@ -390,10 +390,76 @@ describe("itemFieldService", function () {
       clearLibraryExtraKeysCache(1);
       await listLibraryExtraKeys(1);
       expect(getAllCalls).to.equal(3);
+
+      // Defensive: synchronous Zotero.Item[] return scans properly and ignores bare ID numbers
+      clearLibraryExtraKeysCache(2);
+      globalThis.Zotero = {
+        ...prevZotero,
+        Items: {
+          getAll: (
+            _libId?: number,
+            onlyTopLevel?: boolean,
+            includeDeleted?: boolean,
+            asIDs?: boolean,
+          ) => {
+            expect(onlyTopLevel).to.equal(true);
+            expect(includeDeleted).to.equal(false);
+            expect(asIDs).to.equal(false);
+            return [
+              12345 as unknown as Zotero.Item,
+              {
+                deleted: false,
+                isRegularItem: () => true,
+                getField: (name: string) =>
+                  name === "extra" ? "SyncKey: ok" : "",
+              } as unknown as Zotero.Item,
+            ];
+          },
+        },
+      } as unknown as typeof Zotero;
+      const syncScanned = await listLibraryExtraKeys(2);
+      expect(syncScanned).to.deep.equal([{ key: "SyncKey", count: 1 }]);
     } finally {
       clearLibraryExtraKeysCache();
       globalThis.Zotero = prevZotero;
     }
+  });
+
+  it("handles multi-paragraph Extra values with blank lines without truncation or orphan lines on overwrite", function () {
+    const base = "Citation Key: k1\nSummary: old\nNext: keep";
+    const written = updateExtraKeyValue(
+      base,
+      "Summary",
+      "第一段\n\n第二段",
+      "overwrite",
+    );
+    expect(written).to.equal(
+      "Citation Key: k1\nSummary: 第一段\n  第二段\nNext: keep",
+    );
+    expect(readExtraKeyValue(written, "Summary")).to.equal("第一段\n第二段");
+
+    const overwritten = updateExtraKeyValue(
+      written,
+      "Summary",
+      "已更新",
+      "overwrite",
+    );
+    expect(overwritten).to.equal(
+      "Citation Key: k1\nSummary: 已更新\nNext: keep",
+    );
+
+    const writtenWhitespaceBlank = updateExtraKeyValue(
+      overwritten,
+      "Summary",
+      "段落A\n   \n\n段落B",
+      "overwrite",
+    );
+    expect(writtenWhitespaceBlank).to.equal(
+      "Citation Key: k1\nSummary: 段落A\n  段落B\nNext: keep",
+    );
+    expect(readExtraKeyValue(writtenWhitespaceBlank, "Summary")).to.equal(
+      "段落A\n段落B",
+    );
   });
 
   it("normalizes JSON field values and parses plain JSON objects strictly", function () {

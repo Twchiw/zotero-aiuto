@@ -322,11 +322,11 @@ export async function listLibraryExtraKeys(
       Zotero?: {
         Items?: {
           getAll?: (
-            libraryID: number,
+            libraryID?: number,
             onlyTopLevel?: boolean,
             includeDeleted?: boolean,
-            asArray?: boolean,
-          ) => Promise<Zotero.Item[]>;
+            asIDs?: boolean,
+          ) => Promise<Zotero.Item[]> | Zotero.Item[];
         };
       };
     }
@@ -336,7 +336,7 @@ export async function listLibraryExtraKeys(
     return [];
   }
 
-  const allItems = await itemsApi.getAll(libraryID, true, false, true);
+  const allItems = await itemsApi.getAll(libraryID, true, false, false);
   const extraTexts: string[] = [];
   for (const item of allItems || []) {
     if (
@@ -559,7 +559,13 @@ function formatExtraEntryLines(key: string, value: string): string[] {
   if (!cleanValue) {
     return [`${key}:`];
   }
-  const valueLines = cleanValue.split("\n");
+  const valueLines = cleanValue
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() !== "");
+  if (valueLines.length === 0) {
+    return [`${key}:`];
+  }
   if (valueLines.length === 1) {
     return [`${key}: ${valueLines[0]}`];
   }

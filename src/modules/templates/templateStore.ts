@@ -216,10 +216,10 @@ function normalizeAction(raw: unknown): TemplateAction | null {
         typeof raw.stepId === "string" && raw.stepId.trim()
           ? raw.stepId.trim()
           : "";
-      const sourceStepId =
-        typeof raw.sourceStepId === "string" && raw.sourceStepId.trim()
-          ? raw.sourceStepId.trim()
-          : stepId;
+      const hasExplicitSourceStepId = raw.sourceStepId !== undefined;
+      const rawSourceStepId =
+        typeof raw.sourceStepId === "string" ? raw.sourceStepId.trim() : "";
+      const sourceStepId = hasExplicitSourceStepId ? rawSourceStepId : stepId;
       const mappings: WriteFieldMapping[] | undefined = Array.isArray(
         raw.mappings,
       )

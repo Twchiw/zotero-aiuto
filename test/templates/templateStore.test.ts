@@ -895,5 +895,29 @@ describe("templateStore & builtinTemplates", function () {
     if (defaulted.type === "writeField") {
       expect(defaulted.mode).to.equal("text");
     }
+
+    const explicitEmptySource = importTemplatesFromJson(
+      JSON.stringify({
+        ...jsonImported,
+        finalActions: [
+          {
+            type: "writeField",
+            mode: "json",
+            targetType: "standardField",
+            fieldName: "shortTitle",
+            writeMode: "overwrite",
+            contentSource: "step",
+            stepId: "extract",
+            sourceStepId: "",
+            mappings: [],
+          },
+        ],
+      }),
+    )[0].finalActions[0];
+
+    expect(explicitEmptySource.type).to.equal("writeField");
+    if (explicitEmptySource.type === "writeField") {
+      expect(explicitEmptySource.sourceStepId).to.equal("");
+    }
   });
 });

@@ -260,6 +260,7 @@ function loadPageModule(options = {}) {
     { key: "Method", count: 8 },
     { key: "Citation Key", count: 5 },
   ];
+  let listLibraryExtraKeysImpl = options.listLibraryExtraKeysImpl || null;
 
   const templatesStore = [
     {
@@ -652,6 +653,9 @@ function loadPageModule(options = {}) {
               libId,
               forceRefresh: Boolean(opts.forceRefresh),
             });
+            if (listLibraryExtraKeysImpl) {
+              return listLibraryExtraKeysImpl(libId, opts);
+            }
             return libraryExtraKeys.map(clone);
           },
         };
@@ -695,6 +699,9 @@ function loadPageModule(options = {}) {
     clearedExtraCacheLibs,
     setLibraryExtraKeys: (next) => {
       libraryExtraKeys = next;
+    },
+    setListLibraryExtraKeysImpl: (impl) => {
+      listLibraryExtraKeysImpl = impl;
     },
   };
 }
@@ -1519,4 +1526,367 @@ test("Builtin metadata extract template renders JSON mapping table with 3 rows",
     container.querySelector("#setting-act-fld-map-name-0-2").value,
     "Method",
   );
+});
+
+test("Step 3 pinned Extra keys stay live without switching templates", async () => {
+  const { TemplatesSettingsPage, document, body } = loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  // Add a writeField action (text mode, defaults to extraKey)
+  const addFieldBtn = container
+    .querySelectorAll(".ai-tpl-v2-out-add .ai-btn")
+    .find(
+      (btn) =>
+        btn.querySelector("span")?.textContent ===
+        "settings-templates-action-add-field",
+    );
+  assert.ok(addFieldBtn);
+  addFieldBtn.click();
+
+  // Open Step 1 custom fields and add a new Extra key without switching templates
+  const customFieldsChip = container
+    .querySelectorAll(".ai-toggle-chip")
+    .find(
+      (chip) =>
+        chip.querySelector(".ai-toggle-chip__label")?.textContent ===
+        "settings-templates-v2-chip-custom-fields",
+    );
+  customFieldsChip.click();
+
+  const extraInput = container.querySelector("#setting-tpl-extra-keys-input");
+  extraInput.value = "LivePinnedA";
+  container
+    .querySelectorAll(".ai-tpl-extra-picker__add-row .ai-btn")[0]
+    .click();
+
+  const openStep3Extra = async () => {
+    const trigger = container.querySelector(".ai-tpl-extra-combo__trigger");
+    trigger.click();
+    await new Promise((r) => setTimeout(r, 10));
+    return body
+      .querySelectorAll(".ai-tpl-float-picker__option")
+      .filter((el) => el.classList.contains("is-pinned"))
+      .map((el) => el.getAttribute("data-extra-key"));
+  };
+
+  assert.deepEqual(await openStep3Extra(), ["LivePinnedA"]);
+  // Close dropdown
+  container.querySelector(".ai-tpl-extra-combo__trigger").click();
+
+  // Remove LivePinnedA in Step 1 without switching templates and re-open Step 3 dropdown
+  const removeBtn = container.querySelector(
+    '.ai-tpl-extra-picker [data-extra-key="LivePinnedA"] .ai-tpl-col-chip__remove',
+  );
+  assert.ok(removeBtn);
+  removeBtn.click();
+
+  assert.equal((await openStep3Extra()).includes("LivePinnedA"), false);
+});
+
+test("Floating panel closes on canLeave and external scroll, ignores internal scroll, and restores Escape focus to trigger button", async () => {
+  const { TemplatesSettingsPage, document, body } = loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  const addFieldBtn = container
+    .querySelectorAll(".ai-tpl-v2-out-add .ai-btn")
+    .find(
+      (btn) =>
+        btn.querySelector("span")?.textContent ===
+        "settings-templates-action-add-field",
+    );
+  addFieldBtn.click();
+
+  const wrap = container.querySelector(".ai-tpl-extra-combo");
+  const toggleBtn = container.querySelector(".ai-tpl-extra-combo__trigger");
+  let toggleFocusCount = 0;
+  toggleBtn.focus = () => {
+    toggleFocusCount++;
+  };
+
+  // Open Extra combo floating panel
+  toggleBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  let panel = body.querySelector(".ai-tpl-float-panel");
+  assert.ok(panel);
+  assert.equal(wrap.getAttribute("aria-expanded"), null);
+  assert.equal(toggleBtn.getAttribute("aria-expanded"), "true");
+
+  // Internal scroll inside panel does NOT close panel
+  const internalScroll = new Event("scroll", { bubbles: false });
+  Object.defineProperty(internalScroll, "target", { value: panel });
+  document.dispatchEvent(internalScroll);
+  assert.ok(body.querySelector(".ai-tpl-float-panel"));
+
+  // External scroll closes panel
+  const externalScroll = new Event("scroll", { bubbles: false });
+  Object.defineProperty(externalScroll, "target", { value: body });
+  document.dispatchEvent(externalScroll);
+  assert.equal(body.querySelector(".ai-tpl-float-panel"), null);
+  assert.equal(toggleBtn.getAttribute("aria-expanded"), "false");
+
+  // Escape restores focus to toggleBtn
+  const focusBeforeEsc = toggleFocusCount;
+  toggleBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(body.querySelector(".ai-tpl-float-panel"));
+  const escEvent = new Event("keydown", { cancelable: true });
+  escEvent.key = "Escape";
+  document.dispatchEvent(escEvent);
+  assert.equal(body.querySelector(".ai-tpl-float-panel"), null);
+  assert.equal(toggleFocusCount - focusBeforeEsc, 1);
+
+  // canLeave() cleans up open floating panel
+  toggleBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(body.querySelector(".ai-tpl-float-panel"));
+  const canLeave = await page.canLeave();
+  assert.equal(canLeave, true);
+  assert.equal(body.querySelector(".ai-tpl-float-panel"), null);
+  assert.equal(toggleBtn.getAttribute("aria-expanded"), "false");
+});
+
+test("Library Extra key loader guards stale async responses against newer refresh requests", async () => {
+  const { TemplatesSettingsPage, document, body, setListLibraryExtraKeysImpl } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  const deferreds = [];
+  setListLibraryExtraKeysImpl(
+    () =>
+      new Promise((resolve, reject) => {
+        deferreds.push({ resolve, reject });
+      }),
+  );
+
+  // Open custom fields and start first (slow) scan
+  const customFieldsChip = container
+    .querySelectorAll(".ai-toggle-chip")
+    .find(
+      (chip) =>
+        chip.querySelector(".ai-toggle-chip__label")?.textContent ===
+        "settings-templates-v2-chip-custom-fields",
+    );
+  customFieldsChip.click();
+  container.querySelector(".ai-tpl-extra-picker__browse-btn").click();
+  assert.equal(deferreds.length, 1);
+
+  // Trigger a second (newer) forceRefresh before first resolves
+  const refreshBtn = container.querySelector(
+    ".ai-tpl-extra-picker__panel .ai-tpl-col-picker__header .ai-btn",
+  );
+  assert.ok(refreshBtn);
+  refreshBtn.click();
+  assert.equal(deferreds.length, 2);
+
+  // Resolve newer request first
+  deferreds[1].resolve([{ key: "NewKey", count: 7 }]);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(
+    container.querySelector(
+      '.ai-tpl-extra-picker__panel [data-extra-key="NewKey"]',
+    ),
+  );
+
+  // Resolve stale first request afterwards -> must NOT overwrite NewKey
+  deferreds[0].resolve([{ key: "StaleKey", count: 1 }]);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(
+    container.querySelector(
+      '.ai-tpl-extra-picker__panel [data-extra-key="NewKey"]',
+    ),
+  );
+  assert.equal(
+    container.querySelector(
+      '.ai-tpl-extra-picker__panel [data-extra-key="StaleKey"]',
+    ),
+    null,
+  );
+});
+
+test("Switching targetType to standardField clears illegal fieldName and clearing JSON sourceStepId removes stepId", () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  // Text mode: add writeField, set extraKey name to non-standard, then switch to standardField
+  const addFieldBtn = container
+    .querySelectorAll(".ai-tpl-v2-out-add .ai-btn")
+    .find(
+      (btn) =>
+        btn.querySelector("span")?.textContent ===
+        "settings-templates-action-add-field",
+    );
+  addFieldBtn.click();
+
+  const textNameInput = container.querySelector(
+    "#setting-act-fld-name-final-1",
+  );
+  textNameInput.value = "CustomExtraKey";
+  textNameInput.dispatchEvent(new Event("input"));
+  page.flushPendingSave();
+  assert.equal(
+    templatesStore.find((t) => t.id === "builtin-summary").finalActions[1]
+      .fieldName,
+    "CustomExtraKey",
+  );
+
+  container
+    .querySelectorAll("#setting-act-fld-target-final-1 .ai-select__option")[0]
+    .click();
+  assert.equal(
+    templatesStore.find((t) => t.id === "builtin-summary").finalActions[1]
+      .fieldName,
+    "",
+  );
+
+  // Switch to JSON mode, set mapping fieldName to illegal Extra key, switch mapping to standardField -> cleared
+  const segItems = container.querySelectorAll(
+    ".ai-tpl-v2-wf-mode-switch .ai-segmented__item",
+  );
+  segItems[1].click();
+
+  const mapNameInput = container.querySelector("#setting-act-fld-map-name-1-0");
+  mapNameInput.value = "AnotherCustomKey";
+  mapNameInput.dispatchEvent(new Event("input"));
+  page.flushPendingSave();
+  container
+    .querySelectorAll("#setting-act-fld-map-target-1-0 .ai-select__option")[0]
+    .click();
+  assert.equal(
+    templatesStore.find((t) => t.id === "builtin-summary").finalActions[1]
+      .mappings[0].fieldName,
+    "",
+  );
+
+  // Changing JSON sourceStepId deletes redundant stepId; clearing keeps explicit ""
+  const tpl = templatesStore.find((t) => t.id === "builtin-summary");
+  tpl.finalActions[1].stepId = "summary";
+  page.selectTemplate("builtin-deep-read");
+  page.selectTemplate("builtin-summary");
+
+  // Select a real step in JSON sourceStepSelect -> clears redundant stepId
+  const summaryStepOpt = container
+    .querySelectorAll("#setting-act-fld-source-step-final-1 .ai-select__option")
+    .find((opt) => opt.getAttribute("data-value") === "summary");
+  assert.ok(summaryStepOpt);
+  summaryStepOpt.click();
+  let savedAction = templatesStore.find((t) => t.id === "builtin-summary")
+    .finalActions[1];
+  assert.equal(savedAction.sourceStepId, "summary");
+  assert.equal("stepId" in savedAction, false);
+
+  // Add a second step, switch sourceStepId to it, confirm stepId stays absent
+  container.querySelectorAll(".ai-tpl-v2-card__head .ai-btn")[0].click();
+  const addedStepId = templatesStore.find((t) => t.id === "builtin-summary")
+    .steps[1].id;
+  templatesStore.find(
+    (t) => t.id === "builtin-summary",
+  ).finalActions[1].stepId = "legacy-step";
+  page.selectTemplate("builtin-deep-read");
+  page.selectTemplate("builtin-summary");
+  const addedStepOpt = container
+    .querySelectorAll("#setting-act-fld-source-step-final-1 .ai-select__option")
+    .find((opt) => opt.getAttribute("data-value") === addedStepId);
+  assert.ok(addedStepOpt);
+  addedStepOpt.click();
+  savedAction = templatesStore.find((t) => t.id === "builtin-summary")
+    .finalActions[1];
+  assert.equal(savedAction.sourceStepId, addedStepId);
+  assert.equal("stepId" in savedAction, false);
+
+  // Explicit empty option clears sourceStepId to "" and deletes redundant stepId
+  const tplEmpty = templatesStore.find((t) => t.id === "builtin-summary");
+  tplEmpty.finalActions[1].sourceStepId = "";
+  tplEmpty.finalActions[1].stepId = "legacy-step";
+  page.selectTemplate("builtin-deep-read");
+  page.selectTemplate("builtin-summary");
+  const noneOpt = container
+    .querySelectorAll("#setting-act-fld-source-step-final-1 .ai-select__option")
+    .find((opt) => opt.getAttribute("data-value") === "");
+  assert.ok(noneOpt);
+  noneOpt.click();
+  savedAction = templatesStore.find((t) => t.id === "builtin-summary")
+    .finalActions[1];
+  assert.equal(savedAction.sourceStepId, "");
+  assert.equal("stepId" in savedAction, false);
+});
+
+test("Insert panel preserves customExtraInput node across async Extra key loading", async () => {
+  const { TemplatesSettingsPage, document, body, setListLibraryExtraKeysImpl } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  let resolveScan;
+  setListLibraryExtraKeysImpl(
+    () =>
+      new Promise((resolve) => {
+        resolveScan = resolve;
+      }),
+  );
+
+  container.querySelector(".ai-tpl-v2-vars-insert-btn").click();
+  const inputBefore = body.querySelector("#setting-tpl-insert-custom-extra");
+  assert.ok(inputBefore);
+  inputBefore.value = "KeepMe";
+
+  resolveScan([{ key: "AsyncLoadedKey", count: 3 }]);
+  await new Promise((r) => setTimeout(r, 10));
+
+  const inputAfter = body.querySelector("#setting-tpl-insert-custom-extra");
+  assert.strictEqual(inputAfter, inputBefore);
+  assert.equal(inputAfter.value, "KeepMe");
+  assert.ok(body.querySelector('[data-insert-extra="AsyncLoadedKey"]'));
+});
+
+test("Inserting metadata-dependent short variables auto-enables metadataAndAbstract chip and saves", async () => {
+  for (const fieldName of ["abstractNote", "publicationTitle", "DOI"]) {
+    const { TemplatesSettingsPage, document, body, templatesStore } =
+      loadPageModule();
+    templatesStore.find(
+      (t) => t.id === "builtin-summary",
+    ).inputs.metadataAndAbstract = false;
+
+    const container = document.createElement("div");
+    body.appendChild(container);
+    const page = new TemplatesSettingsPage(container);
+    page.render();
+
+    const metadataChip = container
+      .querySelectorAll(".ai-toggle-chip")
+      .find(
+        (chip) =>
+          chip.querySelector(".ai-toggle-chip__label")?.textContent ===
+          "settings-templates-input-metadata",
+      );
+    assert.ok(metadataChip);
+    assert.equal(metadataChip.getAttribute("aria-pressed"), "false");
+
+    container.querySelector(".ai-tpl-v2-vars-insert-btn").click();
+    await new Promise((r) => setTimeout(r, 10));
+    const opt = body.querySelector(`[data-insert-field="${fieldName}"]`);
+    assert.ok(opt);
+    opt.click();
+
+    assert.equal(
+      templatesStore.find((t) => t.id === "builtin-summary").inputs
+        .metadataAndAbstract,
+      true,
+    );
+    assert.equal(metadataChip.getAttribute("aria-pressed"), "true");
+  }
 });
