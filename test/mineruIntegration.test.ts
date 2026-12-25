@@ -228,8 +228,14 @@ describe("MinerU service selection and extraction", function () {
     expect(await PDFExtractor.extractTextFromItem(paper, "mineru")).to.equal(
       markdown,
     );
-    expect(requests).to.have.length(1);
-    expect(saveCount).to.equal(1);
+    expect(
+      await PDFExtractor.extractTextWithMetaFromItem(paper, "mineru"),
+    ).to.deep.equal({
+      content: markdown,
+      source: "mineru-markdown",
+    });
+    expect(requests).to.have.length(2);
+    expect(saveCount).to.equal(2);
     expect(savedAssets).to.deep.equal([
       { relativePath: "images/figure.png", data: imageBytes },
     ]);
@@ -376,6 +382,22 @@ describe("MinerU service selection and extraction", function () {
             message.includes("1/1"),
         ),
       ).to.equal(true);
+      const metaResult = await PDFExtractor.extractTextWithMetaFromItem(
+        paper,
+        "mineru",
+      );
+      expect(metaResult).to.deep.equal({
+        content: "recovered text",
+        source: "zotero-pdf-text",
+      });
+      const directResult = await PDFExtractor.extractTextWithMetaFromItem(
+        paper,
+        "text",
+      );
+      expect(directResult).to.deep.equal({
+        content: "recovered text",
+        source: "zotero-pdf-text",
+      });
     } finally {
       PDFExtractor.extractTextFromPDF = original;
     }

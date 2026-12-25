@@ -122,6 +122,13 @@ function extractionHost({
       calls.modes.push(mode);
       return "PDF_TEXT";
     },
+    extractTextWithMetaFromItem: async (_item, mode) => {
+      calls.modes.push(mode);
+      return {
+        content: "PDF_TEXT",
+        source: mode === "mineru" ? "mineru-markdown" : "zotero-pdf-text",
+      };
+    },
     extractTextFromAttachment: async () => "PDF_TEXT",
     cleanText: (text) => text.replace(/\s+/g, " ").trim(),
     truncateText: (text) => text.slice(0, 100000),
@@ -350,12 +357,14 @@ test("PDF stays preferred and preserves its selected input policy on old and new
     );
     assert.equal(base64.content, "PDF_BASE64");
     assert.equal(base64.isBase64, true);
+    assert.equal(base64.textSource, "pdf-base64");
     const text = await h.ContentExtractor.extractAnalyzableContentFromItem(
       h.item,
       false,
       "mineru",
     );
     assert.equal(text.content, "PDF_TEXT");
+    assert.equal(text.textSource, "mineru-markdown");
     assert.deepEqual(h.calls.modes, ["mineru"]);
     assert.deepEqual(h.calls.imports, []);
   }
@@ -386,6 +395,7 @@ test("the oldest EPUB is available to scanning and read as text under every PDF 
     );
     assert.equal(result.attachment, older);
     assert.equal(result.kind, "epub");
+    assert.equal(result.textSource, "epub-text");
     assert.equal(result.isBase64, false);
     assert.match(result.content, /Second chapter/);
   }
