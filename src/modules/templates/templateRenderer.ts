@@ -3,6 +3,7 @@
  */
 
 import type { ChapterInfo } from "../../utils/prompts";
+import { shiftMarkdownHeadingLevels } from "../deepReadEngine";
 import type { TemplateContextSnapshot, TemplateStep } from "./types";
 
 const TEMPLATE_VARIABLE_RE =
@@ -114,10 +115,10 @@ function resolveVariableValue(
       return context.stepName ?? "";
     case "chapter_index":
       return context.chapter_index ?? "";
-    case "title_zh":
-      return context.title_zh ?? "";
-    case "title_en":
-      return context.title_en ?? "";
+    case "chapter_title_zh":
+      return context.chapter_title_zh ?? "";
+    case "chapter_title_en":
+      return context.chapter_title_en ?? "";
     default:
       break;
   }
@@ -172,8 +173,38 @@ export function renderTemplateString(
   });
 }
 
+function stripLeadingHeadingMarkers(text: string): string {
+  return text
+    .trim()
+    .replace(/^#{1,6}[ \t]+/, "")
+    .replace(/[ \t]+#+$/, "")
+    .trim();
+}
+
+function normalizeHeadingComparisonText(text: string): string {
+  return stripLeadingHeadingMarkers(text).replace(/\s+/g, " ").toLowerCase();
+}
+
 /**
- * 渲染章节标题（用于 chapter_loop 步骤的 sectionTitleTemplate）。
+ * 渲染步骤级标题（规范化为 H2，空模板返回空字符串）。
+ */
+export function buildStepSectionTitle(
+  step: TemplateStep,
+  context: TemplateContextSnapshot,
+): string {
+  const pattern = step.sectionTitleTemplate?.trim();
+  if (!pattern) return "";
+  const rendered = renderTemplateString(pattern, context, {
+    stepName: step.name,
+  }).trim();
+  const clean = stripLeadingHeadingMarkers(rendered);
+  return clean ? `## ${clean}` : "";
+}
+
+/**
+ * 渲染章节标题（仅读取 `step.chapterConfig.chapterTitleTemplate`）。
+ * 若步骤级 `step.sectionTitleTemplate` 非空，章节标题规范化为 `###`（H3）；
+ * 若步骤级标题为空，章节标题规范化为 `##`（H2）。
  */
 export function buildChapterSectionTitle(
   step: TemplateStep,
@@ -181,29 +212,35 @@ export function buildChapterSectionTitle(
   chapterIndex: number,
   context: TemplateContextSnapshot,
 ): string {
-  const pattern = step.sectionTitleTemplate?.trim();
-  const titleZh = chapter.title_zh?.trim() || chapter.title_en?.trim() || "";
-  const titleEn = chapter.title_en?.trim() || "";
+  const hasStepHeading = Boolean(step.sectionTitleTemplate?.trim());
+  const level = hasStepHeading ? 3 : 2;
+  const prefix = "#".repeat(level);
+  const pattern = step.chapterConfig?.chapterTitleTemplate?.trim();
+  const titleZh =
+    chapter.chapter_title_zh?.trim() || chapter.chapter_title_en?.trim() || "";
+  const titleEn = chapter.chapter_title_en?.trim() || "";
   const fallbackTitle =
     titleZh && titleEn && titleZh !== titleEn
       ? `${chapterIndex}. ${titleZh} (${titleEn})`
       : `${chapterIndex}. ${titleZh || titleEn || `Chapter ${chapterIndex}`}`;
 
   if (!pattern) {
-    return `### ${fallbackTitle}`;
+    return `${prefix} ${fallbackTitle}`;
   }
 
   const rendered = renderTemplateString(pattern, context, {
     stepName: step.name,
     chapter_index: String(chapterIndex),
-    title_zh: titleZh,
-    title_en: titleEn,
+    chapter_title_zh: titleZh,
+    chapter_title_en: titleEn,
   }).trim();
-  return rendered || `### ${fallbackTitle}`;
+  const clean = stripLeadingHeadingMarkers(rendered);
+  return `${prefix} ${clean || fallbackTitle}`;
 }
 
 /**
  * 根据步骤标题模板与内容组装单步合并块。
+ * - 若 sectionTitle 为 ATX 标题，先去重等价重复首行，再将正文标题下移至 level + 1 以上。
  */
 export function formatMergedSection(
   sectionTitle: string | undefined,
@@ -217,12 +254,41 @@ export function formatMergedSection(
   if (!cleanContent) {
     return cleanTitle;
   }
-  // 如果标题已出现在正文第一行且完全一致，则不重复叠加
-  const firstLine = cleanContent.split(/\r?\n/, 1)[0].trim();
-  if (firstLine === cleanTitle) {
-    return cleanContent;
+
+  const headingMatch = cleanTitle.match(/^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?$/);
+  if (!headingMatch) {
+    const firstLine = cleanContent.split(/\r?\n/, 1)[0].trim();
+    if (firstLine === cleanTitle) {
+      return cleanContent;
+    }
+    return `${cleanTitle}\n\n${cleanContent}`;
   }
-  return `${cleanTitle}\n\n${cleanContent}`;
+
+  const level = headingMatch[1].length;
+  const targetComparable = normalizeHeadingComparisonText(headingMatch[2]);
+  const lines = cleanContent.split(/\r?\n/);
+  const firstNonEmptyIdx = lines.findIndex((line) => line.trim().length > 0);
+  let body = cleanContent;
+  if (firstNonEmptyIdx !== -1) {
+    const firstLineMatch = lines[firstNonEmptyIdx]
+      .trim()
+      .match(/^#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?$/);
+    if (
+      firstLineMatch &&
+      normalizeHeadingComparisonText(firstLineMatch[1]) === targetComparable
+    ) {
+      body = lines
+        .slice(firstNonEmptyIdx + 1)
+        .join("\n")
+        .trim();
+    }
+  }
+
+  if (!body) {
+    return cleanTitle;
+  }
+  const shiftedBody = shiftMarkdownHeadingLevels(body, Math.min(6, level + 1));
+  return `${cleanTitle}\n\n${shiftedBody}`;
 }
 
 /**

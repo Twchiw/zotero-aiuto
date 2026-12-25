@@ -1,23 +1,12 @@
-import deepReadPromptDefaults from "../defaults/prompts/deep-read.json";
-import { getString } from "./locale";
-
 /**
  * ================================================================
  * AI 提示词配置管理模块
  * ================================================================
  *
- * 本模块集中管理所有与 AI 提示词相关的配置和逻辑
- *
- * 主要职责:
- * 1. 定义和维护默认的论文总结提示词模板
- * 2. 提供提示词构建和格式化工具函数
- * 3. 提供提示词构建和格式化工具函数
- * 4. 确保提示词的一致性和可维护性
- *
- * 设计理念:
- * - 集中管理:所有提示词相关代码集中在此模块,便于修改和维护
- * - 灵活扩展:提供工具函数,支持动态构建提示词
- * - 国际化友好:提示词结构清晰,易于翻译和本地化
+ * 本模块集中管理：
+ * 1. 默认论文总结提示词与系统角色提示词
+ * 2. 提示词构建与默认值比较工具
+ * 3. 逐章精读章节结构定义与三态 JSON 解析器
  *
  * @module prompts
  * @author AI-Butler Team
@@ -25,78 +14,17 @@ import { getString } from "./locale";
 
 /**
  * 默认的论文总结提示词模板
- *
- * 此模板定义了 AI 生成论文总结的详细指令
- *
- * 模板结构:
- * 1. 角色定义:明确 AI 的身份和专业能力
- * 2. 任务说明:详细描述需要 AI 完成的工作
- *    - 全文核心摘要:一段式高度概括
- *    - 分章节详细解析:结构化的深入分析
- *    - 创新性与局限性评估:批判性思维评价
- * 3. 输出要求:规范输出格式和语言风格
- *
- * 设计原则:
- * - 指令明确:避免歧义,确保 AI 理解任务
- * - 结构化输出:便于用户快速理解论文内容
- * - 深度与广度兼顾:既有宏观概括,又有细节分析
- * - 批判性思维:不仅总结,还要评价创新点和局限性
- *
- * 使用场景:
- * - 用户首次安装插件时的默认提示词
- * - 用户重置提示词设置时的参考模板
- * - 提示词版本升级时的新版本内容
- *
- * @const {string} DEFAULT_SUMMARY_PROMPT 默认提示词文本
  */
 export const DEFAULT_SUMMARY_PROMPT = `帮我用中文讲一下这篇论文，讲的越详细越好，我有这个领域的通用基础，但是没有这个小方向的基础。输出的时候只包含关于论文的讲解，不要包含寒暄的内容。开始时先用一段话总结这篇论文的核心内容。`;
 
 /**
  * 系统角色提示词
- *
- * 在与大模型的对话中,系统角色定义了 AI 助手的基本身份和行为准则
- *
- * 作用:
- * - 设定 AI 的总体定位和态度
- * - 影响 AI 的回复风格和专业度
- * - 提供稳定的行为基线
- *
- * 当前设定:
- * - 定位为学术助理,强调专业性和辅助性
- * - 保持简洁,避免过度约束 AI 的创造力
- *
- * @const {string} SYSTEM_ROLE_PROMPT 系统角色定义
  */
 export const SYSTEM_ROLE_PROMPT =
   "You are a helpful academic assistant. 如果有公式，应该用$内联公式$和$$行间公式$$格式。";
 
 /**
  * 构建完整的用户消息
- *
- * 将用户自定义的提示词和论文全文组合成完整的 API 请求消息
- *
- * 消息结构:
- * 1. 用户提示词:定义任务和输出要求
- * 2. 论文全文:包裹在 XML 标签中,清晰标识内容边界
- *
- * 技术细节:
- * - 使用 <Paper> XML 标签包裹论文内容
- * - XML 标签帮助 AI 识别论文正文的起止位置
- * - 避免论文内容干扰提示词指令的解析
- *
- * @param prompt 用户自定义的提示词模板
- * @param text 论文全文内容
- * @returns 格式化后的完整消息文本
- *
- * @example
- * ```typescript
- * const message = buildUserMessage(
- *   getDefaultSummaryPrompt(),
- *   paperFullText
- * );
- * // 输出:
- * // "帮我用中文讲一下这篇论文...\n\n<Paper>\n论文内容...\n</Paper>"
- * ```
  */
 export function buildUserMessage(prompt: string, text: string): string {
   return `${prompt}
@@ -108,21 +36,6 @@ ${text}
 
 /**
  * 获取默认的总结提示词
- *
- * 简单的封装函数,返回默认提示词常量
- *
- * 设计目的:
- * - 提供统一的访问接口
- * - 便于未来扩展(如动态提示词选择)
- * - 提高代码可读性
- *
- * @returns 默认提示词文本
- *
- * @example
- * ```typescript
- * const prompt = getDefaultSummaryPrompt();
- * setPref("summaryPrompt", prompt);
- * ```
  */
 export function getDefaultSummaryPrompt(): string {
   return DEFAULT_SUMMARY_PROMPT;
@@ -139,571 +52,162 @@ export function getConfiguredSummaryPrompt(value?: string): string {
 }
 
 // ================================================================
-// AI \u7cbe\u8bfb v2 \u63d0\u793a\u8bcd\u76f8\u5173\u529f\u80fd
+// 逐章精读章节结构与三态解析契约
 // ================================================================
-
-export interface MultiRoundPromptItem {
-  id: string;
-  title: string;
-  prompt: string;
-  order: number;
-}
 
 export interface ChapterInfo {
   id: string;
-  title_zh: string;
-  title_en: string;
+  chapter_title_zh: string;
+  chapter_title_en: string;
+  sourceHeadingIds?: string[];
+  charCount?: number;
 }
 
-export type ChapterParseSource = "json" | "regex" | "manual" | "fallback";
+export type ChapterParseStatus = "chapters" | "empty" | "invalid";
+export type ChapterParseSource = "json" | "regex" | "invalid";
 
 export interface ChapterParseResult {
+  status: ChapterParseStatus;
   chapters: ChapterInfo[];
   source: ChapterParseSource;
 }
 
 export type DeepReadSlotStatus = "pending" | "running" | "done" | "error";
-export type MultiRoundPhaseType = "sequential_dynamic" | "independent";
-export type MultiRoundContextStrategy = "full_history" | "last_round";
 
-export interface MultiRoundSequentialDynamicPhase {
-  id: string;
-  title: string;
-  type: "sequential_dynamic";
-  description: string;
-  contextStrategy: MultiRoundContextStrategy;
-  planningPrompt: string;
-  fixedPrompts: MultiRoundPromptItem[];
-  chapterTemplate: string;
-  maxChapters?: number;
-}
-
-export interface MultiRoundIndependentPhase {
-  id: string;
-  title: string;
-  type: "independent";
-  description: string;
-  parallelizable: boolean;
-  maxConcurrency: number;
-  prompts: MultiRoundPromptItem[];
-}
-
-export type MultiRoundPromptPhase =
-  MultiRoundSequentialDynamicPhase | MultiRoundIndependentPhase;
-
-export const MULTI_ROUND_PROMPT_TEMPLATE_SCHEMA =
-  "zotero-aiuto.multi-round-prompt-template";
-export const MULTI_ROUND_PROMPT_TEMPLATE_EXPORT_VERSION = 2;
 export const DEFAULT_DEEP_READ_CHAPTER_LIMIT = 12;
-export const MAX_DEEP_READ_CHAPTER_LIMIT = 12;
+export const MAX_DEEP_READ_CHAPTER_LIMIT = 24;
 
-export interface MultiRoundPromptTemplate {
-  id: string;
-  name: string;
-  description: string;
-  version: number;
-  phases: MultiRoundPromptPhase[];
-  prompts: MultiRoundPromptItem[];
-}
-
-export interface MultiRoundPromptTemplateExport {
-  schema: typeof MULTI_ROUND_PROMPT_TEMPLATE_SCHEMA;
-  version: typeof MULTI_ROUND_PROMPT_TEMPLATE_EXPORT_VERSION;
-  exportedAt: string;
-  template: MultiRoundPromptTemplate;
-}
-
-export type SummaryMode = "single" | "deepRead";
-
-type DeepReadPromptText = string | string[];
-
-interface DeepReadSequentialDynamicPhaseDefaults extends Omit<
-  MultiRoundSequentialDynamicPhase,
-  "planningPrompt" | "chapterTemplate"
-> {
-  planningPrompt?: string;
-  planningPromptLines?: string[];
-  chapterTemplate?: string;
-  chapterTemplateLines?: string[];
-}
-
-type DeepReadPromptPhaseDefaults =
-  DeepReadSequentialDynamicPhaseDefaults | MultiRoundIndependentPhase;
-
-interface DeepReadPromptTemplateDefaults extends Omit<
-  MultiRoundPromptTemplate,
-  "phases"
-> {
-  phases: DeepReadPromptPhaseDefaults[];
-}
-
-interface DeepReadPromptDefaults {
-  chapterFallbacks: ChapterInfo[];
-  template: DeepReadPromptTemplateDefaults;
-}
-
-function joinPromptLines(value: DeepReadPromptText | undefined): string {
-  if (Array.isArray(value)) {
-    return value.join("\n");
+export function clampDeepReadChapterLimit(
+  maxChapters: number = DEFAULT_DEEP_READ_CHAPTER_LIMIT,
+): number {
+  if (!Number.isFinite(maxChapters)) {
+    return DEFAULT_DEEP_READ_CHAPTER_LIMIT;
   }
-  return value ?? "";
-}
-
-function normalizeDeepReadPromptTemplate(
-  defaults: DeepReadPromptDefaults,
-): MultiRoundPromptTemplate {
-  return {
-    ...defaults.template,
-    phases: defaults.template.phases.map((phase) => {
-      if (phase.type !== "sequential_dynamic") {
-        return phase;
-      }
-      const {
-        planningPrompt,
-        planningPromptLines,
-        chapterTemplate,
-        chapterTemplateLines,
-        ...phaseBase
-      } = phase;
-      return {
-        ...phaseBase,
-        planningPrompt: joinPromptLines(planningPromptLines ?? planningPrompt),
-        chapterTemplate: joinPromptLines(
-          chapterTemplateLines ?? chapterTemplate,
-        ),
-      };
-    }),
-  };
-}
-
-const DEEP_READ_PROMPT_DEFAULTS =
-  deepReadPromptDefaults as DeepReadPromptDefaults;
-
-export const DEFAULT_CHAPTER_FALLBACKS: ChapterInfo[] =
-  DEEP_READ_PROMPT_DEFAULTS.chapterFallbacks;
-
-export const DEFAULT_MULTI_ROUND_PROMPT_TEMPLATE: MultiRoundPromptTemplate =
-  normalizeDeepReadPromptTemplate(DEEP_READ_PROMPT_DEFAULTS);
-
-const defaultChapterReadingPhase =
-  DEFAULT_MULTI_ROUND_PROMPT_TEMPLATE.phases.find(
-    (phase): phase is MultiRoundSequentialDynamicPhase =>
-      phase.type === "sequential_dynamic",
-  );
-
-export const DEFAULT_MULTI_ROUND_PLANNING_PROMPT =
-  defaultChapterReadingPhase?.planningPrompt ?? "";
-
-export const DEFAULT_MULTI_ROUND_CHAPTER_TEMPLATE =
-  defaultChapterReadingPhase?.chapterTemplate ?? "";
-
-export function getDefaultMultiRoundPromptTemplate(): MultiRoundPromptTemplate {
-  return cloneMultiRoundPromptTemplate(DEFAULT_MULTI_ROUND_PROMPT_TEMPLATE);
-}
-
-export function getBuiltinMultiRoundPromptTemplates(): MultiRoundPromptTemplate[] {
-  return [getDefaultMultiRoundPromptTemplate()];
-}
-
-export function parseMultiRoundPromptTemplates(
-  jsonStr: string | undefined,
-): MultiRoundPromptTemplate[] {
-  if (!jsonStr || !jsonStr.trim()) {
-    return [];
-  }
-  try {
-    const parsed = JSON.parse(jsonStr);
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-    return parsed.reduce<MultiRoundPromptTemplate[]>((templates, entry) => {
-      try {
-        templates.push(normalizeMultiRoundPromptTemplate(entry));
-      } catch {
-        // Skip invalid custom templates without breaking the settings page.
-      }
-      return templates;
-    }, []);
-  } catch {
-    return [];
-  }
-}
-
-export function mergeMultiRoundPromptTemplates(
-  builtinTemplates: MultiRoundPromptTemplate[],
-  customTemplates: MultiRoundPromptTemplate[],
-): MultiRoundPromptTemplate[] {
-  const templatesById = new Map<string, MultiRoundPromptTemplate>();
-  [...builtinTemplates, ...customTemplates].forEach((template) => {
-    templatesById.set(template.id, cloneMultiRoundPromptTemplate(template));
-  });
-  return Array.from(templatesById.values());
-}
-
-export function createMultiRoundPromptTemplateExport(
-  template: MultiRoundPromptTemplate,
-  exportedAt: string = new Date().toISOString(),
-): MultiRoundPromptTemplateExport {
-  return {
-    schema: MULTI_ROUND_PROMPT_TEMPLATE_SCHEMA,
-    version: MULTI_ROUND_PROMPT_TEMPLATE_EXPORT_VERSION,
-    exportedAt,
-    template: normalizeMultiRoundPromptTemplate(template),
-  };
-}
-
-export function serializeMultiRoundPromptTemplate(
-  template: MultiRoundPromptTemplate,
-): string {
-  return JSON.stringify(
-    createMultiRoundPromptTemplateExport(template),
-    null,
-    2,
+  return Math.max(
+    1,
+    Math.min(MAX_DEEP_READ_CHAPTER_LIMIT, Math.round(maxChapters)),
   );
 }
 
-export function parseMultiRoundPromptTemplateExport(
-  jsonStr: string,
-): MultiRoundPromptTemplate {
-  const parsed = JSON.parse(jsonStr);
-  if (!isRecord(parsed)) {
-    throw new Error(
-      "\u5bfc\u5165\u5185\u5bb9\u5fc5\u987b\u662f JSON \u5bf9\u8c61",
-    );
-  }
-  if (parsed.schema !== MULTI_ROUND_PROMPT_TEMPLATE_SCHEMA) {
-    throw new Error("\u6a21\u677f JSON schema \u4e0d\u5339\u914d");
-  }
-  if (parsed.version !== MULTI_ROUND_PROMPT_TEMPLATE_EXPORT_VERSION) {
-    throw new Error("\u6a21\u677f JSON \u7248\u672c\u4e0d\u53d7\u652f\u6301");
-  }
-  return normalizeMultiRoundPromptTemplate(parsed.template);
-}
-
-export function normalizeMultiRoundPromptTemplate(
-  value: unknown,
-): MultiRoundPromptTemplate {
-  if (!isRecord(value)) {
-    throw new Error("\u6a21\u677f\u5fc5\u987b\u662f\u5bf9\u8c61");
-  }
-
-  const name = typeof value.name === "string" ? value.name.trim() : "";
-  if (!name) {
-    throw new Error("\u6a21\u677f\u540d\u79f0\u4e0d\u80fd\u4e3a\u7a7a");
-  }
-
-  const phases = normalizeMultiRoundPromptPhases(value.phases);
-  validateMultiRoundSlotIds(phases);
-
-  const version =
-    typeof value.version === "number" && Number.isFinite(value.version)
-      ? Math.max(2, Math.round(value.version))
-      : 2;
-  const description =
-    typeof value.description === "string" ? value.description.trim() : "";
-
-  return {
-    id: normalizeMultiRoundTemplateId(value.id, name),
-    name,
-    description,
-    version,
-    phases,
-    prompts: [],
-  };
-}
-
-export function normalizeMultiRoundPromptPhases(
-  value: unknown,
-): MultiRoundPromptPhase[] {
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error("\u6a21\u677f\u81f3\u5c11\u9700\u8981\u4e00\u4e2a phase");
-  }
-
-  return value.map((entry, index) => {
-    if (!isRecord(entry)) {
-      throw new Error(
-        `\u7b2c ${index + 1} \u4e2a phase \u5fc5\u987b\u662f\u5bf9\u8c61`,
-      );
-    }
-    const type = entry.type;
-    if (type === "sequential_dynamic") {
-      return normalizeSequentialDynamicPhase(entry, index);
-    }
-    if (type === "independent") {
-      return normalizeIndependentPhase(entry, index);
-    }
-    throw new Error(
-      `\u7b2c ${index + 1} \u4e2a phase \u7c7b\u578b\u4e0d\u53d7\u652f\u6301`,
-    );
-  });
-}
-
-export function normalizeMultiRoundPromptItems(
-  value: unknown,
-  options: { strict?: boolean } = {},
-): MultiRoundPromptItem[] {
-  if (!Array.isArray(value)) {
-    if (options.strict) {
-      throw new Error(
-        "\u8f6e\u6b21\u63d0\u793a\u8bcd\u5fc5\u987b\u662f\u6570\u7ec4",
-      );
-    }
-    return [];
-  }
-
-  const prompts: MultiRoundPromptItem[] = [];
-  value.forEach((entry, index) => {
-    if (!isRecord(entry)) {
-      if (options.strict) {
-        throw new Error(
-          `\u7b2c ${index + 1} \u8f6e\u63d0\u793a\u8bcd\u5fc5\u987b\u662f\u5bf9\u8c61`,
-        );
-      }
-      return;
-    }
-
-    const title = normalizeImportedTitle(entry.title);
-    const prompt = typeof entry.prompt === "string" ? entry.prompt.trim() : "";
-    if (!title || !prompt) {
-      if (options.strict) {
-        throw new Error(
-          `\u7b2c ${index + 1} \u8f6e\u6807\u9898\u548c\u63d0\u793a\u8bcd\u4e0d\u80fd\u4e3a\u7a7a`,
-        );
-      }
-      return;
-    }
-
-    const order =
-      typeof entry.order === "number" && Number.isFinite(entry.order)
-        ? Math.max(1, Math.round(entry.order))
-        : index + 1;
-
-    prompts.push({
-      id: normalizeMultiRoundPromptId(entry.id, index),
-      title,
-      prompt,
-      order,
-    });
-  });
-
-  return prompts
-    .sort((a, b) => a.order - b.order)
-    .map((prompt, index) => ({ ...prompt, order: index + 1 }));
-}
-
+/**
+ * 三态解析章节规划响应：
+ * - 合法 JSON 且包含非空有效章节数组 -> { status: "chapters", chapters, source: "json" }
+ * - 合法 JSON 明确返回 {"chapters": []} 或 [] -> { status: "empty", chapters: [], source: "json" }
+ * - JSON 损坏时尝试 regex 提取 "chapter_title_zh" / "chapter_title_en" -> { status: "chapters", chapters, source: "regex" }
+ * - 其他无法解析、缺 chapters 数组或数组元素全部无效 -> { status: "invalid", chapters: [], source: "invalid" }
+ */
 export function parseChapterStructureResult(
   responseText: string,
+  maxChapters: number = DEFAULT_DEEP_READ_CHAPTER_LIMIT,
 ): ChapterParseResult {
-  const jsonCandidates = [
-    ...responseText.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi),
+  const text = String(responseText ?? "");
+  const limit = clampDeepReadChapterLimit(maxChapters);
+
+  const jsonCandidates: string[] = [
+    ...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi),
   ].map((match) => match[1]);
-  const objectMatch = responseText.match(/\{[\s\S]*\}/);
+  const objectMatch = text.match(/\{[\s\S]*\}/);
   if (objectMatch) {
     jsonCandidates.push(objectMatch[0]);
   }
-  jsonCandidates.push(responseText);
+  const arrayMatch = text.match(/\[[\s\S]*\]/);
+  if (arrayMatch) {
+    jsonCandidates.push(arrayMatch[0]);
+  }
+  jsonCandidates.push(text);
+
+  let sawExplicitEmpty = false;
+  let sawInvalidNonEmptyArray = false;
 
   for (const candidate of jsonCandidates) {
+    const trimmed = candidate.trim();
+    if (!trimmed) continue;
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(candidate.trim());
-      const chapters = normalizeChapterArray(
-        Array.isArray(parsed) ? parsed : parsed?.chapters,
-        DEFAULT_DEEP_READ_CHAPTER_LIMIT,
-      );
-      if (chapters.length > 0) {
-        return { chapters, source: "json" };
-      }
+      parsed = JSON.parse(trimmed);
     } catch {
-      // Continue to regex fallback.
+      continue;
     }
+
+    const rawChapters = Array.isArray(parsed)
+      ? parsed
+      : isRecord(parsed) && Array.isArray(parsed.chapters)
+        ? parsed.chapters
+        : null;
+
+    if (rawChapters === null) {
+      continue;
+    }
+
+    if (rawChapters.length === 0) {
+      sawExplicitEmpty = true;
+      continue;
+    }
+
+    const chapters = normalizeChapterArray(rawChapters, limit);
+    if (chapters.length > 0) {
+      return { status: "chapters", chapters, source: "json" };
+    }
+    sawInvalidNonEmptyArray = true;
   }
 
-  const zhMatches = [...responseText.matchAll(/"title_zh"\s*:\s*"([^"]+)"/g)];
-  const enMatches = [...responseText.matchAll(/"title_en"\s*:\s*"([^"]+)"/g)];
+  if (sawExplicitEmpty && !sawInvalidNonEmptyArray) {
+    return { status: "empty", chapters: [], source: "json" };
+  }
+  if (sawInvalidNonEmptyArray) {
+    return { status: "invalid", chapters: [], source: "invalid" };
+  }
+
+  // Regex 兜底：仅识别 chapter_title_zh / chapter_title_en，不将旧 title_zh / title_en 作为主契约
+  const zhMatches = [
+    ...text.matchAll(/"chapter_title_zh"\s*:\s*"((?:\\.|[^"\\])*)"/g),
+  ];
+  const enMatches = [
+    ...text.matchAll(/"chapter_title_en"\s*:\s*"((?:\\.|[^"\\])*)"/g),
+  ];
   if (zhMatches.length > 0) {
-    return {
-      source: "regex",
-      chapters: zhMatches.map((match, index) => ({
-        id: `ch${index + 1}`,
-        title_zh: match[1].trim(),
-        title_en: enMatches[index]?.[1]?.trim() || "",
-      })),
-    };
-  }
-
-  return {
-    chapters: cloneChapterInfos(DEFAULT_CHAPTER_FALLBACKS),
-    source: "fallback",
-  };
-}
-
-export function parseChapterStructure(responseText: string): ChapterInfo[] {
-  return parseChapterStructureResult(responseText).chapters;
-}
-
-export function parseManualChapterStructure(input: string): ChapterInfo[] {
-  const lines = input
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  return lines.reduce<ChapterInfo[]>((chapters, line, index) => {
-    const normalized = line
-      .replace(/^第\s*\d+\s*章\s*[:：.-]?\s*/i, "")
-      .replace(/^chapter\s*\d+\s*[:：.-]?\s*/i, "")
-      .trim();
-    if (!normalized) return chapters;
-    const pair = normalized.match(/^(.+?)[（(]([^()（）]+)[）)]$/);
-    chapters.push({
-      id: `ch${index + 1}`,
-      title_zh: (pair?.[1] || normalized).trim(),
-      title_en: (pair?.[2] || "").trim(),
-    });
-    return chapters;
-  }, []);
-}
-
-export function generateChapterPrompts(
-  chapters: ChapterInfo[],
-  chapterTemplate: string,
-  fixedPromptsCount = 0,
-  maxChapters = DEFAULT_DEEP_READ_CHAPTER_LIMIT,
-): MultiRoundPromptItem[] {
-  const limit = Math.min(
-    MAX_DEEP_READ_CHAPTER_LIMIT,
-    Math.max(
-      1,
-      Number.isFinite(maxChapters)
-        ? Math.round(maxChapters)
-        : DEFAULT_DEEP_READ_CHAPTER_LIMIT,
-    ),
-  );
-  return chapters.slice(0, limit).map((chapter, index) => ({
-    id: `chapter_${chapter.id || `ch${index + 1}`}`,
-    title: chapter.title_zh || chapter.title_en || `第 ${index + 1} 章`,
-    prompt: chapterTemplate
-      .replace(/\{\{chapter_index\}\}/g, String(index + 1))
-      .replace(/\{\{title_zh\}\}/g, chapter.title_zh || "")
-      .replace(/\{\{title_en\}\}/g, chapter.title_en || "")
-      .replace(/\{\{chapter_title_zh\}\}/g, chapter.title_zh || "")
-      .replace(/\{\{chapter_title_en\}\}/g, chapter.title_en || ""),
-    order: fixedPromptsCount + index + 1,
-  }));
-}
-export function cloneMultiRoundPromptTemplate(
-  template: MultiRoundPromptTemplate,
-): MultiRoundPromptTemplate {
-  return {
-    ...template,
-    prompts: cloneMultiRoundPrompts(template.prompts || []),
-    phases: template.phases.map((phase) =>
-      phase.type === "sequential_dynamic"
-        ? {
-            ...phase,
-            fixedPrompts: cloneMultiRoundPrompts(phase.fixedPrompts),
-          }
-        : {
-            ...phase,
-            prompts: cloneMultiRoundPrompts(phase.prompts),
-          },
-    ),
-  };
-}
-
-function normalizeSequentialDynamicPhase(
-  value: Record<string, unknown>,
-  index: number,
-): MultiRoundSequentialDynamicPhase {
-  const planningPrompt =
-    typeof value.planningPrompt === "string" ? value.planningPrompt.trim() : "";
-  const chapterTemplate =
-    typeof value.chapterTemplate === "string"
-      ? value.chapterTemplate.trim()
-      : "";
-  if (!planningPrompt) {
-    throw new Error("sequential_dynamic phase \u7f3a\u5c11 planningPrompt");
-  }
-  if (!chapterTemplate) {
-    throw new Error("sequential_dynamic phase \u7f3a\u5c11 chapterTemplate");
-  }
-  const contextStrategy =
-    value.contextStrategy === "full_history" ? "full_history" : "last_round";
-  const maxChapters =
-    typeof value.maxChapters === "number" && Number.isFinite(value.maxChapters)
-      ? Math.min(
-          MAX_DEEP_READ_CHAPTER_LIMIT,
-          Math.max(1, Math.round(value.maxChapters)),
-        )
-      : DEFAULT_DEEP_READ_CHAPTER_LIMIT;
-
-  return {
-    id: normalizeMultiRoundPromptId(value.id, index),
-    title: normalizeNonEmptyString(value.title, `\u9636\u6bb5 ${index + 1}`),
-    type: "sequential_dynamic",
-    description: normalizeOptionalString(value.description),
-    contextStrategy,
-    planningPrompt,
-    fixedPrompts: normalizeMultiRoundPromptItems(value.fixedPrompts),
-    chapterTemplate,
-    maxChapters,
-  };
-}
-
-function normalizeIndependentPhase(
-  value: Record<string, unknown>,
-  index: number,
-): MultiRoundIndependentPhase {
-  const prompts = normalizeMultiRoundPromptItems(value.prompts, {
-    strict: true,
-  });
-  if (prompts.length === 0) {
-    throw new Error(
-      "independent phase \u81f3\u5c11\u9700\u8981\u4e00\u4e2a\u63d0\u793a\u8bcd",
-    );
-  }
-  const maxConcurrency =
-    typeof value.maxConcurrency === "number" &&
-    Number.isFinite(value.maxConcurrency)
-      ? Math.min(8, Math.max(1, Math.round(value.maxConcurrency)))
-      : 1;
-
-  return {
-    id: normalizeMultiRoundPromptId(value.id, index),
-    title: normalizeNonEmptyString(value.title, `\u9636\u6bb5 ${index + 1}`),
-    type: "independent",
-    description: normalizeOptionalString(value.description),
-    parallelizable: value.parallelizable === true,
-    maxConcurrency,
-    prompts,
-  };
-}
-
-function validateMultiRoundSlotIds(phases: MultiRoundPromptPhase[]): void {
-  const seen = new Set<string>();
-  const register = (id: string) => {
-    if (seen.has(id)) {
-      throw new Error(`\u7cbe\u8bfb\u6a21\u677f slot ID \u91cd\u590d: ${id}`);
+    const chapters: ChapterInfo[] = [];
+    const seen = new Set<string>();
+    for (let index = 0; index < zhMatches.length; index++) {
+      if (chapters.length >= limit) break;
+      const titleZh = unescapeJsonString(zhMatches[index][1]).trim();
+      const titleEn = unescapeJsonString(enMatches[index]?.[1] || "").trim();
+      if (!titleZh && !titleEn) continue;
+      const normalizedZh = titleZh || titleEn;
+      const key = `${normalizedZh}\n${titleEn}`.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      chapters.push({
+        id: `ch${chapters.length + 1}`,
+        chapter_title_zh: normalizedZh,
+        chapter_title_en: titleEn,
+      });
     }
-    seen.add(id);
-  };
-
-  phases.forEach((phase) => {
-    if (phase.type === "sequential_dynamic") {
-      phase.fixedPrompts.forEach((prompt) => register(prompt.id));
-      return;
+    if (chapters.length > 0) {
+      return { status: "chapters", chapters, source: "regex" };
     }
-    phase.prompts.forEach((prompt) => register(prompt.id));
-  });
+  }
+
+  return { status: "invalid", chapters: [], source: "invalid" };
+}
+
+function unescapeJsonString(value: string): string {
+  try {
+    return JSON.parse(`"${value}"`) as string;
+  } catch {
+    return value;
+  }
 }
 
 function normalizeChapterArray(
   value: unknown,
-  maxChapters = DEFAULT_DEEP_READ_CHAPTER_LIMIT,
+  maxChapters: number,
 ): ChapterInfo[] {
   if (!Array.isArray(value)) {
     return [];
   }
   const seen = new Set<string>();
-  const limit = Math.min(MAX_DEEP_READ_CHAPTER_LIMIT, Math.max(1, maxChapters));
+  const limit = clampDeepReadChapterLimit(maxChapters);
   return value.reduce<ChapterInfo[]>((chapters, entry, index) => {
     if (chapters.length >= limit) {
       return chapters;
@@ -711,8 +215,8 @@ function normalizeChapterArray(
     if (!isRecord(entry)) {
       return chapters;
     }
-    const titleZh = normalizeOptionalString(entry.title_zh);
-    const titleEn = normalizeOptionalString(entry.title_en);
+    const titleZh = normalizeOptionalString(entry.chapter_title_zh);
+    const titleEn = normalizeOptionalString(entry.chapter_title_en);
     if (!titleZh && !titleEn) {
       return chapters;
     }
@@ -723,56 +227,44 @@ function normalizeChapterArray(
       return chapters;
     }
     seen.add(key);
-    chapters.push({
-      id: normalizeMultiRoundPromptId(entry.id, index).replace(/^chapter_/, ""),
-      title_zh: normalizedTitleZh,
-      title_en: normalizedTitleEn,
-    });
+
+    const chapter: ChapterInfo = {
+      id: normalizeChapterId(entry.id, index),
+      chapter_title_zh: normalizedTitleZh,
+      chapter_title_en: normalizedTitleEn,
+    };
+
+    if (Array.isArray(entry.sourceHeadingIds)) {
+      const ids = Array.from(
+        new Set(
+          entry.sourceHeadingIds
+            .map((item) => (typeof item === "string" ? item.trim() : ""))
+            .filter(Boolean),
+        ),
+      );
+      if (ids.length > 0) {
+        chapter.sourceHeadingIds = ids;
+      }
+    }
+
+    if (
+      typeof entry.charCount === "number" &&
+      Number.isFinite(entry.charCount) &&
+      entry.charCount >= 0
+    ) {
+      chapter.charCount = Math.round(entry.charCount);
+    }
+
+    chapters.push(chapter);
     return chapters;
   }, []);
 }
 
-function cloneChapterInfos(chapters: ChapterInfo[]): ChapterInfo[] {
-  return chapters.map((chapter) => ({ ...chapter }));
-}
-
-function cloneMultiRoundPrompts(
-  prompts: MultiRoundPromptItem[],
-): MultiRoundPromptItem[] {
-  return prompts.map((prompt) => ({ ...prompt }));
-}
-
-function normalizeMultiRoundPromptId(value: unknown, index: number): string {
-  return typeof value === "string" && value.trim()
-    ? value.trim()
-    : `round${index + 1}`;
-}
-
-function normalizeMultiRoundTemplateId(
-  value: unknown,
-  fallbackName: string,
-): string {
-  const raw = typeof value === "string" && value.trim() ? value : fallbackName;
-  const normalized = raw
-    .trim()
-    .replace(/[^\w.-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 80);
-  return normalized || `template-${Date.now()}`;
-}
-
-function normalizeNonEmptyString(value: unknown, fallback: string): string {
-  const normalized = normalizeOptionalString(value);
-  return normalized || fallback;
-}
-
-function normalizeImportedTitle(value: unknown): string {
-  if (typeof value !== "string") return "";
-  return value
-    .trim()
-    .replace(/\uFFFD/g, "\u00b7")
-    .replace(/\u00c2\u00b7/g, "\u00b7")
-    .replace(/\s*\u00b7\s*/g, "\u00b7");
+function normalizeChapterId(value: unknown, index: number): string {
+  if (typeof value === "string" && value.trim()) {
+    return value.trim().replace(/^chapter_/, "") || `ch${index + 1}`;
+  }
+  return `ch${index + 1}`;
 }
 
 function normalizeOptionalString(value: unknown): string {

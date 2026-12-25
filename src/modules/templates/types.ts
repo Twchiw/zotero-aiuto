@@ -84,12 +84,19 @@ export interface TemplateSkipRules {
 }
 
 export interface TemplateChapterConfig {
-  planningPrompt: string;
-  /** 默认 12 */
+  /** 可选自然语言章节规划偏好（由引擎拼接到系统规划提示词中） */
+  planningPreference?: string;
+  /** 章节级标题模板，如 "## {{chapter_index}}. {{chapter_title_zh}}" */
+  chapterTitleTemplate?: string;
+  /** 默认 12，范围 1–24 */
   maxChapters: number;
   contextPolicy: ChapterContextPolicy;
   /** 独立章节可选并发数（1–8） */
   concurrency?: number;
+  /** 规划完成后是否弹出章节清单确认弹窗 */
+  confirmChaptersBeforeRun?: boolean;
+  /** 暂留可选以保证 Phase 2-B 更新设置页前编译通过，Phase 2-B 将彻底移除 */
+  planningPrompt?: string;
 }
 
 export interface WriteNoteAction {
@@ -148,7 +155,7 @@ export interface TemplateStep {
   id: string;
   name: string;
   mode: "single" | "chapter_loop";
-  /** 自定义该轮在合并结果中的标题名称，如 "## {{stepName}}" / "### {{chapter_index}}. {{title_zh}}" */
+  /** 自定义该轮在合并结果中的标题名称，如 "## {{stepName}}" */
   sectionTitleTemplate?: string;
   /** 是否纳入模板合并结果 */
   includeInMergedOutput: boolean;
@@ -221,8 +228,8 @@ export interface TemplateContextSnapshot {
   mergedOutput: string;
   stepName?: string;
   chapter_index?: string;
-  title_zh?: string;
-  title_en?: string;
+  chapter_title_zh?: string;
+  chapter_title_en?: string;
 }
 
 export interface SkipEvaluationNote {
@@ -311,6 +318,7 @@ export interface TemplateExecutionProgress {
     | "extracting"
     | "step"
     | "chapter-planning"
+    | "chapter-confirming"
     | "chapter"
     | "actions"
     | "completed";
@@ -336,6 +344,15 @@ export interface TemplateExecutionOptions {
   actionHandlers?: TemplateActionHandlers;
   /** 跳过规则评估时的当前日期覆写（便于测试确定性） */
   date?: string;
+  /** 章节清单确认回调（未注入且存在 Zotero 主窗口时回退到确认弹窗） */
+  confirmChapters?: (request: {
+    itemTitle: string;
+    stepId: string;
+    stepName: string;
+    chapters: ChapterInfo[];
+    maxChapters: number;
+    usedHeadingTree: boolean;
+  }) => Promise<ChapterInfo[] | null>;
 }
 
 export interface TemplateExecutionResult {

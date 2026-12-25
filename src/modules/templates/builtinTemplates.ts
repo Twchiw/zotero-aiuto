@@ -1,18 +1,13 @@
 /**
  * 4 套默认内置处理模板定义（可编辑、可一键重置）：
  * 1. 论文单轮总结（迁移原 summaryPrompt 默认提示词）
- * 2. 论文逐章精读（迁移 src/defaults/prompts/deep-read.json 双阶段结构，启用 zab:slot 断点续跑）
+ * 2. 论文逐章精读（内联双阶段结构，启用 zab:slot 断点续跑）
  * 3. 自动打标签与合集归类（不勾选 attachmentFulltext，仅依赖元数据/摘要/原有标签/全库标签/全库合集树）
  * 4. 元数据与研究方法提取（不勾选 attachmentFulltext，通过 JSON 映射写入 standardField 与 Extra 键）
  */
 
 import { getString } from "../../utils/locale";
-import {
-  getDefaultMultiRoundPromptTemplate,
-  getDefaultSummaryPrompt,
-  type MultiRoundIndependentPhase,
-  type MultiRoundSequentialDynamicPhase,
-} from "../../utils/prompts";
+import { getDefaultSummaryPrompt } from "../../utils/prompts";
 import { getTemplateNoteTag, type ProcessingTemplate } from "./types";
 
 export const BUILTIN_SUMMARY_TEMPLATE_ID = "builtin-summary";
@@ -165,49 +160,63 @@ export function buildBuiltinSummaryTemplate(): ProcessingTemplate {
   };
 }
 
+const DEFAULT_DEEP_READ_CHAPTER_PROMPT = [
+  "请精读论文中的“{{chapter_title_zh}}（{{chapter_title_en}}）”这一章。",
+  "",
+  "请围绕下面问题组织回答：",
+  "1. 这一章在全文中的作用是什么？",
+  "2. 这一章提出了哪些关键概念、论证或技术细节？",
+  "3. 哪些内容是读者理解后续章节必须掌握的？",
+  "4. 如果这一章有公式、实验设置或定义，请用通俗中文解释。",
+  "",
+  "输出要求：",
+  "- 使用 Markdown。",
+  "- 不要寒暄，不要重复题目。",
+  "- 标题层级从三级标题开始，例如“### 本章作用”。",
+  "- 尽量让没有该小方向背景的读者也能看懂。",
+].join("\n");
+
+const DEFAULT_DEEP_READ_CONTRIBUTION_PROMPT =
+  "请基于论文全文，用中文判断本文最核心的贡献是什么，并说明它为什么重要。输出 Markdown，标题层级从三级标题开始。";
+
+const DEFAULT_DEEP_READ_LIMITS_PROMPT =
+  "请基于论文全文，用中文列出本文最值得注意的局限、风险或仍未解决的问题。输出 Markdown，标题层级从三级标题开始。";
+
 export function buildBuiltinDeepReadTemplate(): ProcessingTemplate {
-  const multiRoundTemplate = getDefaultMultiRoundPromptTemplate();
-  const sequentialPhase = multiRoundTemplate.phases.find(
-    (phase): phase is MultiRoundSequentialDynamicPhase =>
-      phase.type === "sequential_dynamic",
-  );
-  const independentPhases = multiRoundTemplate.phases.filter(
-    (phase): phase is MultiRoundIndependentPhase =>
-      phase.type === "independent",
-  );
-
-  const steps: ProcessingTemplate["steps"] = [];
-
-  if (sequentialPhase) {
-    steps.push({
-      id: sequentialPhase.id || "chapter_reading",
-      name:
-        sequentialPhase.title ||
-        getString("template-builtin-deep-read-step-chapters"),
+  const steps: ProcessingTemplate["steps"] = [
+    {
+      id: "chapter_reading",
+      name: getString("template-builtin-deep-read-step-chapters"),
       mode: "chapter_loop",
-      sectionTitleTemplate: "### {{chapter_index}}. {{title_zh}}",
+      sectionTitleTemplate: "",
       includeInMergedOutput: true,
-      promptTemplate: sequentialPhase.chapterTemplate,
+      promptTemplate: DEFAULT_DEEP_READ_CHAPTER_PROMPT,
       chapterConfig: {
-        planningPrompt: sequentialPhase.planningPrompt,
-        maxChapters: sequentialPhase.maxChapters || 12,
-        contextPolicy: sequentialPhase.contextStrategy || "last_round",
+        planningPreference: "",
+        chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
+        maxChapters: 12,
+        contextPolicy: "last_round",
+        concurrency: 1,
+        confirmChaptersBeforeRun: false,
       },
-    });
-  }
-
-  for (const phase of independentPhases) {
-    for (const item of phase.prompts) {
-      steps.push({
-        id: item.id,
-        name: item.title,
-        mode: "single",
-        sectionTitleTemplate: `## ${item.title}`,
-        includeInMergedOutput: true,
-        promptTemplate: item.prompt,
-      });
-    }
-  }
+    },
+    {
+      id: "q_core_contribution",
+      name: "核心贡献判断",
+      mode: "single",
+      sectionTitleTemplate: "## 核心贡献判断",
+      includeInMergedOutput: true,
+      promptTemplate: DEFAULT_DEEP_READ_CONTRIBUTION_PROMPT,
+    },
+    {
+      id: "q_limits_questions",
+      name: "局限与疑问",
+      mode: "single",
+      sectionTitleTemplate: "## 局限与疑问",
+      includeInMergedOutput: true,
+      promptTemplate: DEFAULT_DEEP_READ_LIMITS_PROMPT,
+    },
+  ];
 
   return {
     id: BUILTIN_DEEP_READ_TEMPLATE_ID,

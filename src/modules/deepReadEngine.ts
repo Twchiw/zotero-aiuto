@@ -1,163 +1,214 @@
-import { markdownToZoteroNoteHtml, escapeHtml } from "./noteMarkdown";
-import {
-  generateChapterPrompts,
-  type ChapterInfo,
-  type DeepReadSlotStatus,
-  type MultiRoundIndependentPhase,
-  type MultiRoundPromptItem,
-  type MultiRoundPromptPhase,
-  type MultiRoundPromptTemplate,
-  type MultiRoundSequentialDynamicPhase,
-} from "../utils/prompts";
+/**
+ * 逐章精读 zab:slot 槽位读写、标题层级规范化与断点续跑辅助。
+ *
+ * 所有原始 `zab:slot` marker 的生成与解析集中在此模块内。
+ */
+
 import { getString } from "../utils/locale";
+import type { DeepReadSlotStatus } from "../utils/prompts";
+import { escapeHtml, markdownToZoteroNoteHtml } from "./noteMarkdown";
 
 export type DeepReadSlot = {
   id: string;
   title: string;
-  prompt: string;
-  phaseId: string;
-  phaseTitle: string;
-  phaseType: "sequential_dynamic" | "independent";
+  prompt?: string;
+  phaseId?: string;
+  phaseTitle?: string;
+  phaseType?: "sequential_dynamic" | "independent";
   status: DeepReadSlotStatus;
+  headingLevel?: 2 | 3;
+  sectionHeading?: string;
 };
 
-export type PlannedDeepRead = {
-  chapters: ChapterInfo[];
-  slots: DeepReadSlot[];
-  sequentialSlots: DeepReadSlot[];
-  independentSlots: DeepReadSlot[];
-};
-
-export type DeepReadPlanMetadata = {
-  templateId: string;
-  chapters: ChapterInfo[];
-  template?: MultiRoundPromptTemplate;
-};
+export interface AppendTemplateSlotItem {
+  id: string;
+  title: string;
+  headingLevel?: 2 | 3;
+  sectionHeading?: string;
+}
 
 export const DEEP_READ_SLOT_PREFIX = "zab:slot";
 export const DEEP_READ_PLAN_META_PREFIX = "zab:deep-read-plan";
 
-export function planDeepReadSlots(
-  template: MultiRoundPromptTemplate,
-  chapters: ChapterInfo[],
-): PlannedDeepRead {
-  const slots: DeepReadSlot[] = [];
-  const sequentialSlots: DeepReadSlot[] = [];
-  const independentSlots: DeepReadSlot[] = [];
+function normalizeHeadingLevel(level?: 2 | 3): 2 | 3 {
+  return level === 3 ? 3 : 2;
+}
 
-  for (const phase of template.phases) {
-    if (phase.type === "sequential_dynamic") {
-      const phaseSlots = createSequentialSlots(phase, chapters);
-      slots.push(...phaseSlots);
-      sequentialSlots.push(...phaseSlots);
+function normalizeTitleForComparison(title: string): string {
+  return title
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/\s*#+\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function stripLeadingDuplicateMarkdownTitle(
+  markdown: string,
+  slotTitle?: string,
+): string {
+  const cleanTarget = normalizeTitleForComparison(slotTitle || "");
+  if (!cleanTarget) return markdown;
+  const lines = String(markdown ?? "").split(/\r?\n/);
+  const firstIndex = lines.findIndex((line) => line.trim().length > 0);
+  if (firstIndex === -1) return markdown;
+  const match = lines[firstIndex]
+    .trim()
+    .match(/^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?$/);
+  if (!match) return markdown;
+  if (normalizeTitleForComparison(match[2]) !== cleanTarget) {
+    return markdown;
+  }
+  return lines
+    .slice(firstIndex + 1)
+    .join("\n")
+    .trimStart();
+}
+
+function matchFenceOpen(
+  line: string,
+): { char: "`" | "~"; length: number } | null {
+  const match = line.match(/^[ ]{0,3}(`{3,}|~{3,})/);
+  if (!match) return null;
+  const marker = match[1];
+  const char = marker[0] as "`" | "~";
+  if (char === "`" && line.slice(match[0].length).includes("`")) return null;
+  return { char, length: marker.length };
+}
+
+function isFenceClose(
+  line: string,
+  fence: { char: "`" | "~"; length: number },
+): boolean {
+  const pattern = new RegExp(
+    `^[ ]{0,3}${fence.char}{${fence.length},}[ \\t]*$`,
+  );
+  return pattern.test(line);
+}
+
+/**
+ * 将 Markdown 正文中的 ATX 标题整体下移，使最高级标题至少达到 `minHeadingLevel`。
+ * - 跳过围栏代码块（``` / ~~~）内部，避免误改代码注释。
+ * - 保持各标题之间的相对层级关系（上限 6）。
+ * - 保留单行长句 `# 超过60字以句号结尾` 的去标题处理。
+ */
+export function shiftMarkdownHeadingLevels(
+  markdown: string,
+  minHeadingLevel: number,
+): string {
+  const source = String(markdown ?? "");
+  if (!source) return source;
+  const targetMin = Math.max(1, Math.min(6, Math.round(minHeadingLevel)));
+  const eol = source.includes("\r\n") ? "\r\n" : "\n";
+  const lines = source.split(/\r?\n/);
+
+  // 第一遍：跳过围栏代码块，找到正文最高级 ATX 标题
+  let topLevel: number | null = null;
+  let fence: { char: "`" | "~"; length: number } | null = null;
+
+  for (const line of lines) {
+    if (fence) {
+      if (isFenceClose(line, fence)) fence = null;
       continue;
     }
-
-    const phaseSlots = createIndependentSlots(phase);
-    slots.push(...phaseSlots);
-    independentSlots.push(...phaseSlots);
-  }
-
-  validatePlannedSlotIds(slots);
-  return { chapters, slots, sequentialSlots, independentSlots };
-}
-
-export function buildDeepReadSkeletonHtml(
-  itemTitle: string,
-  template: MultiRoundPromptTemplate,
-  planned: PlannedDeepRead,
-): string {
-  const parts: string[] = [
-    buildPlanMetadataComment(template, planned.chapters),
-    `<h1>${getString("deep-read-note-title", { args: { title: escapeHtml(truncateTitle(itemTitle)) } })}</h1>`,
-    `<h2>${getString("deep-read-chapter-analysis-heading")}</h2>`,
-    ...buildChapterListHtml(planned.chapters),
-  ];
-
-  for (const phase of template.phases) {
-    const phaseSlots = planned.slots.filter(
-      (slot) => slot.phaseId === phase.id,
-    );
-    if (!phaseSlots.length) continue;
-    for (let index = 0; index < phaseSlots.length; index++) {
-      const slot = phaseSlots[index];
-      parts.push(buildPendingSlotHtml(slot));
-      if (index < phaseSlots.length - 1) {
-        parts.push("<hr/>");
-      }
+    const open = matchFenceOpen(line);
+    if (open) {
+      fence = open;
+      continue;
+    }
+    const match = line.match(/^([ ]{0,3})(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/);
+    if (!match) continue;
+    const markers = match[2];
+    const title = match[3].trim();
+    if (!title) continue;
+    if (markers.length === 1 && looksLikeProseHeading(title)) {
+      continue;
+    }
+    if (topLevel === null || markers.length < topLevel) {
+      topLevel = markers.length;
     }
   }
 
-  return parts.join("\n");
+  const delta = topLevel !== null && topLevel < targetMin ? targetMin - topLevel : 0;
+
+  // 第二遍：跳过围栏代码块，应用标题偏移与长句去标题
+  fence = null;
+  const out = lines.map((line) => {
+    if (fence) {
+      if (isFenceClose(line, fence)) fence = null;
+      return line;
+    }
+    const open = matchFenceOpen(line);
+    if (open) {
+      fence = open;
+      return line;
+    }
+    const match = line.match(/^([ ]{0,3})(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/);
+    if (!match) return line;
+    const indent = match[1];
+    const markers = match[2];
+    const title = match[3].trim();
+    if (!title) return line;
+    if (markers.length === 1 && looksLikeProseHeading(title)) {
+      return `${indent}${title}`;
+    }
+    const nextLevel = Math.min(6, markers.length + delta);
+    return `${indent}${"#".repeat(nextLevel)} ${title}`;
+  });
+
+  return out.join(eol);
 }
 
-export function ensureDeepReadSlotsHtml(
-  noteHtml: string,
-  planned: PlannedDeepRead,
-): string {
-  const missingSlots = planned.slots.filter(
-    (slot) => getDeepReadSlotStatus(noteHtml, slot.id) === null,
-  );
-  if (!missingSlots.length) return noteHtml;
-
-  return [
-    noteHtml,
-    "<hr/>",
-    ...missingSlots.flatMap((slot, index) => {
-      const parts = [buildPendingSlotHtml(slot)];
-      if (index < missingSlots.length - 1) parts.push("<hr/>");
-      return parts;
-    }),
-  ].join("\n");
-}
-
+/**
+ * 填充指定槽位内容并更新状态为 done 或 error。
+ * - 若正文首行与 `slotTitle` 等价，先剥离重复标题。
+ * - 槽位标题输出为 `<h{headingLevel}>`，正文标题至少从 `headingLevel + 1` 开始。
+ */
 export function fillDeepReadSlot(
   noteHtml: string,
   slotId: string,
   markdown: string,
   slotTitle?: string,
   status: "done" | "error" = "done",
+  headingLevel: 2 | 3 = 2,
 ): string {
-  const headingHtml = shouldPrependSlotHeading(markdown, slotTitle)
-    ? `<h2>${escapeHtml(slotTitle || "")}</h2>\n`
+  const level = normalizeHeadingLevel(headingLevel);
+  const headingHtml = slotTitle
+    ? `<h${level}>${escapeHtml(slotTitle)}</h${level}>\n`
     : "";
+  const bodyMinLevel = slotTitle ? Math.min(6, level + 1) : level;
   const htmlContent =
     status === "done"
-      ? `${headingHtml}${markdownToDeepReadSlotHtml(markdown)}`
+      ? `${headingHtml}${markdownToDeepReadSlotHtml(markdown, slotTitle, bodyMinLevel)}`
       : `${headingHtml}<p>❌ ${escapeHtml(markdown)}</p>`;
   return replaceDeepReadSlotHtml(noteHtml, slotId, htmlContent, status);
 }
 
-function markdownToDeepReadSlotHtml(markdown: string): string {
-  const normalizedMarkdown = normalizeDeepReadSlotMarkdown(
-    neutralizeStrikethroughMarkdown(markdown),
+function markdownToDeepReadSlotHtml(
+  markdown: string,
+  slotTitle: string | undefined,
+  minHeadingLevel: number,
+): string {
+  const deduped = stripLeadingDuplicateMarkdownTitle(markdown, slotTitle);
+  const normalizedMarkdown = shiftMarkdownHeadingLevels(
+    neutralizeStrikethroughMarkdown(deduped),
+    minHeadingLevel,
   );
   const html = markdownToZoteroNoteHtml(normalizedMarkdown);
-  return normalizeDeepReadSlotHtml(stripStrikethroughHtml(html));
+  return normalizeDeepReadSlotHtml(stripStrikethroughHtml(html), minHeadingLevel);
 }
 
-function normalizeDeepReadSlotMarkdown(markdown: string): string {
-  return markdown.replace(
-    /^(#{1,6})\s+(.+?)\s*#*\s*$/gm,
-    (match, markers: string, rawTitle: string) => {
-      const title = rawTitle.trim();
-      if (!title) return match;
-      if (markers.length === 1 && looksLikeProseHeading(title)) {
-        return title;
-      }
-      const level = Math.max(2, markers.length);
-      return `${"#".repeat(level)} ${title}`;
-    },
-  );
-}
-
-function normalizeDeepReadSlotHtml(html: string): string {
+function normalizeDeepReadSlotHtml(
+  html: string,
+  minHeadingLevel: number,
+): string {
+  const fallbackTag = `h${Math.max(2, Math.min(6, minHeadingLevel))}`;
   return html.replace(/<h1>([\s\S]*?)<\/h1>/g, (_match, title: string) => {
     const plainTitle = stripHtml(title).trim();
     if (looksLikeProseHeading(plainTitle)) {
       return `<p>${title}</p>`;
     }
-    return `<h2>${title}</h2>`;
+    return `<${fallbackTag}>${title}</${fallbackTag}>`;
   });
 }
 
@@ -189,26 +240,6 @@ function wrapDeepReadSlotHtml(
   return `<!-- ${DEEP_READ_SLOT_PREFIX}:${slotId}:${status} -->\n${stripStrikethroughHtml(innerHtml)}\n<!-- ${DEEP_READ_SLOT_PREFIX}:${slotId}:end -->`;
 }
 
-function hasGeneratedSectionContent(html: string): boolean {
-  const text = decodeBasicHtmlEntities(stripHtml(removeLeadingHeading(html)));
-  return (
-    text.replace(/\s+/g, "").trim().length > 20 &&
-    !hasDeepReadPlaceholderText(text)
-  );
-}
-
-function removeLeadingHeading(html: string): string {
-  return html.replace(/^\s*<h[1-6]\b[^>]*>[\s\S]*?<\/h[1-6]>\s*/i, "");
-}
-
-function shouldPrependSlotHeading(
-  markdown: string,
-  slotTitle?: string,
-): boolean {
-  if (!slotTitle) return false;
-  return !/^\s*#{1,2}\s+\S/m.test(markdown);
-}
-
 export function replaceDeepReadSlotHtml(
   noteHtml: string,
   slotId: string,
@@ -228,6 +259,55 @@ export function replaceDeepReadSlotHtml(
   }
 
   return noteHtml;
+}
+
+/**
+ * 安全向已有骨架笔记追加尚未存在的 zab:slot 槽位。
+ */
+export function appendTemplateSlotsToNoteHtml(
+  noteHtml: string,
+  slots: AppendTemplateSlotItem[],
+): string {
+  const missingSlots = slots.filter(
+    (slot) => getDeepReadSlotStatus(noteHtml, slot.id) === null,
+  );
+  if (!missingSlots.length) return noteHtml;
+
+  const parts: string[] = [];
+  let lastSectionHeading = "";
+  for (let index = 0; index < missingSlots.length; index++) {
+    const slot = missingSlots[index];
+    const level = normalizeHeadingLevel(slot.headingLevel);
+    const sectionHeading = slot.sectionHeading?.trim() || "";
+    if (sectionHeading && sectionHeading !== lastSectionHeading) {
+      const escapedHeading = escapeHtml(sectionHeading);
+      const headingExists = new RegExp(
+        `<h2\\b[^>]*>\\s*${escapeRegExp(escapedHeading)}\\s*</h2>`,
+        "i",
+      ).test(noteHtml);
+      if (!headingExists) {
+        parts.push(`<h2>${escapedHeading}</h2>`);
+      }
+      lastSectionHeading = sectionHeading;
+    }
+    parts.push(
+      [
+        `<!-- ${DEEP_READ_SLOT_PREFIX}:${slot.id}:pending -->`,
+        `<h${level}>${escapeHtml(slot.title)}</h${level}>`,
+        `<p>${getString("deep-read-slot-waiting-placeholder")}</p>`,
+        `<!-- ${DEEP_READ_SLOT_PREFIX}:${slot.id}:end -->`,
+      ].join("\n"),
+    );
+    if (index < missingSlots.length - 1) {
+      parts.push("<hr/>");
+    }
+  }
+
+  const trimmed = String(noteHtml ?? "").trimEnd();
+  if (!trimmed) {
+    return parts.join("\n");
+  }
+  return [trimmed, "<hr/>", ...parts].join("\n");
 }
 
 export function repairDeepReadSlotMath(noteHtml: string): string {
@@ -273,7 +353,7 @@ export function repairDeepReadSlotMath(noteHtml: string): string {
       !/^<span class="math">[^<]*$/.test(
         noteHtml.slice(mathStart, closedSlot.start),
       ) ||
-      !/^\s*<h2>[^<]*<\/h2>\s*<p>[^<]*<\/p>\s*$/.test(body) ||
+      !/^\s*<h[23]>[^<]*<\/h[23]>\s*<p>[^<]*<\/p>\s*$/.test(body) ||
       !hasDeepReadPlaceholderText(stripHtml(body)) ||
       !/^(?:gt|lt|amp|quot|#\d+|#x[\da-f]+);/i.test(noteHtml.slice(end))
     ) {
@@ -352,15 +432,18 @@ function hasDeepReadPlaceholderText(text: string): boolean {
     )
   );
 }
+
 export function markDeepReadSlotRunning(
   noteHtml: string,
   slotId: string,
   slotTitle?: string,
+  headingLevel: 2 | 3 = 2,
 ): string {
+  const level = normalizeHeadingLevel(headingLevel);
   return replaceDeepReadSlotHtml(
     noteHtml,
     slotId,
-    `<h2>${escapeHtml(slotTitle || "")}</h2>\n<p>${getString("deep-read-slot-running-placeholder")}</p>`,
+    `<h${level}>${escapeHtml(slotTitle || "")}</h${level}>\n<p>${getString("deep-read-slot-running-placeholder")}</p>`,
     "running",
   );
 }
@@ -373,77 +456,6 @@ export function resetRunningDeepReadSlots(noteHtml: string): string {
   );
 }
 
-export function extractDeepReadPlanMetadata(
-  noteHtml: string,
-): DeepReadPlanMetadata | null {
-  const match = noteHtml.match(
-    new RegExp(`<!-- ${DEEP_READ_PLAN_META_PREFIX}:([\\s\\S]*?) -->`),
-  );
-  if (!match?.[1]) return null;
-  try {
-    const parsed = JSON.parse(decodeURIComponent(match[1]));
-    if (!parsed || !Array.isArray(parsed.chapters)) return null;
-    return {
-      templateId:
-        typeof parsed.templateId === "string" ? parsed.templateId : "",
-      chapters: parsed.chapters,
-      template: parsed.template,
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function extractDeepReadChaptersFromHtml(
-  noteHtml: string,
-): ChapterInfo[] {
-  const chapters: ChapterInfo[] = [];
-  const seen = new Set<string>();
-  const patterns = [
-    /第\s*(\d+)\s*章\s*[：:]\s*([^<\n\r]+)/g,
-    /Chapter\s*(\d+)\s*[：:]\s*([^<\n\r]+)/gi,
-  ];
-
-  for (const pattern of patterns) {
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(noteHtml))) {
-      const index = Number(match[1]);
-      const rawTitle = decodeBasicHtmlEntities(stripHtml(match[2])).trim();
-      if (!Number.isInteger(index) || index <= 0 || !rawTitle) continue;
-
-      const parsed = parseRenderedChapterTitle(rawTitle);
-      const id = `ch${index}`;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      chapters.push({ id, ...parsed });
-    }
-  }
-
-  return chapters.sort((left, right) => {
-    const leftIndex = Number(left.id.replace(/^ch/, ""));
-    const rightIndex = Number(right.id.replace(/^ch/, ""));
-    return leftIndex - rightIndex;
-  });
-}
-
-function parseRenderedChapterTitle(title: string): {
-  title_zh: string;
-  title_en: string;
-} {
-  const normalized = title.replace(/\s+/g, " ").trim();
-  const pair = normalized.match(/^(.+?)（(.+?)）$/);
-  if (pair) {
-    return { title_zh: pair[1].trim(), title_en: pair[2].trim() };
-  }
-
-  const asciiPair = normalized.match(/^(.+?)\((.+?)\)$/);
-  if (asciiPair) {
-    return { title_zh: asciiPair[1].trim(), title_en: asciiPair[2].trim() };
-  }
-
-  return { title_zh: normalized, title_en: "" };
-}
-
 function decodeBasicHtmlEntities(value: string): string {
   return value
     .replace(/&nbsp;/g, " ")
@@ -452,152 +464,6 @@ function decodeBasicHtmlEntities(value: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'");
-}
-
-function buildPlanMetadataComment(
-  template: MultiRoundPromptTemplate,
-  chapters: ChapterInfo[],
-): string {
-  return `<!-- ${DEEP_READ_PLAN_META_PREFIX}:${encodeURIComponent(
-    JSON.stringify({ templateId: template.id, template, chapters }),
-  )} -->`;
-}
-
-function validatePlannedSlotIds(slots: DeepReadSlot[]): void {
-  const seen = new Set<string>();
-  for (const slot of slots) {
-    if (seen.has(slot.id)) {
-      throw new Error(
-        getString("deep-read-error-duplicate-slot-id", {
-          args: { id: slot.id },
-        }),
-      );
-    }
-    seen.add(slot.id);
-  }
-}
-
-function createSequentialSlots(
-  phase: MultiRoundSequentialDynamicPhase,
-  chapters: ChapterInfo[],
-): DeepReadSlot[] {
-  const maxChapters = phase.maxChapters || chapters.length;
-  const normalizedChapters = normalizeDeepReadChapters(chapters, maxChapters);
-  const prompts = [
-    ...phase.fixedPrompts,
-    ...generateChapterPrompts(
-      normalizedChapters,
-      phase.chapterTemplate,
-      phase.fixedPrompts.length,
-      maxChapters,
-    ),
-  ].sort((left, right) => left.order - right.order);
-
-  return prompts.map((prompt) => promptToSlot(prompt, phase));
-}
-
-function createIndependentSlots(
-  phase: MultiRoundIndependentPhase,
-): DeepReadSlot[] {
-  return phase.prompts
-    .slice()
-    .sort((left, right) => left.order - right.order)
-    .map((prompt) => promptToSlot(prompt, phase));
-}
-
-function promptToSlot(
-  prompt: MultiRoundPromptItem,
-  phase: MultiRoundPromptPhase,
-): DeepReadSlot {
-  return {
-    id: normalizeDeepReadSlotId(prompt.id),
-    title: normalizeDeepReadPromptTitle(prompt.title),
-    prompt: prompt.prompt,
-    phaseId: phase.id,
-    phaseTitle: phase.title,
-    phaseType: phase.type,
-    status: "pending",
-  };
-}
-
-function normalizeDeepReadChapters(
-  chapters: ChapterInfo[],
-  maxChapters: number,
-): ChapterInfo[] {
-  const limit = Math.max(
-    1,
-    Math.min(12, Number.isFinite(maxChapters) ? Math.round(maxChapters) : 12),
-  );
-  const seenTitles = new Set<string>();
-  return chapters.reduce<ChapterInfo[]>((result, chapter, index) => {
-    if (result.length >= limit) return result;
-    const titleZh = (
-      chapter.title_zh ||
-      chapter.title_en ||
-      getString("deep-read-chapter-default-title", {
-        args: { index: index + 1 },
-      })
-    ).trim();
-    const titleEn = (chapter.title_en || "").trim();
-    const titleKey = `${titleZh}\n${titleEn}`.toLowerCase();
-    if (seenTitles.has(titleKey)) return result;
-    seenTitles.add(titleKey);
-    result.push({
-      id: `ch${result.length + 1}`,
-      title_zh: titleZh,
-      title_en: titleEn,
-    });
-    return result;
-  }, []);
-}
-
-function normalizeDeepReadSlotId(id: string): string {
-  return (
-    id
-      .trim()
-      .replace(/[^A-Za-z0-9_-]+/g, "_")
-      .replace(/_+/g, "_")
-      .replace(/^_+|_+$/g, "") || "slot"
-  );
-}
-
-function normalizeDeepReadPromptTitle(title: string): string {
-  return title.trim() === getString("deep-read-phase-review-summary")
-    ? getString("deep-read-phase-full-paper")
-    : title;
-}
-
-function buildPendingSlotHtml(slot: DeepReadSlot): string {
-  return [
-    `<!-- ${DEEP_READ_SLOT_PREFIX}:${slot.id}:pending -->`,
-    `<h2>${escapeHtml(slot.title)}</h2>`,
-    `<p>${getString("deep-read-slot-waiting-placeholder")}</p>`,
-    `<!-- ${DEEP_READ_SLOT_PREFIX}:${slot.id}:end -->`,
-  ].join("\n");
-}
-
-function buildChapterListHtml(chapters: ChapterInfo[]): string[] {
-  if (!chapters.length) {
-    return [`<p>${getString("deep-read-no-chapters-placeholder")}</p>`];
-  }
-
-  return chapters.map((chapter, index) => {
-    const title = formatChapterTitle(chapter);
-    return `<p>${getString("deep-read-chapter-list-item", { args: { index: index + 1, title: escapeHtml(title) } })}</p>`;
-  });
-}
-
-function formatChapterTitle(chapter: ChapterInfo): string {
-  const titleZh = chapter.title_zh.trim();
-  const titleEn = chapter.title_en.trim();
-  if (titleZh && titleEn && titleZh !== titleEn) {
-    return `${titleZh}（${titleEn}）`;
-  }
-  return titleZh || titleEn || getString("deep-read-untitled-chapter");
-}
-
-function truncateTitle(title: string): string {
-  return title.length > 100 ? `${title.slice(0, 100)}...` : title;
 }
 
 function escapeRegExp(value: string): string {

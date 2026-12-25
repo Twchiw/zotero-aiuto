@@ -320,11 +320,21 @@ function normalizeStep(raw: unknown, index: number): TemplateStep {
         ? Math.max(1, Math.min(8, Math.round(cfg.concurrency)))
         : undefined;
     chapterConfig = {
-      planningPrompt:
-        typeof cfg.planningPrompt === "string" ? cfg.planningPrompt : "",
+      ...(typeof cfg.planningPreference === "string"
+        ? { planningPreference: cfg.planningPreference }
+        : {}),
+      ...(typeof cfg.chapterTitleTemplate === "string"
+        ? { chapterTitleTemplate: cfg.chapterTitleTemplate }
+        : {}),
       maxChapters,
       contextPolicy,
       ...(concurrency !== undefined ? { concurrency } : {}),
+      ...(typeof cfg.confirmChaptersBeforeRun === "boolean"
+        ? { confirmChaptersBeforeRun: cfg.confirmChaptersBeforeRun }
+        : {}),
+      ...(typeof cfg.planningPrompt === "string" && cfg.planningPrompt.trim()
+        ? { planningPrompt: cfg.planningPrompt }
+        : {}),
     };
   }
 
@@ -368,14 +378,6 @@ export function validateProcessingTemplate(
       seenStepIds.add(step.id);
       if (!step.promptTemplate?.trim()) {
         errors.push(`step "${step.id}" promptTemplate is required`);
-      }
-      if (
-        step.mode === "chapter_loop" &&
-        !step.chapterConfig?.planningPrompt?.trim()
-      ) {
-        errors.push(
-          `chapter_loop step "${step.id}" requires chapterConfig.planningPrompt`,
-        );
       }
     }
   }

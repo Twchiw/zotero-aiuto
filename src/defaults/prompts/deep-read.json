@@ -1,7 +1,15 @@
 {
   "chapterFallbacks": [
-    { "id": "ch1", "title_zh": "引言", "title_en": "Introduction" },
-    { "id": "ch2", "title_zh": "第二章", "title_en": "Chapter 2" }
+    {
+      "id": "ch1",
+      "chapter_title_zh": "引言",
+      "chapter_title_en": "Introduction"
+    },
+    {
+      "id": "ch2",
+      "chapter_title_zh": "第二章",
+      "chapter_title_en": "Chapter 2"
+    }
   ],
   "template": {
     "id": "default-v2-chapter-reading",
@@ -16,25 +24,25 @@
         "description": "先让 AI 识别论文章节结构，再把章节标题渲染进章节精读提示词，按顺序写入精读笔记。",
         "contextStrategy": "last_round",
         "planningPromptLines": [
-          "请阅读全文全文，识别论文的主要章节结构，并只返回 JSON，不要输出解释文字。",
+          "请阅读全文，识别论文的主要章节结构，并只返回 JSON，不要输出解释文字。",
           "",
           "返回格式必须是：",
           "{",
           "  \"chapters\": [",
-          "    { \"id\": \"ch1\", \"title_zh\": \"引言\", \"title_en\": \"Introduction\" },",
-          "    { \"id\": \"ch2\", \"title_zh\": \"第二章\", \"title_en\": \"Related Work 或 Method\" }",
+          "    { \"id\": \"ch1\", \"chapter_title_zh\": \"引言\", \"chapter_title_en\": \"Introduction\" },",
+          "    { \"id\": \"ch2\", \"chapter_title_zh\": \"第二章\", \"chapter_title_en\": \"Related Work 或 Method\" }",
           "  ]",
           "}",
           "",
           "要求：",
           "1. 优先使用论文原文中的章节标题。",
           "2. 如果论文标题不是中文，请给出简短中文译名和英文原名。",
-          "3. 只能根据实际提供的论文全文规划阅读单元，不要求至少两个章节。全文可读但没有显式章节标题（例如 Letter、短文）时，将全文作为一个阅读单元，返回 {\"chapters\":[{\"id\":\"whole_paper\",\"title_zh\":\"全文\",\"title_en\":\"Whole paper\"}]}；这是阅读范围，不是虚构的原文章节。仅在未提供全文或无法读取内容时返回 {\"chapters\":[]}，不得猜测“引言”“第二章”等原文不存在的标题。",
-          "4. JSON 字段会直接用于逐章精读提示词模板：title_zh 对应 {{title_zh}}，title_en 对应 {{title_en}}，id 仅用于内部标识。"
+          "3. 只能根据实际提供的论文全文规划阅读单元，不要求至少两个章节。全文可读但没有显式章节标题（例如 Letter、短文）时，将全文作为一个阅读单元，返回 {\"chapters\":[{\"id\":\"whole_paper\",\"chapter_title_zh\":\"全文\",\"chapter_title_en\":\"Whole paper\"}]}；这是阅读范围，不是虚构的原文章节。仅在未提供全文或无法读取内容时返回 {\"chapters\":[]}，不得猜测“引言”“第二章”等原文不存在的标题。",
+          "4. JSON 字段会直接用于逐章精读提示词模板：chapter_title_zh 对应 {{chapter_title_zh}}，chapter_title_en 对应 {{chapter_title_en}}，id 仅用于内部标识。"
         ],
         "fixedPrompts": [],
         "chapterTemplateLines": [
-          "请精读论文中的“{{title_zh}}（{{title_en}}）”这一章。",
+          "请精读论文中的“{{chapter_title_zh}}（{{chapter_title_en}}）”这一章。",
           "",
           "请围绕下面问题组织回答：",
           "1. 这一章在全文中的作用是什么？",
@@ -53,7 +61,7 @@
         "id": "deep_questions",
         "title": "阶段二：重点追问",
         "type": "independent",
-        "description": "每个追问独立阅读全文全文，不携带其他轮次上下文。",
+        "description": "每个追问独立阅读全文，不携带其他轮次上下文。",
         "parallelizable": false,
         "maxConcurrency": 1,
         "prompts": [
