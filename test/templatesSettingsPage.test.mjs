@@ -169,6 +169,12 @@ function createDomFixture() {
   };
 
   const matchesSelector = (node, selector) => {
+    const attrMatch = /^\[([^=\]]+)(?:="([^"]*)")?\]$/.exec(selector);
+    if (attrMatch) {
+      const val = node.getAttribute?.(attrMatch[1]);
+      if (attrMatch[2] === undefined) return val !== null;
+      return val === attrMatch[2];
+    }
     if (selector.startsWith("#")) return node.id === selector.slice(1);
     if (selector.startsWith(".")) {
       return node.classList?.contains(selector.slice(1));
@@ -215,16 +221,45 @@ function createDomFixture() {
   return { document, body };
 }
 
-function loadPageModule() {
+function loadPageModule(options = {}) {
   const { document, body } = createDomFixture();
   const loggedErrors = [];
   const savedTemplates = [];
+  const extraKeyScanCalls = [];
+  const clearedExtraCacheLibs = [];
   const prefs = new Map([
     ["outputLanguage", "简体中文"],
     ["temperature", "0.7"],
     ["topP", "1.0"],
     ["maxTokens", "8192"],
   ]);
+
+  const standardFieldOptions = [
+    { name: "title", label: "标题", shortVariable: "title" },
+    { name: "shortTitle", label: "短标题", shortVariable: "shortTitle" },
+    { name: "abstractNote", label: "摘要", shortVariable: "abstract" },
+    {
+      name: "publicationTitle",
+      label: "刊物",
+      shortVariable: "publicationTitle",
+    },
+    { name: "DOI", label: "DOI", shortVariable: "doi" },
+    { name: "publisher", label: "出版社" },
+    { name: "archive", label: "档案馆" },
+    { name: "date", label: "日期" },
+  ];
+  const shortVariableMap = {
+    title: "title",
+    shortTitle: "shortTitle",
+    publicationTitle: "publicationTitle",
+    abstractNote: "abstract",
+    DOI: "doi",
+  };
+  let libraryExtraKeys = options.libraryExtraKeys || [
+    { key: "Summary", count: 12 },
+    { key: "Method", count: 8 },
+    { key: "Citation Key", count: 5 },
+  ];
 
   const templatesStore = [
     {
@@ -344,6 +379,70 @@ function loadPageModule() {
       ],
       registerStatusColumn: true,
     },
+    {
+      id: "builtin-metadata-extract",
+      name: "元数据提取",
+      description: "提取简称、核心总结与研究方法并写入字段/Extra",
+      enabled: true,
+      builtin: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: ["shortTitle"],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      skipRules: {
+        enabled: false,
+        logic: "OR",
+        conditions: [],
+      },
+      steps: [
+        {
+          id: "extract_metadata",
+          name: "元数据与方法提取",
+          mode: "single",
+          sectionTitleTemplate: "",
+          includeInMergedOutput: true,
+          promptTemplate: "提取《{{title}}》的简称与方法",
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeField",
+          mode: "json",
+          sourceStepId: "extract_metadata",
+          targetType: "standardField",
+          fieldName: "shortTitle",
+          writeMode: "overwrite",
+          contentSource: "step",
+          stepId: "extract_metadata",
+          mappings: [
+            {
+              jsonKey: "shortTitle",
+              targetType: "standardField",
+              fieldName: "shortTitle",
+              writeMode: "overwrite",
+            },
+            {
+              jsonKey: "Summary",
+              targetType: "extraKey",
+              fieldName: "Summary",
+              writeMode: "overwrite",
+            },
+            {
+              jsonKey: "Method",
+              targetType: "extraKey",
+              fieldName: "Method",
+              writeMode: "overwrite",
+            },
+          ],
+        },
+      ],
+      registerStatusColumn: false,
+    },
   ];
 
   const endpoints = [
@@ -372,7 +471,7 @@ function loadPageModule() {
   const globals = {
     Zotero: {
       locale: "zh-CN",
-      Libraries: { userLibraryID: 1 },
+      ...(options.omitLibraries ? {} : { Libraries: { userLibraryID: 1 } }),
       getMainWindow: () => ({ document }),
       Utilities: { Internal: { copyTextToClipboard() {} } },
     },
@@ -541,6 +640,22 @@ function loadPageModule() {
           getTemplateNoteTag: (id) => `AI-Template:${id}`,
         };
       }
+      if (specifier.endsWith("/templates/itemFieldService")) {
+        return {
+          STANDARD_FIELD_SHORT_VARIABLE_MAP: shortVariableMap,
+          listStandardFieldOptions: () => standardFieldOptions.map(clone),
+          clearLibraryExtraKeysCache: (libId) => {
+            clearedExtraCacheLibs.push(libId);
+          },
+          listLibraryExtraKeys: async (libId, opts = {}) => {
+            extraKeyScanCalls.push({
+              libId,
+              forceRefresh: Boolean(opts.forceRefresh),
+            });
+            return libraryExtraKeys.map(clone);
+          },
+        };
+      }
       if (specifier === "./icons")
         return loadTs("../src/modules/views/ui/icons.ts");
       if (specifier === "./theme")
@@ -576,6 +691,11 @@ function loadPageModule() {
     loggedErrors,
     savedTemplates,
     templatesStore,
+    extraKeyScanCalls,
+    clearedExtraCacheLibs,
+    setLibraryExtraKeys: (next) => {
+      libraryExtraKeys = next;
+    },
   };
 }
 
@@ -1018,5 +1138,385 @@ test("Reasoning inheritance displays the current model's setting", () => {
   assert.equal(
     label(),
     'settings-templates-v2-reasoning-inherit-selected:{"value":"high"}',
+  );
+});
+
+test("Step 1 field and Extra pickers support search, custom add, lazy library scan, and refresh", async () => {
+  const {
+    TemplatesSettingsPage,
+    document,
+    body,
+    templatesStore,
+    extraKeyScanCalls,
+    clearedExtraCacheLibs,
+    setLibraryExtraKeys,
+  } = loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  // Never scan library Extra keys on initial render
+  assert.equal(extraKeyScanCalls.length, 0);
+
+  // Open custom fields sub-row
+  const customFieldsChip = container
+    .querySelectorAll(".ai-toggle-chip")
+    .find(
+      (chip) =>
+        chip.querySelector(".ai-toggle-chip__label")?.textContent ===
+        "settings-templates-v2-chip-custom-fields",
+    );
+  assert.ok(customFieldsChip);
+  customFieldsChip.click();
+  assert.equal(extraKeyScanCalls.length, 0);
+
+  // Standard field search by Chinese label and internal name
+  const fieldSearch = container.querySelector(
+    "#setting-tpl-item-fields-search",
+  );
+  assert.ok(fieldSearch);
+  fieldSearch.value = "出版";
+  fieldSearch.dispatchEvent(new Event("input"));
+  const matchedChinese = container.querySelectorAll(
+    ".ai-tpl-field-picker .ai-tpl-col-item",
+  );
+  assert.equal(matchedChinese.length, 1);
+  assert.equal(matchedChinese[0].getAttribute("data-field-name"), "publisher");
+
+  fieldSearch.value = "archive";
+  fieldSearch.dispatchEvent(new Event("input"));
+  const matchedEnglish = container.querySelectorAll(
+    ".ai-tpl-field-picker .ai-tpl-col-item",
+  );
+  assert.equal(matchedEnglish.length, 1);
+  assert.equal(matchedEnglish[0].getAttribute("data-field-name"), "archive");
+
+  // Select archive field
+  const archiveCb = matchedEnglish[0].querySelector("input");
+  archiveCb.checked = true;
+  archiveCb.dispatchEvent(new Event("change"));
+  assert.deepEqual(
+    templatesStore.find((t) => t.id === "builtin-summary").inputs.itemFields,
+    ["archive"],
+  );
+
+  // Add custom Extra key (case-insensitive dedup)
+  const extraInput = container.querySelector("#setting-tpl-extra-keys-input");
+  extraInput.value = "MyNote";
+  container
+    .querySelectorAll(".ai-tpl-extra-picker__add-row .ai-btn")[0]
+    .click();
+  extraInput.value = "mynote";
+  container
+    .querySelectorAll(".ai-tpl-extra-picker__add-row .ai-btn")[0]
+    .click();
+  assert.deepEqual(
+    templatesStore.find((t) => t.id === "builtin-summary").inputs.extraKeys,
+    ["MyNote"],
+  );
+
+  // Browse library Extra keys lazily triggers scan
+  const browseBtn = container.querySelector(".ai-tpl-extra-picker__browse-btn");
+  browseBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(extraKeyScanCalls.length, 1);
+  assert.equal(extraKeyScanCalls[0].forceRefresh, false);
+
+  // Candidates sorted by frequency include Summary · 12
+  const candidateLabels = container
+    .querySelectorAll(".ai-tpl-extra-picker__panel .ai-tpl-col-item")
+    .map((el) => el.getAttribute("data-extra-key"));
+  assert.equal(candidateLabels[0], "Summary");
+  assert.equal(candidateLabels[1], "Method");
+
+  // Select Summary candidate from library
+  const summaryRow = container.querySelector(
+    '.ai-tpl-extra-picker__panel [data-extra-key="Summary"]',
+  );
+  const summaryCb = summaryRow.querySelector("input");
+  summaryCb.checked = true;
+  summaryCb.dispatchEvent(new Event("change"));
+  assert.deepEqual(
+    templatesStore.find((t) => t.id === "builtin-summary").inputs.extraKeys,
+    ["MyNote", "Summary"],
+  );
+
+  // Refresh calls forceRefresh: true and updates list
+  setLibraryExtraKeys([{ key: "FreshKey", count: 99 }]);
+  const refreshBtn = container
+    .querySelectorAll(".ai-tpl-extra-picker__panel .ai-btn")
+    .find((btn) => btn.textContent === "" || btn.querySelector("span"));
+  assert.ok(refreshBtn);
+  refreshBtn.click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(extraKeyScanCalls.length, 2);
+  assert.equal(extraKeyScanCalls[1].forceRefresh, true);
+  assert.deepEqual(clearedExtraCacheLibs, [1]);
+  assert.ok(
+    container.querySelector(
+      '.ai-tpl-extra-picker__panel [data-extra-key="FreshKey"]',
+    ),
+  );
+});
+
+test("Step 1 Extra picker degrades safely when Zotero.Libraries is absent", async () => {
+  const { TemplatesSettingsPage, document, body, extraKeyScanCalls } =
+    loadPageModule({ omitLibraries: true });
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  const customFieldsChip = container
+    .querySelectorAll(".ai-toggle-chip")
+    .find(
+      (chip) =>
+        chip.querySelector(".ai-toggle-chip__label")?.textContent ===
+        "settings-templates-v2-chip-custom-fields",
+    );
+  customFieldsChip.click();
+  container.querySelector(".ai-tpl-extra-picker__browse-btn").click();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(extraKeyScanCalls.length, 0);
+});
+
+test("Step 2 removes fake placeholders, renders dynamic chips, auto-adds inputs, and warns without deleting prompt", async () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  // Expand "+ 更多" and verify fake placeholders are gone
+  container.querySelector(".ai-tpl-v2-vars-more-btn").click();
+  const chipTexts = container
+    .querySelectorAll(".ai-tpl-var-chip")
+    .map((el) => el.textContent);
+  assert.equal(chipTexts.includes("{{field.name}}"), false);
+  assert.equal(chipTexts.includes("{{extra.key}}"), false);
+
+  // Open "+ 插入字段 / Extra" floating picker
+  container.querySelector(".ai-tpl-v2-vars-insert-btn").click();
+  await new Promise((r) => setTimeout(r, 10));
+  const panel = body.querySelector(".ai-tpl-insert-panel");
+  assert.ok(panel);
+
+  // Picking abstractNote inserts short variable {{abstract}} without adding to itemFields
+  const abstractOpt = panel.querySelector('[data-insert-field="abstractNote"]');
+  assert.ok(abstractOpt);
+  assert.equal(abstractOpt.getAttribute("data-insert-token"), "{{abstract}}");
+  abstractOpt.click();
+  const promptTa = container.querySelector("#setting-step-prompt-0");
+  assert.ok(promptTa.value.includes("{{abstract}}"));
+  assert.deepEqual(
+    templatesStore.find((t) => t.id === "builtin-summary").inputs.itemFields,
+    [],
+  );
+
+  // Picking publisher inserts {{field.publisher}} and auto-adds to Step 1 itemFields
+  container.querySelector(".ai-tpl-v2-vars-insert-btn").click();
+  await new Promise((r) => setTimeout(r, 10));
+  const panel2 = body.querySelector(".ai-tpl-insert-panel");
+  panel2.querySelector('[data-insert-field="publisher"]').click();
+  assert.ok(promptTa.value.includes("{{field.publisher}}"));
+  assert.deepEqual(
+    templatesStore.find((t) => t.id === "builtin-summary").inputs.itemFields,
+    ["publisher"],
+  );
+  assert.ok(
+    container
+      .querySelectorAll(".ai-tpl-var-chip--dynamic")
+      .some((el) => el.textContent === "{{field.publisher}}"),
+  );
+
+  // Inserting custom Chinese Extra key auto-adds to Step 1 extraKeys
+  container.querySelector(".ai-tpl-v2-vars-insert-btn").click();
+  await new Promise((r) => setTimeout(r, 10));
+  const panel3 = body.querySelector(".ai-tpl-insert-panel");
+  const customInput = panel3.querySelector("#setting-tpl-insert-custom-extra");
+  customInput.value = "核心结论";
+  const insertCustomBtn = panel3.querySelector(
+    ".ai-tpl-insert-panel__custom-extra .ai-btn",
+  );
+  insertCustomBtn.click();
+  assert.ok(promptTa.value.includes("{{extra.核心结论}}"));
+  assert.deepEqual(
+    templatesStore.find((t) => t.id === "builtin-summary").inputs.extraKeys,
+    ["核心结论"],
+  );
+
+  // Removing publisher from Step 1 triggers warning bar WITHOUT modifying promptTemplate
+  const promptBeforeRemove = promptTa.value;
+  const pubRemoveBtn = container.querySelector(
+    '.ai-tpl-field-picker [data-field-name="publisher"] .ai-tpl-col-chip__remove',
+  );
+  assert.ok(pubRemoveBtn);
+  pubRemoveBtn.click();
+  assert.equal(promptTa.value, promptBeforeRemove);
+  const warningBar = container.querySelector(".ai-tpl-v2-vars-warning");
+  assert.ok(warningBar);
+  assert.equal(warningBar.hidden, false);
+  assert.ok(
+    warningBar
+      .querySelector(".ai-tpl-v2-vars-warning__text")
+      .textContent.includes("{{field.publisher}}"),
+  );
+
+  // Quick-add button restores publisher to Step 1 and hides warning
+  warningBar.querySelector(".ai-tpl-v2-vars-warning__action").click();
+  assert.equal(warningBar.hidden, true);
+  assert.deepEqual(
+    templatesStore.find((t) => t.id === "builtin-summary").inputs.itemFields,
+    ["publisher"],
+  );
+});
+
+test("Step 3 writeField switches between text and json modes, edits mappings, and pins Step 1 Extra keys", async () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  // Add a writeField action (defaults to text mode)
+  const addFieldBtn = container
+    .querySelectorAll(".ai-tpl-v2-out-add .ai-btn")
+    .find(
+      (btn) =>
+        btn.querySelector("span")?.textContent ===
+        "settings-templates-action-add-field",
+    );
+  assert.ok(addFieldBtn);
+  addFieldBtn.click();
+
+  let saved = templatesStore.find((t) => t.id === "builtin-summary");
+  const wfAction = saved.finalActions[saved.finalActions.length - 1];
+  assert.equal(wfAction.type, "writeField");
+  assert.equal(wfAction.mode, "text");
+  assert.equal(wfAction.sourceStepId, "summary");
+  assert.deepEqual(wfAction.mappings, []);
+
+  // Switch to json mode -> auto-initializes 1 blank mapping row
+  const segItems = container.querySelectorAll(
+    ".ai-tpl-v2-wf-mode-switch .ai-segmented__item",
+  );
+  assert.equal(segItems.length, 2);
+  segItems[1].click();
+
+  assert.equal(container.querySelectorAll(".ai-tpl-v2-mapping-row").length, 1);
+  saved = templatesStore.find((t) => t.id === "builtin-summary");
+  assert.equal(saved.finalActions[1].mode, "json");
+  assert.equal(saved.finalActions[1].mappings.length, 1);
+
+  // Add a second mapping row and edit jsonKey
+  container.querySelector(".ai-tpl-v2-mapping-add-btn").click();
+  assert.equal(container.querySelectorAll(".ai-tpl-v2-mapping-row").length, 2);
+
+  const keyInput0 = container.querySelector("#setting-act-fld-map-key-1-0");
+  keyInput0.value = "Summary";
+  keyInput0.dispatchEvent(new Event("input"));
+  page.flushPendingSave();
+
+  // Pin a Step 1 Extra key and verify it appears in the pinned group of Step 3 Extra combo
+  templatesStore.find((t) => t.id === "builtin-summary").inputs.extraKeys = [
+    "MyPinnedKey",
+  ];
+  page.selectTemplate("builtin-deep-read");
+  page.selectTemplate("builtin-summary");
+  const extraComboTrigger = container.querySelector(
+    ".ai-tpl-extra-combo__trigger",
+  );
+  extraComboTrigger.click();
+  await new Promise((r) => setTimeout(r, 10));
+  const firstOption = body
+    .querySelectorAll(".ai-tpl-float-picker__option")
+    .find((el) => el.classList.contains("is-pinned"));
+  assert.ok(firstOption);
+  assert.equal(firstOption.getAttribute("data-extra-key"), "MyPinnedKey");
+  firstOption.click();
+  page.flushPendingSave();
+
+  saved = templatesStore.find((t) => t.id === "builtin-summary");
+  assert.equal(saved.finalActions[1].mappings[0].jsonKey, "Summary");
+  assert.equal(saved.finalActions[1].mappings[0].fieldName, "MyPinnedKey");
+
+  // Delete second mapping row
+  const rowDeleteBtns = container.querySelectorAll(
+    ".ai-tpl-v2-mapping-row .ai-btn",
+  );
+  rowDeleteBtns[rowDeleteBtns.length - 1].click();
+  assert.equal(container.querySelectorAll(".ai-tpl-v2-mapping-row").length, 1);
+
+  // Add a follow-up step, point writeField sourceStepId to it, then delete that step -> falls back
+  container.querySelectorAll(".ai-tpl-v2-card__head .ai-btn")[0].click();
+  saved = templatesStore.find((t) => t.id === "builtin-summary");
+  assert.equal(saved.steps.length, 2);
+  const addedStepId = saved.steps[1].id;
+  const sourceOpts = container.querySelectorAll(
+    "#setting-act-fld-source-step-final-1 .ai-select__option",
+  );
+  const addedStepOpt = sourceOpts.find(
+    (opt) => opt.getAttribute("data-value") === addedStepId,
+  );
+  assert.ok(addedStepOpt);
+  addedStepOpt.click();
+  assert.equal(
+    templatesStore.find((t) => t.id === "builtin-summary").finalActions[1]
+      .sourceStepId,
+    addedStepId,
+  );
+
+  // Delete the second step
+  const stepCards = container.querySelectorAll(".ai-tpl-v2-step-card");
+  assert.equal(stepCards.length, 2);
+  const step2TrashBtns = stepCards[1].querySelectorAll(
+    ".ai-tpl-v2-step-card__right .ai-btn",
+  );
+  step2TrashBtns[step2TrashBtns.length - 1].click();
+  saved = templatesStore.find((t) => t.id === "builtin-summary");
+  assert.equal(saved.steps.length, 1);
+  assert.equal(saved.finalActions[1].sourceStepId, "summary");
+});
+
+test("Builtin metadata extract template renders JSON mapping table with 3 rows", () => {
+  const { TemplatesSettingsPage, document, body, loggedErrors } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  page.selectTemplate("builtin-metadata-extract");
+
+  assert.equal(loggedErrors.length, 0);
+  const rows = container.querySelectorAll(".ai-tpl-v2-mapping-row");
+  assert.equal(rows.length, 3);
+  assert.equal(
+    container.querySelector("#setting-act-fld-map-key-0-0").value,
+    "shortTitle",
+  );
+  assert.equal(
+    container.querySelector("#setting-act-fld-map-key-0-1").value,
+    "Summary",
+  );
+  assert.equal(
+    container.querySelector("#setting-act-fld-map-key-0-2").value,
+    "Method",
+  );
+  assert.equal(
+    container
+      .querySelector("#setting-act-fld-map-name-0-0")
+      .getAttribute("data-value"),
+    "shortTitle",
+  );
+  assert.equal(
+    container.querySelector("#setting-act-fld-map-name-0-1").value,
+    "Summary",
+  );
+  assert.equal(
+    container.querySelector("#setting-act-fld-map-name-0-2").value,
+    "Method",
   );
 });
