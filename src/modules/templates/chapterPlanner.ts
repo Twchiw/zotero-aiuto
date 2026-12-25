@@ -233,12 +233,7 @@ export function isStructuredOutputUnsupportedError(error: unknown): boolean {
   }
 
   if (has400Or422) {
-    return (
-      message.includes("response_format") ||
-      message.includes("json_schema") ||
-      /\bschema\b/.test(message) ||
-      /\bformat\b/.test(message)
-    );
+    return /\bschema\b/.test(message) || /\bstructured\b/.test(message);
   }
 
   return false;

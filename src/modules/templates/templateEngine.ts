@@ -652,6 +652,7 @@ async function executeActionList(params: {
   actionHandlers?: TemplateActionHandlers;
   skipWriteNoteAction?: WriteNoteAction | null;
   existingNoteOverride?: Zotero.Item | null;
+  existingNoteOverrideTarget?: WriteNoteAction | null;
 }): Promise<TemplateActionResult[]> {
   const results: TemplateActionResult[] = [];
   for (const action of params.actions) {
@@ -697,7 +698,11 @@ async function executeActionList(params: {
         context: params.contextSnapshot,
         markdown: content,
         response: params.response,
-        existingNoteOverride: params.existingNoteOverride,
+        existingNoteOverride:
+          !params.existingNoteOverrideTarget ||
+          action === params.existingNoteOverrideTarget
+            ? params.existingNoteOverride
+            : undefined,
       });
       results.push({
         type: "writeNote",
@@ -1967,6 +1972,7 @@ export async function executeTemplate(
           ? slotResumeAction
           : null,
         existingNoteOverride: activeResumeNote,
+        existingNoteOverrideTarget: slotResumeAction,
       });
 
       stepResults.push({
@@ -2038,6 +2044,7 @@ export async function executeTemplate(
           ? slotResumeAction
           : null,
         existingNoteOverride: activeResumeNote,
+        existingNoteOverrideTarget: slotResumeAction,
       });
     };
 
@@ -2257,6 +2264,7 @@ export async function executeTemplate(
     actionHandlers: options.actionHandlers,
     skipWriteNoteAction: shouldFinalizeFinalSlotNote ? slotResumeAction : null,
     existingNoteOverride: activeResumeNote,
+    existingNoteOverrideTarget: slotResumeAction,
   });
 
   options.onProgress?.({
