@@ -54,7 +54,9 @@ import {
 } from "./taxonomyActionExecutor";
 import {
   parseExtraMap,
+  parseFieldsJsonObject,
   readItemFieldValue,
+  writeItemFieldMappings,
   writeItemFieldValue,
 } from "./itemFieldService";
 import { evaluateSkipRules, extractNoteTitle } from "./skipRuleEngine";
@@ -647,6 +649,49 @@ async function executeActionList(params: {
         );
         continue;
       }
+      if (action.mode === "json") {
+        const sourceStepId = (
+          action.sourceStepId ||
+          action.stepId ||
+          params.step?.id ||
+          ""
+        ).trim();
+        if (!sourceStepId || !(sourceStepId in params.stepOutputs)) {
+          throw new Error(
+            getString("template-error-missing-content-source", {
+              args: {
+                step: params.step?.name || params.template.name,
+                stepId: sourceStepId || "(empty)",
+              },
+            }),
+          );
+        }
+        const parsedObject = parseFieldsJsonObject(
+          params.stepOutputs[sourceStepId],
+        );
+        const mappingResult = await writeItemFieldMappings(
+          params.item,
+          action.mappings || [],
+          parsedObject,
+        );
+        results.push({
+          type: "writeField",
+          status:
+            mappingResult.changed || mappingResult.unchanged.length > 0
+              ? "completed"
+              : "skipped",
+          valueChanged: mappingResult.changed,
+          detail: getString("template-fields-result-summary", {
+            args: {
+              written: mappingResult.written.length,
+              unchanged: mappingResult.unchanged.length,
+              skipped: mappingResult.skipped.length,
+            },
+          }),
+          data: mappingResult,
+        });
+        continue;
+      }
       const content = resolveActionContent(
         action.contentSource,
         action.stepId ?? params.step?.id,
@@ -940,7 +985,7 @@ export function extractSlotInnerMarkdown(
   return htmlBlockToMarkdown(withoutSlotHeading);
 }
 
-function isPureTaxonomyStep(
+function isPureStructuredJsonStep(
   template: ProcessingTemplate,
   step: TemplateStep,
   stepIndex: number,
@@ -954,15 +999,26 @@ function isPureTaxonomyStep(
   }));
   const allActions = [...stepOwnedActions, ...finalActions];
 
-  const consumedByTaxonomy = allActions.some(
-    ({ action }) =>
-      (action.type === "addTags" || action.type === "assignCollections") &&
-      action.sourceStepId === step.id,
+  const consumedByStructuredJson = allActions.some(
+    ({ ownerStepId, action }) => {
+      if (action.type === "addTags" || action.type === "assignCollections") {
+        return action.sourceStepId === step.id;
+      }
+      if (action.type === "writeField" && action.mode === "json") {
+        return (
+          (action.sourceStepId || action.stepId || ownerStepId) === step.id
+        );
+      }
+      return false;
+    },
   );
-  if (!consumedByTaxonomy) return false;
+  if (!consumedByStructuredJson) return false;
 
   const consumedByTextOutput = allActions.some(({ ownerStepId, action }) => {
-    if (action.type !== "writeNote" && action.type !== "writeField") {
+    if (
+      action.type !== "writeNote" &&
+      !(action.type === "writeField" && action.mode !== "json")
+    ) {
       return false;
     }
     if (action.contentSource === "merged") {
@@ -1511,7 +1567,7 @@ export async function executeTemplate(
 
     const response = await callModelGenerate(session, {
       task: "custom",
-      skipOutputLanguage: isPureTaxonomyStep(template, step, stepIndex),
+      skipOutputLanguage: isPureStructuredJsonStep(template, step, stepIndex),
       outputLanguage: template.outputLanguage,
       prompt: renderedPrompt,
       content: buildContentInput(attachmentPayload),

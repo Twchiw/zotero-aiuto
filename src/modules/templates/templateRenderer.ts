@@ -6,7 +6,7 @@ import type { ChapterInfo } from "../../utils/prompts";
 import type { TemplateContextSnapshot, TemplateStep } from "./types";
 
 const TEMPLATE_VARIABLE_RE =
-  /\{\{\s*([A-Za-z0-9_.-]+(?:[ \t]+[A-Za-z0-9_.-]+)*)\s*\}\}/g;
+  /\{\{\s*([\p{L}\p{N}_.-]+(?:[ \t]+[\p{L}\p{N}_.-]+)*)\s*\}\}/gu;
 
 export interface RenderTemplateOptions {
   /** 为 true 时保留未识别的占位符原样，否则替换为空字符串（默认 false） */

@@ -2,8 +2,10 @@ import { expect } from "chai";
 import {
   BUILTIN_AUTO_TAXONOMY_TEMPLATE_ID,
   BUILTIN_DEEP_READ_TEMPLATE_ID,
+  BUILTIN_METADATA_EXTRACT_TEMPLATE_ID,
   BUILTIN_SUMMARY_TEMPLATE_ID,
   createBlankProcessingTemplate,
+  getBuiltinProcessingTemplateById,
   getBuiltinProcessingTemplates,
 } from "../../src/modules/templates/builtinTemplates";
 import {
@@ -317,12 +319,13 @@ describe("templateStore & builtinTemplates", function () {
     expect(JSON.parse(getPref("processingTemplates"))).to.deep.equal([]);
   });
 
-  it("provides 3 editable built-in templates including metadata-only auto taxonomy", function () {
+  it("provides 4 editable built-in templates including metadata-only auto taxonomy and metadata extract", function () {
     const builtins = getBuiltinProcessingTemplates();
     expect(builtins.map((t) => t.id)).to.deep.equal([
       BUILTIN_SUMMARY_TEMPLATE_ID,
       BUILTIN_DEEP_READ_TEMPLATE_ID,
       BUILTIN_AUTO_TAXONOMY_TEMPLATE_ID,
+      BUILTIN_METADATA_EXTRACT_TEMPLATE_ID,
     ]);
 
     const deepRead = builtins.find(
@@ -344,6 +347,65 @@ describe("templateStore & builtinTemplates", function () {
       "addTags",
       "assignCollections",
     ]);
+
+    const metadata = getBuiltinProcessingTemplateById(
+      BUILTIN_METADATA_EXTRACT_TEMPLATE_ID,
+    )!;
+    expect(metadata).to.not.equal(null);
+    expect(metadata.inputs.attachmentFulltext).to.equal(false);
+    expect(metadata.inputs.metadataAndAbstract).to.equal(true);
+    expect(metadata.inputs.itemFields).to.deep.equal(["shortTitle"]);
+    expect(metadata.inputs.extraKeys).to.deep.equal([]);
+    expect(metadata.inputs.itemTags).to.equal(false);
+    expect(metadata.inputs.libraryAllTags).to.equal(false);
+    expect(metadata.inputs.libraryAllCollections).to.equal(false);
+    expect(metadata.skipRules).to.deep.equal({
+      enabled: false,
+      logic: "OR",
+      conditions: [],
+    });
+    expect(metadata.registerStatusColumn).to.equal(false);
+    expect(metadata.steps).to.have.lengthOf(1);
+    expect(metadata.steps[0].id).to.equal("extract_metadata");
+    for (const token of [
+      "{{title}}",
+      "{{authors}}",
+      "{{year}}",
+      "{{publicationTitle}}",
+      "{{abstract}}",
+      '"shortTitle"',
+      '"Summary"',
+      '"Method"',
+    ]) {
+      expect(metadata.steps[0].promptTemplate).to.include(token);
+    }
+    expect(metadata.finalActions).to.have.lengthOf(1);
+    const writeAction = metadata.finalActions[0];
+    expect(writeAction.type).to.equal("writeField");
+    if (writeAction.type === "writeField") {
+      expect(writeAction.mode).to.equal("json");
+      expect(writeAction.sourceStepId).to.equal("extract_metadata");
+      expect(writeAction.mappings).to.deep.equal([
+        {
+          jsonKey: "shortTitle",
+          targetType: "standardField",
+          fieldName: "shortTitle",
+          writeMode: "overwrite",
+        },
+        {
+          jsonKey: "Summary",
+          targetType: "extraKey",
+          fieldName: "Summary",
+          writeMode: "overwrite",
+        },
+        {
+          jsonKey: "Method",
+          targetType: "extraKey",
+          fieldName: "Method",
+          writeMode: "overwrite",
+        },
+      ]);
+    }
   });
 
   it("supports CRUD, editing built-in templates, and resetting built-in templates to defaults", function () {
@@ -716,5 +778,122 @@ describe("templateStore & builtinTemplates", function () {
     expect(tpl.steps[0].id).to.equal("step-1");
     expect(tpl.steps[0].promptTemplate).to.equal("{{title}}\n\n{{abstract}}");
     expect(tpl.steps[0].promptTemplate).to.not.include("\\n");
+  });
+
+  it("normalizes writeField json mode, sourceStepId fallback, and preserves structures when switching modes", function () {
+    const jsonImported = importTemplatesFromJson(
+      JSON.stringify({
+        id: "wf-json",
+        name: "WF JSON",
+        enabled: true,
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          itemTags: false,
+          libraryAllTags: false,
+          libraryAllCollections: false,
+          attachmentFulltext: false,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "extract",
+            name: "Extract",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "{{title}}",
+          },
+        ],
+        finalActions: [
+          {
+            type: "writeField",
+            mode: "json",
+            targetType: "standardField",
+            fieldName: "shortTitle",
+            writeMode: "overwrite",
+            contentSource: "step",
+            stepId: " extract ",
+            mappings: [
+              {
+                jsonKey: " Summary ",
+                targetType: "extraKey",
+                fieldName: " Summary ",
+                writeMode: "append",
+              },
+              {
+                jsonKey: "shortTitle",
+                targetType: "unknown",
+                fieldName: "shortTitle",
+                writeMode: "invalid",
+              },
+              "invalid-entry",
+            ],
+          },
+        ],
+      }),
+    )[0];
+
+    const jsonAction = jsonImported.finalActions[0];
+    expect(jsonAction.type).to.equal("writeField");
+    if (jsonAction.type === "writeField") {
+      expect(jsonAction.mode).to.equal("json");
+      expect(jsonAction.sourceStepId).to.equal("extract");
+      expect(jsonAction.targetType).to.equal("standardField");
+      expect(jsonAction.fieldName).to.equal("shortTitle");
+      expect(jsonAction.mappings).to.deep.equal([
+        {
+          jsonKey: "Summary",
+          targetType: "extraKey",
+          fieldName: "Summary",
+          writeMode: "append",
+        },
+        {
+          jsonKey: "shortTitle",
+          targetType: "standardField",
+          fieldName: "shortTitle",
+          writeMode: "overwrite",
+        },
+      ]);
+    }
+
+    const switchedToText = importTemplatesFromJson(
+      JSON.stringify({
+        ...jsonImported,
+        finalActions: [
+          {
+            ...jsonAction,
+            mode: "text",
+          },
+        ],
+      }),
+    )[0].finalActions[0];
+
+    expect(switchedToText.type).to.equal("writeField");
+    if (switchedToText.type === "writeField") {
+      expect(switchedToText.mode).to.equal("text");
+      expect(switchedToText.sourceStepId).to.equal("extract");
+      expect(switchedToText.mappings).to.have.lengthOf(2);
+    }
+
+    const defaulted = importTemplatesFromJson(
+      JSON.stringify({
+        ...jsonImported,
+        finalActions: [
+          {
+            type: "writeField",
+            targetType: "extraKey",
+            fieldName: "Note",
+            writeMode: "overwrite",
+            contentSource: "merged",
+          },
+        ],
+      }),
+    )[0].finalActions[0];
+
+    expect(defaulted.type).to.equal("writeField");
+    if (defaulted.type === "writeField") {
+      expect(defaulted.mode).to.equal("text");
+    }
   });
 });

@@ -161,6 +161,8 @@ taxonomy-collections-result-empty = 模型未返回目标合集，跳过合集�
 taxonomy-collections-result-summary = 合集处理完成：匹配 { $assigned }，新增归入 { $added }，新建子合集 { $created }，移出来源 { $removed }，拒绝 { $skipped }。
 
 template-error-invalid-field = 条目类型不支持标准字段：{ $field }
+template-error-invalid-fields-json = 无法从模型输出中解析合法的字段 JSON 对象：{ $reason }
+template-fields-result-summary = 字段写入完成：更新 { $written }，未变更 { $unchanged }，跳过 { $skipped }。
 template-error-empty-field-name = 字段名或 Extra 键名不能为空。
 template-error-chapter-planning = 章节规划未返回有效 JSON，已停止执行以避免生成虚构章节。
 template-error-missing-content-source = 模板步骤「{ $step }」引用了不存在的内容源或步骤：{ $stepId }
@@ -194,3 +196,6 @@ template-builtin-deep-read-step-limitations = 局限与疑问
 template-builtin-taxonomy-name = 自动打标签与合集归类
 template-builtin-taxonomy-desc = 仅读取元数据、摘要、原有标签及文库标签/合集树，不依赖 PDF 附件自动打标签并归入合集。
 template-builtin-taxonomy-step-name = 标签与合集建议
+template-builtin-metadata-name = 元数据与研究方法提取
+template-builtin-metadata-desc = 仅读取元数据与摘要，提取简短标题、核心总结与研究方法，并通过 JSON 映射回写标准字段与 Extra 键。
+template-builtin-metadata-step-name = 提取元数据字段

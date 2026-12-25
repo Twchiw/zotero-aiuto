@@ -161,6 +161,8 @@ taxonomy-collections-result-empty = Model returned no target collections; skippe
 taxonomy-collections-result-summary = Collection assignment completed: matched { $assigned }, added { $added }, created { $created }, removed { $removed }, rejected { $skipped }.
 
 template-error-invalid-field = Field is not valid for this item type: { $field }
+template-error-invalid-fields-json = Failed to parse a valid fields JSON object from model output: { $reason }
+template-fields-result-summary = Field update completed: updated { $written }, unchanged { $unchanged }, skipped { $skipped }.
 template-error-empty-field-name = Field name or Extra key cannot be empty.
 template-error-chapter-planning = Chapter planning did not return valid JSON. Execution stopped to avoid fabricating sections.
 template-error-missing-content-source = Template step "{ $step }" references a missing content source or step: { $stepId }
@@ -194,3 +196,6 @@ template-builtin-deep-read-step-limitations = Limits and Questions
 template-builtin-taxonomy-name = Auto Tagging & Collection Assignment
 template-builtin-taxonomy-desc = Use metadata, abstract, existing tags, and library taxonomy without reading PDF attachments.
 template-builtin-taxonomy-step-name = Tag & Collection Classification
+template-builtin-metadata-name = Metadata & Method Extraction
+template-builtin-metadata-desc = Read metadata and abstract only, extract short title, summary, and method, and write them back via JSON field mapping.
+template-builtin-metadata-step-name = Extract Metadata Fields

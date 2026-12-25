@@ -1,11 +1,19 @@
 import { expect } from "chai";
 import {
+  clearLibraryExtraKeysCache,
+  collectExtraKeysFromTexts,
+  listLibraryExtraKeys,
+  listStandardFieldOptions,
   mergeFieldValue,
+  normalizeJsonFieldValue,
   parseExtraEntries,
   parseExtraMap,
+  parseFieldsJsonObject,
   readExtraKeyValue,
   readItemFieldValue,
+  STANDARD_FIELD_SHORT_VARIABLE_MAP,
   updateExtraKeyValue,
+  writeItemFieldMappings,
   writeItemFieldValue,
 } from "../../src/modules/templates/itemFieldService";
 
@@ -227,6 +235,320 @@ describe("itemFieldService", function () {
       expect(res.previousValue).to.equal("NeurIPS");
       expect(mock.fields.proceedingsTitle).to.equal("ICML");
       expect(mock.getSaveCount()).to.equal(1);
+    } finally {
+      globalThis.Zotero = prevZotero;
+    }
+  });
+
+  it("lists standard field options using Zotero 11 single-arg getLocalizedString and excludes internal fields", function () {
+    expect(STANDARD_FIELD_SHORT_VARIABLE_MAP).to.deep.equal({
+      title: "title",
+      shortTitle: "shortTitle",
+      publicationTitle: "publicationTitle",
+      abstractNote: "abstract",
+      DOI: "doi",
+    });
+
+    const prevZotero = globalThis.Zotero;
+    const localizedArgCounts: number[] = [];
+    globalThis.Zotero = {
+      ...prevZotero,
+      ItemFields: {
+        getAll: () => [
+          { id: 1, name: "title" },
+          { id: 2, name: "shortTitle" },
+          { id: 3, name: "abstractNote" },
+          { id: 4, name: "extra" },
+          { id: 5, name: "dateAdded" },
+          { id: 6, name: "dateModified" },
+          { id: 7, name: "itemType" },
+          { id: 8, name: "charset" },
+          { id: 9, name: "mimeType" },
+          { id: 10, name: "contentType" },
+          { id: 11, name: "note" },
+          { id: 12, name: "DOI" },
+        ],
+        getLocalizedString(...args: unknown[]) {
+          localizedArgCounts.push(args.length);
+          const labels: Record<string, string> = {
+            title: "标题",
+            shortTitle: "短标题",
+            abstractNote: "摘要",
+            DOI: "DOI",
+          };
+          return labels[String(args[0])] || String(args[0]);
+        },
+        isBaseField: (id: number) => id === 1 || id === 2,
+      },
+    } as unknown as typeof Zotero;
+
+    try {
+      const options = listStandardFieldOptions();
+      expect(options.map((o) => o.name)).to.deep.equal([
+        "title",
+        "shortTitle",
+        "abstractNote",
+        "DOI",
+      ]);
+      expect(localizedArgCounts).to.deep.equal([1, 1, 1, 1]);
+      expect(options[0]).to.deep.equal({
+        name: "title",
+        label: "标题",
+        isBaseField: true,
+        shortVariable: "title",
+      });
+      expect(options[2]).to.deep.equal({
+        name: "abstractNote",
+        label: "摘要",
+        isBaseField: false,
+        shortVariable: "abstract",
+      });
+      expect(options[3].shortVariable).to.equal("doi");
+    } finally {
+      globalThis.Zotero = prevZotero;
+    }
+
+    // Fallback list when Zotero.ItemFields.getAll is absent
+    globalThis.Zotero = { ...prevZotero } as unknown as typeof Zotero;
+    try {
+      const fallback = listStandardFieldOptions();
+      expect(fallback.length).to.be.greaterThan(10);
+      expect(fallback.some((o) => o.name === "shortTitle")).to.equal(true);
+      expect(fallback.some((o) => o.name === "extra")).to.equal(false);
+    } finally {
+      globalThis.Zotero = prevZotero;
+    }
+  });
+
+  it("collects and caches library Extra keys keeping tex.* and Citation Key", async function () {
+    const collected = collectExtraKeysFromTexts([
+      "Citation Key: a2024\ntex.archive: arXiv\nsummary: one\nSummary: dup-in-same-item",
+      "citation key: b2024\nSummary: two",
+      "Citation Key: c2024\nSummary: three\nMethod: qualitative",
+      "method: quantitative",
+    ]);
+    expect(collected).to.deep.equal([
+      { key: "Citation Key", count: 3 },
+      { key: "Summary", count: 3 },
+      { key: "Method", count: 2 },
+      { key: "tex.archive", count: 1 },
+    ]);
+
+    const prevZotero = globalThis.Zotero;
+    let getAllCalls = 0;
+    const mockItems = [
+      {
+        deleted: false,
+        isRegularItem: () => true,
+        getField: (name: string) =>
+          name === "extra" ? "Citation Key: k1\nSummary: s1" : "",
+      },
+      {
+        deleted: false,
+        isRegularItem: () => false, // attachment/note ignored
+        getField: (name: string) => (name === "extra" ? "Ignored: x" : ""),
+      },
+      {
+        deleted: true, // deleted ignored
+        isRegularItem: () => true,
+        getField: (name: string) => (name === "extra" ? "DeletedKey: y" : ""),
+      },
+    ];
+    globalThis.Zotero = {
+      ...prevZotero,
+      Items: {
+        getAll: async (
+          _libId: number,
+          onlyTopLevel?: boolean,
+          includeDeleted?: boolean,
+          asArray?: boolean,
+        ) => {
+          expect(onlyTopLevel).to.equal(true);
+          expect(includeDeleted).to.equal(false);
+          expect(asArray).to.equal(true);
+          getAllCalls++;
+          return mockItems;
+        },
+      },
+    } as unknown as typeof Zotero;
+
+    try {
+      clearLibraryExtraKeysCache();
+      const first = await listLibraryExtraKeys(1);
+      const second = await listLibraryExtraKeys(1);
+      expect(getAllCalls).to.equal(1);
+      expect(first).to.deep.equal([
+        { key: "Citation Key", count: 1 },
+        { key: "Summary", count: 1 },
+      ]);
+      expect(second).to.deep.equal(first);
+
+      const refreshed = await listLibraryExtraKeys(1, { forceRefresh: true });
+      expect(getAllCalls).to.equal(2);
+      expect(refreshed).to.deep.equal(first);
+
+      clearLibraryExtraKeysCache(1);
+      await listLibraryExtraKeys(1);
+      expect(getAllCalls).to.equal(3);
+    } finally {
+      clearLibraryExtraKeysCache();
+      globalThis.Zotero = prevZotero;
+    }
+  });
+
+  it("normalizes JSON field values and parses plain JSON objects strictly", function () {
+    expect(normalizeJsonFieldValue(null)).to.equal(null);
+    expect(normalizeJsonFieldValue(undefined)).to.equal(null);
+    expect(normalizeJsonFieldValue("   ")).to.equal(null);
+    expect(normalizeJsonFieldValue("  hello  ")).to.equal("hello");
+    expect(normalizeJsonFieldValue(42)).to.equal("42");
+    expect(normalizeJsonFieldValue(false)).to.equal("false");
+    expect(normalizeJsonFieldValue([" a ", "", null, 2, true, {}])).to.equal(
+      "a, 2, true",
+    );
+    expect(normalizeJsonFieldValue(["", null, {}])).to.equal(null);
+    expect(normalizeJsonFieldValue({ nested: true })).to.equal(null);
+
+    const parsed = parseFieldsJsonObject(
+      'Result:\n```json\n{"shortTitle": "Attention", "Summary": "Line1"}\n```',
+    );
+    expect(parsed).to.deep.equal({
+      shortTitle: "Attention",
+      Summary: "Line1",
+    });
+
+    let arrayErr: Error | null = null;
+    try {
+      parseFieldsJsonObject('["not", "an", "object"]');
+    } catch (error) {
+      arrayErr = error as Error;
+    }
+    expect(arrayErr).to.not.equal(null);
+    expect(arrayErr?.name).to.equal("FieldOutputParseError");
+    expect(arrayErr?.message).to.include("template-error-invalid-fields-json");
+  });
+
+  it("batch-writes field mappings in a single saveTx and records skipped/unchanged entries accurately", async function () {
+    const prevZotero = globalThis.Zotero;
+    globalThis.Zotero = {
+      ...prevZotero,
+      ItemFields: {
+        getID: (name: string) =>
+          ({ title: 1, shortTitle: 2, archive: 4 })[name] || 0,
+        isValidForType: (fieldID: number) => fieldID !== 4,
+      },
+      Libraries: {
+        isEditable: () => true,
+      },
+    } as unknown as typeof Zotero;
+
+    try {
+      const mock = createMockItem({
+        fields: {
+          title: "Original",
+          shortTitle: "Same",
+          extra: "Citation Key: k1\nSummary: old",
+        },
+      });
+
+      const result = await writeItemFieldMappings(
+        mock.item,
+        [
+          {
+            jsonKey: "shortTitle",
+            targetType: "standardField",
+            fieldName: "shortTitle",
+            writeMode: "overwrite",
+          },
+          {
+            jsonKey: "summary",
+            targetType: "extraKey",
+            fieldName: "Summary",
+            writeMode: "overwrite",
+          },
+          {
+            jsonKey: "Method",
+            targetType: "extraKey",
+            fieldName: "Method",
+            writeMode: "overwrite",
+          },
+          {
+            jsonKey: "Archive",
+            targetType: "standardField",
+            fieldName: "archive",
+            writeMode: "overwrite",
+          },
+          {
+            jsonKey: "EmptyVal",
+            targetType: "extraKey",
+            fieldName: "EmptyVal",
+            writeMode: "overwrite",
+          },
+          {
+            jsonKey: "",
+            targetType: "extraKey",
+            fieldName: "NoKey",
+            writeMode: "overwrite",
+          },
+        ],
+        {
+          shortTitle: "Same",
+          Summary: "Line 1\nLine 2",
+          Method: ["Survey", "Interview"],
+          Archive: "arXiv",
+          EmptyVal: "   ",
+        },
+      );
+
+      expect(result.changed).to.equal(true);
+      expect(mock.getSaveCount()).to.equal(1);
+      expect(result.written.map((w) => w.fieldName)).to.deep.equal([
+        "Summary",
+        "Method",
+      ]);
+      expect(result.unchanged.map((u) => u.fieldName)).to.deep.equal([
+        "shortTitle",
+      ]);
+      expect(result.skipped).to.deep.equal([
+        {
+          jsonKey: "Archive",
+          targetType: "standardField",
+          fieldName: "archive",
+          reason: "invalid-field-for-type",
+        },
+        {
+          jsonKey: "EmptyVal",
+          targetType: "extraKey",
+          fieldName: "EmptyVal",
+          reason: "missing-or-empty",
+        },
+        {
+          jsonKey: "",
+          targetType: "extraKey",
+          fieldName: "NoKey",
+          reason: "empty-mapping-config",
+        },
+      ]);
+      expect(mock.fields.extra).to.equal(
+        "Citation Key: k1\nSummary: Line 1\n  Line 2\nMethod: Survey, Interview",
+      );
+
+      // Read-only library throws explicitly
+      globalThis.Zotero = {
+        ...globalThis.Zotero,
+        Libraries: {
+          isEditable: () => false,
+        },
+      } as unknown as typeof Zotero;
+      let readOnlyThrown = false;
+      try {
+        await writeItemFieldMappings(mock.item, [], {});
+      } catch (error) {
+        readOnlyThrown = (error as Error).message.includes(
+          "taxonomy-error-library-read-only",
+        );
+      }
+      expect(readOnlyThrown).to.equal(true);
     } finally {
       globalThis.Zotero = prevZotero;
     }

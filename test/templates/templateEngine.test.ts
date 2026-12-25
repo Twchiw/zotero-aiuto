@@ -11,6 +11,7 @@ import {
   fillDeepReadSlot,
   findResumableTemplateNote,
 } from "../../src/modules/templates/templateNoteWriter";
+import { buildBuiltinMetadataExtractTemplate } from "../../src/modules/templates/builtinTemplates";
 import { buildEmptyContextSnapshot } from "../../src/modules/templates/templateRenderer";
 import { getTemplateNoteTag } from "../../src/modules/templates/types";
 import type { ProcessingTemplate } from "../../src/modules/templates/types";
@@ -1032,5 +1033,184 @@ describe("templateEngine", function () {
     );
     expect(capturedConversationLen).to.equal(3);
     expect(capturedAssistantMsg).to.include("**intro**");
+  });
+
+  it("executes writeField json mode via builtin metadata extract template and skips output language", async function () {
+    let capturedSkipOutputLanguage: boolean | undefined;
+    LLMService.generate = async (req) => {
+      capturedSkipOutputLanguage = req.skipOutputLanguage;
+      return {
+        text: '```json\n{"shortTitle":"Transformer","Summary":"Attention replaces recurrence.","Method":"Encoder-decoder self-attention"}\n```',
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-25T00:00:00.000Z",
+        warnings: [],
+      };
+    };
+
+    const paper = env.createPaperItem({
+      fields: {
+        title: "Attention Is All You Need",
+        abstractNote: "We propose the Transformer.",
+        date: "2017",
+        extra: "Citation Key: vaswani2017",
+      },
+    });
+    let saveCount = 0;
+    paper.saveTx = async () => {
+      saveCount++;
+    };
+
+    const template = buildBuiltinMetadataExtractTemplate();
+    const res = await executeTemplate(
+      template,
+      paper as unknown as Zotero.Item,
+    );
+
+    expect(res.status).to.equal("completed");
+    expect(capturedSkipOutputLanguage).to.equal(true);
+    expect(paper._fields.shortTitle).to.equal("Transformer");
+    expect(paper._fields.extra).to.equal(
+      "Citation Key: vaswani2017\nSummary: Attention replaces recurrence.\nMethod: Encoder-decoder self-attention",
+    );
+    expect(saveCount).to.equal(1);
+    expect(res.actionResults).to.have.lengthOf(1);
+    expect(res.actionResults[0].type).to.equal("writeField");
+    expect(res.actionResults[0].status).to.equal("completed");
+    expect(res.actionResults[0].valueChanged).to.equal(true);
+    expect(res.actionResults[0].detail).to.include(
+      "template-fields-result-summary",
+    );
+  });
+
+  it("does not skip output language when a json writeField step is also consumed by writeNote or text writeField", async function () {
+    const flags: boolean[] = [];
+    LLMService.generate = async (req) => {
+      flags.push(Boolean(req.skipOutputLanguage));
+      return {
+        text: '{"shortTitle":"Short"}',
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-25T00:00:00.000Z",
+        warnings: [],
+      };
+    };
+
+    const paper = env.createPaperItem({});
+    const template: ProcessingTemplate = {
+      id: "tpl-mixed-json-text",
+      name: "Mixed",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "s1",
+          name: "S1",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "{{title}}",
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeField",
+          mode: "json",
+          sourceStepId: "s1",
+          targetType: "standardField",
+          fieldName: "shortTitle",
+          writeMode: "overwrite",
+          contentSource: "step",
+          stepId: "s1",
+          mappings: [
+            {
+              jsonKey: "shortTitle",
+              targetType: "standardField",
+              fieldName: "shortTitle",
+              writeMode: "overwrite",
+            },
+          ],
+        },
+        {
+          type: "writeField",
+          mode: "text",
+          targetType: "extraKey",
+          fieldName: "Raw",
+          writeMode: "overwrite",
+          contentSource: "step",
+          stepId: "s1",
+        },
+      ],
+    };
+
+    await executeTemplate(template, paper as unknown as Zotero.Item);
+    expect(flags).to.deep.equal([false]);
+  });
+
+  it("throws when writeField json mode references a missing sourceStepId", async function () {
+    LLMService.generate = async () => ({
+      text: '{"shortTitle":"Short"}',
+      providerId: "openai",
+      providerName: "Mock",
+      model: "m",
+      generatedAt: "2026-12-25T00:00:00.000Z",
+      warnings: [],
+    });
+
+    const paper = env.createPaperItem({});
+    const template: ProcessingTemplate = {
+      id: "tpl-missing-json-src",
+      name: "Missing Source",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "s1",
+          name: "S1",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "{{title}}",
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeField",
+          mode: "json",
+          sourceStepId: "nonexistent",
+          targetType: "standardField",
+          fieldName: "shortTitle",
+          writeMode: "overwrite",
+          contentSource: "step",
+          mappings: [],
+        },
+      ],
+    };
+
+    let thrownMessage = "";
+    try {
+      await executeTemplate(template, paper as unknown as Zotero.Item);
+    } catch (error) {
+      thrownMessage = error instanceof Error ? error.message : String(error);
+    }
+    expect(thrownMessage).to.include("template-error-missing-content-source");
   });
 });

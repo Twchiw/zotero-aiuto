@@ -29,6 +29,8 @@ import {
   type TemplateInputs,
   type TemplateSkipRules,
   type TemplateStep,
+  type WriteFieldActionMode,
+  type WriteFieldMapping,
 } from "./types";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -205,20 +207,45 @@ function normalizeAction(raw: unknown): TemplateAction | null {
       };
     }
     case "writeField": {
+      const mode: WriteFieldActionMode = raw.mode === "json" ? "json" : "text";
       const targetType =
         raw.targetType === "extraKey" ? "extraKey" : "standardField";
       const writeMode = raw.writeMode === "append" ? "append" : "overwrite";
       const contentSource = raw.contentSource === "step" ? "step" : "merged";
+      const stepId =
+        typeof raw.stepId === "string" && raw.stepId.trim()
+          ? raw.stepId.trim()
+          : "";
+      const sourceStepId =
+        typeof raw.sourceStepId === "string" && raw.sourceStepId.trim()
+          ? raw.sourceStepId.trim()
+          : stepId;
+      const mappings: WriteFieldMapping[] | undefined = Array.isArray(
+        raw.mappings,
+      )
+        ? raw.mappings.filter(isRecord).map((entry) => ({
+            jsonKey:
+              typeof entry.jsonKey === "string" ? entry.jsonKey.trim() : "",
+            targetType:
+              entry.targetType === "extraKey" ? "extraKey" : "standardField",
+            fieldName:
+              typeof entry.fieldName === "string" ? entry.fieldName.trim() : "",
+            writeMode: entry.writeMode === "append" ? "append" : "overwrite",
+          }))
+        : mode === "json"
+          ? []
+          : undefined;
       return {
         type: "writeField",
+        mode,
         targetType,
         fieldName:
           typeof raw.fieldName === "string" ? raw.fieldName.trim() : "",
         writeMode,
         contentSource,
-        ...(typeof raw.stepId === "string" && raw.stepId.trim()
-          ? { stepId: raw.stepId.trim() }
-          : {}),
+        ...(stepId ? { stepId } : {}),
+        ...(sourceStepId || mode === "json" ? { sourceStepId } : {}),
+        ...(mappings !== undefined ? { mappings } : {}),
       };
     }
     case "addTags": {

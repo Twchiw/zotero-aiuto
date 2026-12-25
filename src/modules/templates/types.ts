@@ -14,6 +14,7 @@ export const PROCESSING_TEMPLATE_EXPORT_VERSION = 1;
 
 export type FieldTargetType = "standardField" | "extraKey";
 export type FieldWriteMode = "overwrite" | "append";
+export type WriteFieldActionMode = "text" | "json";
 export type NoteWriteMode = "overwrite" | "append" | "createNew";
 export type ActionContentSource = "merged" | "step";
 export type ChapterContextPolicy = "none" | "last_round" | "full_history";
@@ -101,13 +102,23 @@ export interface WriteNoteAction {
   enableSlotResume?: boolean;
 }
 
+export interface WriteFieldMapping {
+  jsonKey: string;
+  targetType: FieldTargetType;
+  fieldName: string;
+  writeMode: FieldWriteMode;
+}
+
 export interface WriteFieldAction {
   type: "writeField";
+  mode?: WriteFieldActionMode;
   targetType: FieldTargetType;
   fieldName: string;
   writeMode: FieldWriteMode;
   contentSource: ActionContentSource;
   stepId?: string;
+  sourceStepId?: string;
+  mappings?: WriteFieldMapping[];
 }
 
 export interface AddTagsAction {

@@ -71,6 +71,27 @@ describe("templateRenderer", function () {
     ).to.equal("Keep {{doesNotExist}}");
   });
 
+  it("renders Unicode and Chinese variable names alongside ASCII variables", function () {
+    const context = {
+      ...buildEmptyContextSnapshot("tpl-u", "中文模板", "2026-12-25"),
+      itemFields: { shortTitle: "短标题" },
+      extraValues: {
+        研究方法: "混合方法研究",
+        "Citation Key": "duan2026design",
+        "tex.研究-标签": "开放式元设计",
+      },
+      stepOutputs: { extract_metadata: '{"Summary":"OK"}' },
+    };
+
+    const rendered = renderTemplateString(
+      "{{extra.研究方法}} | {{extra.Citation Key}} | {{extra.tex.研究-标签}} | {{field.shortTitle}} | {{steps.extract_metadata.output}}",
+      context,
+    );
+    expect(rendered).to.equal(
+      '混合方法研究 | duan2026design | 开放式元设计 | 短标题 | {"Summary":"OK"}',
+    );
+  });
+
   it("formats chapter section titles and assembles merged markdown according to includeInMergedOutput", function () {
     const context = buildEmptyContextSnapshot("tpl", "Demo", "2026-12-19");
     const stepChapter: TemplateStep = {

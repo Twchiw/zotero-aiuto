@@ -1,8 +1,9 @@
 /**
- * 3 套默认内置处理模板定义（可编辑、可一键重置）：
+ * 4 套默认内置处理模板定义（可编辑、可一键重置）：
  * 1. 论文单轮总结（迁移原 summaryPrompt 默认提示词）
  * 2. 论文逐章精读（迁移 src/defaults/prompts/deep-read.json 双阶段结构，启用 zab:slot 断点续跑）
  * 3. 自动打标签与合集归类（不勾选 attachmentFulltext，仅依赖元数据/摘要/原有标签/全库标签/全库合集树）
+ * 4. 元数据与研究方法提取（不勾选 attachmentFulltext，通过 JSON 映射写入 standardField 与 Extra 键）
  */
 
 import { getString } from "../../utils/locale";
@@ -17,6 +18,24 @@ import { getTemplateNoteTag, type ProcessingTemplate } from "./types";
 export const BUILTIN_SUMMARY_TEMPLATE_ID = "builtin-summary";
 export const BUILTIN_DEEP_READ_TEMPLATE_ID = "builtin-deep-read";
 export const BUILTIN_AUTO_TAXONOMY_TEMPLATE_ID = "builtin-auto-taxonomy";
+export const BUILTIN_METADATA_EXTRACT_TEMPLATE_ID = "builtin-metadata-extract";
+
+const DEFAULT_METADATA_EXTRACT_PROMPT = [
+  "请根据以下论文元数据与摘要，提取简短标题、核心总结与研究方法，并严格只返回 JSON 对象。",
+  "",
+  "论文标题：{{title}}",
+  "作者：{{authors}}",
+  "年份：{{year}}",
+  "期刊/会议：{{publicationTitle}}",
+  "摘要：{{abstract}}",
+  "",
+  "请严格只返回 JSON 对象，不要包含解释文字或多余说明：",
+  "{",
+  '  "shortTitle": "不超过 8 个词或 15 个汉字的简称",',
+  '  "Summary": "1-2 句话概括核心研究问题、方案与结论",',
+  '  "Method": "主要研究方法、实验设计或模型架构"',
+  "}",
+].join("\n");
 
 const DEFAULT_AUTO_TAXONOMY_PROMPT = [
   "请根据以下论文元数据、摘要、原有标签以及文库现有标签和合集树，为该条目推荐最合适的标签与归属合集。",
@@ -292,11 +311,79 @@ export function buildBuiltinAutoTaxonomyTemplate(): ProcessingTemplate {
   };
 }
 
+export function buildBuiltinMetadataExtractTemplate(): ProcessingTemplate {
+  return {
+    id: BUILTIN_METADATA_EXTRACT_TEMPLATE_ID,
+    name: getString("template-builtin-metadata-name"),
+    description: getString("template-builtin-metadata-desc"),
+    enabled: true,
+    builtin: true,
+    inputs: {
+      metadataAndAbstract: true,
+      itemFields: ["shortTitle"],
+      extraKeys: [],
+      itemTags: false,
+      libraryAllTags: false,
+      libraryAllCollections: false,
+      attachmentFulltext: false,
+    },
+    skipRules: {
+      enabled: false,
+      logic: "OR",
+      conditions: [],
+    },
+    steps: [
+      {
+        id: "extract_metadata",
+        name: getString("template-builtin-metadata-step-name"),
+        mode: "single",
+        sectionTitleTemplate: "",
+        includeInMergedOutput: true,
+        promptTemplate: DEFAULT_METADATA_EXTRACT_PROMPT,
+      },
+    ],
+    finalActions: [
+      {
+        type: "writeField",
+        mode: "json",
+        sourceStepId: "extract_metadata",
+        targetType: "standardField",
+        fieldName: "shortTitle",
+        writeMode: "overwrite",
+        contentSource: "step",
+        stepId: "extract_metadata",
+        mappings: [
+          {
+            jsonKey: "shortTitle",
+            targetType: "standardField",
+            fieldName: "shortTitle",
+            writeMode: "overwrite",
+          },
+          {
+            jsonKey: "Summary",
+            targetType: "extraKey",
+            fieldName: "Summary",
+            writeMode: "overwrite",
+          },
+          {
+            jsonKey: "Method",
+            targetType: "extraKey",
+            fieldName: "Method",
+            writeMode: "overwrite",
+          },
+        ],
+      },
+    ],
+    registerStatusColumn: false,
+  };
+}
+
 export function getBuiltinProcessingTemplates(): ProcessingTemplate[] {
   return [
     buildBuiltinSummaryTemplate(),
     buildBuiltinDeepReadTemplate(),
     buildBuiltinAutoTaxonomyTemplate(),
+    buildBuiltinMetadataExtractTemplate(),
   ];
 }
 
@@ -310,6 +397,8 @@ export function getBuiltinProcessingTemplateById(
       return buildBuiltinDeepReadTemplate();
     case BUILTIN_AUTO_TAXONOMY_TEMPLATE_ID:
       return buildBuiltinAutoTaxonomyTemplate();
+    case BUILTIN_METADATA_EXTRACT_TEMPLATE_ID:
+      return buildBuiltinMetadataExtractTemplate();
     default:
       return null;
   }
