@@ -9,43 +9,62 @@ import {
 import type { LLMResponseFormat } from "../llmproviders/types";
 import type { MarkdownHeadingTree } from "./markdownHeadingTree";
 
-export const CHAPTER_PLAN_JSON_SCHEMA: Record<string, unknown> = {
-  type: "object",
-  additionalProperties: false,
-  required: ["chapters"],
-  properties: {
-    chapters: {
+export function buildChapterPlanJsonSchema(
+  hasHeadingTree: boolean,
+): Record<string, unknown> {
+  const properties: Record<string, unknown> = {
+    id: {
+      type: "string",
+    },
+    chapter_title_zh: {
+      type: "string",
+    },
+    chapter_title_en: {
+      type: "string",
+    },
+  };
+  const required = ["id", "chapter_title_zh", "chapter_title_en"];
+  if (hasHeadingTree) {
+    properties.sourceHeadingIds = {
       type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["id", "chapter_title_zh", "chapter_title_en"],
-        properties: {
-          id: {
-            type: "string",
-          },
-          chapter_title_zh: {
-            type: "string",
-          },
-          chapter_title_en: {
-            type: "string",
-          },
-          sourceHeadingIds: {
-            type: "array",
-            items: { type: "string" },
-          },
+      items: { type: "string" },
+    };
+    required.push("sourceHeadingIds");
+  }
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: ["chapters"],
+    properties: {
+      chapters: {
+        type: "array",
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required,
+          properties,
         },
       },
     },
-  },
-};
+  };
+}
 
-export const CHAPTER_PLAN_RESPONSE_FORMAT: LLMResponseFormat = {
-  type: "json_schema",
-  name: "chapter_plan",
-  schema: CHAPTER_PLAN_JSON_SCHEMA,
-  strict: true,
-};
+export function buildChapterPlanResponseFormat(
+  hasHeadingTree: boolean,
+): LLMResponseFormat {
+  return {
+    type: "json_schema",
+    name: "chapter_plan",
+    schema: buildChapterPlanJsonSchema(hasHeadingTree),
+    strict: true,
+  };
+}
+
+export const CHAPTER_PLAN_JSON_SCHEMA: Record<string, unknown> =
+  buildChapterPlanJsonSchema(false);
+
+export const CHAPTER_PLAN_RESPONSE_FORMAT: LLMResponseFormat =
+  buildChapterPlanResponseFormat(false);
 
 export function buildChapterPlanningSystemPrompt(options: {
   maxChapters: number;
@@ -80,7 +99,7 @@ export function buildChapterPlanningSystemPrompt(options: {
 
   if (options.hasHeadingTree) {
     parts.push(
-      '6. 当前输入为从 MinerU Markdown 提取的候选标题树（每行含 [hN] 节点 ID、层级、正文字符数与预览）。请筛选核心章节、补全中文译名、合理合并相邻小节，并在每个输出项的 sourceHeadingIds 数组中填入对应的源节点 ID（例如 ["h2", "h3"]）。',
+      '6. 当前输入为从 MinerU Markdown 提取的候选标题树（每行含 [hN] 节点 ID、层级、正文字符数与预览）。请筛选核心章节、补全中文译名、合理合并相邻小节，并在每个输出项中都返回 sourceHeadingIds 数组（填入对应的源节点 ID，例如 ["h2", "h3"]；无对应节点时返回空数组 []）。',
     );
   }
 
@@ -132,25 +151,58 @@ export function buildChapterPlanningUserPrompt(options: {
 
 /**
  * 判断错误是否为端点不支持 structured output（response_format / json_schema / text.format / responseJsonSchema）。
+ * 递归解包 cause / originalError / lastError，覆盖 LLMApiExhaustedError -> LLMApiCallError -> 底层错误链。
  * 中止错误始终返回 false。
  */
 export function isStructuredOutputUnsupportedError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
-  const err = error as {
-    name?: string;
-    message?: string;
-    status?: number;
-    statusCode?: number;
-    requestDiagnostics?: { httpStatus?: number };
-    originalError?: { name?: string; message?: string; status?: number };
-  };
 
-  if (err.name === "AbortError" || err.originalError?.name === "AbortError") {
-    return false;
+  const visited = new Set<unknown>();
+  const queue: unknown[] = [error];
+  const messages: string[] = [];
+  let has400Or422 = false;
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || typeof current !== "object" || visited.has(current)) {
+      continue;
+    }
+    visited.add(current);
+
+    const err = current as {
+      name?: string;
+      message?: string;
+      status?: number;
+      statusCode?: number;
+      requestDiagnostics?: { httpStatus?: number };
+      cause?: unknown;
+      originalError?: unknown;
+      lastError?: unknown;
+    };
+
+    if (err.name === "AbortError") {
+      return false;
+    }
+    if (typeof err.message === "string" && err.message) {
+      messages.push(err.message);
+    }
+
+    const status =
+      err.status ?? err.statusCode ?? err.requestDiagnostics?.httpStatus;
+    if (status === 400 || status === 422) {
+      has400Or422 = true;
+    }
+
+    if (err.cause && typeof err.cause === "object") queue.push(err.cause);
+    if (err.originalError && typeof err.originalError === "object") {
+      queue.push(err.originalError);
+    }
+    if (err.lastError && typeof err.lastError === "object") {
+      queue.push(err.lastError);
+    }
   }
 
-  const message =
-    `${err.message || ""} ${err.originalError?.message || ""}`.toLowerCase();
+  const message = messages.join(" ").toLowerCase();
   if (
     message.includes("aborted") ||
     message.includes("abort error") ||
@@ -159,11 +211,9 @@ export function isStructuredOutputUnsupportedError(error: unknown): boolean {
     return false;
   }
 
-  const status =
-    err.status ??
-    err.statusCode ??
-    err.requestDiagnostics?.httpStatus ??
-    err.originalError?.status;
+  if (/\b(?:400|422)\b/.test(message)) {
+    has400Or422 = true;
+  }
 
   const mentionsStructuredOutput =
     message.includes("response_format") ||
@@ -171,22 +221,23 @@ export function isStructuredOutputUnsupportedError(error: unknown): boolean {
     message.includes("json_schema") ||
     message.includes("json schema") ||
     message.includes("responsejsonschema") ||
+    message.includes("response_json_schema") ||
     message.includes("text.format") ||
     message.includes("structured output") ||
-    message.includes("structured_output");
+    message.includes("structured_output") ||
+    message.includes("invalid schema") ||
+    (/\bformat\b/.test(message) && /\bschema\b/.test(message));
 
   if (mentionsStructuredOutput) {
     return true;
   }
 
-  if (status === 400 || status === 422 || /\b(?:400|422)\b/.test(message)) {
+  if (has400Or422) {
     return (
-      message.includes("unsupported") ||
-      message.includes("not supported") ||
-      message.includes("unknown parameter") ||
-      message.includes("unrecognized") ||
-      message.includes("invalid_request_error") ||
-      message.includes("schema")
+      message.includes("response_format") ||
+      message.includes("json_schema") ||
+      /\bschema\b/.test(message) ||
+      /\bformat\b/.test(message)
     );
   }
 

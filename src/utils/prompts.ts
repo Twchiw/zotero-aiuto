@@ -27,6 +27,9 @@ export const SYSTEM_ROLE_PROMPT =
  * 构建完整的用户消息
  */
 export function buildUserMessage(prompt: string, text: string): string {
+  if (!text || !text.trim()) {
+    return prompt;
+  }
   return `${prompt}
 
 <Paper>
@@ -165,12 +168,13 @@ export function parseChapterStructureResult(
   const enMatches = [
     ...text.matchAll(/"chapter_title_en"\s*:\s*"((?:\\.|[^"\\])*)"/g),
   ];
-  if (zhMatches.length > 0) {
+  const pairCount = Math.max(zhMatches.length, enMatches.length);
+  if (pairCount > 0) {
     const chapters: ChapterInfo[] = [];
     const seen = new Set<string>();
-    for (let index = 0; index < zhMatches.length; index++) {
+    for (let index = 0; index < pairCount; index++) {
       if (chapters.length >= limit) break;
-      const titleZh = unescapeJsonString(zhMatches[index][1]).trim();
+      const titleZh = unescapeJsonString(zhMatches[index]?.[1] || "").trim();
       const titleEn = unescapeJsonString(enMatches[index]?.[1] || "").trim();
       if (!titleZh && !titleEn) continue;
       const normalizedZh = titleZh || titleEn;

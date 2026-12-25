@@ -134,6 +134,24 @@ describe("chapter structure parsing and deep-read slot helpers", function () {
       chapter_title_zh: "背景",
       chapter_title_en: "Background",
     });
+
+    const enOnly = parseChapterStructureResult(
+      'broken: [{"chapter_title_en":"Introduction"}, {"chapter_title_en":"Methods"}]',
+    );
+    expect(enOnly.status).to.equal("chapters");
+    expect(enOnly.source).to.equal("regex");
+    expect(enOnly.chapters).to.deep.equal([
+      {
+        id: "ch1",
+        chapter_title_zh: "Introduction",
+        chapter_title_en: "Introduction",
+      },
+      {
+        id: "ch2",
+        chapter_title_zh: "Methods",
+        chapter_title_en: "Methods",
+      },
+    ]);
   });
 
   it("manages zab:slot status lifecycle and incomplete detection", function () {
@@ -238,6 +256,13 @@ describe("chapter structure parsing and deep-read slot helpers", function () {
       expect(message).to.include("请用中文总结这篇论文。");
       expect(message).to.not.include("Please answer in English.");
       expect(message).to.not.include("请用中文回答。");
+    });
+
+    it("omits <Paper> wrapper when text is empty or whitespace-only", function () {
+      expect(buildUserMessage("Plan chapters.", "")).to.equal("Plan chapters.");
+      expect(buildUserMessage("Plan chapters.", "   \n\t  ")).to.equal(
+        "Plan chapters.",
+      );
     });
 
     it("preserves custom summary prompts and resolves built-in defaults", function () {
