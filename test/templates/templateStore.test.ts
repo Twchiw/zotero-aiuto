@@ -332,6 +332,22 @@ describe("templateStore & builtinTemplates", function () {
       (t) => t.id === BUILTIN_DEEP_READ_TEMPLATE_ID,
     )!;
     expect(deepRead.steps[0].mode).to.equal("chapter_loop");
+    expect(deepRead.steps[0].sectionTitleTemplate).to.equal("");
+    expect(deepRead.steps[0].promptTemplate).to.include("{{chapter_title_zh}}");
+    expect(deepRead.steps[0].promptTemplate).to.include("{{chapter_title_en}}");
+    expect(deepRead.steps[0].promptTemplate).to.not.include("全文全文");
+    expect(deepRead.steps[0].chapterConfig).to.deep.equal({
+      planningPreference: "",
+      chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
+      maxChapters: 12,
+      contextPolicy: "last_round",
+      concurrency: 1,
+      confirmChaptersBeforeRun: false,
+    });
+    expect(deepRead.steps[1].id).to.equal("q_core_contribution");
+    expect(deepRead.steps[1].sectionTitleTemplate).to.equal("## 核心贡献判断");
+    expect(deepRead.steps[2].id).to.equal("q_limits_questions");
+    expect(deepRead.steps[2].sectionTitleTemplate).to.equal("## 局限与疑问");
     expect(deepRead.finalActions[0]).to.include({
       type: "writeNote",
       enableSlotResume: true,
@@ -919,5 +935,60 @@ describe("templateStore & builtinTemplates", function () {
     if (explicitEmptySource.type === "writeField") {
       expect(explicitEmptySource.sourceStepId).to.equal("");
     }
+  });
+
+  it("normalizes and round-trips new chapterConfig fields without requiring planningPrompt", function () {
+    const imported = importTemplatesFromJson(
+      JSON.stringify({
+        id: "tpl-ch-cfg",
+        name: "Chapter Config Template",
+        enabled: true,
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          itemTags: false,
+          libraryAllTags: false,
+          libraryAllCollections: false,
+          attachmentFulltext: true,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "chapters",
+            name: "逐章",
+            mode: "chapter_loop",
+            sectionTitleTemplate: "",
+            includeInMergedOutput: true,
+            promptTemplate: "Read {{chapter_title_zh}}",
+            chapterConfig: {
+              planningPreference: "合并细碎实验小节",
+              chapterTitleTemplate:
+                "## {{chapter_index}}. {{chapter_title_zh}}",
+              maxChapters: 30,
+              contextPolicy: "none",
+              concurrency: 12,
+              confirmChaptersBeforeRun: true,
+            },
+          },
+        ],
+        finalActions: [],
+      }),
+    )[0];
+
+    expect(imported.steps[0].chapterConfig).to.deep.equal({
+      planningPreference: "合并细碎实验小节",
+      chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
+      maxChapters: 24,
+      contextPolicy: "none",
+      concurrency: 8,
+      confirmChaptersBeforeRun: true,
+    });
+
+    const exported = exportTemplateJson(imported);
+    const reimported = importTemplatesFromJson(exported)[0];
+    expect(reimported.steps[0].chapterConfig).to.deep.equal(
+      imported.steps[0].chapterConfig,
+    );
   });
 });

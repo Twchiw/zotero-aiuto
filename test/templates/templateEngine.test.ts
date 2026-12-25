@@ -8,9 +8,17 @@ import {
 } from "../../src/modules/templates/templateEngine";
 import {
   buildTemplateChapterSkeletonHtml,
+  buildTemplatePlanMetadataComment,
+  extractTemplatePlanMetadata,
   fillDeepReadSlot,
   findResumableTemplateNote,
 } from "../../src/modules/templates/templateNoteWriter";
+import {
+  CHAPTER_PLAN_RESPONSE_FORMAT,
+  isStructuredOutputUnsupportedError,
+} from "../../src/modules/templates/chapterPlanner";
+import { INCOMPLETE_NOTE_TAG } from "../../src/modules/aiNoteClassifier";
+import { DEEP_READ_PLAN_META_PREFIX } from "../../src/modules/deepReadEngine";
 import { buildBuiltinMetadataExtractTemplate } from "../../src/modules/templates/builtinTemplates";
 import { buildEmptyContextSnapshot } from "../../src/modules/templates/templateRenderer";
 import { getTemplateNoteTag } from "../../src/modules/templates/types";
@@ -62,6 +70,14 @@ function installFakeZotero() {
       if (!this.tags.some((t) => t.tag === tag)) {
         this.tags.push({ tag, type: 0 });
       }
+    }
+    removeTag(tag: string) {
+      const idx = this.tags.findIndex((t) => t.tag === tag);
+      if (idx >= 0) {
+        this.tags.splice(idx, 1);
+        return true;
+      }
+      return false;
     }
     async saveTx() {
       const self = this as unknown as FakeNote;
@@ -505,8 +521,8 @@ describe("templateEngine", function () {
 
     const paper = env.createPaperItem({});
     const chapters = [
-      { id: "ch1", title_zh: "引言", title_en: "Introduction" },
-      { id: "ch2", title_zh: "方法", title_en: "Method" },
+      { id: "ch1", chapter_title_zh: "引言", chapter_title_en: "Introduction" },
+      { id: "ch2", chapter_title_zh: "方法", chapter_title_en: "Method" },
     ];
     const skeleton = buildTemplateChapterSkeletonHtml({
       title: "[精读] Transformer Paper",
@@ -591,11 +607,11 @@ describe("templateEngine", function () {
           id: "ch_step",
           name: "逐章精读",
           mode: "chapter_loop",
-          sectionTitleTemplate: "### {{chapter_index}}. {{title_zh}}",
+          sectionTitleTemplate: "",
           includeInMergedOutput: true,
-          promptTemplate: "Read {{title_zh}} ({{title_en}})",
+          promptTemplate: "Read {{chapter_title_zh}} ({{chapter_title_en}})",
           chapterConfig: {
-            planningPrompt: "Return JSON chapters",
+            chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
             maxChapters: 12,
             contextPolicy: "last_round",
           },
@@ -663,9 +679,8 @@ describe("templateEngine", function () {
           name: "Chapters",
           mode: "chapter_loop",
           includeInMergedOutput: true,
-          promptTemplate: "Read {{title_zh}}",
+          promptTemplate: "Read {{chapter_title_zh}}",
           chapterConfig: {
-            planningPrompt: "Plan JSON",
             maxChapters: 12,
             contextPolicy: "none",
           },
@@ -704,9 +719,9 @@ describe("templateEngine", function () {
         return {
           text: JSON.stringify({
             chapters: [
-              { id: "ch1", title_zh: "一", title_en: "One" },
-              { id: "ch2", title_zh: "二", title_en: "Two" },
-              { id: "ch3", title_zh: "三", title_en: "Three" },
+              { id: "ch1", chapter_title_zh: "一", chapter_title_en: "One" },
+              { id: "ch2", chapter_title_zh: "二", chapter_title_en: "Two" },
+              { id: "ch3", chapter_title_zh: "三", chapter_title_en: "Three" },
             ],
           }),
           providerId: "openai",
@@ -749,9 +764,8 @@ describe("templateEngine", function () {
           name: "Chapters",
           mode: "chapter_loop",
           includeInMergedOutput: true,
-          promptTemplate: "Read {{title_zh}}",
+          promptTemplate: "Read {{chapter_title_zh}}",
           chapterConfig: {
-            planningPrompt: "Plan JSON",
             maxChapters: 2,
             contextPolicy: "full_history",
           },
@@ -908,7 +922,7 @@ describe("templateEngine", function () {
       title: "[精读] Transformer Paper",
       templateId: "other-tpl",
       stepId: "s1",
-      chapters: [{ id: "c1", title_zh: "一", title_en: "One" }],
+      chapters: [{ id: "c1", chapter_title_zh: "一", chapter_title_en: "One" }],
       slots: [
         {
           id: "s1_c1",
@@ -940,8 +954,8 @@ describe("templateEngine", function () {
       templateId: "tpl-resume-hist",
       stepId: "ch",
       chapters: [
-        { id: "c1", title_zh: "引言", title_en: "Intro" },
-        { id: "c2", title_zh: "方法", title_en: "Method" },
+        { id: "c1", chapter_title_zh: "引言", chapter_title_en: "Intro" },
+        { id: "c2", chapter_title_zh: "方法", chapter_title_en: "Method" },
       ],
       slots: [
         {
@@ -1011,9 +1025,8 @@ describe("templateEngine", function () {
             name: "Ch",
             mode: "chapter_loop",
             includeInMergedOutput: true,
-            promptTemplate: "Read {{title_zh}}",
+            promptTemplate: "Read {{chapter_title_zh}}",
             chapterConfig: {
-              planningPrompt: "plan",
               maxChapters: 12,
               contextPolicy: "last_round",
             },
@@ -1212,5 +1225,700 @@ describe("templateEngine", function () {
       thrownMessage = error instanceof Error ? error.message : String(error);
     }
     expect(thrownMessage).to.include("template-error-missing-content-source");
+  });
+
+  it("sends systemPrompt + responseFormat for chapter planning and falls back when unsupported", async function () {
+    ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+      content: "Full paper text for planning.",
+      isBase64: false,
+      kind: "pdf",
+      textSource: "zotero-pdf-text",
+    });
+
+    const planningRequests: Array<{
+      systemPrompt?: string;
+      responseFormat?: unknown;
+    }> = [];
+    let callIdx = 0;
+    LLMService.chat = async (req) => {
+      callIdx++;
+      if (callIdx <= 2) {
+        planningRequests.push({
+          systemPrompt: req.generation?.systemPrompt,
+          responseFormat: req.generation?.responseFormat,
+        });
+      }
+      if (callIdx === 1) {
+        throw Object.assign(
+          new Error(
+            "400 invalid_request_error: response_format is not supported",
+          ),
+          { name: "LLMApiCallError", requestDiagnostics: { httpStatus: 400 } },
+        );
+      }
+      if (callIdx === 2) {
+        return {
+          text: JSON.stringify({
+            chapters: [
+              {
+                id: "ch1",
+                chapter_title_zh: "引言",
+                chapter_title_en: "Introduction",
+              },
+            ],
+          }),
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-25T00:00:00.000Z",
+          warnings: [],
+        };
+      }
+      return {
+        text: "Chapter 1 analysis.",
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-25T00:00:00.000Z",
+        warnings: [],
+      };
+    };
+
+    expect(
+      isStructuredOutputUnsupportedError(
+        Object.assign(new Error("Request aborted"), { name: "AbortError" }),
+      ),
+    ).to.equal(false);
+
+    const paper = env.createPaperItem({});
+    const template: ProcessingTemplate = {
+      id: "tpl-structured-fallback",
+      name: "Structured Fallback",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: true,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "ch",
+          name: "Chapters",
+          mode: "chapter_loop",
+          includeInMergedOutput: true,
+          promptTemplate: "Read {{chapter_title_zh}}",
+          chapterConfig: {
+            planningPreference: "优先合并附录",
+            chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
+            maxChapters: 12,
+            contextPolicy: "none",
+          },
+        },
+      ],
+      finalActions: [],
+    };
+
+    const res = await executeTemplate(
+      template,
+      paper as unknown as Zotero.Item,
+    );
+    expect(res.status).to.equal("completed");
+    expect(planningRequests).to.have.lengthOf(2);
+    expect(planningRequests[0].systemPrompt).to.include("优先合并附录");
+    expect(planningRequests[0].responseFormat).to.deep.equal(
+      CHAPTER_PLAN_RESPONSE_FORMAT,
+    );
+    expect(planningRequests[1].systemPrompt).to.include("优先合并附录");
+    expect(planningRequests[1].responseFormat).to.equal(undefined);
+  });
+
+  it("throws TemplateChapterPlanningEmptyError when model returns explicit empty chapters", async function () {
+    ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+      content: "Unreadable or blank paper",
+      isBase64: false,
+      kind: "pdf",
+      textSource: "zotero-pdf-text",
+    });
+    LLMService.chat = async () => ({
+      text: '{"chapters": []}',
+      providerId: "openai",
+      providerName: "Mock",
+      model: "m",
+      generatedAt: "2026-12-25T00:00:00.000Z",
+      warnings: [],
+    });
+
+    const paper = env.createPaperItem({});
+    const template: ProcessingTemplate = {
+      id: "tpl-empty-plan",
+      name: "Empty Plan",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: true,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "ch",
+          name: "Chapters",
+          mode: "chapter_loop",
+          includeInMergedOutput: true,
+          promptTemplate: "Read {{chapter_title_zh}}",
+          chapterConfig: {
+            maxChapters: 12,
+            contextPolicy: "none",
+          },
+        },
+      ],
+      finalActions: [],
+    };
+
+    let caught: (Error & { suppressTaskRetry?: boolean }) | null = null;
+    try {
+      await executeTemplate(template, paper as unknown as Zotero.Item);
+    } catch (error) {
+      caught = error as Error & { suppressTaskRetry?: boolean };
+    }
+    expect(caught?.name).to.equal("TemplateChapterPlanningEmptyError");
+    expect(caught?.suppressTaskRetry).to.equal(true);
+    expect(caught?.message).to.include("template-error-chapter-planning-empty");
+    expect(env.createdNotes).to.have.lengthOf(0);
+  });
+
+  it("plans from MinerU heading tree without sending full text, enriches charCount, and falls back when tree plan is empty", async function () {
+    const mineruMd = [
+      "# Paper Title",
+      "",
+      "## 1. Introduction",
+      "Intro body with enough characters to make the heading tree usable for planning.",
+      "",
+      "## 2. Method",
+      "Method body detailing the architecture and training objective in full depth.",
+      "",
+      "### 2.1 Attention",
+      "Scaled dot-product attention formulation and multi-head projection details.",
+    ].join("\n");
+
+    ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+      content: mineruMd,
+      isBase64: false,
+      kind: "pdf",
+      textSource: "mineru-markdown",
+    });
+
+    const seenPlans: Array<{
+      contentText: string;
+      userMsg: string;
+      sysPrompt: string;
+    }> = [];
+    let callNum = 0;
+    LLMService.chat = async (req) => {
+      callNum++;
+      if (callNum === 1) {
+        seenPlans.push({
+          contentText:
+            req.content.kind === "text" ? req.content.text : "INLINE",
+          userMsg: req.conversation[0]?.content || "",
+          sysPrompt: req.generation?.systemPrompt || "",
+        });
+        return {
+          text: JSON.stringify({
+            chapters: [
+              {
+                id: "ch1",
+                chapter_title_zh: "引言",
+                chapter_title_en: "Introduction",
+                sourceHeadingIds: ["h2"],
+              },
+              {
+                id: "ch2",
+                chapter_title_zh: "方法",
+                chapter_title_en: "Method",
+                sourceHeadingIds: ["h3", "h4"],
+              },
+            ],
+          }),
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-25T00:00:00.000Z",
+          warnings: [],
+        };
+      }
+      return {
+        text: `Body ${callNum}`,
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-25T00:00:00.000Z",
+        warnings: [],
+      };
+    };
+
+    const paper = env.createPaperItem({});
+    let confirmInfo: {
+      usedHeadingTree: boolean;
+      charCounts: Array<number | undefined>;
+    } | null = null;
+    const template: ProcessingTemplate = {
+      id: "tpl-mineru-tree",
+      name: "MinerU Tree",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: true,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "ch",
+          name: "Chapters",
+          mode: "chapter_loop",
+          includeInMergedOutput: true,
+          promptTemplate: "Read {{chapter_title_zh}}",
+          chapterConfig: {
+            maxChapters: 12,
+            contextPolicy: "none",
+            confirmChaptersBeforeRun: true,
+          },
+        },
+      ],
+      finalActions: [],
+    };
+
+    const res = await executeTemplate(
+      template,
+      paper as unknown as Zotero.Item,
+      {
+        confirmChapters: async (req) => {
+          confirmInfo = {
+            usedHeadingTree: req.usedHeadingTree,
+            charCounts: req.chapters.map((c) => c.charCount),
+          };
+          return req.chapters;
+        },
+      },
+    );
+    expect(res.status).to.equal("completed");
+    expect(seenPlans).to.have.lengthOf(1);
+    expect(seenPlans[0].contentText).to.equal("");
+    expect(seenPlans[0].userMsg).to.include("[h2]");
+    expect(seenPlans[0].sysPrompt).to.include("sourceHeadingIds");
+    expect(confirmInfo?.usedHeadingTree).to.equal(true);
+    expect(confirmInfo?.charCounts[0]).to.be.greaterThan(0);
+    expect(confirmInfo?.charCounts[1]).to.be.greaterThan(0);
+
+    // Fallback to full text when heading tree planning returns empty
+    let fallbackCall = 0;
+    const fallbackContents: string[] = [];
+    LLMService.chat = async (req) => {
+      fallbackCall++;
+      if (fallbackCall <= 2) {
+        fallbackContents.push(
+          req.content.kind === "text" ? "EMPTY_TEXT" : "FULL_INLINE",
+        );
+      }
+      if (fallbackCall === 1) {
+        return {
+          text: '{"chapters":[]}',
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-25T00:00:00.000Z",
+          warnings: [],
+        };
+      }
+      if (fallbackCall === 2) {
+        return {
+          text: JSON.stringify({
+            chapters: [
+              {
+                id: "ch1",
+                chapter_title_zh: "全文",
+                chapter_title_en: "Whole paper",
+              },
+            ],
+          }),
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-25T00:00:00.000Z",
+          warnings: [],
+        };
+      }
+      return {
+        text: "Fallback analysis.",
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-25T00:00:00.000Z",
+        warnings: [],
+      };
+    };
+
+    const resFallback = await executeTemplate(
+      {
+        ...template,
+        id: "tpl-mineru-fallback",
+        steps: [
+          {
+            ...template.steps[0],
+            chapterConfig: { maxChapters: 12, contextPolicy: "none" },
+          },
+        ],
+      },
+      paper as unknown as Zotero.Item,
+    );
+    expect(resFallback.status).to.equal("completed");
+    expect(fallbackContents).to.deep.equal(["EMPTY_TEXT", "FULL_INLINE"]);
+  });
+
+  it("supports confirmChaptersBeforeRun editing and aborts without writing note on cancel", async function () {
+    ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+      content: "Paper text",
+      isBase64: false,
+      kind: "pdf",
+      textSource: "zotero-pdf-text",
+    });
+
+    const promptsSeen: string[] = [];
+    let callCount = 0;
+    LLMService.chat = async (req) => {
+      callCount++;
+      if (callCount === 1) {
+        return {
+          text: JSON.stringify({
+            chapters: [
+              {
+                id: "ch1",
+                chapter_title_zh: "引言",
+                chapter_title_en: "Intro",
+              },
+              {
+                id: "ch2",
+                chapter_title_zh: "参考文献",
+                chapter_title_en: "References",
+              },
+            ],
+          }),
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-25T00:00:00.000Z",
+          warnings: [],
+        };
+      }
+      promptsSeen.push(req.conversation[0]?.content || "");
+      return {
+        text: "Confirmed analysis.",
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-25T00:00:00.000Z",
+        warnings: [],
+      };
+    };
+
+    const paper = env.createPaperItem({});
+    const template: ProcessingTemplate = {
+      id: "tpl-confirm",
+      name: "Confirm Chapters",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: true,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "ch",
+          name: "Chapters",
+          mode: "chapter_loop",
+          sectionTitleTemplate: "",
+          includeInMergedOutput: true,
+          promptTemplate: "Read {{chapter_title_zh}}",
+          chapterConfig: {
+            chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
+            maxChapters: 12,
+            contextPolicy: "none",
+            confirmChaptersBeforeRun: true,
+          },
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeNote",
+          titleTemplate: "[精读] {{title}}",
+          writeMode: "overwrite",
+          contentSource: "merged",
+          enableSlotResume: true,
+        },
+      ],
+    };
+
+    const stages: string[] = [];
+    const res = await executeTemplate(
+      template,
+      paper as unknown as Zotero.Item,
+      {
+        onProgress: (info) => stages.push(info.stage),
+        confirmChapters: async () => [
+          {
+            id: "ch1",
+            chapter_title_zh: "修订后引言",
+            chapter_title_en: "Revised Intro",
+          },
+        ],
+      },
+    );
+    expect(res.status).to.equal("completed");
+    expect(stages).to.include("chapter-confirming");
+    expect(promptsSeen).to.deep.equal(["Read 修订后引言"]);
+
+    // Cancel flow: must abort without creating note
+    const paperCancel = env.createPaperItem({ id: 20 });
+    callCount = 0;
+    let cancelErr: (Error & { suppressTaskRetry?: boolean }) | null = null;
+    try {
+      await executeTemplate(template, paperCancel as unknown as Zotero.Item, {
+        confirmChapters: async () => null,
+      });
+    } catch (error) {
+      cancelErr = error as Error & { suppressTaskRetry?: boolean };
+    }
+    expect(cancelErr?.name).to.equal("AbortError");
+    expect(cancelErr?.suppressTaskRetry).to.equal(true);
+    expect(paperCancel.getNotes()).to.have.lengthOf(0);
+  });
+
+  it("manages chapter_loop and follow-up single steps in one zab:slot skeleton, resumes mid-single failure, and finalizes losslessly", async function () {
+    ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+      content: "Paper text",
+      isBase64: false,
+      kind: "pdf",
+      textSource: "zotero-pdf-text",
+    });
+
+    const paper = env.createPaperItem({});
+    const template: ProcessingTemplate = {
+      id: "tpl-unified-slots",
+      name: "Unified Slots",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: true,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "chapter_reading",
+          name: "逐章精读",
+          mode: "chapter_loop",
+          sectionTitleTemplate: "",
+          includeInMergedOutput: true,
+          promptTemplate: "Read {{chapter_title_zh}}",
+          chapterConfig: {
+            chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
+            maxChapters: 12,
+            contextPolicy: "last_round",
+          },
+        },
+        {
+          id: "q_core",
+          name: "核心贡献判断",
+          mode: "single",
+          sectionTitleTemplate: "## 核心贡献判断",
+          includeInMergedOutput: true,
+          promptTemplate: "Evaluate contribution",
+        },
+        {
+          id: "q_limits",
+          name: "局限与疑问",
+          mode: "single",
+          sectionTitleTemplate: "## 局限与疑问",
+          includeInMergedOutput: true,
+          promptTemplate: "Evaluate limitations",
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeNote",
+          titleTemplate: "[精读] {{title}}",
+          noteTags: ["AI-DeepRead"],
+          writeMode: "overwrite",
+          contentSource: "merged",
+          enableSlotResume: true,
+        },
+      ],
+    };
+
+    let chatCalls = 0;
+    LLMService.chat = async () => {
+      chatCalls++;
+      if (chatCalls === 1) {
+        return {
+          text: JSON.stringify({
+            chapters: [
+              {
+                id: "ch1",
+                chapter_title_zh: "引言",
+                chapter_title_en: "Intro",
+              },
+            ],
+          }),
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-25T00:00:00.000Z",
+          warnings: [],
+        };
+      }
+      return {
+        text: "### 本章作用\n\nIntro chapter body.",
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-25T00:00:00.000Z",
+        warnings: [],
+      };
+    };
+
+    let genCalls = 0;
+    LLMService.generate = async () => {
+      genCalls++;
+      if (genCalls === 1) {
+        return {
+          text: "### 核心亮点\n\nStrong contribution.",
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-25T00:00:00.000Z",
+          warnings: [],
+        };
+      }
+      throw new Error("Transient failure on q_limits");
+    };
+
+    // First run fails at q_limits; chapter and q_core stay persisted as done
+    let firstError: Error | null = null;
+    try {
+      await executeTemplate(template, paper as unknown as Zotero.Item);
+    } catch (error) {
+      firstError = error as Error;
+    }
+    expect(firstError?.message).to.include("Transient failure on q_limits");
+    expect(env.createdNotes).to.have.lengthOf(1);
+    const note = env.createdNotes[0];
+    note.addTag(INCOMPLETE_NOTE_TAG);
+    expect(note.html).to.include("zab:slot:chapter_reading_ch1:done");
+    expect(note.html).to.include("zab:slot:step_q_core:done");
+    expect(note.html).to.include("zab:slot:step_q_limits:error");
+
+    // Second run resumes directly at q_limits without re-running chat or q_core
+    chatCalls = 0;
+    genCalls = 0;
+    LLMService.generate = async () => {
+      genCalls++;
+      return {
+        text: "### 局限\n\nLimited dataset.",
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-25T00:00:00.000Z",
+        warnings: [],
+      };
+    };
+
+    const resumedRes = await executeTemplate(
+      template,
+      paper as unknown as Zotero.Item,
+    );
+    expect(resumedRes.status).to.equal("completed");
+    expect(resumedRes.resumed).to.equal(true);
+    expect(chatCalls).to.equal(0);
+    expect(genCalls).to.equal(1);
+    expect(note.html).to.include("zab:template-plan:");
+    expect(note.html).to.include("zab:slot:chapter_reading_ch1:done");
+    expect(note.html).to.include("zab:slot:step_q_core:done");
+    expect(note.html).to.include("zab:slot:step_q_limits:done");
+    expect(note.html).to.include("ZOTERO_AIUTO_LLM_BLOCK_BEGIN::v1::");
+    expect(note.tags.map((t) => t.tag)).to.not.include(INCOMPLETE_NOTE_TAG);
+    expect(note.tags.map((t) => t.tag)).to.include("AI-DeepRead");
+    expect(resumedRes.actionResults[0]).to.include({
+      type: "writeNote",
+      status: "completed",
+      noteId: note.id,
+    });
+  });
+
+  it("resumes legacy user notes with old title_zh/title_en metadata in both template-plan and deep-read-plan comments", async function () {
+    const legacyTemplateMeta = buildTemplatePlanMetadataComment({
+      templateId: "tpl-legacy",
+      stepId: "ch",
+      chapters: [
+        { id: "ch1", chapter_title_zh: "引言", chapter_title_en: "Intro" },
+      ],
+    });
+    const oldPayloadHtml = `<!-- zab:template-plan:${encodeURIComponent(
+      JSON.stringify({
+        templateId: "tpl-legacy",
+        stepId: "ch",
+        chapters: [{ id: "ch1", title_zh: "旧引言", title_en: "Old Intro" }],
+      }),
+    )} -->`;
+    const oldDeepReadHtml = `<!-- ${DEEP_READ_PLAN_META_PREFIX}:${encodeURIComponent(
+      JSON.stringify({
+        templateId: "default-v2",
+        chapters: [{ id: "ch1", title_zh: "老章节", title_en: "Old Chapter" }],
+      }),
+    )} -->`;
+
+    expect(
+      extractTemplatePlanMetadata(legacyTemplateMeta)?.chapters[0],
+    ).to.deep.equal({
+      id: "ch1",
+      chapter_title_zh: "引言",
+      chapter_title_en: "Intro",
+    });
+    expect(
+      extractTemplatePlanMetadata(oldPayloadHtml)?.chapters[0],
+    ).to.deep.equal({
+      id: "ch1",
+      chapter_title_zh: "旧引言",
+      chapter_title_en: "Old Intro",
+    });
+    expect(
+      extractTemplatePlanMetadata(oldDeepReadHtml)?.chapters[0],
+    ).to.deep.equal({
+      id: "ch1",
+      chapter_title_zh: "老章节",
+      chapter_title_en: "Old Chapter",
+    });
   });
 });

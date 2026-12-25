@@ -3,6 +3,8 @@ import {
   assembleMergedOutput,
   buildChapterSectionTitle,
   buildEmptyContextSnapshot,
+  buildStepSectionTitle,
+  formatMergedSection,
   renderTemplateString,
 } from "../../src/modules/templates/templateRenderer";
 import type { TemplateStep } from "../../src/modules/templates/types";
@@ -31,8 +33,8 @@ describe("templateRenderer", function () {
       mergedOutput: "Merged output",
       stepName: "Summary",
       chapter_index: "2",
-      title_zh: "方法",
-      title_en: "Method",
+      chapter_title_zh: "方法",
+      chapter_title_en: "Method",
     };
 
     const template = [
@@ -42,7 +44,8 @@ describe("templateRenderer", function () {
       "{{field.archive}} | {{extra.ai-score}} | {{extra.citation key}}",
       "{{existingNotes}} | {{itemTags}} | {{allTags}} | {{allCollections}}",
       "{{previousOutput}} | {{steps.s1.output}} | {{mergedOutput}}",
-      "{{stepName}} | {{chapter_index}} | {{title_zh}} | {{title_en}}",
+      "{{stepName}} | {{chapter_index}} | {{chapter_title_zh}} | {{chapter_title_en}}",
+      "Legacy: [{{title_zh}}|{{title_en}}]",
       "Unknown: [{{doesNotExist}}]",
     ].join("\n");
 
@@ -62,6 +65,7 @@ describe("templateRenderer", function () {
       "Prev output $& | Step 1 output | Merged output",
     );
     expect(rendered).to.include("Summary | 2 | 方法 | Method");
+    expect(rendered).to.include("Legacy: [|]");
     expect(rendered).to.include("Unknown: []");
 
     expect(
@@ -92,16 +96,74 @@ describe("templateRenderer", function () {
     );
   });
 
-  it("formats chapter section titles and assembles merged markdown according to includeInMergedOutput", function () {
+  it("separates step heading and chapter heading and enforces strict H1 -> H2 -> H3+ hierarchy", function () {
     const context = buildEmptyContextSnapshot("tpl", "Demo", "2026-12-19");
+    const stepNoSectionHeading: TemplateStep = {
+      id: "chapters_h2",
+      name: "逐章精读",
+      mode: "chapter_loop",
+      sectionTitleTemplate: "",
+      includeInMergedOutput: true,
+      promptTemplate: "Read {{chapter_title_zh}}",
+      chapterConfig: {
+        chapterTitleTemplate:
+          "### {{chapter_index}}. {{chapter_title_zh}} ({{chapter_title_en}})",
+        maxChapters: 12,
+        contextPolicy: "last_round",
+      },
+    };
+    const stepWithSectionHeading: TemplateStep = {
+      id: "chapters_h3",
+      name: "逐章精读",
+      mode: "chapter_loop",
+      sectionTitleTemplate: "# {{stepName}}",
+      includeInMergedOutput: true,
+      promptTemplate: "Read {{chapter_title_zh}}",
+      chapterConfig: {
+        chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
+        maxChapters: 12,
+        contextPolicy: "last_round",
+      },
+    };
+    const chapter = {
+      id: "ch1",
+      chapter_title_zh: "引言",
+      chapter_title_en: "Introduction",
+    };
+
+    expect(buildStepSectionTitle(stepNoSectionHeading, context)).to.equal("");
+    expect(
+      buildChapterSectionTitle(stepNoSectionHeading, chapter, 1, context),
+    ).to.equal("## 1. 引言 (Introduction)");
+
+    expect(buildStepSectionTitle(stepWithSectionHeading, context)).to.equal(
+      "## 逐章精读",
+    );
+    expect(
+      buildChapterSectionTitle(stepWithSectionHeading, chapter, 1, context),
+    ).to.equal("### 1. 引言");
+  });
+
+  it("deduplicates equivalent leading headings and shifts body headings in formatMergedSection", function () {
+    const mergedSection = formatMergedSection(
+      "## 1. 引言",
+      "### 1. 引言\n\n## 背景\n\n### 细节",
+    );
+    expect(mergedSection).to.equal("## 1. 引言\n\n### 背景\n\n#### 细节");
+
     const stepChapter: TemplateStep = {
       id: "chapters",
       name: "逐章精读",
       mode: "chapter_loop",
-      sectionTitleTemplate:
-        "### {{chapter_index}}. {{title_zh}} ({{title_en}})",
+      sectionTitleTemplate: "",
       includeInMergedOutput: true,
-      promptTemplate: "Read {{title_zh}}",
+      promptTemplate: "Read {{chapter_title_zh}}",
+      chapterConfig: {
+        chapterTitleTemplate:
+          "## {{chapter_index}}. {{chapter_title_zh}} ({{chapter_title_en}})",
+        maxChapters: 12,
+        contextPolicy: "last_round",
+      },
     };
     const stepHidden: TemplateStep = {
       id: "hidden",
@@ -121,12 +183,10 @@ describe("templateRenderer", function () {
 
     const chTitle = buildChapterSectionTitle(
       stepChapter,
-      { id: "ch1", title_zh: "引言", title_en: "Introduction" },
+      { id: "ch1", chapter_title_zh: "引言", chapter_title_en: "Introduction" },
       1,
-      context,
+      buildEmptyContextSnapshot("tpl", "Demo", "2026-12-19"),
     );
-    expect(chTitle).to.equal("### 1. 引言 (Introduction)");
-
     const merged = assembleMergedOutput([
       { step: stepChapter, sectionTitle: chTitle, content: "Chapter body." },
       { step: stepHidden, sectionTitle: "## Draft", content: "Hidden body." },
@@ -137,7 +197,7 @@ describe("templateRenderer", function () {
       },
     ]);
     expect(merged).to.equal(
-      "### 1. 引言 (Introduction)\n\nChapter body.\n\n## 总评\n\nAlready has heading.",
+      "## 1. 引言 (Introduction)\n\nChapter body.\n\n## 总评\n\nAlready has heading.",
     );
   });
 });
