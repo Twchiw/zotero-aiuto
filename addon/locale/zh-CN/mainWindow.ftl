@@ -1788,6 +1788,7 @@ chapter-confirm-empty = 未识别到可精读的章节。
 chapter-confirm-title-zh-placeholder = 中文标题（必填，留空时回退英文）
 chapter-confirm-title-en-placeholder = 英文标题（可选）
 chapter-confirm-suggested-skip-badge = 非正文节
+chapter-confirm-missing-title-badge = 标题为空，提交时将忽略
 chapter-confirm-char-count = 约 { $count } 字
 chapter-confirm-merge-prev = 合并到上一章
 chapter-confirm-move-up = 上移

@@ -557,4 +557,44 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
       TaskStatus.COMPLETED,
     ]);
   });
+
+  it("maps chapter-confirming stage to deepread-planning and preserves confirm-cancelled message", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    const seenStages: Array<string | undefined> = [];
+
+    const taskId = await manager.addTemplateTask(paper, "tpl-a");
+    manager.stop();
+
+    manager.runTemplate = async (_tpl, _item, opts) => {
+      opts?.onProgress?.({
+        stage: "chapter-confirming",
+        progress: 25,
+        message: "Waiting for chapter confirmation",
+        stepName: "Deep Read",
+      });
+      seenStages.push(manager.getTask(taskId)?.stage);
+      throw Object.assign(
+        new Error("template-error-chapter-confirm-cancelled"),
+        {
+          name: "AbortError",
+          suppressTaskRetry: true,
+          chapterConfirmCancelled: true,
+        },
+      );
+    };
+
+    await manager.executeNextBatch();
+    manager.stop();
+
+    const finished = manager.getTask(taskId);
+    expect(seenStages).to.deep.equal(["deepread-planning"]);
+    expect(finished?.status).to.equal(TaskStatus.FAILED);
+    expect(finished?.error).to.equal(
+      "template-error-chapter-confirm-cancelled",
+    );
+    expect(finished?.errorDetails).to.include(
+      "template-error-chapter-confirm-cancelled",
+    );
+  });
 });

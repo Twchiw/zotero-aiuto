@@ -3,6 +3,7 @@ import {
   createChapterConfirmRows,
   deselectSuggestedSkipRows,
   finalizeConfirmedChapters,
+  hasValidChapterTitle,
   isLikelyNonBodyChapter,
   mergeChapterRowWithPrevious,
   moveChapterRow,
@@ -323,6 +324,41 @@ describe("ChapterConfirmDialog pure state helpers", function () {
       const truncated = finalizeConfirmedChapters(prepared, 2);
       expect(truncated).to.have.lengthOf(2);
       expect(truncated.map((item) => item.id)).to.deep.equal(["ch1", "ch2"]);
+    });
+
+    it("preserves, normalizes, and deduplicates sourceHeadingIds through create, merge, and finalize", function () {
+      const rows = createChapterConfirmRows([
+        {
+          id: "c1",
+          chapter_title_zh: "引言",
+          chapter_title_en: "Introduction",
+          sourceHeadingIds: [" h2 ", "h3", "h2", ""],
+        },
+        {
+          id: "c2",
+          chapter_title_zh: "方法",
+          chapter_title_en: "Method",
+          sourceHeadingIds: ["h3", "h4"],
+        },
+        {
+          id: "c3",
+          chapter_title_zh: " ",
+          chapter_title_en: " ",
+        },
+      ]);
+
+      expect(rows[0].sourceHeadingIds).to.deep.equal(["h2", "h3"]);
+      expect(rows[1].sourceHeadingIds).to.deep.equal(["h3", "h4"]);
+      expect(rows[2].sourceHeadingIds).to.equal(undefined);
+      expect(hasValidChapterTitle(rows[0])).to.equal(true);
+      expect(hasValidChapterTitle(rows[2])).to.equal(false);
+
+      const merged = mergeChapterRowWithPrevious(rows, 1);
+      expect(merged[0].sourceHeadingIds).to.deep.equal(["h2", "h3", "h4"]);
+
+      const finalized = finalizeConfirmedChapters(merged);
+      expect(finalized).to.have.lengthOf(1);
+      expect(finalized[0].sourceHeadingIds).to.deep.equal(["h2", "h3", "h4"]);
     });
   });
 });

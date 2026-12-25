@@ -736,6 +736,8 @@ export class TemplatesSettingsPage {
     this.extraKeyMultiPanelExpanded = false;
     this.expandedVarsStepIds.clear();
     this.expandedStepMoreIds.clear();
+    this.expandedPlanPrefStepIds.clear();
+    this.touchedPlanPrefStepIds.clear();
     this.expandedActionMoreKeys.clear();
   }
 
@@ -2894,6 +2896,8 @@ export class TemplatesSettingsPage {
             const removedId = step.id;
             draft.steps.splice(idx, 1);
             this.expandedStepMoreIds.delete(removedId);
+            this.expandedPlanPrefStepIds.delete(removedId);
+            this.touchedPlanPrefStepIds.delete(removedId);
             const fallbackId = draft.steps[draft.steps.length - 1]?.id || "";
             const cleanupActions = (list?: TemplateAction[]) => {
               if (!list) return;

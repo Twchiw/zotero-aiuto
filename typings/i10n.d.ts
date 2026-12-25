@@ -38,6 +38,7 @@ export type FluentMessageId =
   | 'chapter-confirm-max-chapters-hint'
   | 'chapter-confirm-max-warning'
   | 'chapter-confirm-merge-prev'
+  | 'chapter-confirm-missing-title-badge'
   | 'chapter-confirm-move-down'
   | 'chapter-confirm-move-up'
   | 'chapter-confirm-select-all'

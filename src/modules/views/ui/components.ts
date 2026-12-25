@@ -1478,6 +1478,19 @@ export interface ModalSheetHandle {
 }
 
 /**
+ * 判断给定模态 Sheet 当前是否处于该文档模态栈的最顶层
+ */
+export function isTopModalSheet(
+  doc: Document,
+  handle: ModalSheetHandle | null | undefined,
+): boolean {
+  if (!handle) return false;
+  const stack = modalStacks.get(doc);
+  if (!stack || stack.length === 0) return false;
+  return stack[stack.length - 1] === handle.close;
+}
+
+/**
  * 打开主题感知的 macOS 模态 Sheet（自动注入样式并应用暗黑类，支持 Esc 与焦点回落）
  */
 export function openModalSheet(options: ModalSheetOptions): ModalSheetHandle {

@@ -7719,6 +7719,11 @@
   background: var(--ai-surface-2);
 }
 
+.ai-chapter-confirm__row.is-missing-title {
+  border-color: var(--ai-warn-border);
+  background: var(--ai-warn-bg);
+}
+
 .ai-chapter-confirm__order {
   padding-top: 6px;
   font-size: 11.5px;

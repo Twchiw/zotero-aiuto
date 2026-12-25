@@ -11,6 +11,7 @@ import {
   createButton,
   createInput,
   createNotice,
+  isTopModalSheet,
   openModalSheet,
   type ModalSheetHandle,
 } from "./ui/components";
@@ -20,6 +21,7 @@ export interface ConfirmableChapterItem {
   id: string;
   chapter_title_zh: string;
   chapter_title_en: string;
+  sourceHeadingIds?: string[];
   charCount?: number;
   preview?: string;
 }
@@ -28,6 +30,7 @@ export interface ChapterConfirmRow {
   key: string;
   chapter_title_zh: string;
   chapter_title_en: string;
+  sourceHeadingIds?: string[];
   selected: boolean;
   charCount?: number;
   preview?: string;
@@ -89,6 +92,30 @@ export function isLikelyNonBodyChapter(
   return false;
 }
 
+function normalizeSourceHeadingIds(ids?: string[]): string[] | undefined {
+  if (!Array.isArray(ids) || ids.length === 0) return undefined;
+  const normalized = Array.from(
+    new Set(
+      ids
+        .map((item) => (typeof item === "string" ? item.trim() : ""))
+        .filter(Boolean),
+    ),
+  );
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+/**
+ * 判断确认行是否至少包含一个非空标题（中文或英文）
+ */
+export function hasValidChapterTitle(
+  row: Pick<ChapterConfirmRow, "chapter_title_zh" | "chapter_title_en">,
+): boolean {
+  return (
+    row.chapter_title_zh.trim().length > 0 ||
+    row.chapter_title_en.trim().length > 0
+  );
+}
+
 /**
  * 将输入章节清单转换为可编辑的确认弹窗行状态（默认全部选中）
  */
@@ -115,6 +142,12 @@ export function createChapterConfirmRows(
       selected: true,
       suggestedSkip: isLikelyNonBodyChapter(chapter_title_zh, chapter_title_en),
     };
+    const sourceHeadingIds = normalizeSourceHeadingIds(
+      chapter.sourceHeadingIds,
+    );
+    if (sourceHeadingIds) {
+      row.sourceHeadingIds = sourceHeadingIds;
+    }
     if (
       typeof chapter.charCount === "number" &&
       Number.isFinite(chapter.charCount)
@@ -259,6 +292,13 @@ export function mergeChapterRowWithPrevious(
     selected: prev.selected || curr.selected,
     suggestedSkip: isLikelyNonBodyChapter(chapter_title_zh, chapter_title_en),
   };
+  const mergedHeadingIds = normalizeSourceHeadingIds([
+    ...(prev.sourceHeadingIds || []),
+    ...(curr.sourceHeadingIds || []),
+  ]);
+  if (mergedHeadingIds) {
+    merged.sourceHeadingIds = mergedHeadingIds;
+  }
   if (
     typeof prev.charCount === "number" &&
     Number.isFinite(prev.charCount) &&
@@ -314,6 +354,10 @@ export function finalizeConfirmedChapters(
       chapter_title_zh: zh || en,
       chapter_title_en: en,
     };
+    const sourceHeadingIds = normalizeSourceHeadingIds(row.sourceHeadingIds);
+    if (sourceHeadingIds) {
+      item.sourceHeadingIds = sourceHeadingIds;
+    }
     if (typeof row.charCount === "number" && Number.isFinite(row.charCount)) {
       item.charCount = row.charCount;
     }
@@ -529,6 +573,7 @@ export function openChapterConfirmDialog(
         orderBadge: HTMLElement;
         checkbox: HTMLInputElement;
         skipBadge: HTMLElement;
+        missingTitleBadge: HTMLElement;
         metaRow: HTMLElement;
         mergeBtn: HTMLButtonElement;
         upBtn: HTMLButtonElement;
@@ -545,7 +590,7 @@ export function openChapterConfirmDialog(
 
     const updateToolbarAndConfirm = () => {
       const total = rows.length;
-      const selectedCount = rows.filter((row) => row.selected).length;
+      const checkedCount = rows.filter((row) => row.selected).length;
       const validSelectedCount = finalizeConfirmedChapters(rows).length;
       const hasSkip = rows.some((row) => Boolean(row.suggestedSkip));
       const hasNonSkip = rows.some((row) => !row.suggestedSkip);
@@ -554,7 +599,7 @@ export function openChapterConfirmDialog(
       );
 
       selectedBadge.textContent = getString("chapter-confirm-selected-count", {
-        args: { count: selectedCount, total },
+        args: { count: validSelectedCount, total },
       });
 
       if (normalizedMax !== undefined && validSelectedCount > normalizedMax) {
@@ -568,8 +613,8 @@ export function openChapterConfirmDialog(
 
       skipNonBodyBtn.style.display = hasSkip ? "" : "none";
       skipNonBodyBtn.disabled = !hasSelectedSkip || !hasNonSkip;
-      selectAllBtn.disabled = total === 0 || selectedCount === total;
-      deselectAllBtn.disabled = total === 0 || selectedCount === 0;
+      selectAllBtn.disabled = total === 0 || checkedCount === total;
+      deselectAllBtn.disabled = total === 0 || checkedCount === 0;
       confirmBtn.disabled = validSelectedCount === 0;
     };
 
@@ -578,14 +623,19 @@ export function openChapterConfirmDialog(
       ref: {
         el: HTMLElement;
         skipBadge: HTMLElement;
+        missingTitleBadge: HTMLElement;
         metaRow: HTMLElement;
       },
     ) => {
       const isSkip = Boolean(row.suggestedSkip);
+      const isMissingTitle = row.selected && !hasValidChapterTitle(row);
       ref.el.classList.toggle("is-suggested-skip", isSkip);
+      ref.el.classList.toggle("is-missing-title", isMissingTitle);
       ref.skipBadge.style.display = isSkip ? "" : "none";
+      ref.missingTitleBadge.style.display = isMissingTitle ? "" : "none";
       const hasMeta =
         isSkip ||
+        isMissingTitle ||
         (typeof row.charCount === "number" && Number.isFinite(row.charCount)) ||
         Boolean(row.preview?.trim());
       ref.metaRow.style.display = hasMeta ? "" : "none";
@@ -641,7 +691,10 @@ export function openChapterConfirmDialog(
           if (idx === -1) return;
           rows = toggleChapterRowSelection(rows, idx, checkbox.checked);
           const ref = rowRefs.get(key);
-          ref?.el.classList.toggle("is-selected", checkbox.checked);
+          if (ref) {
+            ref.el.classList.toggle("is-selected", checkbox.checked);
+            syncRowBadgeVisibility(rows[idx], ref);
+          }
           updateToolbarAndConfirm();
         });
 
@@ -691,7 +744,12 @@ export function openChapterConfirmDialog(
           textContent: getString("chapter-confirm-suggested-skip-badge"),
         });
 
-        const metaChildren: Array<Node> = [skipBadge];
+        const missingTitleBadge = createHtmlElement(doc, "span", {
+          className: "ai-chapter-confirm__chip ai-chapter-confirm__chip--warn",
+          textContent: getString("chapter-confirm-missing-title-badge"),
+        });
+
+        const metaChildren: Array<Node> = [skipBadge, missingTitleBadge];
         if (
           typeof row.charCount === "number" &&
           Number.isFinite(row.charCount)
@@ -793,6 +851,7 @@ export function openChapterConfirmDialog(
           orderBadge,
           checkbox,
           skipBadge,
+          missingTitleBadge,
           metaRow,
           mergeBtn,
           upBtn,
@@ -815,6 +874,7 @@ export function openChapterConfirmDialog(
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (isClosed || settled) return;
+      if (!isTopModalSheet(doc, sheet)) return;
       if (event.key !== "Enter" || event.isComposing) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
         return;

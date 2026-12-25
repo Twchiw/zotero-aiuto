@@ -1752,7 +1752,8 @@ export class TaskQueueManager {
                   ? "completed"
                   : info.stage === "extracting"
                     ? "pdf-extracting"
-                    : info.stage === "chapter-planning"
+                    : info.stage === "chapter-planning" ||
+                        info.stage === "chapter-confirming"
                       ? "deepread-planning"
                       : info.stage === "chapter"
                         ? "deepread-round"
@@ -1846,13 +1847,21 @@ export class TaskQueueManager {
       // 任务失败
       if (error instanceof LLMIncompleteError)
         task.progress = Math.min(task.progress || 0, 95);
+      const isChapterConfirmCancelled =
+        (error as { chapterConfirmCancelled?: unknown })
+          ?.chapterConfirmCancelled === true;
       const isTaskAborted =
         this.abortingTasks.has(taskId) ||
         abortController.signal.aborted ||
         isAbortError(error, abortController.signal);
       const failedAtStage = task.workflowStage;
+      const customCancelMessage = isChapterConfirmCancelled
+        ? error instanceof Error && error.message.trim()
+          ? error.message.trim()
+          : getString("template-error-chapter-confirm-cancelled")
+        : "";
       task.error = isTaskAborted
-        ? getString("provider-error-aborted")
+        ? customCancelMessage || getString("provider-error-aborted")
         : this.getTaskErrorMessage(error);
       const suppressTaskRetry = this.shouldSuppressTaskRetry(error, task);
 
@@ -1904,7 +1913,7 @@ export class TaskQueueManager {
         ?.mineruRecoveryDetail;
       task.errorDetails = isTaskAborted
         ? [
-            getTaskAbortDetail(),
+            customCancelMessage || getTaskAbortDetail(),
             typeof recoveryDetail === "string" ? recoveryDetail : "",
           ]
             .filter(Boolean)

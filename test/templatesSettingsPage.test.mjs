@@ -2566,3 +2566,57 @@ test("Non-empty planningPreference expands disclosure by default and locale stri
   );
   assert.doesNotMatch(zhPref, /全文全文/);
 });
+
+test("Switching templates and deleting a step clear planningPreference expansion state", () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule();
+  const deepRead = templatesStore.find((t) => t.id === "builtin-deep-read");
+  const stepId = deepRead.steps[1].id;
+
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  page.selectTemplate("builtin-deep-read");
+
+  // User manually expands planningPreference disclosure
+  const trigger = container.querySelector(
+    ".ai-tpl-v2-plan-pref-disclosure .ai-disclosure__trigger",
+  );
+  assert.ok(trigger);
+  trigger.click();
+  assert.equal(page.touchedPlanPrefStepIds.has(stepId), true);
+  assert.equal(page.expandedPlanPrefStepIds.has(stepId), true);
+
+  // Switching template resets both expansion sets
+  page.selectTemplate("builtin-summary");
+  assert.equal(page.touchedPlanPrefStepIds.size, 0);
+  assert.equal(page.expandedPlanPrefStepIds.size, 0);
+
+  // Switching back and toggling again, then deleting the step removes its id
+  page.selectTemplate("builtin-deep-read");
+  const triggerAgain = container.querySelector(
+    ".ai-tpl-v2-plan-pref-disclosure .ai-disclosure__trigger",
+  );
+  assert.ok(triggerAgain);
+  triggerAgain.click();
+  assert.equal(page.touchedPlanPrefStepIds.has(stepId), true);
+  assert.equal(page.expandedPlanPrefStepIds.has(stepId), true);
+
+  const stepCards = container.querySelectorAll(".ai-tpl-v2-step-card");
+  assert.ok(stepCards[1]);
+  const rightButtons = Array.from(
+    stepCards[1].querySelectorAll(".ai-tpl-v2-step-card__right button"),
+  );
+  const targetDelete =
+    rightButtons.find(
+      (btn) =>
+        btn.title === "settings-templates-step-delete" ||
+        btn.getAttribute?.("aria-label") === "settings-templates-step-delete" ||
+        btn.getAttribute?.("title") === "settings-templates-step-delete",
+    ) || rightButtons.at(-1);
+  assert.ok(targetDelete);
+  targetDelete.click();
+  assert.equal(page.touchedPlanPrefStepIds.has(stepId), false);
+  assert.equal(page.expandedPlanPrefStepIds.has(stepId), false);
+});

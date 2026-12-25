@@ -1788,6 +1788,7 @@ chapter-confirm-empty = No chapters were detected for deep reading.
 chapter-confirm-title-zh-placeholder = Chinese title (falls back to English if blank)
 chapter-confirm-title-en-placeholder = English title (optional)
 chapter-confirm-suggested-skip-badge = Non-body section
+chapter-confirm-missing-title-badge = Empty title (will be skipped)
 chapter-confirm-char-count = ~{ $count } chars
 chapter-confirm-merge-prev = Merge into previous chapter
 chapter-confirm-move-up = Move up
