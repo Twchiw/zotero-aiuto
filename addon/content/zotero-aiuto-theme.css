@@ -5843,16 +5843,68 @@
   min-width: 0;
 }
 
+.ai-tpl-v2-chapter-bar.is-sequential {
+  grid-template-columns: 1.5fr 0.9fr;
+}
+
 .ai-tpl-v2-chapter-bar .ai-select__trigger,
 .ai-tpl-v2-chapter-bar .ai-input {
   height: 28px;
   font-size: 12px;
 }
 
-.ai-tpl-v2-chapter-plan-label {
+.ai-tpl-v2-chapter-inline-hint {
   font-size: 11.5px;
-  font-weight: 500;
-  color: var(--ai-text-muted);
+  color: var(--ai-text-tertiary);
+  line-height: 1.35;
+}
+
+.ai-tpl-v2-chapter-inline-hint[hidden] {
+  display: none;
+}
+
+.ai-tpl-v2-chapter-confirm-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ai-tpl-v2-chapter-confirm-desc {
+  font-size: 11.5px;
+  color: var(--ai-text-tertiary);
+  line-height: 1.35;
+}
+
+.ai-tpl-v2-prompt-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ai-text-secondary);
+}
+
+.ai-tpl-v2-prompt-desc {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ai-text-tertiary);
+  line-height: 1.4;
+}
+
+.ai-tpl-v2-plan-pref-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-tpl-v2-title-field-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ai-tpl-v2-title-vars-row {
+  padding-top: 2px;
 }
 
 .ai-tpl-v2-step-disclosure .ai-disclosure {
@@ -6152,6 +6204,7 @@
   .ai-tpl-inline-grid-3,
   .ai-tpl-v2-inherit-grid,
   .ai-tpl-v2-chapter-bar,
+  .ai-tpl-v2-chapter-bar.is-sequential,
   .ai-tpl-v2-adv-grid,
   .ai-tpl-v2-fields-inline,
   .ai-tpl-v2-action-note-grid,

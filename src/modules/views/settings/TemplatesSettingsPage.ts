@@ -15,6 +15,7 @@ import { LLMEndpointManager, type LLMEndpoint } from "../../llmEndpointManager";
 import { syncTemplateStatusColumns } from "../../libraryStatusColumn";
 import {
   cloneProcessingTemplate,
+  DEFAULT_DEEP_READ_CHAPTER_PROMPT,
   getBuiltinProcessingTemplateById,
 } from "../../templates/builtinTemplates";
 import {
@@ -35,6 +36,7 @@ import {
   type ProcessingTemplate,
   type SkipCondition,
   type TemplateAction,
+  type TemplateChapterConfig,
   type TemplateStep,
   type WriteFieldAction,
   type WriteFieldActionMode,
@@ -89,8 +91,37 @@ const PRIMARY_VARIABLE_CHIPS: string[] = [
   "{{title}}",
   "{{authors}}",
   "{{abstract}}",
-  "{{output_language}}",
 ];
+
+const CHAPTER_PRIMARY_CHIPS: string[] = [
+  "{{chapter_index}}",
+  "{{chapter_title_zh}}",
+  "{{chapter_title_en}}",
+];
+
+const CHAPTER_TITLE_TEMPLATE_CHIPS: string[] = [
+  "{{chapter_index}}",
+  "{{chapter_title_zh}}",
+  "{{chapter_title_en}}",
+  "{{stepName}}",
+];
+
+const STEP_TITLE_TEMPLATE_CHIPS: string[] = [
+  "{{stepName}}",
+  "{{title}}",
+  "{{date}}",
+];
+
+const NOTE_TITLE_TEMPLATE_CHIPS: string[] = [
+  "{{title}}",
+  "{{shortTitle}}",
+  "{{firstAuthor}}",
+  "{{year}}",
+  "{{date}}",
+  "{{templateName}}",
+];
+
+const BLANK_TEMPLATE_DEFAULT_PROMPT = "{{title}}\n\n{{abstract}}";
 
 const EXTRA_VARIABLE_CHIPS: string[] = [
   "{{shortTitle}}",
@@ -234,8 +265,6 @@ function resolveVariableTooltip(
       return getString("settings-templates-v2-var-tip-doi");
     case "itemType":
       return getString("settings-templates-v2-var-tip-item-type");
-    case "output_language":
-      return getString("settings-templates-v2-var-tip-output-language");
     case "templateName":
       return getString("settings-templates-v2-var-tip-template-name");
     case "date":
@@ -256,10 +285,10 @@ function resolveVariableTooltip(
       return getString("settings-templates-v2-var-tip-step-name");
     case "chapter_index":
       return getString("settings-templates-v2-var-tip-chapter-index");
-    case "title_zh":
-      return getString("settings-templates-v2-var-tip-title-zh");
-    case "title_en":
-      return getString("settings-templates-v2-var-tip-title-en");
+    case "chapter_title_zh":
+      return getString("settings-templates-v2-var-tip-chapter-title-zh");
+    case "chapter_title_en":
+      return getString("settings-templates-v2-var-tip-chapter-title-en");
     default:
       break;
   }
@@ -442,12 +471,28 @@ function mergeExtraKeyCandidates(
   return { pinned, others };
 }
 
-const CHAPTER_EXTRA_CHIPS: string[] = [
-  "{{stepName}}",
-  "{{chapter_index}}",
-  "{{title_zh}}",
-  "{{title_en}}",
-];
+const CHAPTER_EXTRA_CHIPS: string[] = ["{{stepName}}"];
+
+function createDefaultChapterConfig(): TemplateChapterConfig {
+  return {
+    planningPreference: "",
+    chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
+    maxChapters: 12,
+    contextPolicy: "last_round",
+    concurrency: 1,
+    confirmChaptersBeforeRun: false,
+  };
+}
+
+function applyChapterLoopDefaults(step: TemplateStep): void {
+  if (!step.chapterConfig) {
+    step.chapterConfig = createDefaultChapterConfig();
+  }
+  const trimmed = step.promptTemplate.trim();
+  if (!trimmed || trimmed === BLANK_TEMPLATE_DEFAULT_PROMPT) {
+    step.promptTemplate = DEFAULT_DEEP_READ_CHAPTER_PROMPT;
+  }
+}
 
 type GenerationOverrideKey = "temperature" | "maxOutputTokens" | "topP";
 
@@ -517,31 +562,31 @@ function checkRegexError(pattern: string): string | null {
 }
 
 function insertTextAtCursor(
-  textarea: HTMLTextAreaElement,
+  control: HTMLTextAreaElement | HTMLInputElement,
   snippet: string,
   onAfterInsert: (nextValue: string) => void,
 ): void {
-  const prevScrollTop = textarea.scrollTop;
+  const prevScrollTop = control.scrollTop;
   const start =
-    typeof textarea.selectionStart === "number"
-      ? textarea.selectionStart
-      : textarea.value.length;
+    typeof control.selectionStart === "number"
+      ? control.selectionStart
+      : control.value.length;
   const end =
-    typeof textarea.selectionEnd === "number"
-      ? textarea.selectionEnd
-      : textarea.value.length;
-  const before = textarea.value.slice(0, start);
-  const after = textarea.value.slice(end);
-  textarea.value = `${before}${snippet}${after}`;
+    typeof control.selectionEnd === "number"
+      ? control.selectionEnd
+      : control.value.length;
+  const before = control.value.slice(0, start);
+  const after = control.value.slice(end);
+  control.value = `${before}${snippet}${after}`;
   const nextCursor = start + snippet.length;
   try {
-    textarea.focus();
-    textarea.setSelectionRange(nextCursor, nextCursor);
+    control.focus();
+    control.setSelectionRange(nextCursor, nextCursor);
   } catch {
     // Ignore selection errors in headless/unfocused environments
   }
-  textarea.scrollTop = prevScrollTop;
-  onAfterInsert(textarea.value);
+  control.scrollTop = prevScrollTop;
+  onAfterInsert(control.value);
 }
 
 async function notifyTemplateMenusChanged(): Promise<void> {
@@ -587,6 +632,8 @@ export class TemplatesSettingsPage {
   private extraKeyMultiPanelExpanded = false;
   private expandedVarsStepIds = new Set<string>();
   private expandedStepMoreIds = new Set<string>();
+  private expandedPlanPrefStepIds = new Set<string>();
+  private touchedPlanPrefStepIds = new Set<string>();
   private expandedActionMoreKeys = new Set<string>();
 
   // Lazy-loaded library Extra keys cache (never scanned on initial render)
@@ -605,7 +652,6 @@ export class TemplatesSettingsPage {
   private existingNotesErrorEl: HTMLElement | null = null;
   private skipErrorEls = new Map<number, HTMLElement>();
   private promptErrorEls = new Map<string, HTMLElement>();
-  private planningErrorEls = new Map<string, HTMLElement>();
   private generationErrorEls = new Map<GenerationOverrideKey, HTMLElement>();
   private advancedBarHandle: CollapsedAdvancedBarHandle | null = null;
   private skipSummaryBtnEl: HTMLButtonElement | null = null;
@@ -714,7 +760,6 @@ export class TemplatesSettingsPage {
     this.existingNotesErrorEl = null;
     this.skipErrorEls.clear();
     this.promptErrorEls.clear();
-    this.planningErrorEls.clear();
     this.generationErrorEls.clear();
     this.advancedBarHandle = null;
     this.skipSummaryBtnEl = null;
@@ -830,21 +875,6 @@ export class TemplatesSettingsPage {
         valid = false;
       } else {
         this.setInlineError(promptErrEl, null);
-      }
-
-      const planErrEl = this.planningErrorEls.get(step.id);
-      if (step.mode === "chapter_loop") {
-        if (!step.chapterConfig?.planningPrompt?.trim()) {
-          this.setInlineError(
-            planErrEl,
-            getString("settings-templates-v2-error-empty-planning"),
-          );
-          valid = false;
-        } else {
-          this.setInlineError(planErrEl, null);
-        }
-      } else {
-        this.setInlineError(planErrEl, null);
       }
     }
 
@@ -2541,7 +2571,10 @@ export class TemplatesSettingsPage {
       );
 
       const fieldLabelMap = buildStandardFieldLabelMap();
-      const primaryTokens = [...PRIMARY_VARIABLE_CHIPS];
+      const primaryTokens =
+        step.mode === "chapter_loop"
+          ? [...CHAPTER_PRIMARY_CHIPS, ...PRIMARY_VARIABLE_CHIPS]
+          : [...PRIMARY_VARIABLE_CHIPS];
       const dynamicTokens: string[] = [];
       const seenDynamic = new Set<string>();
       for (const fieldName of draft.inputs.itemFields) {
@@ -2710,8 +2743,50 @@ export class TemplatesSettingsPage {
       },
     );
 
-    wrap.append(textarea, errorEl, varsRow);
+    const promptLabel = createHtmlElement(this.doc, "label", {
+      className: "ai-tpl-v2-prompt-label",
+      textContent: getString("settings-templates-v2-step-prompt-label"),
+      attributes: { for: `setting-step-prompt-${idx}` },
+    });
+
+    wrap.append(promptLabel, textarea, errorEl, varsRow);
     return wrap;
+  }
+
+  private renderTitleTemplateVariableRow(
+    draft: ProcessingTemplate,
+    input: HTMLInputElement,
+    tokens: string[],
+    onInserted: (nextValue: string) => void,
+  ): HTMLElement {
+    const fieldLabelMap = buildStandardFieldLabelMap();
+    const row = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-vars-row ai-tpl-v2-title-vars-row",
+    });
+    row.appendChild(
+      createHtmlElement(this.doc, "span", {
+        className: "ai-tpl-v2-vars-label",
+        textContent: getString("settings-templates-v2-title-vars-label"),
+      }),
+    );
+    for (const token of tokens) {
+      const btn = createHtmlElement(this.doc, "button", {
+        className: "ai-tpl-var-chip",
+        textContent: token,
+        title: resolveVariableTooltip(token, {
+          steps: draft.steps,
+          fieldLabelMap,
+        }),
+        attributes: { type: "button" },
+      });
+      btn.addEventListener("click", () => {
+        insertTextAtCursor(input, token, (nextVal) => {
+          onInserted(nextVal);
+        });
+      });
+      row.appendChild(btn);
+    }
+    return row;
   }
 
   private renderStepCard(
@@ -2756,13 +2831,8 @@ export class TemplatesSettingsPage {
       step.mode,
       (val) => {
         step.mode = val === "chapter_loop" ? "chapter_loop" : "single";
-        if (step.mode === "chapter_loop" && !step.chapterConfig) {
-          step.chapterConfig = {
-            planningPrompt: "{{title}}\n\n{{abstract}}",
-            maxChapters: 12,
-            contextPolicy: "last_round",
-            concurrency: 1,
-          };
+        if (step.mode === "chapter_loop") {
+          applyChapterLoopDefaults(step);
         }
         this.saveImmediately();
         this.render();
@@ -2884,12 +2954,7 @@ export class TemplatesSettingsPage {
     if (isChapter) {
       const ensureCfg = () => {
         if (!step.chapterConfig) {
-          step.chapterConfig = {
-            planningPrompt: "",
-            maxChapters: 12,
-            contextPolicy: "last_round",
-            concurrency: 1,
-          };
+          step.chapterConfig = createDefaultChapterConfig();
         }
         return step.chapterConfig;
       };
@@ -2904,12 +2969,31 @@ export class TemplatesSettingsPage {
       );
       concInput.min = "1";
       concInput.max = "8";
+      const concField = createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-field",
+        children: [
+          createHtmlElement(this.doc, "label", {
+            className: "ai-tpl-v2-field__label",
+            textContent: getString(
+              "settings-templates-v2-chapter-concurrency-label",
+            ),
+          }),
+          concInput,
+        ],
+      });
+      const concHintEl = createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-chapter-inline-hint",
+        textContent: getString("settings-templates-step-concurrency-disabled-hint"),
+      });
+      const chapterBar = createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-chapter-bar",
+      });
       const syncConcState = (policy: string) => {
         const allowParallel = policy === "none";
         concInput.disabled = !allowParallel;
-        concInput.title = allowParallel
-          ? ""
-          : getString("settings-templates-step-concurrency-disabled-hint");
+        concField.hidden = !allowParallel;
+        concHintEl.hidden = allowParallel;
+        chapterBar.classList.toggle("is-sequential", !allowParallel);
       };
       syncConcState(cfg?.contextPolicy || "last_round");
       concInput.addEventListener("input", () => {
@@ -2966,77 +3050,53 @@ export class TemplatesSettingsPage {
         this.doc,
       );
 
-      const chapterBar = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-v2-chapter-bar",
-        children: [
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-v2-field",
-            children: [
-              createHtmlElement(this.doc, "label", {
-                className: "ai-tpl-v2-field__label",
-                textContent: getString(
-                  "settings-templates-step-context-policy",
-                ),
-              }),
-              ctxSelect,
-            ],
-          }),
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-v2-field",
-            children: [
-              createHtmlElement(this.doc, "label", {
-                className: "ai-tpl-v2-field__label",
-                textContent: getString(
-                  "settings-templates-v2-chapter-max-label",
-                ),
-              }),
-              maxChInput,
-            ],
-          }),
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-v2-field",
-            children: [
-              createHtmlElement(this.doc, "label", {
-                className: "ai-tpl-v2-field__label",
-                textContent: getString(
-                  "settings-templates-v2-chapter-concurrency-label",
-                ),
-              }),
-              concInput,
-            ],
-          }),
-        ],
-      });
-      card.appendChild(chapterBar);
-
-      const planTa = createHtmlElement(this.doc, "textarea", {
-        id: `setting-step-plan-prompt-${idx}`,
-        className: "ai-textarea ai-tpl-v2-prompt-ta ai-tpl-v2-prompt-ta--plan",
-        attributes: { rows: "3" },
-      });
-      planTa.value = cfg?.planningPrompt || "";
-      planTa.addEventListener("input", () => {
-        ensureCfg().planningPrompt = planTa.value;
-        this.scheduleDebouncedSave();
-      });
-
-      const planErr = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-v2-inline-error",
-        attributes: { role: "alert" },
-      });
-      planErr.hidden = true;
-      this.planningErrorEls.set(step.id, planErr);
-
-      card.appendChild(
+      chapterBar.append(
         createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-v2-prompt-wrap",
+          className: "ai-tpl-v2-field",
           children: [
             createHtmlElement(this.doc, "label", {
-              className: "ai-tpl-v2-chapter-plan-label",
-              textContent: getString("settings-templates-step-planning-prompt"),
+              className: "ai-tpl-v2-field__label",
+              textContent: getString("settings-templates-step-context-policy"),
             }),
-            planTa,
-            planErr,
+            ctxSelect,
+          ],
+        }),
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-field",
+          children: [
+            createHtmlElement(this.doc, "label", {
+              className: "ai-tpl-v2-field__label",
+              textContent: getString("settings-templates-v2-chapter-max-label"),
+            }),
+            maxChInput,
+          ],
+        }),
+        concField,
+      );
+      card.appendChild(chapterBar);
+      card.appendChild(concHintEl);
+
+      const confirmToggle = createToggleSwitch({
+        id: `setting-step-confirm-chapters-${idx}`,
+        checked: Boolean(cfg?.confirmChaptersBeforeRun),
+        label: getString("settings-templates-v2-chapter-confirm-label"),
+        doc: this.doc,
+        onChange: (checked) => {
+          ensureCfg().confirmChaptersBeforeRun = checked;
+          this.saveImmediately();
+        },
+      });
+      card.appendChild(
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-chapter-confirm-row",
+          children: [
+            confirmToggle,
+            createHtmlElement(this.doc, "span", {
+              className: "ai-tpl-v2-chapter-confirm-desc",
+              textContent: getString(
+                "settings-templates-v2-chapter-confirm-desc",
+              ),
+            }),
           ],
         }),
       );
@@ -3061,10 +3121,31 @@ export class TemplatesSettingsPage {
     promptErr.hidden = true;
     this.promptErrorEls.set(step.id, promptErr);
 
+    const promptHeaderChildren: HTMLElement[] = [
+      createHtmlElement(this.doc, "label", {
+        className: "ai-tpl-v2-prompt-label",
+        textContent: getString(
+          isChapter
+            ? "settings-templates-v2-chapter-prompt-label"
+            : "settings-templates-v2-step-prompt-label",
+        ),
+        attributes: { for: `setting-step-prompt-${idx}` },
+      }),
+    ];
+    if (isChapter) {
+      promptHeaderChildren.push(
+        createHtmlElement(this.doc, "p", {
+          className: "ai-tpl-v2-prompt-desc",
+          textContent: getString("settings-templates-v2-chapter-prompt-desc"),
+        }),
+      );
+    }
+
     card.appendChild(
       createHtmlElement(this.doc, "div", {
         className: "ai-tpl-v2-prompt-wrap",
         children: [
+          ...promptHeaderChildren,
           promptTa,
           promptErr,
           this.renderVariableChipsRow(draft, step, idx, promptTa, (val) => {
@@ -3075,24 +3156,150 @@ export class TemplatesSettingsPage {
       }),
     );
 
-    // Compact disclosure for section title / merge toggle / step-level actions
+    if (isChapter) {
+      const ensureCfg = () => {
+        if (!step.chapterConfig) {
+          step.chapterConfig = createDefaultChapterConfig();
+        }
+        return step.chapterConfig;
+      };
+      const cfg = step.chapterConfig;
+      const planPrefTa = createHtmlElement(this.doc, "textarea", {
+        id: `setting-step-plan-pref-${idx}`,
+        className: "ai-textarea ai-tpl-v2-prompt-ta ai-tpl-v2-prompt-ta--plan",
+        attributes: {
+          rows: "2",
+          placeholder: getString(
+            "settings-templates-v2-chapter-plan-pref-placeholder",
+          ),
+        },
+      });
+      planPrefTa.value = cfg?.planningPreference || "";
+      planPrefTa.addEventListener("input", () => {
+        ensureCfg().planningPreference = planPrefTa.value;
+        this.scheduleDebouncedSave();
+      });
+
+      const planPrefBody = createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-plan-pref-body",
+        children: [
+          createHtmlElement(this.doc, "p", {
+            className: "ai-tpl-v2-prompt-desc",
+            textContent: getString(
+              "settings-templates-v2-chapter-plan-pref-desc",
+            ),
+          }),
+          planPrefTa,
+        ],
+      });
+
+      const hasPlanPref = Boolean(cfg?.planningPreference?.trim());
+      const planPrefExpanded = this.touchedPlanPrefStepIds.has(step.id)
+        ? this.expandedPlanPrefStepIds.has(step.id)
+        : hasPlanPref;
+
+      card.appendChild(
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-step-disclosure ai-tpl-v2-plan-pref-disclosure",
+          children: [
+            createDisclosure({
+              title: getString("settings-templates-v2-chapter-plan-pref-title"),
+              content: planPrefBody,
+              expanded: planPrefExpanded,
+              doc: this.doc,
+              onToggle: (open) => {
+                this.touchedPlanPrefStepIds.add(step.id);
+                if (open) this.expandedPlanPrefStepIds.add(step.id);
+                else this.expandedPlanPrefStepIds.delete(step.id);
+              },
+            }).root,
+          ],
+        }),
+      );
+    }
+
+    // Compact disclosure for heading templates / merge toggle
     const moreContent = createHtmlElement(this.doc, "div", {});
+    if (isChapter) {
+      const ensureCfg = () => {
+        if (!step.chapterConfig) {
+          step.chapterConfig = createDefaultChapterConfig();
+        }
+        return step.chapterConfig;
+      };
+      const chapterTitleInput = createInput(
+        `step-chapter-title-${idx}`,
+        "text",
+        step.chapterConfig?.chapterTitleTemplate || "",
+        "## {{chapter_index}}. {{chapter_title_zh}}",
+        this.doc,
+      );
+      chapterTitleInput.addEventListener("input", () => {
+        ensureCfg().chapterTitleTemplate = chapterTitleInput.value;
+        this.scheduleDebouncedSave();
+      });
+      const chapterTitleWrap = createHtmlElement(this.doc, "div", {
+        className: "ai-tpl-v2-title-field-wrap",
+        children: [
+          chapterTitleInput,
+          this.renderTitleTemplateVariableRow(
+            draft,
+            chapterTitleInput,
+            CHAPTER_TITLE_TEMPLATE_CHIPS,
+            (val) => {
+              ensureCfg().chapterTitleTemplate = val;
+              this.saveImmediately();
+            },
+          ),
+        ],
+      });
+      moreContent.appendChild(
+        createFormGroup(
+          getString("settings-templates-v2-chapter-title-template-label"),
+          chapterTitleWrap,
+          undefined,
+          this.doc,
+        ),
+      );
+    }
+
     const secInput = createInput(
       `step-section-title-${idx}`,
       "text",
       step.sectionTitleTemplate || "",
-      "## {{stepName}} / ### {{chapter_index}}. {{title_zh}}",
+      "## {{stepName}}",
       this.doc,
     );
     secInput.addEventListener("input", () => {
       step.sectionTitleTemplate = secInput.value;
       this.scheduleDebouncedSave();
     });
+    const secWrap = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-title-field-wrap",
+      children: [
+        secInput,
+        this.renderTitleTemplateVariableRow(
+          draft,
+          secInput,
+          STEP_TITLE_TEMPLATE_CHIPS,
+          (val) => {
+            step.sectionTitleTemplate = val;
+            this.saveImmediately();
+          },
+        ),
+      ],
+    });
     moreContent.appendChild(
       createFormGroup(
-        getString("settings-templates-step-section-title-label"),
-        secInput,
-        undefined,
+        getString(
+          isChapter
+            ? "settings-templates-v2-step-group-title-label"
+            : "settings-templates-v2-step-section-title-label",
+        ),
+        secWrap,
+        isChapter
+          ? getString("settings-templates-v2-step-group-title-desc")
+          : undefined,
         this.doc,
       ),
     );
@@ -3324,14 +3531,7 @@ export class TemplatesSettingsPage {
               doc: this.doc,
               onClick: () => {
                 draft.steps[0].mode = "chapter_loop";
-                if (!draft.steps[0].chapterConfig) {
-                  draft.steps[0].chapterConfig = {
-                    planningPrompt: "{{title}}\n\n{{abstract}}",
-                    maxChapters: 12,
-                    contextPolicy: "last_round",
-                    concurrency: 1,
-                  };
-                }
+                applyChapterLoopDefaults(draft.steps[0]);
                 this.saveImmediately();
                 this.render();
               },
@@ -3617,6 +3817,17 @@ export class TemplatesSettingsPage {
             makeDeleteBtn(),
           ],
         }),
+      );
+      card.appendChild(
+        this.renderTitleTemplateVariableRow(
+          draft,
+          titleInput,
+          NOTE_TITLE_TEMPLATE_CHIPS,
+          (val) => {
+            action.titleTemplate = val;
+            this.saveImmediately();
+          },
+        ),
       );
 
       const hasChapterLoop = draft.steps.some((s) => s.mode === "chapter_loop");
