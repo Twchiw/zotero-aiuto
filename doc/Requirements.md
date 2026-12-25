@@ -2,32 +2,34 @@
 
 ## 待办
 
-### 模板：逐章精读重构
-
-- [ ] **章节变量重命名，消除与 `{{title}}` 的混淆**
-  - [ ] 将 `{{title_zh}}` 重命名为 `{{chapter_title_zh}}`，将 `{{title_en}}` 重命名为 `{{chapter_title_en}}`，与现有 `{{chapter_index}}` 命名保持一致
-  - [ ] 同步更新渲染器（`templateRenderer.ts`）、内置模板（`builtinTemplates.ts` / `deep-read.json`）、规划提示词与输出 JSON 字段说明、UI 变量按钮、文档及对应测试（再开发阶段不保留旧变量兼容别名）
-- [ ] **拆分系统协议与用户提示词，简化配置界面**
-  - [ ] 将章节识别的 JSON Schema、防幻觉规则与空数组语义收进执行引擎的系统提示词（支持结构化输出的端点优先使用结构化输出），不再把 `planningPrompt` 原文与内部字段名暴露给用户编辑
-  - [ ] 主界面以「单章精读提示词」为主输入框并补齐明确标签；可选的「章节规划偏好」折叠收纳（仅填自然语言偏好，如跳过致谢/参考文献、合并短小节），由引擎拼接到系统规划提示词中
-  - [ ] 修正变量按钮行：移除未在 `templateRenderer.ts` 中生效的 `{{output_language}}` 按钮；在 `chapter_loop` 模式下将 `{{chapter_index}}`、`{{chapter_title_zh}}`、`{{chapter_title_en}}` 置顶到第一排，并为标题模板输入框提供变量按钮
-  - [ ] 修复切换步骤模式到 `chapter_loop` 时默认写入无效 `planningPrompt`（`"{{title}}\n\n{{abstract}}"`）的问题，并修正内置提示词中的「全文全文」错字
-  - [ ] 修正 `last_round` 上下文策略文案以如实反映当前「携带上一章全文」的行为（或改为真正的轻量前序摘要），并在非独立模式下隐藏或内联说明不可用的并发章数
-- [ ] **修复章节解析与上限契约不一致**
-  - [ ] 让 `parseChapterStructureResult` 接收调用方传入的 `maxChapters`（1–24），消除解析层硬截断 12 章与 UI/配置层允许 24 章的冲突
-  - [ ] 明确区分解析结果状态：`chapters`（正常章列表）、`empty`（模型确认无可读全文，返回可操作提示而非格式错误）、`invalid`（输出格式损坏）
-- [ ] **接入 MinerU Markdown 标题树辅助切章**
-  - [ ] 当全文来源为 MinerU Markdown 时，先在本地解析 Markdown 标题树作为候选章节（记录层级、原文标题与内容范围）
-  - [ ] 优先将轻量的标题树交给 LLM 做章节筛选、中文译名补全与合理合并（无有效标题树时回退到基于全文的章节规划），降低 token 消耗与章节幻觉
-- [ ] **支持章节清单确认 / 勾选后再开跑（可选开关）**
-  - [ ] 章节规划完成后，在启用确认开关时展示识别出的章节清单弹窗，支持勾选/取消章节（如跳过参考文献、致谢、附录）、编辑章节标题、合并相邻章或调整顺序
-  - [ ] 用户确认后按最终清单执行逐章精读，取消时中止任务且不提前写入精读正文
-- [ ] **统一笔记标题层级与 `zab:slot` 断点续跑生命周期**
-  - [ ] 分离步骤级标题模板（`step.sectionTitleTemplate`）与章节级标题模板（`chapterConfig.chapterTitleTemplate`），确保最终笔记标题层级严格递增（`H1` 笔记标题 → `H2` 步骤/章节 → `H3+` 正文），避免 `H1` 直跳 `H3` 或与正文 `###` 撞级
-  - [ ] 后续 `single` 步骤（如重点追问）也纳入同一份 `zab:slot` 骨架笔记管理，避免失败时丢失已完成步骤结果，且全部完成后不再用 `mergedOutput` 覆盖销毁 `zab:slot` 与规划元数据
-  - [ ] 清理历史双轨遗留：内置逐章精读模板直接定义在 `builtinTemplates.ts`，不再绕道旧 v2 `deep-read.json` schema 转译；下线 `deepReadEngine.ts` 中已无调用的旧规划函数，同时保留对既有用户 `zab:slot` 笔记的读取识别
+（暂无）
 
 ## 已完成
+
+### 模板：逐章精读重构
+
+- [x] **章节变量重命名，消除与 `{{title}}` 的混淆**
+  - [x] 将 `{{title_zh}}` 重命名为 `{{chapter_title_zh}}`，将 `{{title_en}}` 重命名为 `{{chapter_title_en}}`，与现有 `{{chapter_index}}` 命名保持一致
+  - [x] 同步更新渲染器（`templateRenderer.ts`）、内置模板（`builtinTemplates.ts` / `deep-read.json`）、规划提示词与输出 JSON 字段说明、UI 变量按钮、文档及对应测试（再开发阶段不保留旧变量兼容别名）
+- [x] **拆分系统协议与用户提示词，简化配置界面**
+  - [x] 将章节识别的 JSON Schema、防幻觉规则与空数组语义收进执行引擎的系统提示词（支持结构化输出的端点优先使用结构化输出），不再把 `planningPrompt` 原文与内部字段名暴露给用户编辑
+  - [x] 主界面以「单章精读提示词」为主输入框并补齐明确标签；可选的「章节规划偏好」折叠收纳（仅填自然语言偏好，如跳过致谢/参考文献、合并短小节），由引擎拼接到系统规划提示词中
+  - [x] 修正变量按钮行：移除未在 `templateRenderer.ts` 中生效的 `{{output_language}}` 按钮；在 `chapter_loop` 模式下将 `{{chapter_index}}`、`{{chapter_title_zh}}`、`{{chapter_title_en}}` 置顶到第一排，并为标题模板输入框提供变量按钮
+  - [x] 修复切换步骤模式到 `chapter_loop` 时默认写入无效 `planningPrompt`（`"{{title}}\n\n{{abstract}}"`）的问题，并修正内置提示词中的「全文全文」错字
+  - [x] 修正 `last_round` 上下文策略文案以如实反映当前「携带上一章全文」的行为，并在非独立模式下隐藏且内联说明不可用的并发章数
+- [x] **修复章节解析与上限契约不一致**
+  - [x] 让 `parseChapterStructureResult` 接收调用方传入的 `maxChapters`（1–24），消除解析层硬截断 12 章与 UI/配置层允许 24 章的冲突
+  - [x] 明确区分解析结果状态：`chapters`（正常章列表）、`empty`（模型确认无可读全文，返回可操作提示而非格式错误）、`invalid`（输出格式损坏）
+- [x] **接入 MinerU Markdown 标题树辅助切章**
+  - [x] 当全文来源为 MinerU Markdown 时，先在本地解析 Markdown 标题树作为候选章节（记录层级、原文标题与内容范围）
+  - [x] 优先将轻量的标题树交给 LLM 做章节筛选、中文译名补全与合理合并（无有效标题树时回退到基于全文的章节规划），降低 token 消耗与章节幻觉
+- [x] **支持章节清单确认 / 勾选后再开跑（可选开关）**
+  - [x] 章节规划完成后，在启用确认开关时展示识别出的章节清单弹窗，支持勾选/取消章节（如跳过参考文献、致谢、附录）、编辑章节标题、合并相邻章或调整顺序
+  - [x] 用户确认后按最终清单执行逐章精读，取消时中止任务且不提前写入精读正文
+- [x] **统一笔记标题层级与 `zab:slot` 断点续跑生命周期**
+  - [x] 分离步骤级标题模板（`step.sectionTitleTemplate`）与章节级标题模板（`chapterConfig.chapterTitleTemplate`），确保最终笔记标题层级严格递增（`H1` 笔记标题 → `H2` 步骤/章节 → `H3+` 正文），避免 `H1` 直跳 `H3` 或与正文 `###` 撞级
+  - [x] 后续 `single` 步骤（如重点追问）也纳入同一份 `zab:slot` 骨架笔记管理，避免失败时丢失已完成步骤结果，且全部完成后不再用 `mergedOutput` 覆盖销毁 `zab:slot` 与规划元数据
+  - [x] 清理历史双轨遗留：内置逐章精读模板直接定义在 `builtinTemplates.ts`，不再绕道旧 v2 `deep-read.json` schema 转译；下线 `deepReadEngine.ts` 中已无调用的旧规划函数，同时保留对既有用户 `zab:slot` 笔记的读取识别
 
 ### 模板：输入源与变量提示
 
@@ -40,7 +42,7 @@
   - [x] 不自动删改用户提示词，点击一键补勾后同步勾选第 1 步对应开关并保存
 - [x] **插入变量按钮悬停显示可读中文说明（Tooltip）**
   - [x] 替换当前仅复读占位符本身（如悬停 `{{title}}` 只显示 `{{title}}`）的 `title` 提示，改为显示清晰的变量名称与用途说明（同步双语 i18n）
-  - [x] 覆盖所有变量按钮类型：基础元数据与上下文变量、章节循环变量（`{{stepName}}` / `{{chapter_index}}` / `{{title_zh}}` / `{{title_en}}`）、动态标准字段（显示对应 Zotero 本地化字段名）、动态 Extra 键与前置步骤引用（`{{steps.<id>.output}}`）
+  - [x] 覆盖所有变量按钮类型：基础元数据与上下文变量、章节循环变量（`{{stepName}}` / `{{chapter_index}}` / `{{chapter_title_zh}}` / `{{chapter_title_en}}`）、动态标准字段（显示对应 Zotero 本地化字段名）、动态 Extra 键与前置步骤引用（`{{steps.<id>.output}}`）
 
 ### 模板：字段 / Extra 与变量选择
 

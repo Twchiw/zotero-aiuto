@@ -357,14 +357,17 @@ function loadPageModule(options = {}) {
           id: "chapter_reading",
           name: "逐章拆解精读",
           mode: "chapter_loop",
-          sectionTitleTemplate: "### {{chapter_index}}. {{title_zh}}",
+          sectionTitleTemplate: "",
           includeInMergedOutput: true,
-          promptTemplate: "精读《{{title}}》的「{{chapter_title}}」",
+          promptTemplate:
+            "精读《{{title}}》的「{{chapter_title_zh}}（{{chapter_title_en}}）」",
           chapterConfig: {
-            planningPrompt: "plan {{title}}",
+            planningPreference: "",
+            chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
             maxChapters: 12,
             contextPolicy: "none",
             concurrency: 3,
+            confirmChaptersBeforeRun: false,
           },
         },
       ],
@@ -559,6 +562,8 @@ function loadPageModule(options = {}) {
       }
       if (specifier.endsWith("/templates/builtinTemplates")) {
         return {
+          DEFAULT_DEEP_READ_CHAPTER_PROMPT:
+            "请精读“{{chapter_title_zh}}（{{chapter_title_en}}）”这一章。",
           cloneProcessingTemplate: clone,
           getBuiltinProcessingTemplateById: (id) => {
             const hit = templatesStore.find((t) => t.id === id && t.builtin);
@@ -601,12 +606,6 @@ function loadPageModule(options = {}) {
             for (const step of tpl.steps || []) {
               if (!step.promptTemplate?.trim()) {
                 errs.push(`step "${step.id}" promptTemplate is required`);
-              }
-              if (
-                step.mode === "chapter_loop" &&
-                !step.chapterConfig?.planningPrompt?.trim()
-              ) {
-                errs.push(`chapter_loop requires planningPrompt`);
               }
             }
             if (
@@ -801,8 +800,8 @@ test("Step options toggle independently and disclosure styles hide collapsed bod
   const disclosures = container
     .querySelectorAll(".ai-tpl-v2-step-disclosure")
     .map((wrap) => wrap.querySelector(".ai-disclosure"));
-  assert.equal(disclosures.length, 2);
-  const [first, second] = disclosures;
+  assert.equal(disclosures.length, 3);
+  const [first, second, third] = disclosures;
   const trigger = first.querySelector(".ai-disclosure__trigger");
   assert.equal(trigger.getAttribute("aria-expanded"), "false");
   assert.equal(first.classList.contains("is-expanded"), false);
@@ -810,6 +809,7 @@ test("Step options toggle independently and disclosure styles hide collapsed bod
   assert.equal(trigger.getAttribute("aria-expanded"), "true");
   assert.equal(first.classList.contains("is-expanded"), true);
   assert.equal(second.classList.contains("is-expanded"), false);
+  assert.equal(third.classList.contains("is-expanded"), false);
   trigger.click();
   assert.equal(trigger.getAttribute("aria-expanded"), "false");
   assert.equal(first.classList.contains("is-expanded"), false);
@@ -2186,7 +2186,8 @@ test("Variable chips and insert panel options expose descriptive i18n tooltips f
   const stepCards = container.querySelectorAll(".ai-tpl-v2-step-card");
   const getChipMap = (card) => {
     const map = new Map();
-    for (const btn of card.querySelectorAll(".ai-tpl-var-chip")) {
+    const promptWrap = card.querySelector(".ai-tpl-v2-prompt-wrap");
+    for (const btn of promptWrap.querySelectorAll(".ai-tpl-var-chip")) {
       map.set(btn.textContent, btn.title);
     }
     return map;
@@ -2202,7 +2203,6 @@ test("Variable chips and insert panel options expose descriptive i18n tooltips f
     "{{abstract}}": "settings-templates-v2-var-tip-abstract",
     "{{doi}}": "settings-templates-v2-var-tip-doi",
     "{{itemType}}": "settings-templates-v2-var-tip-item-type",
-    "{{output_language}}": "settings-templates-v2-var-tip-output-language",
     "{{templateName}}": "settings-templates-v2-var-tip-template-name",
     "{{date}}": "settings-templates-v2-var-tip-date",
     "{{existingNotes}}": "settings-templates-v2-var-tip-existing-notes",
@@ -2213,11 +2213,14 @@ test("Variable chips and insert panel options expose descriptive i18n tooltips f
     "{{mergedOutput}}": "settings-templates-v2-var-tip-merged-output",
     "{{stepName}}": "settings-templates-v2-var-tip-step-name",
     "{{chapter_index}}": "settings-templates-v2-var-tip-chapter-index",
-    "{{title_zh}}": "settings-templates-v2-var-tip-title-zh",
-    "{{title_en}}": "settings-templates-v2-var-tip-title-en",
+    "{{chapter_title_zh}}": "settings-templates-v2-var-tip-chapter-title-zh",
+    "{{chapter_title_en}}": "settings-templates-v2-var-tip-chapter-title-en",
   };
 
   const chapterChipMap = getChipMap(stepCards[1]);
+  assert.equal(chapterChipMap.has("{{output_language}}"), false);
+  assert.equal(chapterChipMap.has("{{title_zh}}"), false);
+  assert.equal(chapterChipMap.has("{{title_en}}"), false);
   for (const [token, expectedKey] of Object.entries(expectedStaticTooltips)) {
     assert.equal(
       chapterChipMap.get(token),
@@ -2299,4 +2302,252 @@ test("Variable chips and insert panel options expose descriptive i18n tooltips f
       key: "Summary",
     })}`,
   );
+});
+
+test("Chapter loop card hides planningPrompt, labels prompts, folds preferences, toggles confirm, pins chapter vars, and supports title template chips", () => {
+  const { TemplatesSettingsPage, document, body, savedTemplates } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  page.selectTemplate("builtin-deep-read");
+
+  // planningPrompt textarea is completely removed
+  assert.equal(container.querySelector("#setting-step-plan-prompt-1"), null);
+
+  const stepCards = container.querySelectorAll(".ai-tpl-v2-step-card");
+  assert.equal(stepCards.length, 2);
+
+  // Single step vs chapter_loop prompt labels
+  assert.equal(
+    stepCards[0].querySelector(".ai-tpl-v2-prompt-label")?.textContent,
+    "settings-templates-v2-step-prompt-label",
+  );
+  assert.equal(
+    stepCards[1].querySelector(".ai-tpl-v2-prompt-label")?.textContent,
+    "settings-templates-v2-chapter-prompt-label",
+  );
+  assert.equal(
+    stepCards[1].querySelector(".ai-tpl-v2-prompt-desc")?.textContent,
+    "settings-templates-v2-chapter-prompt-desc",
+  );
+
+  // Chapter variables pinned at the start of the first row (collapsed)
+  const firstRowChips = stepCards[1]
+    .querySelector(".ai-tpl-v2-prompt-wrap")
+    .querySelectorAll(".ai-tpl-var-chip")
+    .map((el) => el.textContent);
+  assert.deepEqual(firstRowChips.slice(0, 3), [
+    "{{chapter_index}}",
+    "{{chapter_title_zh}}",
+    "{{chapter_title_en}}",
+  ]);
+  assert.equal(firstRowChips.includes("{{output_language}}"), false);
+
+  // Planning preference disclosure starts collapsed when empty
+  const planPrefDisclosure = stepCards[1].querySelector(
+    ".ai-tpl-v2-plan-pref-disclosure .ai-disclosure",
+  );
+  assert.ok(planPrefDisclosure);
+  assert.equal(planPrefDisclosure.classList.contains("is-expanded"), false);
+
+  // Confirm chapters switch persists immediately
+  const confirmToggle = container.querySelector(
+    "#setting-step-confirm-chapters-1",
+  );
+  assert.ok(confirmToggle);
+  confirmToggle.checked = true;
+  confirmToggle.dispatchEvent(new Event("change"));
+  assert.equal(
+    savedTemplates.at(-1).steps[1].chapterConfig.confirmChaptersBeforeRun,
+    true,
+  );
+
+  // Chapter title & step group title inputs both have clickable variable chips
+  const chapterTitleInput = container.querySelector("#setting-step-chapter-title-1");
+  assert.ok(chapterTitleInput);
+  chapterTitleInput.value = "## ";
+  chapterTitleInput.selectionStart = 3;
+  chapterTitleInput.selectionEnd = 3;
+  const chapterTitleWrap = chapterTitleInput.parentNode;
+  const chapterTitleChipBtns = chapterTitleWrap.querySelectorAll(".ai-tpl-var-chip");
+  assert.deepEqual(
+    chapterTitleChipBtns.map((b) => b.textContent),
+    [
+      "{{chapter_index}}",
+      "{{chapter_title_zh}}",
+      "{{chapter_title_en}}",
+      "{{stepName}}",
+    ],
+  );
+  chapterTitleChipBtns[1].click();
+  assert.equal(chapterTitleInput.value, "## {{chapter_title_zh}}");
+  assert.equal(
+    savedTemplates.at(-1).steps[1].chapterConfig.chapterTitleTemplate,
+    "## {{chapter_title_zh}}",
+  );
+  assert.equal(
+    chapterTitleChipBtns[1].title,
+    "settings-templates-v2-var-tip-chapter-title-zh",
+  );
+
+  // Step group heading chip insertion
+  const secInput = container.querySelector("#setting-step-section-title-1");
+  assert.ok(secInput);
+  secInput.value = "";
+  secInput.selectionStart = 0;
+  secInput.selectionEnd = 0;
+  secInput.parentNode.querySelectorAll(".ai-tpl-var-chip")[0].click();
+  assert.equal(secInput.value, "{{stepName}}");
+  assert.equal(savedTemplates.at(-1).steps[1].sectionTitleTemplate, "{{stepName}}");
+
+  // Single step section heading chip insertion
+  const singleSecInput = container.querySelector("#setting-step-section-title-0");
+  assert.ok(singleSecInput);
+  singleSecInput.value = "## ";
+  singleSecInput.selectionStart = 3;
+  singleSecInput.selectionEnd = 3;
+  singleSecInput.parentNode.querySelectorAll(".ai-tpl-var-chip")[2].click();
+  assert.equal(singleSecInput.value, "## {{date}}");
+
+  // WriteNote titleTemplate variable chips
+  const noteTitleInput = container.querySelector("#setting-act-note-title-final-0");
+  assert.ok(noteTitleInput);
+  noteTitleInput.value = "[AI] ";
+  noteTitleInput.selectionStart = 5;
+  noteTitleInput.selectionEnd = 5;
+  const noteTitleRow = container.querySelector(
+    ".ai-tpl-v2-action-card .ai-tpl-v2-title-vars-row",
+  );
+  assert.ok(noteTitleRow);
+  const noteChips = noteTitleRow.querySelectorAll(".ai-tpl-var-chip");
+  assert.deepEqual(
+    noteChips.map((b) => b.textContent),
+    [
+      "{{title}}",
+      "{{shortTitle}}",
+      "{{firstAuthor}}",
+      "{{year}}",
+      "{{date}}",
+      "{{templateName}}",
+    ],
+  );
+  noteChips[2].click();
+  assert.equal(noteTitleInput.value, "[AI] {{firstAuthor}}");
+  assert.equal(
+    savedTemplates.at(-1).finalActions[0].titleTemplate,
+    "[AI] {{firstAuthor}}",
+  );
+});
+
+test("Switching to chapter_loop initializes new defaults without planningPrompt and toggles concurrency visibility by contextPolicy", () => {
+  const { TemplatesSettingsPage, document, body, templatesStore, savedTemplates } =
+    loadPageModule();
+  const blankTpl = templatesStore.find((t) => t.id === "builtin-summary");
+  blankTpl.steps[0].promptTemplate = "{{title}}\n\n{{abstract}}";
+
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  page.selectTemplate("builtin-summary");
+
+  // Convert single minimal template to chapter_loop via Advanced button
+  const advBtns = container.querySelectorAll(".ai-tpl-v2-adv-col-row .ai-btn");
+  assert.equal(advBtns.length, 1);
+  advBtns[0].click();
+
+  const saved = savedTemplates.at(-1);
+  assert.equal(saved.steps[0].mode, "chapter_loop");
+  assert.equal("planningPrompt" in saved.steps[0].chapterConfig, false);
+  assert.deepEqual(saved.steps[0].chapterConfig, {
+    planningPreference: "",
+    chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
+    maxChapters: 12,
+    contextPolicy: "last_round",
+    concurrency: 1,
+    confirmChaptersBeforeRun: false,
+  });
+  assert.ok(saved.steps[0].promptTemplate.includes("{{chapter_title_zh}}"));
+  assert.ok(saved.steps[0].promptTemplate.includes("{{chapter_title_en}}"));
+
+  // Sequential mode hides concurrency input and shows inline hint
+  const concInput = container.querySelector("#setting-step-conc-0");
+  const concField = concInput.parentNode;
+  const concHint = container.querySelector(".ai-tpl-v2-chapter-inline-hint");
+  const chapterBar = container.querySelector(".ai-tpl-v2-chapter-bar");
+  assert.equal(concField.hidden, true);
+  assert.equal(concHint.hidden, false);
+  assert.equal(chapterBar.classList.contains("is-sequential"), true);
+
+  // Switching context policy to "none" reveals concurrency input and hides hint
+  const ctxOptions = container.querySelectorAll(
+    "#setting-step-ctx-0 .ai-select__option",
+  );
+  assert.equal(ctxOptions.length, 3);
+  ctxOptions[0].click();
+  assert.equal(concField.hidden, false);
+  assert.equal(concHint.hidden, true);
+  assert.equal(chapterBar.classList.contains("is-sequential"), false);
+
+  // Also verify modeSelect switching on a multi-step single step
+  const deepRead = templatesStore.find((t) => t.id === "builtin-deep-read");
+  deepRead.steps[0].promptTemplate = "";
+  deepRead.steps[0].chapterConfig = undefined;
+  page.selectTemplate("builtin-deep-read");
+  const modeOptions = container.querySelectorAll(
+    "#setting-step-mode-0 .ai-select__option",
+  );
+  assert.equal(modeOptions.length, 2);
+  modeOptions[1].click(); // to chapter_loop
+  const viaSelect = savedTemplates.at(-1).steps[0];
+  assert.equal(viaSelect.mode, "chapter_loop");
+  assert.equal("planningPrompt" in viaSelect.chapterConfig, false);
+  assert.equal(
+    viaSelect.chapterConfig.chapterTitleTemplate,
+    "## {{chapter_index}}. {{chapter_title_zh}}",
+  );
+  assert.ok(viaSelect.promptTemplate.includes("{{chapter_title_zh}}"));
+});
+
+test("Non-empty planningPreference expands disclosure by default and locale strings reflect new contract", () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule();
+  const deepRead = templatesStore.find((t) => t.id === "builtin-deep-read");
+  deepRead.steps[1].chapterConfig.planningPreference = "跳过致谢与参考文献";
+
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  page.selectTemplate("builtin-deep-read");
+
+  const planPrefDisclosure = container.querySelector(
+    ".ai-tpl-v2-plan-pref-disclosure .ai-disclosure",
+  );
+  assert.ok(planPrefDisclosure);
+  assert.equal(planPrefDisclosure.classList.contains("is-expanded"), true);
+
+  const zhMain = readFileSync(
+    new URL("../addon/locale/zh-CN/mainWindow.ftl", import.meta.url),
+    "utf8",
+  );
+  const enMain = readFileSync(
+    new URL("../addon/locale/en-US/mainWindow.ftl", import.meta.url),
+    "utf8",
+  );
+  const zhPref = readFileSync(
+    new URL("../addon/locale/zh-CN/preferences.ftl", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    zhMain,
+    /settings-templates-v2-ctx-last-round = 携带上一章全文（顺序执行）/,
+  );
+  assert.match(
+    enMain,
+    /settings-templates-v2-ctx-last-round = Carry previous chapter \(sequential\)/,
+  );
+  assert.doesNotMatch(zhPref, /全文全文/);
 });

@@ -29,11 +29,11 @@ describe("startup", function () {
     const notice = getString("settings-prompts-variable-notice");
 
     assert.include(notice, "{{chapter_index}}");
-    assert.include(notice, "{{title_zh}}");
-    assert.include(notice, "{{title_en}}");
+    assert.include(notice, "{{chapter_title_zh}}");
+    assert.include(notice, "{{chapter_title_en}}");
     assert.notInclude(notice, `${config.addonRef}-chapter_index`);
-    assert.notInclude(notice, `${config.addonRef}-title_zh`);
-    assert.notInclude(notice, `${config.addonRef}-title_en`);
+    assert.notInclude(notice, `${config.addonRef}-chapter_title_zh`);
+    assert.notInclude(notice, `${config.addonRef}-chapter_title_en`);
   });
 
   it("renders localized main-window and settings navigation scaffolds", function () {
