@@ -2,14 +2,16 @@
 
 ## 待办
 
-### 模板：逐章精读笔记标题异常
-
-- [ ] **修复逐章精读笔记收尾时 `AI 来源` 顶掉 `<h1>` 标题**
-  - [ ] 原因：`buildTemplateChapterSkeletonHtml` / `upsertTemplatePlanMetadataComment` 会在 `<h1>` 前写入 `<!-- zab:template-plan:... -->` 注释；收尾调用 `LLMNoteMetadataService.wrapHtml` 时，`insertVisibleMetadataAfterTitle`（`src/modules/llmNoteMetadata.ts`）的正则 `/^(\s*<(h[1-6])\b[^>]*>[\s\S]*?<\/\2>\s*)/i` 仅允许标题前出现空白、未跳过前置 HTML 注释，导致可见的 `AI 来源：...` 段落被兜底插入到 `<h1>` 上方，Zotero 遂将其作为列表标题展示
-  - [ ] 修复：让 `insertVisibleMetadataAfterTitle` 允许首个 `<h1>-<h6>` 前存在任意数量的空白或 HTML 注释（如 `^((?:\s|<!--[\s\S]*?-->)*<(h[1-6])\b[^>]*>[\s\S]*?<\/\2>\s*)`），保留 `<!-- zab:template-plan:... -->` 在最前并把 `AI 来源：...` 段落插到 `<h1>` 紧下方
-  - [ ] 测试：在 `test/llmNoteMetadata.test.ts` 与 `test/templates/templateEngine.test.ts` 补齐顺序断言，确保带前置 `zab:template-plan` 注释的笔记经过 `wrapHtml` / `finalizeTemplateSlotNote` 后，`<h1>` 仍位于 `data-zotero-aiuto-llm-source="v1"` 之前
+（暂无）
 
 ## 已完成
+
+### 模板：逐章精读笔记标题异常
+
+- [x] **修复逐章精读笔记收尾时 `AI 来源` 顶掉 `<h1>` 标题**
+  - [x] 原因：`buildTemplateChapterSkeletonHtml` / `upsertTemplatePlanMetadataComment` 会在 `<h1>` 前写入 `<!-- zab:template-plan:... -->` 注释；收尾调用 `LLMNoteMetadataService.wrapHtml` 时，`insertVisibleMetadataAfterTitle`（`src/modules/llmNoteMetadata.ts`）的正则 `/^(\s*<(h[1-6])\b[^>]*>[\s\S]*?<\/\2>\s*)/i` 仅允许标题前出现空白、未跳过前置 HTML 注释，导致可见的 `AI 来源：...` 段落被兜底插入到 `<h1>` 上方，Zotero 遂将其作为列表标题展示
+  - [x] 修复：让 `insertVisibleMetadataAfterTitle` 允许首个 `<h1>-<h6>` 前存在任意数量的空白或 HTML 注释（`^((?:\s|<!--[\s\S]*?-->)*<(h[1-6])\b[^>]*>[\s\S]*?<\/\2>\s*)`），保留 `<!-- zab:template-plan:... -->` 在最前并把 `AI 来源：...` 段落插到 `<h1>` 紧下方
+  - [x] 测试：在 `test/llmNoteMetadata.test.ts` 与 `test/templates/templateEngine.test.ts` 补齐顺序断言，确保带前置 `zab:template-plan` 注释的笔记经过 `wrapHtml` / `finalizeTemplateSlotNote` 后，`<h1>` 仍位于 `data-zotero-aiuto-llm-source="v1"` 之前
 
 ### 模板：逐章精读重构
 

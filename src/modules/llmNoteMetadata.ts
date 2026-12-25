@@ -128,7 +128,9 @@ function insertVisibleMetadataAfterTitle(
   html: string,
   visibleMetadata: string,
 ): string {
-  const headingMatch = html.match(/^(\s*<(h[1-6])\b[^>]*>[\s\S]*?<\/\2>\s*)/i);
+  const headingMatch = html.match(
+    /^((?:\s|<!--[\s\S]*?-->)*<(h[1-6])\b[^>]*>[\s\S]*?<\/\2>\s*)/i,
+  );
   if (!headingMatch) {
     return `${visibleMetadata}\n${html}`;
   }

@@ -60,6 +60,39 @@ describe("LLMNoteMetadataService", function () {
     ).to.equal(html);
   });
 
+  it("inserts visible metadata after heading even with leading HTML comments", function () {
+    const planComment = '<!-- zab:template-plan:{"templateId":"deep-read"} -->';
+    const otherComment = "<!-- leading comment -->";
+    const html = [
+      planComment,
+      otherComment,
+      "<h1>[精读] Paper</h1>",
+      "<!-- zab:slot:ch1:done --><h2>1. 引言</h2><p>Body</p><!-- zab:slot:ch1:end -->",
+    ].join("\n");
+
+    const wrapped = LLMNoteMetadataService.wrapHtml(html, metadata("block-c"));
+    const planIndex = wrapped.indexOf(planComment);
+    const otherCommentIndex = wrapped.indexOf(otherComment);
+    const titleIndex = wrapped.indexOf("<h1>[精读] Paper</h1>");
+    const sourceIndex = wrapped.indexOf('data-zotero-aiuto-llm-source="v1"');
+    const slotIndex = wrapped.indexOf("<!-- zab:slot:ch1:done -->");
+
+    expect(planIndex).to.be.greaterThan(-1);
+    expect(planIndex).to.be.lessThan(otherCommentIndex);
+    expect(otherCommentIndex).to.be.lessThan(titleIndex);
+    expect(titleIndex).to.be.lessThan(sourceIndex);
+    expect(sourceIndex).to.be.lessThan(slotIndex);
+
+    const withLeadingBody = "<p>Intro</p>\n<h2>Later Heading</h2>";
+    const fallbackWrapped = LLMNoteMetadataService.wrapHtml(
+      withLeadingBody,
+      metadata("block-d"),
+    );
+    expect(
+      fallbackWrapped.indexOf('data-zotero-aiuto-llm-source="v1"'),
+    ).to.be.lessThan(fallbackWrapped.indexOf("<p>Intro</p>"));
+  });
+
   it("ignores similar visible text that is not a real metadata block", function () {
     const html = [
       "<p><!-- ZOTERO_AIUTO_LLM_BLOCK_BEGIN::v1::fake::nonce --></p>",

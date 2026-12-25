@@ -1888,6 +1888,14 @@ describe("templateEngine", function () {
     expect(note.html).to.include("zab:slot:step_q_core:done");
     expect(note.html).to.include("zab:slot:step_q_limits:done");
     expect(note.html).to.include("ZOTERO_AIUTO_LLM_BLOCK_BEGIN::v1::");
+    const planIdx = note.html.indexOf("<!-- zab:template-plan:");
+    const headingMatch = note.html.match(/<h1>\[精读\][\s\S]*?<\/h1>/i);
+    const headingIdx = headingMatch ? note.html.indexOf(headingMatch[0]) : -1;
+    const sourceIdx = note.html.indexOf('data-zotero-aiuto-llm-source="v1"');
+    expect(planIdx).to.be.greaterThan(-1);
+    expect(headingIdx).to.be.greaterThan(-1);
+    expect(planIdx).to.be.lessThan(headingIdx);
+    expect(headingIdx).to.be.lessThan(sourceIdx);
     expect(note.tags.map((t) => t.tag)).to.not.include(INCOMPLETE_NOTE_TAG);
     expect(note.tags.map((t) => t.tag)).to.include("AI-DeepRead");
     expect(resumedRes.actionResults[0]).to.include({
