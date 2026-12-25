@@ -1,11 +1,48 @@
 import modelDefaults from "../../../utils/modelDefaults.json";
-import type { LLMOptions } from "../types";
+import type { LLMOptions, LLMResponseFormat } from "../types";
 import { buildChatCompletionTokenLimit } from "./outputTokens";
 import {
   isGPT6Model,
   resolveOpenAIReasoningEffort,
   resolveReasoningEffort,
 } from "./reasoning";
+
+export function resolveSystemPrompt(
+  options: LLMOptions,
+  fallback: string,
+): string {
+  return options.systemPrompt?.trim() || fallback;
+}
+
+export function formatResponsesTextFormat(
+  responseFormat: LLMResponseFormat,
+): Record<string, unknown> {
+  if (responseFormat.type === "json_schema") {
+    return {
+      type: "json_schema",
+      name: responseFormat.name,
+      schema: responseFormat.schema,
+      strict: responseFormat.strict ?? true,
+    };
+  }
+  return { type: "json_object" };
+}
+
+export function formatChatResponseFormat(
+  responseFormat: LLMResponseFormat,
+): Record<string, unknown> {
+  if (responseFormat.type === "json_schema") {
+    return {
+      type: "json_schema",
+      json_schema: {
+        name: responseFormat.name,
+        schema: responseFormat.schema,
+        strict: responseFormat.strict ?? true,
+      },
+    };
+  }
+  return { type: "json_object" };
+}
 
 export function defaultCompatibleModel(apiUrl?: string): string {
   const url = apiUrl?.trim();
@@ -79,6 +116,14 @@ export function geminiGenerationConfig(model: string, options: LLMOptions) {
       : {}),
     ...(options.maxTokens !== undefined
       ? { maxOutputTokens: options.maxTokens }
+      : {}),
+    ...(options.responseFormat
+      ? {
+          responseMimeType: "application/json",
+          ...(options.responseFormat.type === "json_schema"
+            ? { responseJsonSchema: options.responseFormat.schema }
+            : {}),
+        }
       : {}),
   };
 }

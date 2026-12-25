@@ -19,6 +19,8 @@ import {
 import {
   compatibleChatParams,
   defaultCompatibleModel,
+  formatChatResponseFormat,
+  resolveSystemPrompt,
 } from "./shared/generationParams";
 import { getString } from "../../utils/locale";
 import { throwIfAborted } from "./shared/requestAbort";
@@ -57,6 +59,7 @@ export class OpenAICompatProvider implements ILlmProvider {
       "maxTokens",
       "stream",
       "reasoningEffort",
+      "responseFormat",
     ],
   };
 
@@ -131,7 +134,10 @@ export class OpenAICompatProvider implements ILlmProvider {
       role: "system" | "user" | "assistant";
       content: any;
     }> = [];
-    messages.push({ role: "system", content: SYSTEM_ROLE_PROMPT });
+    messages.push({
+      role: "system",
+      content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
+    });
 
     if (isBase64) {
       // Chat Completions 文件部件格式；PDF 用 application/pdf data URL。
@@ -152,6 +158,11 @@ export class OpenAICompatProvider implements ILlmProvider {
       messages,
       ...compatibleChatParams(model, options),
     };
+    if (options.responseFormat) {
+      basePayload.response_format = formatChatResponseFormat(
+        options.responseFormat,
+      );
+    }
 
     return requestLLMText({
       protocol: "chat",
@@ -177,7 +188,12 @@ export class OpenAICompatProvider implements ILlmProvider {
     const messages: Array<{
       role: "system" | "user" | "assistant";
       content: any;
-    }> = [{ role: "system", content: SYSTEM_ROLE_PROMPT }];
+    }> = [
+      {
+        role: "system",
+        content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
+      },
+    ];
 
     if (conversation && conversation.length > 0) {
       for (const msg of conversation) {
@@ -215,6 +231,11 @@ export class OpenAICompatProvider implements ILlmProvider {
       stream: true,
       ...compatibleChatParams(model, options),
     } as any;
+    if (options.responseFormat) {
+      payload.response_format = formatChatResponseFormat(
+        options.responseFormat,
+      );
+    }
 
     return requestLLMText({
       protocol: "chat",

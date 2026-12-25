@@ -55,6 +55,7 @@ import type {
   LLMProviderResult,
   LLMReasoningEffortSetting,
   LLMResponse,
+  LLMResponseFormat,
   LLMRequestDiagnostics,
   ProgressCb,
 } from "./llmproviders/types";
@@ -123,12 +124,13 @@ export type LLMContentInput =
   | LLMInlineContent;
 
 export type LLMGenerationOptions = {
+  systemPrompt?: string;
   temperature?: number;
   topP?: number;
   maxOutputTokens?: number;
   reasoningEffort?: LLMReasoningEffortSetting;
   verbosity?: string;
-  responseFormat?: string;
+  responseFormat?: LLMResponseFormat;
   vendorOptions?: Record<string, unknown>;
 };
 
@@ -421,6 +423,12 @@ export class LLMService {
     );
     if (reasoningEffort) {
       common.reasoningEffort = reasoningEffort;
+    }
+    if (generation?.systemPrompt?.trim()) {
+      common.systemPrompt = generation.systemPrompt.trim();
+    }
+    if (generation?.responseFormat) {
+      common.responseFormat = generation.responseFormat;
     }
     if (generation?.vendorOptions) {
       common.vendorOptions = generation.vendorOptions;

@@ -14,6 +14,7 @@ await build({
       "geminiProvider",
       "anthropicProvider",
       "openaiCompatProvider",
+      "structuredOutputProviders",
       "llmTruncation",
       "openaiResponsesParser",
       "requestHeaders",

@@ -117,6 +117,13 @@ export type PdfExtractionProgressCallback = (
   meta?: TaskProgressMeta,
 ) => void;
 
+export type PDFExtractedTextSource = "mineru-markdown" | "zotero-pdf-text";
+
+export interface PDFExtractedTextResult {
+  content: string;
+  source: PDFExtractedTextSource;
+}
+
 export class PDFExtractor {
   public static isPdfAttachment(attachment: Zotero.Item): boolean {
     const contentType = String(
@@ -418,6 +425,21 @@ export class PDFExtractor {
     progressCallback?: PdfExtractionProgressCallback,
     options: { persist?: boolean; abortSignal?: LLMAbortSignal } = {},
   ): Promise<string> {
+    const result = await this.extractTextWithMetaFromItem(
+      item,
+      pdfProcessMode,
+      progressCallback,
+      options,
+    );
+    return result.content;
+  }
+
+  public static async extractTextWithMetaFromItem(
+    item: Zotero.Item,
+    pdfProcessMode?: string,
+    progressCallback?: PdfExtractionProgressCallback,
+    options: { persist?: boolean; abortSignal?: LLMAbortSignal } = {},
+  ): Promise<PDFExtractedTextResult> {
     throwIfAborted(options.abortSignal);
     // 第一步:获取条目的所有附件 ID
     const attachments = item.getAttachments();
@@ -484,7 +506,7 @@ export class PDFExtractor {
           );
           if (!markdown.trim())
             throw new Error(getString("pdf-error-text-empty"));
-          return markdown;
+          return { content: markdown, source: "mineru-markdown" };
         } catch (error) {
           if ((error as any)?.mineruSaveFailure) throw error;
           if (isAbortError(error, options.abortSignal)) {
@@ -559,7 +581,7 @@ export class PDFExtractor {
         args: { count: text.length },
       }),
     });
-    return text;
+    return { content: text, source: "zotero-pdf-text" };
   }
 
   /**

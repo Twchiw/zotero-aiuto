@@ -11,10 +11,18 @@ import { throwIfAborted } from "./llmproviders/shared/requestAbort";
 
 export type AnalyzableContentKind = "pdf" | "epub" | "web-snapshot";
 
+export type AnalyzableTextSource =
+  | "mineru-markdown"
+  | "zotero-pdf-text"
+  | "pdf-base64"
+  | "epub-text"
+  | "web-snapshot";
+
 export type ResolvedAnalyzableContent = {
   content: string;
   isBase64: boolean;
   kind: AnalyzableContentKind;
+  textSource?: AnalyzableTextSource;
   attachment?: Zotero.Item;
 };
 
@@ -111,19 +119,22 @@ export class ContentExtractor {
           ),
           isBase64: true,
           kind: "pdf",
+          textSource: "pdf-base64",
           attachment: pdfAttachments[0],
         };
       }
 
+      const extracted = await PDFExtractor.extractTextWithMetaFromItem(
+        item,
+        pdfProcessMode || "text",
+        progressCallback,
+        options,
+      );
       return {
-        content: await PDFExtractor.extractTextFromItem(
-          item,
-          pdfProcessMode || "text",
-          progressCallback,
-          options,
-        ),
+        content: extracted.content,
         isBase64: false,
         kind: "pdf",
+        textSource: extracted.source,
         attachment: pdfAttachments[0],
       };
     }
@@ -137,7 +148,13 @@ export class ContentExtractor {
         options.abortSignal,
       );
       progressCallback?.(getString("epub-progress-extracted"), 38);
-      return { content, isBase64: false, kind: "epub", attachment: epub };
+      return {
+        content,
+        isBase64: false,
+        kind: "epub",
+        textSource: "epub-text",
+        attachment: epub,
+      };
     }
 
     const snapshot =
@@ -154,6 +171,7 @@ export class ContentExtractor {
       content: await SnapshotExtractor.extractTextFromWebSnapshot(snapshot),
       isBase64: false,
       kind: "web-snapshot",
+      textSource: "web-snapshot",
       attachment: snapshot,
     };
   }

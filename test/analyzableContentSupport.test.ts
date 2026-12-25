@@ -19,6 +19,7 @@ describe("analyzable content source support", function () {
   let originalGetAllPdfAttachments: typeof PDFExtractor.getAllPdfAttachments;
   let originalExtractBase64FromItem: typeof PDFExtractor.extractBase64FromItem;
   let originalExtractTextFromItem: typeof PDFExtractor.extractTextFromItem;
+  let originalExtractTextWithMetaFromItem: typeof PDFExtractor.extractTextWithMetaFromItem;
   let originalExtractTextFromAttachment: typeof PDFExtractor.extractTextFromAttachment;
   let originalGetContentsAsync: typeof Zotero.File.getContentsAsync;
   let snapshotPath: string;
@@ -30,6 +31,8 @@ describe("analyzable content source support", function () {
     originalGetAllPdfAttachments = PDFExtractor.getAllPdfAttachments;
     originalExtractBase64FromItem = PDFExtractor.extractBase64FromItem;
     originalExtractTextFromItem = PDFExtractor.extractTextFromItem;
+    originalExtractTextWithMetaFromItem =
+      PDFExtractor.extractTextWithMetaFromItem;
     originalExtractTextFromAttachment = PDFExtractor.extractTextFromAttachment;
     originalGetContentsAsync = Zotero.File.getContentsAsync;
   });
@@ -40,6 +43,8 @@ describe("analyzable content source support", function () {
     PDFExtractor.getAllPdfAttachments = originalGetAllPdfAttachments;
     PDFExtractor.extractBase64FromItem = originalExtractBase64FromItem;
     PDFExtractor.extractTextFromItem = originalExtractTextFromItem;
+    PDFExtractor.extractTextWithMetaFromItem =
+      originalExtractTextWithMetaFromItem;
     PDFExtractor.extractTextFromAttachment = originalExtractTextFromAttachment;
     Zotero.File.getContentsAsync = originalGetContentsAsync;
     try {
@@ -90,6 +95,7 @@ describe("analyzable content source support", function () {
     );
 
     expect(extracted.kind).to.equal("web-snapshot");
+    expect(extracted.textSource).to.equal("web-snapshot");
     expect(extracted.isBase64).to.equal(false);
     expect(extracted.content).to.contain("Older & Better");
     expect(extracted.content).to.contain("Hello snapshot.");
@@ -115,7 +121,10 @@ describe("analyzable content source support", function () {
     PDFExtractor.getAllPdfAttachments = async () => [pdf];
     PDFExtractor.hasPDFAttachment = async () => true;
     PDFExtractor.extractBase64FromItem = async () => "PDF_BASE64";
-    PDFExtractor.extractTextFromItem = async () => "PDF_TEXT";
+    PDFExtractor.extractTextWithMetaFromItem = async (_item, mode) => ({
+      content: mode === "mineru" ? "# Heading\nPDF_MD" : "PDF_TEXT",
+      source: mode === "mineru" ? "mineru-markdown" : "zotero-pdf-text",
+    });
 
     const preferred =
       await ContentExtractor.getPreferredAnalyzableAttachments(item);
@@ -130,6 +139,7 @@ describe("analyzable content source support", function () {
       content: "PDF_BASE64",
       isBase64: true,
       kind: "pdf",
+      textSource: "pdf-base64",
     });
 
     const text = await ContentExtractor.extractAnalyzableContentFromItem(
@@ -141,6 +151,19 @@ describe("analyzable content source support", function () {
       content: "PDF_TEXT",
       isBase64: false,
       kind: "pdf",
+      textSource: "zotero-pdf-text",
+    });
+
+    const mineru = await ContentExtractor.extractAnalyzableContentFromItem(
+      item,
+      false,
+      "mineru",
+    );
+    expect(mineru).to.include({
+      content: "# Heading\nPDF_MD",
+      isBase64: false,
+      kind: "pdf",
+      textSource: "mineru-markdown",
     });
   });
 });

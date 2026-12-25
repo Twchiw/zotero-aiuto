@@ -1,3 +1,4 @@
+import { resolveSystemPrompt } from "./shared/generationParams";
 import { getString } from "../../utils/locale";
 import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
 import { ILlmProvider } from "./ILlmProvider";
@@ -52,7 +53,13 @@ export class OllamaProvider implements ILlmProvider {
     supportsPdfBase64: false,
     maxPdfFiles: 1,
     supportsSystemPrompt: true,
-    supportedParams: ["temperature", "topP", "maxTokens", "stream"],
+    supportedParams: [
+      "temperature",
+      "topP",
+      "maxTokens",
+      "stream",
+      "responseFormat",
+    ],
   };
 
   private ensureConfig(options: LLMOptions): OllamaConfig {
@@ -154,6 +161,12 @@ export class OllamaProvider implements ILlmProvider {
     if (keepAlive !== undefined) {
       payload.keep_alive = keepAlive;
     }
+    if (options.responseFormat) {
+      payload.format =
+        options.responseFormat.type === "json_schema"
+          ? options.responseFormat.schema
+          : "json";
+    }
     return payload;
   }
 
@@ -173,7 +186,10 @@ export class OllamaProvider implements ILlmProvider {
     const { chatUrl, apiKey } = this.ensureConfig(options);
     const model = (options.model || "llama3.2").trim();
     const messages: OllamaChatMessage[] = [
-      { role: "system", content: SYSTEM_ROLE_PROMPT },
+      {
+        role: "system",
+        content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
+      },
       { role: "user", content: buildUserMessage(prompt || "", content) },
     ];
     const streamEnabled = options.stream ?? true;
@@ -197,7 +213,10 @@ export class OllamaProvider implements ILlmProvider {
     const { chatUrl, apiKey } = this.ensureConfig(options);
     const model = (options.model || "llama3.2").trim();
     const messages: OllamaChatMessage[] = [
-      { role: "system", content: SYSTEM_ROLE_PROMPT },
+      {
+        role: "system",
+        content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
+      },
     ];
 
     conversation.forEach((msg, index) => {

@@ -1,4 +1,7 @@
-import { shouldOmitAnthropicTemperature } from "./shared/generationParams";
+import {
+  resolveSystemPrompt,
+  shouldOmitAnthropicTemperature,
+} from "./shared/generationParams";
 import modelDefaults from "../../utils/modelDefaults.json";
 import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
 import { ILlmProvider } from "./ILlmProvider";
@@ -80,13 +83,14 @@ export class AnthropicProvider implements ILlmProvider {
 
     const endpoint = `${baseUrl}/v1/messages`;
 
+    const systemPrompt = resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT);
     let payload: any;
     if (isBase64) {
       payload = {
         model,
         max_tokens: maxTokens,
         ...buildAnthropicTemperatureParam(model, options),
-        system: SYSTEM_ROLE_PROMPT,
+        system: systemPrompt,
         messages: [
           {
             role: "user",
@@ -111,7 +115,7 @@ export class AnthropicProvider implements ILlmProvider {
         model,
         max_tokens: maxTokens,
         ...buildAnthropicTemperatureParam(model, options),
-        system: SYSTEM_ROLE_PROMPT,
+        system: systemPrompt,
         messages: [
           { role: "user", content: [{ type: "text", text: userContent }] },
         ],
@@ -212,7 +216,7 @@ export class AnthropicProvider implements ILlmProvider {
       model,
       max_tokens: maxTokens,
       ...buildAnthropicTemperatureParam(model, options),
-      system: SYSTEM_ROLE_PROMPT,
+      system: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
       messages,
       stream: true,
     };

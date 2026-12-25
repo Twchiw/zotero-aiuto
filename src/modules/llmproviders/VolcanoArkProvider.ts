@@ -1,3 +1,7 @@
+import {
+  formatResponsesTextFormat,
+  resolveSystemPrompt,
+} from "./shared/generationParams";
 import modelDefaults from "../../utils/modelDefaults.json";
 import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
 import { ILlmProvider, PdfFileInfo } from "./ILlmProvider";
@@ -43,7 +47,7 @@ export class VolcanoArkProvider implements ILlmProvider {
     supportsPdfBase64: true,
     maxPdfFiles: 20,
     supportsSystemPrompt: true,
-    supportedParams: ["temperature", "maxTokens", "stream"],
+    supportedParams: ["temperature", "maxTokens", "stream", "responseFormat"],
   };
 
   async generateSummary(
@@ -70,6 +74,7 @@ export class VolcanoArkProvider implements ILlmProvider {
       ? baseUrl
       : `${baseUrl}/responses`;
 
+    const systemPrompt = resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT);
     let payload: any;
     if (isBase64) {
       // PDF Base64 模式 - 使用 input_file
@@ -81,7 +86,7 @@ export class VolcanoArkProvider implements ILlmProvider {
         input: [
           {
             role: "system",
-            content: SYSTEM_ROLE_PROMPT,
+            content: systemPrompt,
           },
           {
             role: "user",
@@ -110,13 +115,18 @@ export class VolcanoArkProvider implements ILlmProvider {
         input: [
           {
             role: "system",
-            content: SYSTEM_ROLE_PROMPT,
+            content: systemPrompt,
           },
           {
             role: "user",
             content: userContent,
           },
         ],
+      };
+    }
+    if (options.responseFormat) {
+      payload.text = {
+        format: formatResponsesTextFormat(options.responseFormat),
       };
     }
 
@@ -164,7 +174,7 @@ export class VolcanoArkProvider implements ILlmProvider {
     const inputMessages: any[] = [
       {
         role: "system",
-        content: SYSTEM_ROLE_PROMPT,
+        content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
       },
     ];
 
@@ -210,13 +220,18 @@ export class VolcanoArkProvider implements ILlmProvider {
       }
     }
 
-    const payload = {
+    const payload: Record<string, unknown> = {
       model,
       stream: true,
       temperature,
       input: inputMessages,
       max_output_tokens: options.maxTokens,
     };
+    if (options.responseFormat) {
+      payload.text = {
+        format: formatResponsesTextFormat(options.responseFormat),
+      };
+    }
 
     return requestLLMText({
       protocol: "responses",
