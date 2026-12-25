@@ -214,6 +214,7 @@ export class MineruClient {
               { suppressTaskRetry: true, mineruSaveFailure: true },
             );
           }
+          throwIfAborted(signal);
         }
         ztoolkit.log(
           "[MineruIntegration] Reusing saved MinerU Markdown attachment.",
@@ -239,12 +240,19 @@ export class MineruClient {
 
     // Read PDF binary
     const fileData = await IOUtils.read(filePath);
+    const shouldPersist =
+      options.persist !== false && MineruMarkdownSaver.isSaveEnabled();
     let sourceDigest: string | undefined;
-    if (options.persist !== false && MineruMarkdownSaver.isSaveEnabled()) {
+    if (shouldPersist) {
       try {
         sourceDigest = await MineruMarkdownSaver.digestBytes(fileData);
       } catch (error) {
+        if (isAbortError(error, signal)) throw error;
         ztoolkit.log("[zotero-aiuto][MinerU] Cache fingerprint failed", error);
+        throw Object.assign(
+          error instanceof Error ? error : new Error(String(error)),
+          { suppressTaskRetry: true, mineruSaveFailure: true },
+        );
       }
     }
     throwIfAborted(signal);
@@ -273,11 +281,7 @@ export class MineruClient {
                 signal,
               );
     throwIfAborted(signal);
-    if (
-      sourceDigest &&
-      options.persist !== false &&
-      MineruMarkdownSaver.isSaveEnabled()
-    ) {
+    if (shouldPersist && sourceDigest) {
       progressCallback?.(getString("progress-mineru-save-cache-message"), 39, {
         stage: "mineru-parsing",
         label: getString("progress-mineru-save-cache"),

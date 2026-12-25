@@ -1790,4 +1790,156 @@ describe("MinerU service selection and extraction", function () {
     expect(requests).to.have.length(1);
     expect(saveCount).to.equal(0);
   });
+
+  it("fails immediately without calling MinerU when cache fingerprinting fails and saving is enabled", async function () {
+    const originalDigest = MineruMarkdownSaver.digestBytes;
+    MineruMarkdownSaver.digestBytes = async () => {
+      throw new ReferenceError("crypto is not defined");
+    };
+    try {
+      const error = await rejects(
+        MineruClient.extractMarkdown(paper),
+        "crypto is not defined",
+      );
+      expect(
+        (error as Error & { mineruSaveFailure?: boolean }).mineruSaveFailure,
+      ).to.equal(true);
+      expect(
+        (error as Error & { suppressTaskRetry?: boolean }).suppressTaskRetry,
+      ).to.equal(true);
+      expect(requests).to.have.length(0);
+      expect(saveCount).to.equal(0);
+    } finally {
+      MineruMarkdownSaver.digestBytes = originalDigest;
+    }
+  });
+
+  it("reuses an existing attachment cache without reading missing images when external sync is disabled", async function () {
+    const { files, pdf } = attachmentFixture();
+    MineruMarkdownSaver.readCachedMarkdown = readCache;
+    values.mineruSaveAsAttachment = true;
+    values.mineruSyncExternal = false;
+    const digest = await MineruMarkdownSaver.digestBytes(new Uint8Array([1]));
+    const manifest = encodeURIComponent(JSON.stringify(["images/missing.png"]));
+    const marked = `<!-- zotero-aiuto:mineru:v3:0:2:${digest} -->\n<!-- zotero-aiuto:assets:${manifest} -->\nreused body`;
+    files.set("/storage/7/result.md", new TextEncoder().encode(marked));
+    const attachment = {
+      id: 7,
+      getField: () => "[zotero-aiuto] MinerU Markdown: Paper.md",
+      getTags: () => [{ tag: "AI-MinerU-Markdown" }],
+      getFilePathAsync: async () => "/storage/7/result.md",
+    };
+    const item = {
+      id: 1,
+      getField: (name: string) => (name === "title" ? "Paper" : ""),
+      getAttachments: () => [7],
+    } as unknown as Zotero.Item;
+    const readCalls: string[] = [];
+    const io = globals.IOUtils as any;
+    io.read = async (path: string) => {
+      readCalls.push(path);
+      if (path === "/paper.pdf") return new Uint8Array([1]);
+      throw new Error(`unexpected image read: ${path}`);
+    };
+    const zotero = globals.Zotero as any;
+    zotero.Items = {
+      getAsync: async (id: number) => (id === 7 ? attachment : null),
+    };
+    PDFExtractor.getAllPdfAttachments = async () => [pdf];
+    expect(await MineruClient.extractMarkdown(item)).to.equal("reused body");
+    expect(requests).to.have.length(0);
+    expect(readCalls.every((path) => path === "/paper.pdf")).to.equal(true);
+  });
+
+  it("skips reading images and writing files when both attachment and external fingerprint caches already exist", async function () {
+    const { files, pdf } = attachmentFixture();
+    MineruMarkdownSaver.readCachedMarkdown = readCache;
+    values.mineruSaveAsAttachment = true;
+    values.mineruSyncExternal = true;
+    values.mineruExternalPath = "/out";
+    const digest = await MineruMarkdownSaver.digestBytes(new Uint8Array([1]));
+    const manifest = encodeURIComponent(JSON.stringify(["images/missing.png"]));
+    const marked = `<!-- zotero-aiuto:mineru:v3:0:2:${digest} -->\n<!-- zotero-aiuto:assets:${manifest} -->\nreused body`;
+    const fingerprintPath = `/out/Paper/zotero-aiuto-0-2-${digest}/Paper.md`;
+    files.set("/storage/7/result.md", new TextEncoder().encode(marked));
+    files.set(fingerprintPath, new TextEncoder().encode(marked));
+    const attachment = {
+      id: 7,
+      getField: () => "[zotero-aiuto] MinerU Markdown: Paper.md",
+      getTags: () => [{ tag: "AI-MinerU-Markdown" }],
+      getFilePathAsync: async () => "/storage/7/result.md",
+    };
+    const item = {
+      id: 1,
+      getField: (name: string) => (name === "title" ? "Paper" : ""),
+      getAttachments: () => [7],
+    } as unknown as Zotero.Item;
+    const readCalls: string[] = [];
+    let writeCalls = 0;
+    let importCalls = 0;
+    const io = globals.IOUtils as any;
+    io.read = async (path: string) => {
+      readCalls.push(path);
+      if (path === "/paper.pdf") return new Uint8Array([1]);
+      throw new Error(`unexpected image read: ${path}`);
+    };
+    io.write = async () => {
+      writeCalls++;
+    };
+    io.move = async () => {
+      writeCalls++;
+    };
+    const zotero = globals.Zotero as any;
+    zotero.Items = {
+      getAsync: async (id: number) => (id === 7 ? attachment : null),
+    };
+    zotero.Attachments.importFromFile = async () => {
+      importCalls++;
+      throw new Error("unexpected import");
+    };
+    PDFExtractor.getAllPdfAttachments = async () => [pdf];
+    expect(await MineruClient.extractMarkdown(item)).to.equal("reused body");
+    expect(requests).to.have.length(0);
+    expect(readCalls.every((path) => path === "/paper.pdf")).to.equal(true);
+    expect(writeCalls).to.equal(0);
+    expect(importCalls).to.equal(0);
+  });
+
+  it("reuses a cache from a candidate external path and completes the Zotero attachment and fingerprint target", async function () {
+    const { files, paths, pdf } = attachmentFixture();
+    MineruMarkdownSaver.readCachedMarkdown = readCache;
+    values.mineruSaveAsAttachment = true;
+    values.mineruSyncExternal = true;
+    values.mineruExternalPath = "/out";
+    const digest = await MineruMarkdownSaver.digestBytes(new Uint8Array([1]));
+    const manifest = encodeURIComponent(JSON.stringify(["images/figure.png"]));
+    const marked = `<!-- zotero-aiuto:mineru:v3:0:2:${digest} -->\n<!-- zotero-aiuto:assets:${manifest} -->\ncandidate body`;
+    const candidatePath = "/out/Paper/Paper.md";
+    const fingerprintPath = `/out/Paper/zotero-aiuto-0-2-${digest}/Paper.md`;
+    files.set(candidatePath, new TextEncoder().encode(marked));
+    files.set("/out/Paper/images/figure.png", imageBytes);
+    const item = {
+      id: 1,
+      getField: (name: string) => (name === "title" ? "Paper" : ""),
+      getAttachments: () => [],
+    } as unknown as Zotero.Item;
+    const io = globals.IOUtils as any;
+    io.read = async (path: string) => {
+      if (path === "/paper.pdf") return new Uint8Array([1]);
+      if (!files.has(path)) throw new Error(`missing file: ${path}`);
+      return files.get(path)!;
+    };
+    const zotero = globals.Zotero as any;
+    zotero.Items = { getAsync: async () => null };
+    PDFExtractor.getAllPdfAttachments = async () => [pdf];
+    expect(await MineruClient.extractMarkdown(item)).to.equal("candidate body");
+    expect(requests).to.have.length(0);
+    expect(paths).to.have.length(1);
+    expect(files.has("/storage/1/result.md")).to.equal(true);
+    expect(files.has("/storage/1/images/figure.png")).to.equal(true);
+    expect(files.has(fingerprintPath)).to.equal(true);
+    expect(
+      files.has(`/out/Paper/zotero-aiuto-0-2-${digest}/images/figure.png`),
+    ).to.equal(true);
+  });
 });

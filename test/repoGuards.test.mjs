@@ -245,6 +245,12 @@ test("checkBootstrapAndManifestInvariants: accepts prerelease Zotero 11 versions
 
   const valid = {
     bootstrapSource: `
+      pluginScope = new Components.utils.Sandbox(
+        Services.scriptSecurityManager.getSystemPrincipal(),
+        {
+          wantGlobalProperties: ["fetch", "crypto"],
+        },
+      );
       function load(uri) {
         Services.scriptloader.loadSubScriptWithOptions(uri, {
           target: pluginScope,
@@ -273,7 +279,15 @@ test("checkBootstrapAndManifestInvariants: accepts prerelease Zotero 11 versions
   assert.deepEqual(checkBootstrapAndManifestInvariants(valid), []);
 
   const broken = {
-    bootstrapSource: `Services.scriptloader.loadSubScriptWithOptions(uri, { target: pluginScope });`,
+    bootstrapSource: `
+      pluginScope = new Components.utils.Sandbox(
+        Services.scriptSecurityManager.getSystemPrincipal(),
+        {
+          wantGlobalProperties: ["fetch", /* "crypto" */],
+        },
+      );
+      Services.scriptloader.loadSubScriptWithOptions(uri, { target: pluginScope });
+    `,
     manifestSource: JSON.stringify({
       name: "hardcoded-name",
       version: "5.2.0",
@@ -294,6 +308,11 @@ test("checkBootstrapAndManifestInvariants: accepts prerelease Zotero 11 versions
   const errors = checkBootstrapAndManifestInvariants(broken);
   assert.ok(errors.some((e) => e.includes('charset: "UTF-8"')));
   assert.ok(errors.some((e) => e.includes("allowUnsafeURL: true")));
+  assert.ok(
+    errors.some((e) =>
+      e.includes('wantGlobalProperties must include "crypto"'),
+    ),
+  );
   assert.ok(errors.some((e) => e.includes('"name" must be "__addonName__"')));
   assert.ok(errors.some((e) => e.includes("applications.zotero.id")));
   assert.ok(errors.some((e) => e.includes("strict_min_version")));

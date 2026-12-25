@@ -64,6 +64,7 @@ async function startup(data, reason) {
           "FormData",
           "atob",
           "btoa",
+          "crypto",
         ],
       },
     );

@@ -508,6 +508,23 @@ export function checkBootstrapAndManifestInvariants({
     }
   }
 
+  // 1b. bootstrap.js Sandbox must expose crypto (needed for SHA-256 digests and randomUUID)
+  const hasSandbox = /(?:\bnew\s+)?(?:Components\.utils|Cu)\.Sandbox\s*\(/.test(
+    cleanedBootstrap,
+  );
+  const wantGlobalMatch = cleanedBootstrap.match(
+    /\bwantGlobalProperties\s*:\s*\[([\s\S]*?)\]/,
+  );
+  if (!hasSandbox || !wantGlobalMatch) {
+    errors.push(
+      'addon/bootstrap.js Sandbox must declare wantGlobalProperties including "crypto"',
+    );
+  } else if (!/(["'])crypto\1/.test(wantGlobalMatch[1])) {
+    errors.push(
+      'addon/bootstrap.js Sandbox wantGlobalProperties must include "crypto"',
+    );
+  }
+
   // 2. manifest.json placeholders and Zotero 11 bounds
   let manifest;
   try {

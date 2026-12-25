@@ -148,14 +148,17 @@ export class MineruMarkdownSaver {
     markdown: string,
     signal?: LLMAbortSignal,
   ): Promise<void> {
-    if (!getPref("mineruSaveAsAttachment") && !getPref("mineruSyncExternal"))
-      return;
+    const needAttachment = Boolean(getPref("mineruSaveAsAttachment"));
+    const needExternal = Boolean(getPref("mineruSyncExternal"));
+    if (!needAttachment && !needExternal) return;
     throwIfAborted(signal);
     const digest = await this.fingerprint(pdf);
+    throwIfAborted(signal);
     const marker = this.marker(pdf, digest);
     let sourcePath: string | undefined;
     const session: MineruSaveSession = {};
     for (const id of item.getAttachments()) {
+      throwIfAborted(signal);
       const attachment = await Zotero.Items.getAsync(id);
       if (!attachment) continue;
       const title = String(attachment.getField("title") || "");
@@ -172,12 +175,40 @@ export class MineruMarkdownSaver {
         break;
       }
     }
+    throwIfAborted(signal);
+    if (
+      (!needAttachment || session.attachmentId) &&
+      (!needExternal || session.externalPath)
+    ) {
+      return;
+    }
     const root = String(getPref("mineruExternalPath") || "").trim();
     if (root) {
-      const path = this.getFingerprintPath(root, item, pdf, digest);
-      if ((await this.matchesCache(path, marker)) === markdown) {
-        sourcePath ||= path;
+      const fingerprintPath = this.getFingerprintPath(root, item, pdf, digest);
+      if ((await this.matchesCache(fingerprintPath, marker)) === markdown) {
+        session.externalPath = fingerprintPath;
+        sourcePath ||= fingerprintPath;
       }
+      throwIfAborted(signal);
+      if (!sourcePath) {
+        for (const candidatePath of this.getExternalMarkdownCandidatePaths(
+          root,
+          item,
+        )) {
+          throwIfAborted(signal);
+          if ((await this.matchesCache(candidatePath, marker)) === markdown) {
+            sourcePath = candidatePath;
+            break;
+          }
+        }
+      }
+    }
+    throwIfAborted(signal);
+    if (
+      (!needAttachment || session.attachmentId) &&
+      (!needExternal || session.externalPath)
+    ) {
+      return;
     }
     if (!sourcePath)
       throw new Error(getString("mineru-error-attachment-missing"));
