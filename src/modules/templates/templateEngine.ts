@@ -1056,9 +1056,8 @@ function isPureStructuredJsonStep(
     const sources = [
       later.promptTemplate,
       later.sectionTitleTemplate || "",
-      later.chapterConfig?.planningPreference ||
-        later.chapterConfig?.planningPrompt ||
-        "",
+      later.chapterConfig?.planningPreference || "",
+      later.chapterConfig?.chapterTitleTemplate || "",
     ];
     return sources.some(
       (tpl) =>

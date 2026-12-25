@@ -95,8 +95,6 @@ export interface TemplateChapterConfig {
   concurrency?: number;
   /** 规划完成后是否弹出章节清单确认弹窗 */
   confirmChaptersBeforeRun?: boolean;
-  /** 暂留可选以保证 Phase 2-B 更新设置页前编译通过，Phase 2-B 将彻底移除 */
-  planningPrompt?: string;
 }
 
 export interface WriteNoteAction {

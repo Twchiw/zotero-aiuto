@@ -332,9 +332,6 @@ function normalizeStep(raw: unknown, index: number): TemplateStep {
       ...(typeof cfg.confirmChaptersBeforeRun === "boolean"
         ? { confirmChaptersBeforeRun: cfg.confirmChaptersBeforeRun }
         : {}),
-      ...(typeof cfg.planningPrompt === "string" && cfg.planningPrompt.trim()
-        ? { planningPrompt: cfg.planningPrompt }
-        : {}),
     };
   }
 

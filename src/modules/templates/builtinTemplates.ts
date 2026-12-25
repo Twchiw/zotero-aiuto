@@ -160,7 +160,7 @@ export function buildBuiltinSummaryTemplate(): ProcessingTemplate {
   };
 }
 
-const DEFAULT_DEEP_READ_CHAPTER_PROMPT = [
+export const DEFAULT_DEEP_READ_CHAPTER_PROMPT = [
   "请精读论文中的“{{chapter_title_zh}}（{{chapter_title_en}}）”这一章。",
   "",
   "请围绕下面问题组织回答：",
