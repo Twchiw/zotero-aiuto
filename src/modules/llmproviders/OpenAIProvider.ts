@@ -1,4 +1,9 @@
-import { openAISamplingParams } from "./shared/generationParams";
+import {
+  formatChatResponseFormat,
+  formatResponsesTextFormat,
+  openAISamplingParams,
+  resolveSystemPrompt,
+} from "./shared/generationParams";
 import modelDefaults from "../../utils/modelDefaults.json";
 import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
 import { ILlmProvider } from "./ILlmProvider";
@@ -56,6 +61,7 @@ export class OpenAIProvider implements ILlmProvider {
       "maxTokens",
       "stream",
       "reasoningEffort",
+      "responseFormat",
     ],
   };
 
@@ -89,7 +95,10 @@ export class OpenAIProvider implements ILlmProvider {
     if (!apiKey) throw new Error(providerMissingApiKey());
     const responses = isBase64 || /\/responses\/?$/i.test(apiUrl);
     const messages: Array<Record<string, unknown>> = [
-      { role: "developer", content: SYSTEM_ROLE_PROMPT },
+      {
+        role: "developer",
+        content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
+      },
     ];
     conversation.forEach((message, index) => {
       if (index === 0 && message.role === "user") {
@@ -122,6 +131,17 @@ export class OpenAIProvider implements ILlmProvider {
     }
     if (responses) this.applyResponsesReasoning(payload, model, options);
     else this.applyChatReasoning(payload, model, options);
+    if (options.responseFormat) {
+      if (responses) {
+        payload.text = {
+          format: formatResponsesTextFormat(options.responseFormat),
+        };
+      } else {
+        payload.response_format = formatChatResponseFormat(
+          options.responseFormat,
+        );
+      }
+    }
     return requestLLMText({
       protocol: responses ? "responses" : "chat",
       provider: this.id,

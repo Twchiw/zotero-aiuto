@@ -56,11 +56,22 @@ export type LLMRequestActivity = {
   diagnostics: LLMRequestDiagnostics;
 };
 
+export interface LLMJsonSchemaFormat {
+  type: "json_schema";
+  name: string;
+  schema: Record<string, unknown>;
+  strict?: boolean;
+}
+
+export type LLMResponseFormat = { type: "json_object" } | LLMJsonSchemaFormat;
+
 export type LLMOptions = {
   apiUrl?: string;
   apiKey?: string;
   model?: string;
   customHeaders?: Record<string, string>;
+  systemPrompt?: string;
+  responseFormat?: LLMResponseFormat;
   stream?: boolean;
   requestTimeoutMs?: number;
   /** Streaming hard limit; defaults to six times the response/idle timeout. */

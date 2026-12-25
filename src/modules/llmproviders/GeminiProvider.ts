@@ -1,4 +1,7 @@
-import { geminiGenerationConfig } from "./shared/generationParams";
+import {
+  geminiGenerationConfig,
+  resolveSystemPrompt,
+} from "./shared/generationParams";
 import { getString } from "../../utils/locale";
 import modelDefaults from "../../utils/modelDefaults.json";
 import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
@@ -41,7 +44,13 @@ export class GeminiProvider implements ILlmProvider {
     supportsPdfBase64: true,
     maxPdfFiles: 20,
     supportsSystemPrompt: true,
-    supportedParams: ["temperature", "topP", "maxTokens", "stream"],
+    supportedParams: [
+      "temperature",
+      "topP",
+      "maxTokens",
+      "stream",
+      "responseFormat",
+    ],
   };
 
   async generateSummary(
@@ -71,7 +80,9 @@ export class GeminiProvider implements ILlmProvider {
     const payload = {
       generationConfig: geminiGenerationConfig(model, options),
       contents: [{ role: "user", parts }],
-      systemInstruction: { parts: [{ text: SYSTEM_ROLE_PROMPT }] },
+      systemInstruction: {
+        parts: [{ text: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT) }],
+      },
     };
 
     return requestLLMText({
@@ -144,7 +155,9 @@ export class GeminiProvider implements ILlmProvider {
     const payload = {
       generationConfig: geminiGenerationConfig(model, options),
       contents,
-      systemInstruction: { parts: [{ text: SYSTEM_ROLE_PROMPT }] },
+      systemInstruction: {
+        parts: [{ text: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT) }],
+      },
     };
 
     return requestLLMText({

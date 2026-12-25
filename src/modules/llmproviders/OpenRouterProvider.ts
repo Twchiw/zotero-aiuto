@@ -1,3 +1,7 @@
+import {
+  formatChatResponseFormat,
+  resolveSystemPrompt,
+} from "./shared/generationParams";
 import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
 import { ILlmProvider } from "./ILlmProvider";
 import {
@@ -48,6 +52,7 @@ export class OpenRouterProvider implements ILlmProvider {
       "maxTokens",
       "stream",
       "reasoningEffort",
+      "responseFormat",
     ],
   };
 
@@ -113,7 +118,10 @@ export class OpenRouterProvider implements ILlmProvider {
       role: "system" | "user" | "assistant";
       content: any;
     }> = [];
-    messages.push({ role: "system", content: SYSTEM_ROLE_PROMPT });
+    messages.push({
+      role: "system",
+      content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
+    });
 
     if (isBase64) {
       // OpenRouter PDF Specific Format
@@ -144,6 +152,11 @@ export class OpenRouterProvider implements ILlmProvider {
       messages,
       ...this.buildGenParams(options),
     };
+    if (options.responseFormat) {
+      basePayload.response_format = formatChatResponseFormat(
+        options.responseFormat,
+      );
+    }
 
     if (streamEnabled && onProgress) {
       return this.streamRequest(
@@ -177,7 +190,12 @@ export class OpenRouterProvider implements ILlmProvider {
     const messages: Array<{
       role: "system" | "user" | "assistant";
       content: any;
-    }> = [{ role: "system", content: SYSTEM_ROLE_PROMPT }];
+    }> = [
+      {
+        role: "system",
+        content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
+      },
+    ];
 
     if (conversation && conversation.length > 0) {
       for (const msg of conversation) {
@@ -219,6 +237,11 @@ export class OpenRouterProvider implements ILlmProvider {
       stream: true,
       ...this.buildGenParams(options),
     } as any;
+    if (options.responseFormat) {
+      payload.response_format = formatChatResponseFormat(
+        options.responseFormat,
+      );
+    }
 
     return this.streamRequest(apiUrl, apiKey, payload, options, onProgress);
   }
