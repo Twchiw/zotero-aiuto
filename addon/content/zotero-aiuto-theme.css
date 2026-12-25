@@ -7583,6 +7583,191 @@
   min-width: 0;
 }
 
+/* Chapter Confirm Dialog */
+.ai-chapter-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ai-chapter-confirm__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ai-chapter-confirm__toolbar-stats,
+.ai-chapter-confirm__toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ai-chapter-confirm__badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--ai-radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--ai-accent-tint);
+  color: var(--ai-info-fg);
+  border: 1px solid var(--ai-accent-border);
+  white-space: nowrap;
+}
+
+.ai-chapter-confirm__badge--warn {
+  background: var(--ai-warn-bg);
+  color: var(--ai-warn-fg);
+  border-color: var(--ai-warn-border);
+}
+
+.ai-chapter-confirm__list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-height: 120px;
+  max-height: 380px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.ai-chapter-confirm__row {
+  display: grid;
+  grid-template-columns: 30px auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 9px 11px;
+  border-radius: var(--ai-radius-md);
+  border: 1px solid var(--ai-border);
+  background: var(--ai-surface);
+  transition:
+    border-color var(--ai-duration-fast) var(--ai-ease-spring),
+    background-color var(--ai-duration-fast) var(--ai-ease-spring);
+}
+
+.ai-chapter-confirm__row:hover:not(.is-selected) {
+  background: var(--ai-hover);
+  border-color: var(--ai-border-strong);
+}
+
+.ai-chapter-confirm__row.is-selected {
+  border-color: var(--ai-accent-border);
+  background: var(--ai-accent-tint);
+}
+
+.ai-chapter-confirm__row.is-suggested-skip:not(.is-selected) {
+  background: var(--ai-surface-2);
+}
+
+.ai-chapter-confirm__order {
+  padding-top: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ai-text-muted);
+}
+
+.ai-chapter-confirm__row.is-selected .ai-chapter-confirm__order {
+  color: var(--ai-info-fg);
+}
+
+.ai-chapter-confirm__checkbox {
+  width: 15px;
+  height: 15px;
+  margin: 7px 0 0;
+  accent-color: var(--ai-accent);
+  cursor: pointer;
+}
+
+.ai-chapter-confirm__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ai-chapter-confirm__inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+}
+
+.ai-chapter-confirm__input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+
+.ai-chapter-confirm__input--en {
+  color: var(--ai-text-secondary);
+}
+
+.ai-chapter-confirm__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.ai-chapter-confirm__chip {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--ai-radius-pill);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  background: var(--ai-active-bg);
+  color: var(--ai-text-muted);
+  border: 1px solid var(--ai-border);
+  white-space: nowrap;
+}
+
+.ai-chapter-confirm__chip--warn {
+  background: var(--ai-warn-bg);
+  color: var(--ai-warn-fg);
+  border-color: var(--ai-warn-border);
+}
+
+.ai-chapter-confirm__preview {
+  flex: 1 1 120px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--ai-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-chapter-confirm__controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 1px;
+  flex: none;
+}
+
+.ai-chapter-confirm__empty {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--ai-text-muted);
+  border: 1px dashed var(--ai-border-strong);
+  border-radius: var(--ai-radius-md);
+}
+
 /* Collection Clean Modals */
 .ai-clean-modal {
   display: flex;

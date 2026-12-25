@@ -18,6 +18,7 @@ await build({
       "taxonomyActionExecutor",
       "templateEngine",
       "collectionAiNoteCleaner",
+      "chapterConfirmDialog",
       "pipelineIntegration",
     ]
       .map((name) => `import './test/templates/${name}.test.ts';`)

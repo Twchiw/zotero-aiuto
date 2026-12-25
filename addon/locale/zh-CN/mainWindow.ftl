@@ -1761,3 +1761,25 @@ mineru-cancel-attachment-incomplete = Zotero 附件尚未完成（ID：{ $id }�
 mineru-cancel-external-incomplete = 外部同步已取消，尚未完成
 
 settings-general-restore-templates-desc = 恢复缺失的内置模板，并将内置模板重置为默认内容。
+
+chapter-confirm-title = 确认精读章节清单
+chapter-confirm-desc = 请核对将要逐章精读的章节：可勾选、编辑中英文标题、向上合并或调整顺序后再开始。
+chapter-confirm-desc-with-context = 正在处理「{ $title }」（{ $step }）。请核对章节清单，可勾选、编辑标题、向上合并或调整顺序。
+chapter-confirm-desc-with-title = 正在处理「{ $title }」。请核对章节清单，可勾选、编辑标题、向上合并或调整顺序。
+chapter-confirm-desc-with-step = 当前步骤：{ $step }。请核对章节清单，可勾选、编辑标题、向上合并或调整顺序。
+chapter-confirm-heading-tree-hint = 章节来自 MinerU 文档标题树。
+chapter-confirm-max-chapters-hint = 最多保留前 { $max } 个选中章节。
+chapter-confirm-selected-count = 已选 { $count } / { $total } 章
+chapter-confirm-max-warning = 超出上限（将仅精读前 { $max } 章）
+chapter-confirm-select-all = 全选
+chapter-confirm-deselect-all = 全不选
+chapter-confirm-skip-non-body = 跳过参考/致谢/附录
+chapter-confirm-empty = 未识别到可精读的章节。
+chapter-confirm-title-zh-placeholder = 中文标题（必填，留空时回退英文）
+chapter-confirm-title-en-placeholder = 英文标题（可选）
+chapter-confirm-suggested-skip-badge = 非正文节
+chapter-confirm-char-count = 约 { $count } 字
+chapter-confirm-merge-prev = 合并到上一章
+chapter-confirm-move-up = 上移
+chapter-confirm-move-down = 下移
+chapter-confirm-confirm = 确认并开始精读

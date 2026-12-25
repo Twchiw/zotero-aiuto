@@ -1761,3 +1761,25 @@ mineru-cancel-attachment-incomplete = Zotero attachment incomplete (ID: { $id })
 mineru-cancel-external-incomplete = External sync cancelled before completion
 
 settings-general-restore-templates-desc = Restore missing built-in templates and reset them to their defaults.
+
+chapter-confirm-title = Confirm Chapters for Deep Reading
+chapter-confirm-desc = Review the detected chapters before running: check/uncheck items, edit titles, merge with the previous chapter, or reorder them.
+chapter-confirm-desc-with-context = Processing “{ $title }” ({ $step }). Review the chapters below: check/uncheck items, edit titles, merge upward, or reorder them.
+chapter-confirm-desc-with-title = Processing “{ $title }”. Review the chapters below: check/uncheck items, edit titles, merge upward, or reorder them.
+chapter-confirm-desc-with-step = Current step: { $step }. Review the chapters below: check/uncheck items, edit titles, merge upward, or reorder them.
+chapter-confirm-heading-tree-hint = Chapters were extracted from the MinerU heading tree.
+chapter-confirm-max-chapters-hint = Only the first { $max } selected chapters will be kept.
+chapter-confirm-selected-count = { $count } / { $total } selected
+chapter-confirm-max-warning = Over limit (only first { $max } will run)
+chapter-confirm-select-all = Select All
+chapter-confirm-deselect-all = Deselect All
+chapter-confirm-skip-non-body = Skip Refs / Ack / Appendix
+chapter-confirm-empty = No chapters were detected for deep reading.
+chapter-confirm-title-zh-placeholder = Chinese title (falls back to English if blank)
+chapter-confirm-title-en-placeholder = English title (optional)
+chapter-confirm-suggested-skip-badge = Non-body section
+chapter-confirm-char-count = ~{ $count } chars
+chapter-confirm-merge-prev = Merge into previous chapter
+chapter-confirm-move-up = Move up
+chapter-confirm-move-down = Move down
+chapter-confirm-confirm = Confirm & Start Deep Read
