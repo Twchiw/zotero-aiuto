@@ -49,7 +49,6 @@ export interface MineruMarkdownAsset {
 
 export interface MineruMarkdownSaveResult {
   attachmentId?: number;
-  externalPath?: string;
   assetCount?: number;
 }
 
@@ -57,7 +56,6 @@ export interface MineruSaveSession {
   tempPath?: string;
   attachment?: Zotero.Item;
   attachmentId?: number;
-  externalPath?: string;
   pending?: Record<string, string>;
 }
 
@@ -123,120 +121,10 @@ export class MineruMarkdownSaver {
         const content = await this.matchesCache(path, marker);
         if (content) return content;
       }
-      if (getPref("mineruSyncExternal")) {
-        const root = String(getPref("mineruExternalPath") || "").trim();
-        if (root) {
-          const paths = [
-            this.getFingerprintPath(root, item, pdf, digest),
-            ...this.getExternalMarkdownCandidatePaths(root, item),
-          ];
-          for (let index = 0; index < paths.length; index++) {
-            const content = await this.matchesCache(paths[index], marker);
-            if (content) return content;
-          }
-        }
-      }
     } catch (error) {
       ztoolkit.log("[zotero-aiuto][MinerU] 读取缓存失败:", error);
     }
     return null;
-  }
-
-  public static async completeCachedTargets(
-    item: Zotero.Item,
-    pdf: Zotero.Item,
-    markdown: string,
-    signal?: LLMAbortSignal,
-  ): Promise<void> {
-    const needAttachment = Boolean(getPref("mineruSaveAsAttachment"));
-    const needExternal = Boolean(getPref("mineruSyncExternal"));
-    if (!needAttachment && !needExternal) return;
-    throwIfAborted(signal);
-    const digest = await this.fingerprint(pdf);
-    throwIfAborted(signal);
-    const marker = this.marker(pdf, digest);
-    let sourcePath: string | undefined;
-    const session: MineruSaveSession = {};
-    for (const id of item.getAttachments()) {
-      throwIfAborted(signal);
-      const attachment = await Zotero.Items.getAsync(id);
-      if (!attachment) continue;
-      const title = String(attachment.getField("title") || "");
-      const tags = (attachment.getTags?.() || []).map((tag: any) => tag.tag);
-      if (
-        !title.startsWith(ATTACHMENT_TITLE_PREFIX) &&
-        !tags.includes(ATTACHMENT_TAG)
-      )
-        continue;
-      const path = await attachment.getFilePathAsync();
-      if (path && (await this.matchesCache(path, marker)) === markdown) {
-        sourcePath = path;
-        session.attachmentId = attachment.id;
-        break;
-      }
-    }
-    throwIfAborted(signal);
-    if (
-      (!needAttachment || session.attachmentId) &&
-      (!needExternal || session.externalPath)
-    ) {
-      return;
-    }
-    const root = String(getPref("mineruExternalPath") || "").trim();
-    if (root) {
-      const fingerprintPath = this.getFingerprintPath(root, item, pdf, digest);
-      if ((await this.matchesCache(fingerprintPath, marker)) === markdown) {
-        session.externalPath = fingerprintPath;
-        sourcePath ||= fingerprintPath;
-      }
-      throwIfAborted(signal);
-      if (!sourcePath) {
-        for (const candidatePath of this.getExternalMarkdownCandidatePaths(
-          root,
-          item,
-        )) {
-          throwIfAborted(signal);
-          if ((await this.matchesCache(candidatePath, marker)) === markdown) {
-            sourcePath = candidatePath;
-            break;
-          }
-        }
-      }
-    }
-    throwIfAborted(signal);
-    if (
-      (!needAttachment || session.attachmentId) &&
-      (!needExternal || session.externalPath)
-    ) {
-      return;
-    }
-    if (!sourcePath)
-      throw new Error(getString("mineru-error-attachment-missing"));
-    const content = await Zotero.File.getContentsAsync(sourcePath, "utf-8");
-    if (typeof content !== "string")
-      throw new Error(getString("mineru-error-attachment-verification"));
-    const header = content
-      .slice(marker.length + 1)
-      .match(/^<!-- zotero-aiuto:assets:([^\n]*) -->\n/);
-    if (!header)
-      throw new Error(getString("mineru-error-attachment-verification"));
-    const paths: unknown = JSON.parse(decodeURIComponent(header[1]));
-    if (!Array.isArray(paths))
-      throw new Error(getString("mineru-error-attachment-verification"));
-    const assets: MineruMarkdownAsset[] = [];
-    for (const raw of paths) {
-      throwIfAborted(signal);
-      if (typeof raw !== "string")
-        throw new Error(getString("mineru-error-attachment-verification"));
-      const safe = this.sanitizeRelativeAssetPath(raw);
-      const base = PathUtils.parent(sourcePath);
-      if (!safe || !base)
-        throw new Error(getString("mineru-error-attachment-verification"));
-      const data = await IOUtils.read(PathUtils.join(base, ...safe.split("/")));
-      assets.push({ relativePath: raw, data });
-    }
-    throwIfAborted(signal);
-    await this.save(item, markdown, assets, pdf, digest, session, signal);
   }
 
   public static async save(
@@ -249,7 +137,6 @@ export class MineruMarkdownSaver {
     signal?: LLMAbortSignal,
   ): Promise<MineruMarkdownSaveResult> {
     const result: MineruMarkdownSaveResult = {};
-    let externalStarted = false;
     try {
       if (!markdown.trim()) return result;
       throwIfAborted(signal);
@@ -271,21 +158,7 @@ export class MineruMarkdownSaver {
         if (attachment) session.attachmentId = attachment.id;
       }
       throwIfAborted(signal);
-      if (getPref("mineruSyncExternal") && !session.externalPath) {
-        externalStarted = true;
-        const externalPath = await this.saveToExternalFolder(
-          item,
-          marked,
-          assets,
-          pdf,
-          digest,
-          session,
-          signal,
-        );
-        if (externalPath) session.externalPath = externalPath;
-      }
       result.attachmentId = session.attachmentId;
-      result.externalPath = session.externalPath;
       result.assetCount = assets.length;
       return result;
     } catch (error) {
@@ -310,8 +183,6 @@ export class MineruMarkdownSaver {
             }),
           );
         }
-        if (externalStarted && !session.externalPath)
-          details.push(getString("mineru-cancel-external-incomplete"));
         for (const path of Object.values(session.pending || {})) {
           if (await IOUtils.exists(path).catch(() => false)) details.push(path);
         }
@@ -325,42 +196,6 @@ export class MineruMarkdownSaver {
     }
   }
 
-  private static getFingerprintPath(
-    root: string,
-    item: Zotero.Item,
-    pdf: Zotero.Item,
-    digest: string,
-  ): string {
-    return PathUtils.join(
-      root,
-      this.buildExternalItemFolderName(item),
-      `zotero-aiuto-${pdf.libraryID || 0}-${sanitizePathSegment(String(pdf.key || pdf.id), "pdf", 80)}-${digest}`,
-      this.buildMarkdownFilename(item),
-    );
-  }
-
-  private static getExternalMarkdownCandidatePaths(
-    rootPath: string,
-    item: Zotero.Item,
-  ): string[] {
-    const filename = this.buildMarkdownFilename(item);
-    return [
-      PathUtils.join(
-        rootPath,
-        this.buildExternalItemFolderName(item),
-        filename,
-      ),
-      // 将路径固定在当前插件数据目录下。
-      PathUtils.join(rootPath, filename),
-    ];
-  }
-
-  private static buildExternalItemFolderName(item: Zotero.Item): string {
-    const citationKey = this.getCitationKey(item);
-    const title = this.getItemTitle(item);
-    const base = citationKey ? `${citationKey}-${title}` : title;
-    return sanitizePathSegment(base, `item-${item.id}`, 120);
-  }
   public static async recoverFailedSave(
     item: Zotero.Item,
     markdown: string,
@@ -452,48 +287,6 @@ export class MineruMarkdownSaver {
     await attachment.saveTx();
     throwIfAborted(signal);
     return attachment;
-  }
-
-  private static async saveToExternalFolder(
-    item: Zotero.Item,
-    markdown: string,
-    assets: MineruMarkdownAsset[],
-    pdf: Zotero.Item,
-    digest: string,
-    session: MineruSaveSession,
-    signal?: LLMAbortSignal,
-  ): Promise<string | null> {
-    const rootPath = String(getPref("mineruExternalPath") || "").trim();
-    if (!rootPath) throw new Error(getString("mineru-error-external-path"));
-    throwIfAborted(signal);
-    const targetPath = this.getFingerprintPath(rootPath, item, pdf, digest);
-    const itemDir = PathUtils.parent(targetPath);
-    if (!itemDir) throw new Error(getString("mineru-error-invalid-path"));
-    await IOUtils.makeDirectory(itemDir, {
-      ignoreExisting: true,
-      createAncestors: true,
-    });
-    throwIfAborted(signal);
-    if (await IOUtils.exists(targetPath)) {
-      await this.ensureNoPendingSource(targetPath, session);
-      const existing = await Zotero.File.getContentsAsync(targetPath, "utf-8");
-      if (existing !== markdown)
-        throw new Error(
-          getString("mineru-error-file-exists", { args: { path: targetPath } }),
-        );
-      await this.writeAssetsNextToMarkdown(targetPath, assets, session, signal);
-      return targetPath;
-    }
-    await this.writeAssetsNextToMarkdown(targetPath, assets, session, signal);
-    throwIfAborted(signal);
-    await this.publishFile(
-      targetPath,
-      new TextEncoder().encode(markdown),
-      session,
-      signal,
-    );
-    throwIfAborted(signal);
-    return targetPath;
   }
 
   private static async writeAssetsNextToMarkdown(

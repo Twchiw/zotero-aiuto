@@ -1759,7 +1759,6 @@ template-error-stored-data = Template settings could not be read or migrated. Th
 mineru-error-attachment-missing = Zotero did not create a readable Markdown attachment
 mineru-error-attachment-verification = Zotero Markdown attachment content verification failed
 
-mineru-error-external-path = MinerU external path is not configured
 mineru-error-invalid-path = Invalid MinerU path
 mineru-error-invalid-asset = Invalid MinerU asset path: { $path }
 mineru-error-file-exists = MinerU file already exists: { $path }
@@ -1768,7 +1767,6 @@ mineru-recovery-failed = ; Markdown recovery failed: { $reason }
 
 mineru-cancel-attachment-saved = Zotero attachment saved (ID: { $id })
 mineru-cancel-attachment-incomplete = Zotero attachment incomplete (ID: { $id })
-mineru-cancel-external-incomplete = External sync cancelled before completion
 
 settings-general-restore-templates-desc = Restore missing built-in templates and reset them to their defaults.
 

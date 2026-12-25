@@ -9,7 +9,6 @@
 
 import { getString } from "../../../utils/locale";
 import { getPref, setPref } from "../../../utils/prefs";
-import { pickFolder } from "../../folderPicker";
 import {
   getMineruCustomApiFormat,
   getMineruServiceConfig,
@@ -501,7 +500,6 @@ export class ModelPlatformSettingsPage {
         {
           markdownToggle,
           attachmentToggle,
-          syncToggle,
         },
         syncStatusPill,
       );
@@ -694,56 +692,6 @@ export class ModelPlatformSettingsPage {
         doc,
       }),
     );
-    const syncToggle = createToggleSwitch({
-      id: "mineruSyncExternal",
-      checked: Boolean(getPref("mineruSyncExternal")),
-      doc,
-      onChange: () => saveMineru(),
-    });
-    form.appendChild(
-      createSettingRow({
-        label: getString("settings-api-mineru-sync-external-label"),
-        control: syncToggle,
-        doc,
-      }),
-    );
-
-    const externalPath = createInput(
-      "mineruExternalPath",
-      "text",
-      String(getPref("mineruExternalPath") || ""),
-      getString("settings-api-mineru-external-path-placeholder"),
-      doc,
-    );
-    const browse = createButton({
-      label: getString("settings-api-mineru-browse-button"),
-      icon: "folder-open",
-      variant: "secondary",
-      size: "md",
-      doc,
-      onClick: () => {
-        void pickFolder(
-          getString("settings-api-mineru-pick-folder-title"),
-          doc.defaultView || null,
-        ).then((selected) => {
-          if (selected) {
-            externalPath.value = selected;
-            saveMineru();
-          }
-        });
-      },
-    });
-    form.appendChild(
-      createSettingRow({
-        label: getString("settings-api-mineru-external-path-label"),
-        control: createHtmlElement(doc, "div", {
-          className: "ai-settings-inline ai-settings-inline--grow",
-          children: [externalPath, browse],
-        }),
-        stacked: true,
-        doc,
-      }),
-    );
 
     const fileNameSelect = createSelect(
       "mineruFileNameMode",
@@ -794,7 +742,6 @@ export class ModelPlatformSettingsPage {
     toggles: {
       markdownToggle: { getChecked: () => boolean };
       attachmentToggle: { getChecked: () => boolean };
-      syncToggle: { getChecked: () => boolean };
     },
     onSaved?: () => void,
   ): void {
@@ -826,8 +773,6 @@ export class ModelPlatformSettingsPage {
     );
     setPref("mineruSaveMarkdown", toggles.markdownToggle.getChecked());
     setPref("mineruSaveAsAttachment", toggles.attachmentToggle.getChecked());
-    setPref("mineruSyncExternal", toggles.syncToggle.getChecked());
-    setPref("mineruExternalPath", value("mineruExternalPath"));
     setPref(
       "mineruFileNameMode",
       selected("mineruFileNameMode", "citationKey-title"),

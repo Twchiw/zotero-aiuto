@@ -66,8 +66,6 @@ const EXPORT_PREF_KEYS: readonly PrefKey[] = [
   "mineruModelVersion",
   "mineruSaveMarkdown",
   "mineruSaveAsAttachment",
-  "mineruSyncExternal",
-  "mineruExternalPath",
   "mineruFileNameMode",
   "outputLanguage",
   "summaryPrompt",
@@ -103,7 +101,6 @@ const BOOLEAN_PREF_KEYS: ReadonlySet<PrefKey> = new Set<PrefKey>([
   "enablePromptCacheOptimization",
   "mineruSaveMarkdown",
   "mineruSaveAsAttachment",
-  "mineruSyncExternal",
   "multiRoundIndependentParallelEnabled",
   "autoScan",
   "autoDownloadMissingPdf",
@@ -762,8 +759,6 @@ export class GeneralDataSettingsPage {
     setPref("mineruModelVersion", "vlm");
     setPref("mineruSaveMarkdown", false);
     setPref("mineruSaveAsAttachment", true);
-    setPref("mineruSyncExternal", false);
-    setPref("mineruExternalPath", "");
     setPref("mineruFileNameMode", "citationKey-title");
     setPref("theme", DEFAULT_UI_THEME);
     setPref("fontSize", "14");

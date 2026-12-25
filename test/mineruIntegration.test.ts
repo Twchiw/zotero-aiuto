@@ -529,7 +529,6 @@ describe("MinerU service selection and extraction", function () {
   it("moves a unique Markdown file into Zotero and verifies it before saving assets", async function () {
     MineruMarkdownSaver.save = save;
     values.mineruSaveAsAttachment = true;
-    values.mineruSyncExternal = false;
     const pdf = {
       id: 2,
       getFilePathAsync: async () => "/paper.pdf",
@@ -598,7 +597,6 @@ describe("MinerU service selection and extraction", function () {
   it("reports attachment verification failure without writing assets", async function () {
     MineruMarkdownSaver.save = save;
     values.mineruSaveAsAttachment = true;
-    values.mineruSyncExternal = false;
     const pdf = {
       id: 2,
       getFilePathAsync: async () => "/paper.pdf",
@@ -651,7 +649,6 @@ describe("MinerU service selection and extraction", function () {
   function attachmentFixture() {
     MineruMarkdownSaver.save = save;
     values.mineruSaveAsAttachment = true;
-    values.mineruSyncExternal = false;
     const files = new Map<string, Uint8Array>();
     const paths: string[] = [];
     const pdf = {
@@ -875,22 +872,6 @@ describe("MinerU service selection and extraction", function () {
     expect(tagged).to.equal(true);
   });
 
-  it("reports missing external configuration and does not repeat a successful attachment", async function () {
-    const { paths, pdf, item } = attachmentFixture();
-    values.mineruSyncExternal = true;
-    values.mineruExternalPath = "";
-    const session = {};
-    await rejects(
-      MineruMarkdownSaver.save(item, "body", [], pdf, undefined, session),
-      "mineru-error-external-path",
-    );
-    await rejects(
-      MineruMarkdownSaver.save(item, "body", [], pdf, undefined, session),
-      "mineru-error-external-path",
-    );
-    expect(paths).to.have.length(1);
-  });
-
   it("stops before importing when cancellation occurs during temporary writing", async function () {
     const { paths, pdf, item } = attachmentFixture();
     const io = globals.IOUtils as any;
@@ -993,76 +974,6 @@ describe("MinerU service selection and extraction", function () {
     ).to.equal(false);
   });
 
-  it("repairs a failed external target from the cached attachment and images without MinerU", async function () {
-    const { files, pdf } = attachmentFixture();
-    MineruMarkdownSaver.readCachedMarkdown = readCache;
-    values.mineruSyncExternal = true;
-    values.mineruExternalPath = "";
-    const io = globals.IOUtils as any;
-    io.read = async (path: string) =>
-      path === "/paper.pdf" ? new Uint8Array([1]) : files.get(path);
-    const zotero = globals.Zotero as any;
-    let title = "";
-    let tags: Array<{ tag: string }> = [];
-    let imports = 0;
-    const attachment = {
-      id: 7,
-      getField: () => title,
-      getTags: () => tags,
-      setField: (_: string, value: string) => {
-        title = value;
-      },
-      addTag: (tag: string) => {
-        tags = [{ tag }];
-      },
-      saveTx: async () => {},
-      getFilePathAsync: async () => "/storage/result.md",
-    };
-    zotero.Attachments.importFromFile = async (options: any) => {
-      imports++;
-      title = options.title;
-      files.set("/storage/result.md", files.get(options.file)!);
-      files.delete(options.file);
-      return attachment;
-    };
-    zotero.Items = {
-      getAsync: async (id: number) => (id === 7 ? attachment : null),
-    };
-    const item = {
-      id: 1,
-      getField: () => "Paper",
-      getAttachments: () => [7],
-    } as unknown as Zotero.Item;
-    const session = {};
-    const assets = [
-      { relativePath: "images/figure.png", data: new Uint8Array([7]) },
-    ];
-    await rejects(
-      MineruMarkdownSaver.save(item, "body", assets, pdf, undefined, session),
-      "mineru-error-external-path",
-    );
-    await rejects(
-      MineruMarkdownSaver.save(item, "body", assets, pdf, undefined, session),
-      "mineru-error-external-path",
-    );
-    values.mineruExternalPath = "/out";
-    PDFExtractor.getAllPdfAttachments = async () => [pdf];
-    expect(await MineruClient.extractMarkdown(item)).to.equal("body");
-    expect(requests).to.have.length(0);
-    expect(imports).to.equal(1);
-    expect(
-      [...files.keys()].some(
-        (path) =>
-          path.startsWith("/out/") && path.endsWith("images/figure.png"),
-      ),
-    ).to.equal(true);
-    expect(
-      [...files.keys()].some(
-        (path) => path.startsWith("/out/") && path.endsWith(".md"),
-      ),
-    ).to.equal(true);
-  });
-
   it("reports a partial temporary Markdown file without retrying import", async function () {
     const { files, pdf, item } = attachmentFixture();
     const io = globals.IOUtils as any;
@@ -1113,56 +1024,6 @@ describe("MinerU service selection and extraction", function () {
       "mineru-cancel-attachment-incomplete",
     );
     expect(files.has("/storage/1/result.md")).to.equal(true);
-  });
-
-  it("reports a saved attachment when external directory creation is cancelled", async function () {
-    const { files, pdf, item, paths } = attachmentFixture();
-    values.mineruSyncExternal = true;
-    values.mineruExternalPath = "/out";
-    const controller = new AbortController();
-    const io = globals.IOUtils as any;
-    const original = io.makeDirectory;
-    io.makeDirectory = async (path: string, options: any) => {
-      await original(path, options);
-      if (path.startsWith("/out/")) controller.abort();
-    };
-    (globals.addon as any).data.locale = {
-      current: {
-        formatMessagesSync: (requests: any[]) =>
-          requests.map(({ id, args }) => ({
-            value: `${id}:${JSON.stringify(args || {})}`,
-          })),
-      },
-    };
-    const error = await rejects(
-      MineruMarkdownSaver.save(
-        item,
-        "body",
-        [],
-        pdf,
-        undefined,
-        {},
-        controller.signal,
-      ),
-      "aborted",
-    );
-    expect(error.name).to.equal("LLMRequestAbortError");
-    expect((error as any).mineruRecoveryDetail).to.contain(
-      'mineru-cancel-attachment-saved:{"id":1}',
-    );
-    expect((error as any).mineruRecoveryDetail).to.contain(
-      "mineru-cancel-external-incomplete",
-    );
-    expect((error as any).mineruRecoveryDetail).not.to.contain(
-      "mineru-cancel-attachment-incomplete",
-    );
-    expect(paths).to.have.length(1);
-    expect(files.has("/storage/1/result.md")).to.equal(true);
-    expect(
-      [...files.keys()].some(
-        (path) => path.startsWith("/out/") && path.endsWith(".md"),
-      ),
-    ).to.equal(false);
   });
 
   it("reports the retained stage when move creates the target before failing", async function () {
@@ -1261,116 +1122,49 @@ describe("MinerU service selection and extraction", function () {
     expect((error as any).suppressTaskRetry).to.equal(true);
   });
 
-  for (const kind of ["image", "markdown"]) {
-    it(`preserves a partially written ${kind} stage in recovery when retry succeeds`, async function () {
-      const { files, pdf, item } = attachmentFixture();
-      values.mineruSaveAsAttachment = false;
-      values.mineruSyncExternal = true;
-      values.mineruExternalPath = "/out";
-      const io = globals.IOUtils as any;
-      const write = io.write;
-      io.read = async (path: string) =>
-        path === "/paper.pdf" ? new Uint8Array([1]) : files.get(path);
-      const oldPath = "/data/zotero-aiuto/mineru-recovery/existing.pending";
-      files.set(oldPath, new Uint8Array([42]));
-      let partialPath = "";
-      io.write = async (path: string, data: Uint8Array, options: any) => {
-        const matches =
-          kind === "image"
-            ? path.includes("figure.png.pending")
-            : path.includes("Paper-Paper.md.pending");
-        if (matches && !partialPath) {
-          partialPath = path;
-          files.set(path, data.slice(0, 1));
-          throw new Error("partial write");
-        }
-        return write(path, data, options);
-      };
-      const session = {};
-      const assets = [
-        { relativePath: "figure.png", data: new Uint8Array([7, 8]) },
-      ];
-      const error = await rejects(
-        MineruMarkdownSaver.save(item, "body", assets, pdf, undefined, session),
-        "partial write",
-      );
-      expect(error.message).to.contain(partialPath);
-      expect(partialPath).to.contain("/data/zotero-aiuto/mineru-recovery/");
-      await MineruMarkdownSaver.save(
-        item,
-        "body",
-        assets,
-        pdf,
-        undefined,
-        session,
-      );
-      expect(files.get(partialPath)).to.deep.equal(
-        new Uint8Array([kind === "image" ? 7 : 60]),
-      );
-      expect(files.get(oldPath)).to.deep.equal(new Uint8Array([42]));
-      expect(
-        [...files.keys()].filter(
-          (path) => path.startsWith("/out/") && path.endsWith(".pending"),
-        ),
-      ).to.have.length(0);
-    });
-  }
-
-  for (const failureStage of ["asset", "markdown"]) {
-    it(`does not publish an external cache after ${failureStage} failure and retries only the failed destination`, async function () {
-      const { files, paths, pdf, item } = attachmentFixture();
-      values.mineruSyncExternal = true;
-      values.mineruExternalPath = "/out";
-      const io = globals.IOUtils as any;
-      const originalWrite = io.write;
-      io.read = async (path: string) =>
-        path === "/paper.pdf" ? new Uint8Array([1]) : files.get(path);
-      io.move = async (source: string, target: string) => {
-        if (files.has(target)) throw new Error("file exists");
-        files.set(target, files.get(source)!);
-        files.delete(source);
-      };
-      let failed = false;
-      io.write = async (path: string, data: Uint8Array, options: any) => {
-        const isExternal =
-          path.startsWith("/data/zotero-aiuto/mineru-recovery/") &&
-          files.has("/storage/1/figure.png");
-        const target =
-          failureStage === "asset"
-            ? path.includes("figure.png")
-            : path.endsWith(".pending") && !path.includes("figure.png");
-        if (isExternal && target && !failed) {
-          failed = true;
-          if (failureStage === "markdown") files.set(path, data.slice(0, 10));
-          throw new Error("external disk error");
-        }
-        return originalWrite(path, data, options);
-      };
-      const session = {};
-      const assets = [
-        { relativePath: "figure.png", data: new Uint8Array([7]) },
-      ];
-      await rejects(
-        MineruMarkdownSaver.save(item, "body", assets, pdf, undefined, session),
-        "external disk error",
-      );
-      expect(
-        [...files.keys()].filter(
-          (path) => path.startsWith("/out/") && path.endsWith(".md"),
-        ),
-      ).to.have.length(0);
-      const result = await MineruMarkdownSaver.save(
-        item,
-        "body",
-        assets,
-        pdf,
-        undefined,
-        session,
-      );
-      expect(result.externalPath).to.be.a("string");
-      expect(paths).to.have.length(1);
-    });
-  }
+  it("preserves a partially written image stage in recovery when retry succeeds", async function () {
+    const { files, pdf, item } = attachmentFixture();
+    const io = globals.IOUtils as any;
+    const write = io.write;
+    io.read = async (path: string) =>
+      path === "/paper.pdf" ? new Uint8Array([1]) : files.get(path);
+    const oldPath = "/data/zotero-aiuto/mineru-recovery/existing.pending";
+    files.set(oldPath, new Uint8Array([42]));
+    let partialPath = "";
+    io.write = async (path: string, data: Uint8Array, options: any) => {
+      if (path.includes("figure.png.pending") && !partialPath) {
+        partialPath = path;
+        files.set(path, data.slice(0, 1));
+        throw new Error("partial write");
+      }
+      return write(path, data, options);
+    };
+    const session = {};
+    const assets = [
+      { relativePath: "figure.png", data: new Uint8Array([7, 8]) },
+    ];
+    const error = await rejects(
+      MineruMarkdownSaver.save(item, "body", assets, pdf, undefined, session),
+      "partial write",
+    );
+    expect(error.message).to.contain(partialPath);
+    expect(partialPath).to.contain("/data/zotero-aiuto/mineru-recovery/");
+    await MineruMarkdownSaver.save(
+      item,
+      "body",
+      assets,
+      pdf,
+      undefined,
+      session,
+    );
+    expect(files.get(partialPath)).to.deep.equal(new Uint8Array([7]));
+    expect(files.get(oldPath)).to.deep.equal(new Uint8Array([42]));
+    expect(
+      [...files.keys()].filter(
+        (path) => path.startsWith("/storage/") && path.endsWith(".pending"),
+      ),
+    ).to.have.length(0);
+  });
 
   it("creates recovery from memory when the staging file was already moved", async function () {
     const { files, pdf, item } = attachmentFixture();
@@ -1383,90 +1177,6 @@ describe("MinerU service selection and extraction", function () {
     expect(new TextDecoder().decode(files.get(path)!)).to.equal(
       "in-memory Markdown",
     );
-  });
-
-  it("saves marked external cache without overwriting existing Markdown or images", async function () {
-    MineruMarkdownSaver.save = save;
-    MineruMarkdownSaver.readCachedMarkdown = readCache;
-    values.mineruSyncExternal = true;
-    values.mineruSaveAsAttachment = false;
-    values.mineruExternalPath = "/out";
-    const files = new Map<string, Uint8Array>();
-    const pdf = {
-      id: 2,
-      libraryID: 1,
-      key: "K",
-      getFilePathAsync: async () => "/paper.pdf",
-    } as Zotero.Item;
-    const item = {
-      id: 1,
-      getField: (name: string) => (name === "title" ? "Paper" : ""),
-      getAttachments: () => [],
-    } as unknown as Zotero.Item;
-    globals.PathUtils = {
-      join: (...parts: string[]) => parts.join("/"),
-      parent: (path: string) => path.slice(0, path.lastIndexOf("/")),
-    };
-    globals.IOUtils = {
-      read: async () => new Uint8Array([1, 2]),
-      exists: async (path: string) => files.has(path),
-      makeDirectory: async () => {},
-      write: async (path: string, data: Uint8Array) => {
-        files.set(path, data);
-      },
-      move: async (source: string, target: string) => {
-        if (files.has(target)) throw new Error("file exists");
-        files.set(target, files.get(source)!);
-        files.delete(source);
-      },
-    };
-    globals.Zotero = {
-      DataDirectory: { dir: "/data" },
-      Prefs: {
-        get: (key: string) => values[key.slice(key.lastIndexOf(".") + 1)],
-      },
-      Items: { getAsync: async () => null },
-      File: {
-        getContentsAsync: async (path: string) =>
-          new TextDecoder().decode(files.get(path)),
-      },
-    };
-    const result = await MineruMarkdownSaver.save(
-      item,
-      "body",
-      [{ relativePath: "images/a.png", data: new Uint8Array([9]) }],
-      pdf,
-    );
-    expect(result.externalPath).to.be.a("string");
-    expect(await MineruMarkdownSaver.readCachedMarkdown(item, pdf)).to.equal(
-      "body",
-    );
-    const otherPdf = { ...pdf, id: 3, key: "OTHER" } as Zotero.Item;
-    const other = await MineruMarkdownSaver.save(
-      item,
-      "other body",
-      [],
-      otherPdf,
-    );
-    expect(other.externalPath).to.be.a("string");
-    expect(other.externalPath).not.to.equal(result.externalPath);
-    expect(
-      await MineruMarkdownSaver.readCachedMarkdown(item, otherPdf),
-    ).to.equal("other body");
-    expect(await MineruMarkdownSaver.readCachedMarkdown(item, pdf)).to.equal(
-      "body",
-    );
-    const original = new TextDecoder().decode(files.get(result.externalPath!));
-    await rejects(
-      MineruMarkdownSaver.save(item, "replacement", [], pdf),
-      "mineru-error-file-exists",
-    );
-    expect(new TextDecoder().decode(files.get(result.externalPath!))).to.equal(
-      original,
-    );
-    expect(
-      [...files.keys()].some((key) => key.endsWith("images/a.png")),
-    ).to.equal(true);
   });
 
   function mockV4(uploadUrl: string, zipUrl: string) {
@@ -1814,11 +1524,10 @@ describe("MinerU service selection and extraction", function () {
     }
   });
 
-  it("reuses an existing attachment cache without reading missing images when external sync is disabled", async function () {
+  it("reuses an existing attachment cache without reading missing images", async function () {
     const { files, pdf } = attachmentFixture();
     MineruMarkdownSaver.readCachedMarkdown = readCache;
     values.mineruSaveAsAttachment = true;
-    values.mineruSyncExternal = false;
     const digest = await MineruMarkdownSaver.digestBytes(new Uint8Array([1]));
     const manifest = encodeURIComponent(JSON.stringify(["images/missing.png"]));
     const marked = `<!-- zotero-aiuto:mineru:v3:0:2:${digest} -->\n<!-- zotero-aiuto:assets:${manifest} -->\nreused body`;
@@ -1849,97 +1558,5 @@ describe("MinerU service selection and extraction", function () {
     expect(await MineruClient.extractMarkdown(item)).to.equal("reused body");
     expect(requests).to.have.length(0);
     expect(readCalls.every((path) => path === "/paper.pdf")).to.equal(true);
-  });
-
-  it("skips reading images and writing files when both attachment and external fingerprint caches already exist", async function () {
-    const { files, pdf } = attachmentFixture();
-    MineruMarkdownSaver.readCachedMarkdown = readCache;
-    values.mineruSaveAsAttachment = true;
-    values.mineruSyncExternal = true;
-    values.mineruExternalPath = "/out";
-    const digest = await MineruMarkdownSaver.digestBytes(new Uint8Array([1]));
-    const manifest = encodeURIComponent(JSON.stringify(["images/missing.png"]));
-    const marked = `<!-- zotero-aiuto:mineru:v3:0:2:${digest} -->\n<!-- zotero-aiuto:assets:${manifest} -->\nreused body`;
-    const fingerprintPath = `/out/Paper/zotero-aiuto-0-2-${digest}/Paper.md`;
-    files.set("/storage/7/result.md", new TextEncoder().encode(marked));
-    files.set(fingerprintPath, new TextEncoder().encode(marked));
-    const attachment = {
-      id: 7,
-      getField: () => "[zotero-aiuto] MinerU Markdown: Paper.md",
-      getTags: () => [{ tag: "AI-MinerU-Markdown" }],
-      getFilePathAsync: async () => "/storage/7/result.md",
-    };
-    const item = {
-      id: 1,
-      getField: (name: string) => (name === "title" ? "Paper" : ""),
-      getAttachments: () => [7],
-    } as unknown as Zotero.Item;
-    const readCalls: string[] = [];
-    let writeCalls = 0;
-    let importCalls = 0;
-    const io = globals.IOUtils as any;
-    io.read = async (path: string) => {
-      readCalls.push(path);
-      if (path === "/paper.pdf") return new Uint8Array([1]);
-      throw new Error(`unexpected image read: ${path}`);
-    };
-    io.write = async () => {
-      writeCalls++;
-    };
-    io.move = async () => {
-      writeCalls++;
-    };
-    const zotero = globals.Zotero as any;
-    zotero.Items = {
-      getAsync: async (id: number) => (id === 7 ? attachment : null),
-    };
-    zotero.Attachments.importFromFile = async () => {
-      importCalls++;
-      throw new Error("unexpected import");
-    };
-    PDFExtractor.getAllPdfAttachments = async () => [pdf];
-    expect(await MineruClient.extractMarkdown(item)).to.equal("reused body");
-    expect(requests).to.have.length(0);
-    expect(readCalls.every((path) => path === "/paper.pdf")).to.equal(true);
-    expect(writeCalls).to.equal(0);
-    expect(importCalls).to.equal(0);
-  });
-
-  it("reuses a cache from a candidate external path and completes the Zotero attachment and fingerprint target", async function () {
-    const { files, paths, pdf } = attachmentFixture();
-    MineruMarkdownSaver.readCachedMarkdown = readCache;
-    values.mineruSaveAsAttachment = true;
-    values.mineruSyncExternal = true;
-    values.mineruExternalPath = "/out";
-    const digest = await MineruMarkdownSaver.digestBytes(new Uint8Array([1]));
-    const manifest = encodeURIComponent(JSON.stringify(["images/figure.png"]));
-    const marked = `<!-- zotero-aiuto:mineru:v3:0:2:${digest} -->\n<!-- zotero-aiuto:assets:${manifest} -->\ncandidate body`;
-    const candidatePath = "/out/Paper/Paper.md";
-    const fingerprintPath = `/out/Paper/zotero-aiuto-0-2-${digest}/Paper.md`;
-    files.set(candidatePath, new TextEncoder().encode(marked));
-    files.set("/out/Paper/images/figure.png", imageBytes);
-    const item = {
-      id: 1,
-      getField: (name: string) => (name === "title" ? "Paper" : ""),
-      getAttachments: () => [],
-    } as unknown as Zotero.Item;
-    const io = globals.IOUtils as any;
-    io.read = async (path: string) => {
-      if (path === "/paper.pdf") return new Uint8Array([1]);
-      if (!files.has(path)) throw new Error(`missing file: ${path}`);
-      return files.get(path)!;
-    };
-    const zotero = globals.Zotero as any;
-    zotero.Items = { getAsync: async () => null };
-    PDFExtractor.getAllPdfAttachments = async () => [pdf];
-    expect(await MineruClient.extractMarkdown(item)).to.equal("candidate body");
-    expect(requests).to.have.length(0);
-    expect(paths).to.have.length(1);
-    expect(files.has("/storage/1/result.md")).to.equal(true);
-    expect(files.has("/storage/1/images/figure.png")).to.equal(true);
-    expect(files.has(fingerprintPath)).to.equal(true);
-    expect(
-      files.has(`/out/Paper/zotero-aiuto-0-2-${digest}/images/figure.png`),
-    ).to.equal(true);
   });
 });

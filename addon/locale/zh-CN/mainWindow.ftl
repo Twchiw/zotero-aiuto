@@ -1759,7 +1759,6 @@ template-error-stored-data = 模板设置无法读取或迁移，原始设置已
 mineru-error-attachment-missing = Zotero 未生成可读取的 Markdown 附件文件
 mineru-error-attachment-verification = Zotero Markdown 附件内容校验失败
 
-mineru-error-external-path = 尚未配置 MinerU 外部保存路径
 mineru-error-invalid-path = MinerU 保存路径无效
 mineru-error-invalid-asset = MinerU 图片路径无效：{ $path }
 mineru-error-file-exists = MinerU 文件已存在：{ $path }
@@ -1768,7 +1767,6 @@ mineru-recovery-failed = ；Markdown 恢复失败：{ $reason }
 
 mineru-cancel-attachment-saved = Zotero 附件已保存（ID：{ $id }）
 mineru-cancel-attachment-incomplete = Zotero 附件尚未完成（ID：{ $id }）
-mineru-cancel-external-incomplete = 外部同步已取消，尚未完成
 
 settings-general-restore-templates-desc = 恢复缺失的内置模板，并将内置模板重置为默认内容。
 

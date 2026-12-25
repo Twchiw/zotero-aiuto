@@ -34,8 +34,6 @@ declare namespace _ZoteroTypes {
       "mineruModelVersion": string;
       "mineruSaveMarkdown": boolean;
       "mineruSaveAsAttachment": boolean;
-      "mineruSyncExternal": boolean;
-      "mineruExternalPath": string;
       "mineruFileNameMode": string;
       "outputLanguage": string;
       "summaryPrompt": string;

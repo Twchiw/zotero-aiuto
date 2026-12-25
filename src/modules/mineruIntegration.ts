@@ -197,25 +197,6 @@ export class MineruClient {
       );
       throwIfAborted(signal);
       if (cachedMarkdown) {
-        if (options.persist !== false && MineruMarkdownSaver.isSaveEnabled()) {
-          try {
-            await MineruMarkdownSaver.completeCachedTargets(
-              item,
-              pdfAttachment,
-              cachedMarkdown,
-              signal,
-            );
-          } catch (error) {
-            if (error instanceof Error && error.name === "LLMRequestAbortError")
-              throw error;
-            throwIfAborted(signal);
-            throw Object.assign(
-              error instanceof Error ? error : new Error(String(error)),
-              { suppressTaskRetry: true, mineruSaveFailure: true },
-            );
-          }
-          throwIfAborted(signal);
-        }
         ztoolkit.log(
           "[MineruIntegration] Reusing saved MinerU Markdown attachment.",
         );
