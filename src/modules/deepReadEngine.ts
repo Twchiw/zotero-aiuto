@@ -116,7 +116,9 @@ export function shiftMarkdownHeadingLevels(
       fence = open;
       continue;
     }
-    const match = line.match(/^([ ]{0,3})(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/);
+    const match = line.match(
+      /^([ ]{0,3})(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/,
+    );
     if (!match) continue;
     const markers = match[2];
     const title = match[3].trim();
@@ -129,7 +131,8 @@ export function shiftMarkdownHeadingLevels(
     }
   }
 
-  const delta = topLevel !== null && topLevel < targetMin ? targetMin - topLevel : 0;
+  const delta =
+    topLevel !== null && topLevel < targetMin ? targetMin - topLevel : 0;
 
   // 第二遍：跳过围栏代码块，应用标题偏移与长句去标题
   fence = null;
@@ -143,7 +146,9 @@ export function shiftMarkdownHeadingLevels(
       fence = open;
       return line;
     }
-    const match = line.match(/^([ ]{0,3})(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/);
+    const match = line.match(
+      /^([ ]{0,3})(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/,
+    );
     if (!match) return line;
     const indent = match[1];
     const markers = match[2];
@@ -195,7 +200,10 @@ function markdownToDeepReadSlotHtml(
     minHeadingLevel,
   );
   const html = markdownToZoteroNoteHtml(normalizedMarkdown);
-  return normalizeDeepReadSlotHtml(stripStrikethroughHtml(html), minHeadingLevel);
+  return normalizeDeepReadSlotHtml(
+    stripStrikethroughHtml(html),
+    minHeadingLevel,
+  );
 }
 
 function normalizeDeepReadSlotHtml(

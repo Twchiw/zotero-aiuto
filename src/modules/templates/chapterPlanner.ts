@@ -23,21 +23,16 @@ export const CHAPTER_PLAN_JSON_SCHEMA: Record<string, unknown> = {
         properties: {
           id: {
             type: "string",
-            description: "Unique chapter identifier such as ch1, ch2, or whole_paper.",
           },
           chapter_title_zh: {
             type: "string",
-            description: "Concise Chinese title (translated if the paper is non-Chinese).",
           },
           chapter_title_en: {
             type: "string",
-            description: "Original English title (empty string if unavailable).",
           },
           sourceHeadingIds: {
             type: "array",
             items: { type: "string" },
-            description:
-              "Optional heading node IDs from the provided Markdown heading tree (e.g. [\"h2\", \"h3\"]).",
           },
         },
       },
@@ -150,14 +145,12 @@ export function isStructuredOutputUnsupportedError(error: unknown): boolean {
     originalError?: { name?: string; message?: string; status?: number };
   };
 
-  if (
-    err.name === "AbortError" ||
-    err.originalError?.name === "AbortError"
-  ) {
+  if (err.name === "AbortError" || err.originalError?.name === "AbortError") {
     return false;
   }
 
-  const message = `${err.message || ""} ${err.originalError?.message || ""}`.toLowerCase();
+  const message =
+    `${err.message || ""} ${err.originalError?.message || ""}`.toLowerCase();
   if (
     message.includes("aborted") ||
     message.includes("abort error") ||

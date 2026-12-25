@@ -1429,16 +1429,15 @@ export async function executeTemplate(
             maxChapters,
             usedHeadingTree,
           };
-          let confirmed: ChapterInfo[] | null = null;
+          let confirmed: ChapterInfo[] | null;
           if (options.confirmChapters) {
             confirmed = await options.confirmChapters(request);
           } else if (
             typeof Zotero !== "undefined" &&
             typeof Zotero.getMainWindow === "function"
           ) {
-            const { openChapterConfirmDialog } = await import(
-              "../views/ChapterConfirmDialog"
-            );
+            const { openChapterConfirmDialog } =
+              await import("../views/ChapterConfirmDialog");
             confirmed = await openChapterConfirmDialog({
               itemTitle: request.itemTitle,
               stepName: request.stepName,
@@ -1836,7 +1835,9 @@ export async function executeTemplate(
         stepName: step.name,
         mode: step.mode,
         output: combinedChapterMarkdown,
-        sectionTitle: stepSectionHeading ? `## ${stepSectionHeading}` : undefined,
+        sectionTitle: stepSectionHeading
+          ? `## ${stepSectionHeading}`
+          : undefined,
         includedInMergedOutput: step.includeInMergedOutput,
         chapters: chapterResults,
         actionResults: stepActionResults,
