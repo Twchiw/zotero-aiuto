@@ -1890,3 +1890,413 @@ test("Inserting metadata-dependent short variables auto-enables metadataAndAbstr
     assert.equal(metadataChip.getAttribute("aria-pressed"), "true");
   }
 });
+
+test("Step 2 warns on unchecked metadataAndAbstract variables, ignores always-read vars, and quick-adds without modifying prompt", () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  const findChip = (labelKey) =>
+    container
+      .querySelectorAll(".ai-toggle-chip")
+      .find(
+        (chip) =>
+          chip.querySelector(".ai-toggle-chip__label")?.textContent ===
+          labelKey,
+      );
+
+  const metadataChip = findChip("settings-templates-input-metadata");
+  const promptTa = container.querySelector("#setting-step-prompt-0");
+  const warningBar = container.querySelector(".ai-tpl-v2-vars-warning");
+
+  // Always-read variables and mismatched-case tokens must NOT warn when metadataAndAbstract is turned off
+  const alwaysReadPrompt =
+    "{{title}} / {{shortTitle}} / {{year}} / {{templateName}} / {{date}} / {{Authors}} / {{ALLTAGS}}";
+  promptTa.value = alwaysReadPrompt;
+  promptTa.dispatchEvent(new Event("input"));
+  metadataChip.click();
+  assert.equal(
+    templatesStore.find((t) => t.id === "builtin-summary").inputs
+      .metadataAndAbstract,
+    false,
+  );
+  assert.equal(warningBar.hidden, true);
+
+  // Spaced placeholders like {{ authors }} and {{ extra.Citation Key }} are detected properly
+  promptTa.value = "Ref: {{ authors }} / {{ extra.Citation Key }}";
+  promptTa.dispatchEvent(new Event("input"));
+  assert.equal(warningBar.hidden, false);
+  assert.equal(
+    warningBar.querySelector(".ai-tpl-v2-vars-warning__text").textContent,
+    `settings-templates-v2-vars-unread-warning:${JSON.stringify({
+      vars: "{{authors}}、{{extra.Citation Key}}",
+    })}`,
+  );
+
+  // Every metadata-gated variable triggers warning (deduplicated, in appearance order)
+  const metadataVars = [
+    "{{authors}}",
+    "{{firstAuthor}}",
+    "{{publicationTitle}}",
+    "{{abstract}}",
+    "{{doi}}",
+    "{{itemType}}",
+  ];
+  const fullPrompt = `${metadataVars.join(" ")} {{authors}}`;
+  promptTa.value = fullPrompt;
+  promptTa.dispatchEvent(new Event("input"));
+  assert.equal(warningBar.hidden, false);
+  const warnText = warningBar.querySelector(
+    ".ai-tpl-v2-vars-warning__text",
+  ).textContent;
+  assert.equal(
+    warnText,
+    `settings-templates-v2-vars-unread-warning:${JSON.stringify({
+      vars: metadataVars.join("、"),
+    })}`,
+  );
+
+  // Quick-add restores metadataAndAbstract, hides warning, saves, and keeps prompt untouched
+  warningBar.querySelector(".ai-tpl-v2-vars-warning__action").click();
+  assert.equal(promptTa.value, fullPrompt);
+  assert.equal(warningBar.hidden, true);
+  assert.equal(metadataChip.getAttribute("aria-pressed"), "true");
+  assert.equal(
+    templatesStore.find((t) => t.id === "builtin-summary").inputs
+      .metadataAndAbstract,
+    true,
+  );
+});
+
+test("Step 2 warns and quick-adds itemTags, existingNotes, allTags, and allCollections precisely", () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  const findChip = (labelKey) =>
+    container
+      .querySelectorAll(".ai-toggle-chip")
+      .find(
+        (chip) =>
+          chip.querySelector(".ai-toggle-chip__label")?.textContent ===
+          labelKey,
+      );
+
+  const itemTagsChip = findChip("settings-templates-v2-chip-item-tags");
+  const existingNotesChip = findChip(
+    "settings-templates-v2-chip-existing-notes",
+  );
+  const existingNotesRow = container.querySelector(".ai-tpl-v2-in-notes");
+  const taxonomyChip = findChip("settings-templates-v2-chip-library-taxonomy");
+  const tagsCb = container.querySelector("#setting-tpl-input-all-tags");
+  const colsCb = container.querySelector("#setting-tpl-input-all-collections");
+  const taxonomySubRow = tagsCb.parentNode.parentNode.parentNode.parentNode;
+  const promptTa = container.querySelector("#setting-step-prompt-0");
+  const warningBar = container.querySelector(".ai-tpl-v2-vars-warning");
+
+  // itemTags (including manual Step 1 toggle refreshing warning immediately)
+  promptTa.value = "Tags: {{itemTags}}";
+  promptTa.dispatchEvent(new Event("input"));
+  assert.equal(warningBar.hidden, false);
+  warningBar.querySelector(".ai-tpl-v2-vars-warning__action").click();
+  assert.equal(warningBar.hidden, true);
+  assert.equal(itemTagsChip.getAttribute("aria-pressed"), "true");
+  assert.equal(
+    templatesStore.find((t) => t.id === "builtin-summary").inputs.itemTags,
+    true,
+  );
+  itemTagsChip.click();
+  assert.equal(warningBar.hidden, false);
+  itemTagsChip.click();
+  assert.equal(warningBar.hidden, true);
+
+  // existingNotes when previously undefined -> initializes default config and reveals row
+  promptTa.value = "Notes: {{existingNotes}}";
+  promptTa.dispatchEvent(new Event("input"));
+  assert.equal(warningBar.hidden, false);
+  warningBar.querySelector(".ai-tpl-v2-vars-warning__action").click();
+  assert.equal(warningBar.hidden, true);
+  assert.equal(existingNotesChip.getAttribute("aria-pressed"), "true");
+  assert.equal(existingNotesRow.hidden, false);
+  assert.deepEqual(
+    templatesStore.find((t) => t.id === "builtin-summary").inputs.existingNotes,
+    {
+      enabled: true,
+      titlePattern: "",
+      matchMode: "template",
+      maxChars: 12000,
+    },
+  );
+  existingNotesChip.click();
+  assert.equal(warningBar.hidden, false);
+  existingNotesChip.click();
+  assert.equal(warningBar.hidden, true);
+
+  // allTags only -> checks ONLY libraryAllTags, never libraryAllCollections
+  promptTa.value = "All tags: {{allTags}}";
+  promptTa.dispatchEvent(new Event("input"));
+  assert.equal(warningBar.hidden, false);
+  warningBar.querySelector(".ai-tpl-v2-vars-warning__action").click();
+  assert.equal(warningBar.hidden, true);
+  assert.equal(taxonomyChip.getAttribute("aria-pressed"), "true");
+  assert.equal(taxonomySubRow.hidden, false);
+  assert.equal(tagsCb.checked, true);
+  assert.equal(colsCb.checked, false);
+  let savedInputs = templatesStore.find(
+    (t) => t.id === "builtin-summary",
+  ).inputs;
+  assert.equal(savedInputs.libraryAllTags, true);
+  assert.equal(savedInputs.libraryAllCollections, false);
+
+  // Unchecking tagsCb directly refreshes warning immediately
+  tagsCb.checked = false;
+  tagsCb.dispatchEvent(new Event("change"));
+  assert.equal(warningBar.hidden, false);
+  assert.equal(taxonomyChip.getAttribute("aria-pressed"), "false");
+
+  // allCollections only -> checks ONLY libraryAllCollections, never libraryAllTags
+  promptTa.value = "All collections: {{allCollections}}";
+  promptTa.dispatchEvent(new Event("input"));
+  assert.equal(warningBar.hidden, false);
+  warningBar.querySelector(".ai-tpl-v2-vars-warning__action").click();
+  assert.equal(warningBar.hidden, true);
+  assert.equal(taxonomyChip.getAttribute("aria-pressed"), "true");
+  assert.equal(taxonomySubRow.hidden, false);
+  assert.equal(tagsCb.checked, false);
+  assert.equal(colsCb.checked, true);
+  savedInputs = templatesStore.find((t) => t.id === "builtin-summary").inputs;
+  assert.equal(savedInputs.libraryAllTags, false);
+  assert.equal(savedInputs.libraryAllCollections, true);
+
+  // Unchecking colsCb and toggling taxonomyChip immediately refresh warning
+  colsCb.checked = false;
+  colsCb.dispatchEvent(new Event("change"));
+  assert.equal(warningBar.hidden, false);
+  taxonomyChip.click();
+  assert.equal(warningBar.hidden, true);
+  taxonomyChip.click();
+  assert.equal(warningBar.hidden, false);
+});
+
+test("Quick-adding existingNotes preserves prior filter config and mixed missing inputs sync across multiple steps", () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule();
+  const deepRead = templatesStore.find((t) => t.id === "builtin-deep-read");
+  deepRead.inputs.metadataAndAbstract = false;
+  deepRead.inputs.itemTags = false;
+  deepRead.inputs.libraryAllTags = false;
+  deepRead.inputs.libraryAllCollections = false;
+  deepRead.inputs.existingNotes = {
+    enabled: false,
+    titlePattern: "^\\[笔记\\]",
+    matchMode: "regex",
+    maxChars: 6000,
+  };
+  deepRead.steps[0].promptTemplate =
+    "{{authors}} {{itemTags}} {{existingNotes}} {{allTags}} {{field.publisher}} {{extra.Summary}}";
+  deepRead.steps[1].promptTemplate = "{{authors}} {{allTags}}";
+
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  page.selectTemplate("builtin-deep-read");
+
+  const warnings = container.querySelectorAll(".ai-tpl-v2-vars-warning");
+  assert.equal(warnings.length, 2);
+  assert.equal(warnings[0].hidden, false);
+  assert.equal(warnings[1].hidden, false);
+  assert.equal(container.querySelector(".ai-tpl-v2-in-notes").hidden, true);
+
+  // Trigger quick-add from step 0 -> restores all missing inputs and clears BOTH step warnings
+  warnings[0].querySelector(".ai-tpl-v2-vars-warning__action").click();
+  assert.equal(warnings[0].hidden, true);
+  assert.equal(warnings[1].hidden, true);
+  assert.equal(container.querySelector(".ai-tpl-v2-in-notes").hidden, false);
+  assert.equal(
+    container.querySelector("#setting-tpl-input-all-tags").checked,
+    true,
+  );
+  assert.equal(
+    container.querySelector("#setting-tpl-input-all-collections").checked,
+    false,
+  );
+
+  const saved = templatesStore.find((t) => t.id === "builtin-deep-read");
+  assert.equal(saved.inputs.metadataAndAbstract, true);
+  assert.equal(saved.inputs.itemTags, true);
+  assert.equal(saved.inputs.libraryAllTags, true);
+  assert.equal(saved.inputs.libraryAllCollections, false);
+  assert.deepEqual(saved.inputs.itemFields, ["publisher"]);
+  assert.deepEqual(saved.inputs.extraKeys, ["Summary"]);
+  assert.deepEqual(saved.inputs.existingNotes, {
+    enabled: true,
+    titlePattern: "^\\[笔记\\]",
+    matchMode: "regex",
+    maxChars: 6000,
+  });
+  // Prompts are never auto-modified
+  assert.equal(
+    saved.steps[0].promptTemplate,
+    "{{authors}} {{itemTags}} {{existingNotes}} {{allTags}} {{field.publisher}} {{extra.Summary}}",
+  );
+});
+
+test("Variable chips and insert panel options expose descriptive i18n tooltips for static, chapter, field, Extra, and step variables", async () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule();
+  const deepRead = templatesStore.find((t) => t.id === "builtin-deep-read");
+  deepRead.inputs.itemFields = ["publisher", "unknownCustomField"];
+  deepRead.inputs.extraKeys = ["Summary"];
+  deepRead.steps.push({
+    id: "unnamed_step",
+    name: "",
+    mode: "single",
+    sectionTitleTemplate: "",
+    includeInMergedOutput: true,
+    promptTemplate: "summarize",
+  });
+  deepRead.steps.push({
+    id: "final_step",
+    name: "最终汇总",
+    mode: "single",
+    sectionTitleTemplate: "",
+    includeInMergedOutput: true,
+    promptTemplate: "final",
+  });
+
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  page.selectTemplate("builtin-deep-read");
+
+  // Expand "+ 更多" on chapter_loop step (index 1) and final_step (index 3)
+  const moreBtns = container.querySelectorAll(".ai-tpl-v2-vars-more-btn");
+  assert.equal(moreBtns.length, 4);
+  moreBtns[1].click();
+  moreBtns[3].click();
+
+  const stepCards = container.querySelectorAll(".ai-tpl-v2-step-card");
+  const getChipMap = (card) => {
+    const map = new Map();
+    for (const btn of card.querySelectorAll(".ai-tpl-var-chip")) {
+      map.set(btn.textContent, btn.title);
+    }
+    return map;
+  };
+
+  const expectedStaticTooltips = {
+    "{{title}}": "settings-templates-v2-var-tip-title",
+    "{{shortTitle}}": "settings-templates-v2-var-tip-short-title",
+    "{{authors}}": "settings-templates-v2-var-tip-authors",
+    "{{firstAuthor}}": "settings-templates-v2-var-tip-first-author",
+    "{{year}}": "settings-templates-v2-var-tip-year",
+    "{{publicationTitle}}": "settings-templates-v2-var-tip-publication-title",
+    "{{abstract}}": "settings-templates-v2-var-tip-abstract",
+    "{{doi}}": "settings-templates-v2-var-tip-doi",
+    "{{itemType}}": "settings-templates-v2-var-tip-item-type",
+    "{{output_language}}": "settings-templates-v2-var-tip-output-language",
+    "{{templateName}}": "settings-templates-v2-var-tip-template-name",
+    "{{date}}": "settings-templates-v2-var-tip-date",
+    "{{existingNotes}}": "settings-templates-v2-var-tip-existing-notes",
+    "{{itemTags}}": "settings-templates-v2-var-tip-item-tags",
+    "{{allTags}}": "settings-templates-v2-var-tip-all-tags",
+    "{{allCollections}}": "settings-templates-v2-var-tip-all-collections",
+    "{{previousOutput}}": "settings-templates-v2-var-tip-previous-output",
+    "{{mergedOutput}}": "settings-templates-v2-var-tip-merged-output",
+    "{{stepName}}": "settings-templates-v2-var-tip-step-name",
+    "{{chapter_index}}": "settings-templates-v2-var-tip-chapter-index",
+    "{{title_zh}}": "settings-templates-v2-var-tip-title-zh",
+    "{{title_en}}": "settings-templates-v2-var-tip-title-en",
+  };
+
+  const chapterChipMap = getChipMap(stepCards[1]);
+  for (const [token, expectedKey] of Object.entries(expectedStaticTooltips)) {
+    assert.equal(
+      chapterChipMap.get(token),
+      expectedKey,
+      `tooltip for ${token}`,
+    );
+    assert.notEqual(chapterChipMap.get(token), token);
+  }
+
+  // Dynamic standard field (localized vs fallback) and Extra key tooltips
+  assert.equal(
+    chapterChipMap.get("{{field.publisher}}"),
+    `settings-templates-v2-var-tip-field-localized:${JSON.stringify({
+      label: "出版社",
+      field: "publisher",
+    })}`,
+  );
+  assert.equal(
+    chapterChipMap.get("{{field.unknownCustomField}}"),
+    `settings-templates-v2-var-tip-field:${JSON.stringify({
+      field: "unknownCustomField",
+    })}`,
+  );
+  assert.equal(
+    chapterChipMap.get("{{extra.Summary}}"),
+    `settings-templates-v2-var-tip-extra:${JSON.stringify({
+      key: "Summary",
+    })}`,
+  );
+
+  // Preceding step output chips: named vs unnamed
+  const finalChipMap = getChipMap(stepCards[3]);
+  assert.equal(
+    finalChipMap.get("{{steps.plan.output}}"),
+    `settings-templates-v2-var-tip-step-output-named:${JSON.stringify({
+      name: "章节结构规划",
+      id: "plan",
+    })}`,
+  );
+  assert.equal(
+    finalChipMap.get("{{steps.unnamed_step.output}}"),
+    `settings-templates-v2-var-tip-step-output:${JSON.stringify({
+      id: "unnamed_step",
+    })}`,
+  );
+
+  // Editing preceding step name immediately updates downstream chip tooltip
+  const planNameInput = container.querySelector("#setting-step-name-0");
+  planNameInput.value = "新规划名称";
+  planNameInput.dispatchEvent(new Event("input"));
+  const updatedFinalChipMap = getChipMap(stepCards[3]);
+  assert.equal(
+    updatedFinalChipMap.get("{{steps.plan.output}}"),
+    `settings-templates-v2-var-tip-step-output-named:${JSON.stringify({
+      name: "新规划名称",
+      id: "plan",
+    })}`,
+  );
+
+  // Insert panel options also carry consistent tooltips
+  stepCards[0].querySelector(".ai-tpl-v2-vars-insert-btn").click();
+  await new Promise((r) => setTimeout(r, 10));
+  const panel = body.querySelector(".ai-tpl-insert-panel");
+  assert.ok(panel);
+  assert.equal(
+    panel.querySelector('[data-insert-field="publisher"]').title,
+    `settings-templates-v2-var-tip-field-localized:${JSON.stringify({
+      label: "出版社",
+      field: "publisher",
+    })}`,
+  );
+  assert.equal(
+    panel.querySelector('[data-insert-field="abstractNote"]').title,
+    "settings-templates-v2-var-tip-abstract",
+  );
+  assert.equal(
+    panel.querySelector('[data-insert-extra="Summary"]').title,
+    `settings-templates-v2-var-tip-extra:${JSON.stringify({
+      key: "Summary",
+    })}`,
+  );
+});

@@ -144,34 +144,244 @@ function matchesSearchQuery(
   );
 }
 
+const METADATA_REQUIRED_VARIABLES = new Set([
+  "authors",
+  "firstAuthor",
+  "publicationTitle",
+  "abstract",
+  "doi",
+  "itemType",
+]);
+
+interface UnreadTemplateVariables {
+  missingTokens: string[];
+  needsMetadataAndAbstract: boolean;
+  needsItemTags: boolean;
+  needsExistingNotes: boolean;
+  needsLibraryAllTags: boolean;
+  needsLibraryAllCollections: boolean;
+  missingItemFields: string[];
+  missingExtraKeys: string[];
+}
+
+function buildStandardFieldLabelMap(
+  options: StandardFieldOption[] = listStandardFieldOptions(),
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const opt of options) {
+    const name = opt.name.trim();
+    const label = (opt.label || "").trim();
+    if (name && label) {
+      map.set(name, label);
+    }
+  }
+  return map;
+}
+
+function getLocalizedStandardFieldLabel(
+  fieldName: string,
+  fieldLabelMap?: Map<string, string>,
+): string {
+  const fromMap = fieldLabelMap?.get(fieldName)?.trim();
+  if (fromMap) return fromMap;
+  try {
+    const zoteroRef = (
+      globalThis as {
+        Zotero?: {
+          ItemFields?: { getLocalizedString?: (name: string) => string };
+        };
+      }
+    ).Zotero;
+    const localized = zoteroRef?.ItemFields?.getLocalizedString?.(fieldName);
+    if (typeof localized === "string" && localized.trim()) {
+      return localized.trim();
+    }
+  } catch {
+    // Ignore localization lookup failures
+  }
+  return "";
+}
+
+function resolveVariableTooltip(
+  token: string,
+  context: {
+    steps?: TemplateStep[];
+    fieldLabelMap?: Map<string, string>;
+  } = {},
+): string {
+  const inner = token
+    .trim()
+    .replace(/^\{\{\s*/, "")
+    .replace(/\s*\}\}$/, "")
+    .trim();
+
+  switch (inner) {
+    case "title":
+      return getString("settings-templates-v2-var-tip-title");
+    case "shortTitle":
+      return getString("settings-templates-v2-var-tip-short-title");
+    case "authors":
+      return getString("settings-templates-v2-var-tip-authors");
+    case "firstAuthor":
+      return getString("settings-templates-v2-var-tip-first-author");
+    case "year":
+      return getString("settings-templates-v2-var-tip-year");
+    case "publicationTitle":
+      return getString("settings-templates-v2-var-tip-publication-title");
+    case "abstract":
+      return getString("settings-templates-v2-var-tip-abstract");
+    case "doi":
+      return getString("settings-templates-v2-var-tip-doi");
+    case "itemType":
+      return getString("settings-templates-v2-var-tip-item-type");
+    case "output_language":
+      return getString("settings-templates-v2-var-tip-output-language");
+    case "templateName":
+      return getString("settings-templates-v2-var-tip-template-name");
+    case "date":
+      return getString("settings-templates-v2-var-tip-date");
+    case "existingNotes":
+      return getString("settings-templates-v2-var-tip-existing-notes");
+    case "itemTags":
+      return getString("settings-templates-v2-var-tip-item-tags");
+    case "allTags":
+      return getString("settings-templates-v2-var-tip-all-tags");
+    case "allCollections":
+      return getString("settings-templates-v2-var-tip-all-collections");
+    case "previousOutput":
+      return getString("settings-templates-v2-var-tip-previous-output");
+    case "mergedOutput":
+      return getString("settings-templates-v2-var-tip-merged-output");
+    case "stepName":
+      return getString("settings-templates-v2-var-tip-step-name");
+    case "chapter_index":
+      return getString("settings-templates-v2-var-tip-chapter-index");
+    case "title_zh":
+      return getString("settings-templates-v2-var-tip-title-zh");
+    case "title_en":
+      return getString("settings-templates-v2-var-tip-title-en");
+    default:
+      break;
+  }
+
+  if (inner.startsWith("field.")) {
+    const fieldName = inner.slice("field.".length).trim();
+    if (fieldName) {
+      const label = getLocalizedStandardFieldLabel(
+        fieldName,
+        context.fieldLabelMap,
+      );
+      if (label && label !== fieldName) {
+        return getString("settings-templates-v2-var-tip-field-localized", {
+          args: { label, field: fieldName },
+        });
+      }
+      return getString("settings-templates-v2-var-tip-field", {
+        args: { field: fieldName },
+      });
+    }
+  }
+
+  if (inner.startsWith("extra.")) {
+    const key = inner.slice("extra.".length).trim();
+    if (key) {
+      return getString("settings-templates-v2-var-tip-extra", {
+        args: { key },
+      });
+    }
+  }
+
+  if (inner.startsWith("steps.") && inner.endsWith(".output")) {
+    const stepId = inner
+      .slice("steps.".length, inner.length - ".output".length)
+      .trim();
+    if (stepId) {
+      const step = context.steps?.find((s) => s.id.trim() === stepId);
+      const stepName = step?.name?.trim() || "";
+      if (stepName) {
+        return getString("settings-templates-v2-var-tip-step-output-named", {
+          args: { name: stepName, id: stepId },
+        });
+      }
+      return getString("settings-templates-v2-var-tip-step-output", {
+        args: { id: stepId },
+      });
+    }
+  }
+
+  return token;
+}
+
 function findUnreadTemplateVariables(
   promptTemplate: string,
-  itemFields: string[],
-  extraKeys: string[],
-): { missingItemFields: string[]; missingExtraKeys: string[] } {
+  inputs: ProcessingTemplate["inputs"],
+): UnreadTemplateVariables {
   const source = String(promptTemplate || "");
-  if (!source) return { missingItemFields: [], missingExtraKeys: [] };
+  const result: UnreadTemplateVariables = {
+    missingTokens: [],
+    needsMetadataAndAbstract: false,
+    needsItemTags: false,
+    needsExistingNotes: false,
+    needsLibraryAllTags: false,
+    needsLibraryAllCollections: false,
+    missingItemFields: [],
+    missingExtraKeys: [],
+  };
+  if (!source) return result;
 
   const selectedFields = new Set(
-    itemFields.map((s) => s.trim()).filter(Boolean),
+    (inputs.itemFields || []).map((s) => s.trim()).filter(Boolean),
   );
   const selectedExtraLower = new Set(
-    extraKeys.map((s) => s.trim().toLowerCase()).filter(Boolean),
+    (inputs.extraKeys || []).map((s) => s.trim().toLowerCase()).filter(Boolean),
   );
+  const seenTokens = new Set<string>();
   const missingFieldsSeen = new Set<string>();
   const missingExtraSeen = new Set<string>();
-  const missingItemFields: string[] = [];
-  const missingExtraKeys: string[] = [];
+
+  const pushToken = (displayToken: string) => {
+    if (!seenTokens.has(displayToken)) {
+      seenTokens.add(displayToken);
+      result.missingTokens.push(displayToken);
+    }
+  };
 
   TEMPLATE_VARIABLE_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = TEMPLATE_VARIABLE_RE.exec(source)) !== null) {
     const token = match[1].trim();
-    if (token.startsWith("field.")) {
+    if (!token) continue;
+    if (METADATA_REQUIRED_VARIABLES.has(token)) {
+      if (!inputs.metadataAndAbstract) {
+        result.needsMetadataAndAbstract = true;
+        pushToken(`{{${token}}}`);
+      }
+    } else if (token === "itemTags") {
+      if (!inputs.itemTags) {
+        result.needsItemTags = true;
+        pushToken("{{itemTags}}");
+      }
+    } else if (token === "existingNotes") {
+      if (!inputs.existingNotes?.enabled) {
+        result.needsExistingNotes = true;
+        pushToken("{{existingNotes}}");
+      }
+    } else if (token === "allTags") {
+      if (!inputs.libraryAllTags) {
+        result.needsLibraryAllTags = true;
+        pushToken("{{allTags}}");
+      }
+    } else if (token === "allCollections") {
+      if (!inputs.libraryAllCollections) {
+        result.needsLibraryAllCollections = true;
+        pushToken("{{allCollections}}");
+      }
+    } else if (token.startsWith("field.")) {
       const name = token.slice("field.".length).trim();
       if (name && !selectedFields.has(name) && !missingFieldsSeen.has(name)) {
         missingFieldsSeen.add(name);
-        missingItemFields.push(name);
+        result.missingItemFields.push(name);
+        pushToken(`{{field.${name}}}`);
       }
     } else if (token.startsWith("extra.")) {
       const key = token.slice("extra.".length).trim();
@@ -182,12 +392,13 @@ function findUnreadTemplateVariables(
         !missingExtraSeen.has(lower)
       ) {
         missingExtraSeen.add(lower);
-        missingExtraKeys.push(key);
+        result.missingExtraKeys.push(key);
+        pushToken(`{{extra.${key}}}`);
       }
     }
   }
 
-  return { missingItemFields, missingExtraKeys };
+  return result;
 }
 
 function mergeExtraKeyCandidates(
@@ -399,12 +610,23 @@ export class TemplatesSettingsPage {
   private advancedBarHandle: CollapsedAdvancedBarHandle | null = null;
   private skipSummaryBtnEl: HTMLButtonElement | null = null;
   private metadataChipEl: ToggleChipElement | null = null;
+  private itemTagsChipEl: ToggleChipElement | null = null;
+  private existingNotesChipEl: ToggleChipElement | null = null;
+  private existingNotesRowEl: HTMLElement | null = null;
+  private taxonomyChipEl: ToggleChipElement | null = null;
+  private taxonomySubRowEl: HTMLElement | null = null;
+  private libraryAllTagsCbEl: HTMLInputElement | null = null;
+  private libraryAllCollectionsCbEl: HTMLInputElement | null = null;
   private customFieldsChipEl: ToggleChipElement | null = null;
   private customFieldsSubRowEl: HTMLElement | null = null;
   private refreshCustomFieldsContent: (() => void) | null = null;
   private stepVarsRefreshers = new Map<
     string,
-    { refreshChipsAndWarning: () => void; refreshWarning: () => void }
+    {
+      refreshChips: () => void;
+      refreshChipsAndWarning: () => void;
+      refreshWarning: () => void;
+    }
   >();
   private autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingPersist = false;
@@ -497,6 +719,13 @@ export class TemplatesSettingsPage {
     this.advancedBarHandle = null;
     this.skipSummaryBtnEl = null;
     this.metadataChipEl = null;
+    this.itemTagsChipEl = null;
+    this.existingNotesChipEl = null;
+    this.existingNotesRowEl = null;
+    this.taxonomyChipEl = null;
+    this.taxonomySubRowEl = null;
+    this.libraryAllTagsCbEl = null;
+    this.libraryAllCollectionsCbEl = null;
     this.customFieldsChipEl = null;
     this.customFieldsSubRowEl = null;
     this.refreshCustomFieldsContent = null;
@@ -1187,6 +1416,7 @@ export class TemplatesSettingsPage {
     };
 
     const existingNotesRow = this.renderExistingNotesRow(draft);
+    this.existingNotesRowEl = existingNotesRow;
     const hasCustomFields =
       draft.inputs.itemFields.length > 0 || draft.inputs.extraKeys.length > 0;
     const customFieldsSubRow = this.renderCustomFieldsSubRow(draft);
@@ -1202,17 +1432,17 @@ export class TemplatesSettingsPage {
         draft.inputs.libraryAllTags = checked;
         draft.inputs.libraryAllCollections = checked;
         taxonomySubRow.hidden = !checked;
-        const tagsCb = taxonomySubRow.querySelector(
-          "#setting-tpl-input-all-tags",
-        ) as HTMLInputElement | null;
-        const colsCb = taxonomySubRow.querySelector(
-          "#setting-tpl-input-all-collections",
-        ) as HTMLInputElement | null;
-        if (tagsCb) tagsCb.checked = checked;
-        if (colsCb) colsCb.checked = checked;
+        if (this.libraryAllTagsCbEl) {
+          this.libraryAllTagsCbEl.checked = checked;
+        }
+        if (this.libraryAllCollectionsCbEl) {
+          this.libraryAllCollectionsCbEl.checked = checked;
+        }
+        this.refreshAllStepWarnings();
         this.saveImmediately();
       },
     });
+    this.taxonomyChipEl = taxonomyChip;
     const taxonomySubRow = this.renderTaxonomySubRow(draft, () => {
       taxonomyChip.setChecked(
         Boolean(
@@ -1221,6 +1451,7 @@ export class TemplatesSettingsPage {
         false,
       );
     });
+    this.taxonomySubRowEl = taxonomySubRow;
 
     const customFieldsChip = createToggleChip({
       label: getString("settings-templates-v2-chip-custom-fields"),
@@ -1270,10 +1501,36 @@ export class TemplatesSettingsPage {
       doc: this.doc,
       onChange: (checked) => {
         draft.inputs.metadataAndAbstract = checked;
+        this.refreshAllStepWarnings();
         this.saveImmediately();
       },
     });
     this.metadataChipEl = metadataChip;
+
+    const itemTagsChip = createToggleChip({
+      label: getString("settings-templates-v2-chip-item-tags"),
+      checked: draft.inputs.itemTags,
+      doc: this.doc,
+      onChange: (checked) => {
+        draft.inputs.itemTags = checked;
+        this.refreshAllStepWarnings();
+        this.saveImmediately();
+      },
+    });
+    this.itemTagsChipEl = itemTagsChip;
+
+    const existingNotesChip = createToggleChip({
+      label: getString("settings-templates-v2-chip-existing-notes"),
+      checked: Boolean(draft.inputs.existingNotes?.enabled),
+      doc: this.doc,
+      onChange: (checked) => {
+        ensureExistingNotes().enabled = checked;
+        existingNotesRow.hidden = !checked;
+        this.refreshAllStepWarnings();
+        this.saveImmediately();
+      },
+    });
+    this.existingNotesChipEl = existingNotesChip;
 
     const chipRow = createHtmlElement(this.doc, "div", {
       className: "ai-tpl-v2-chip-row",
@@ -1289,25 +1546,8 @@ export class TemplatesSettingsPage {
             this.saveImmediately();
           },
         }),
-        createToggleChip({
-          label: getString("settings-templates-v2-chip-item-tags"),
-          checked: draft.inputs.itemTags,
-          doc: this.doc,
-          onChange: (checked) => {
-            draft.inputs.itemTags = checked;
-            this.saveImmediately();
-          },
-        }),
-        createToggleChip({
-          label: getString("settings-templates-v2-chip-existing-notes"),
-          checked: Boolean(draft.inputs.existingNotes?.enabled),
-          doc: this.doc,
-          onChange: (checked) => {
-            ensureExistingNotes().enabled = checked;
-            existingNotesRow.hidden = !checked;
-            this.saveImmediately();
-          },
-        }),
+        itemTagsChip,
+        existingNotesChip,
         taxonomyChip,
         customFieldsChip,
       ],
@@ -1344,10 +1584,12 @@ export class TemplatesSettingsPage {
       id: "setting-tpl-input-all-tags",
       attributes: { type: "checkbox" },
     });
+    this.libraryAllTagsCbEl = tagsCb;
     tagsCb.checked = draft.inputs.libraryAllTags;
     tagsCb.addEventListener("change", () => {
       draft.inputs.libraryAllTags = tagsCb.checked;
       onSyncParentChip?.();
+      this.refreshAllStepWarnings();
       this.saveImmediately();
     });
 
@@ -1355,10 +1597,12 @@ export class TemplatesSettingsPage {
       id: "setting-tpl-input-all-collections",
       attributes: { type: "checkbox" },
     });
+    this.libraryAllCollectionsCbEl = colsCb;
     colsCb.checked = draft.inputs.libraryAllCollections;
     colsCb.addEventListener("change", () => {
       draft.inputs.libraryAllCollections = colsCb.checked;
       onSyncParentChip?.();
+      this.refreshAllStepWarnings();
       this.saveImmediately();
     });
 
@@ -2242,21 +2486,14 @@ export class TemplatesSettingsPage {
 
     const renderWarning = () => {
       warningBar.textContent = "";
-      const { missingItemFields, missingExtraKeys } =
-        findUnreadTemplateVariables(
-          step.promptTemplate,
-          draft.inputs.itemFields,
-          draft.inputs.extraKeys,
-        );
-      if (missingItemFields.length === 0 && missingExtraKeys.length === 0) {
+      const unread = findUnreadTemplateVariables(
+        step.promptTemplate,
+        draft.inputs,
+      );
+      if (unread.missingTokens.length === 0) {
         warningBar.hidden = true;
         return;
       }
-
-      const missingTokens = [
-        ...missingItemFields.map((name) => `{{field.${name}}}`),
-        ...missingExtraKeys.map((key) => `{{extra.${key}}}`),
-      ];
 
       const iconWrap = createHtmlElement(this.doc, "span", {
         className: "ai-tpl-v2-vars-warning__icon",
@@ -2267,7 +2504,7 @@ export class TemplatesSettingsPage {
       const textEl = createHtmlElement(this.doc, "span", {
         className: "ai-tpl-v2-vars-warning__text",
         textContent: getString("settings-templates-v2-vars-unread-warning", {
-          args: { vars: missingTokens.join("、") },
+          args: { vars: unread.missingTokens.join("、") },
         }),
       });
 
@@ -2278,7 +2515,15 @@ export class TemplatesSettingsPage {
         className: "ai-tpl-v2-vars-warning__action",
         doc: this.doc,
         onClick: () => {
-          this.ensureInputsInclude(draft, missingItemFields, missingExtraKeys);
+          this.ensureInputsInclude(draft, {
+            metadataAndAbstract: unread.needsMetadataAndAbstract,
+            itemTags: unread.needsItemTags,
+            existingNotes: unread.needsExistingNotes,
+            libraryAllTags: unread.needsLibraryAllTags,
+            libraryAllCollections: unread.needsLibraryAllCollections,
+            itemFields: unread.missingItemFields,
+            extraKeys: unread.missingExtraKeys,
+          });
         },
       });
 
@@ -2295,6 +2540,7 @@ export class TemplatesSettingsPage {
         }),
       );
 
+      const fieldLabelMap = buildStandardFieldLabelMap();
       const primaryTokens = [...PRIMARY_VARIABLE_CHIPS];
       const dynamicTokens: string[] = [];
       const seenDynamic = new Set<string>();
@@ -2339,7 +2585,10 @@ export class TemplatesSettingsPage {
         const btn = createHtmlElement(this.doc, "button", {
           className: classes.join(" "),
           textContent: token,
-          title: token,
+          title: resolveVariableTooltip(token, {
+            steps: draft.steps,
+            fieldLabelMap,
+          }),
           attributes: { type: "button" },
         });
         btn.addEventListener("click", () => {
@@ -2405,6 +2654,9 @@ export class TemplatesSettingsPage {
       this.expandedVarsStepIds.add(step.id);
     }
     this.stepVarsRefreshers.set(step.id, {
+      refreshChips: () => {
+        renderChips();
+      },
       refreshChipsAndWarning: () => {
         renderChips();
         renderWarning();
@@ -2485,6 +2737,7 @@ export class TemplatesSettingsPage {
     nameInput.value = step.name;
     nameInput.addEventListener("input", () => {
       step.name = nameInput.value;
+      this.refreshDownstreamStepVarsRows(idx);
       this.scheduleDebouncedSave();
     });
 
@@ -4397,31 +4650,96 @@ export class TemplatesSettingsPage {
 
   private ensureInputsInclude(
     draft: ProcessingTemplate,
-    itemFields: string[],
-    extraKeys: string[],
+    patch: {
+      metadataAndAbstract?: boolean;
+      itemTags?: boolean;
+      existingNotes?: boolean;
+      libraryAllTags?: boolean;
+      libraryAllCollections?: boolean;
+      itemFields?: string[];
+      extraKeys?: string[];
+    },
     options?: { skipSave?: boolean },
   ): boolean {
     let changed = false;
-    for (const rawField of itemFields) {
+    let customFieldsChanged = false;
+
+    if (patch.metadataAndAbstract && !draft.inputs.metadataAndAbstract) {
+      draft.inputs.metadataAndAbstract = true;
+      this.metadataChipEl?.setChecked(true, false);
+      changed = true;
+    }
+
+    if (patch.itemTags && !draft.inputs.itemTags) {
+      draft.inputs.itemTags = true;
+      this.itemTagsChipEl?.setChecked(true, false);
+      changed = true;
+    }
+
+    if (patch.existingNotes && !draft.inputs.existingNotes?.enabled) {
+      if (!draft.inputs.existingNotes) {
+        draft.inputs.existingNotes = {
+          enabled: true,
+          titlePattern: "",
+          matchMode: "template",
+          maxChars: 12000,
+        };
+      } else {
+        draft.inputs.existingNotes.enabled = true;
+      }
+      this.existingNotesChipEl?.setChecked(true, false);
+      if (this.existingNotesRowEl) {
+        this.existingNotesRowEl.hidden = false;
+      }
+      changed = true;
+    }
+
+    let taxonomyChanged = false;
+    if (patch.libraryAllTags && !draft.inputs.libraryAllTags) {
+      draft.inputs.libraryAllTags = true;
+      if (this.libraryAllTagsCbEl) {
+        this.libraryAllTagsCbEl.checked = true;
+      }
+      taxonomyChanged = true;
+      changed = true;
+    }
+    if (patch.libraryAllCollections && !draft.inputs.libraryAllCollections) {
+      draft.inputs.libraryAllCollections = true;
+      if (this.libraryAllCollectionsCbEl) {
+        this.libraryAllCollectionsCbEl.checked = true;
+      }
+      taxonomyChanged = true;
+      changed = true;
+    }
+    if (taxonomyChanged) {
+      this.taxonomyChipEl?.setChecked(true, false);
+      if (this.taxonomySubRowEl) {
+        this.taxonomySubRowEl.hidden = false;
+      }
+    }
+
+    for (const rawField of patch.itemFields || []) {
       const name = rawField.trim();
       if (!name || draft.inputs.itemFields.includes(name)) continue;
       draft.inputs.itemFields.push(name);
+      customFieldsChanged = true;
       changed = true;
     }
 
     const existingExtraLower = new Set(
       draft.inputs.extraKeys.map((k) => k.trim().toLowerCase()),
     );
-    for (const rawKey of extraKeys) {
+    for (const rawKey of patch.extraKeys || []) {
       const key = rawKey.trim();
       const lower = key.toLowerCase();
       if (!key || existingExtraLower.has(lower)) continue;
       existingExtraLower.add(lower);
       draft.inputs.extraKeys.push(key);
+      customFieldsChanged = true;
       changed = true;
     }
 
-    if (changed) {
+    if (customFieldsChanged) {
       this.customFieldsExpanded = true;
       this.customFieldsChipEl?.setChecked(true, false);
       if (this.customFieldsSubRowEl) {
@@ -4429,11 +4747,30 @@ export class TemplatesSettingsPage {
       }
       this.refreshCustomFieldsContent?.();
       this.refreshAllStepVarsRows();
-      if (!options?.skipSave) {
-        this.saveImmediately();
-      }
+    } else if (changed) {
+      this.refreshAllStepWarnings();
+    }
+
+    if (changed && !options?.skipSave) {
+      this.saveImmediately();
     }
     return changed;
+  }
+
+  private refreshAllStepWarnings(): void {
+    for (const refresher of this.stepVarsRefreshers.values()) {
+      refresher.refreshWarning();
+    }
+  }
+
+  private refreshDownstreamStepVarsRows(stepIdx: number): void {
+    const draft = this.draft;
+    if (!draft) return;
+    for (let i = stepIdx + 1; i < draft.steps.length; i++) {
+      const targetStepId = draft.steps[i].id;
+      if (!this.expandedVarsStepIds.has(targetStepId)) continue;
+      this.stepVarsRefreshers.get(targetStepId)?.refreshChips();
+    }
   }
 
   private refreshAllStepVarsRows(): void {
@@ -5303,6 +5640,7 @@ export class TemplatesSettingsPage {
 
     let query = "";
     const standardOptions = listStandardFieldOptions();
+    const fieldLabelMap = buildStandardFieldLabelMap(standardOptions);
     const panelBody = createHtmlElement(this.doc, "div", {
       className: "ai-tpl-float-picker ai-tpl-insert-panel",
     });
@@ -5329,7 +5667,7 @@ export class TemplatesSettingsPage {
       const key = rawKey.trim();
       if (!key) return;
       closePanel();
-      this.ensureInputsInclude(draft, [], [key], { skipSave: true });
+      this.ensureInputsInclude(draft, { extraKeys: [key] }, { skipSave: true });
       insertTextAtCursor(textarea, `{{extra.${key}}}`, onInserted);
     };
 
@@ -5405,6 +5743,10 @@ export class TemplatesSettingsPage {
           const displayLabel = formatStandardFieldLabel(opt);
           const btn = createHtmlElement(this.doc, "button", {
             className: "ai-tpl-float-picker__option",
+            title: resolveVariableTooltip(token, {
+              steps: draft.steps,
+              fieldLabelMap,
+            }),
             attributes: {
               type: "button",
               "data-insert-field": opt.name,
@@ -5424,22 +5766,20 @@ export class TemplatesSettingsPage {
           btn.addEventListener("click", (ev) => {
             ev.stopPropagation();
             closePanel();
-            if (!shortVar) {
-              this.ensureInputsInclude(draft, [opt.name], [], {
-                skipSave: true,
-              });
-            }
             const enabledMetadata =
               METADATA_DEPENDENT_FIELDS.has(opt.name) &&
               !draft.inputs.metadataAndAbstract;
-            if (enabledMetadata) {
-              draft.inputs.metadataAndAbstract = true;
-              this.metadataChipEl?.setChecked(true, false);
+            if (!shortVar || enabledMetadata) {
+              this.ensureInputsInclude(
+                draft,
+                {
+                  itemFields: shortVar ? undefined : [opt.name],
+                  metadataAndAbstract: enabledMetadata,
+                },
+                { skipSave: true },
+              );
             }
             insertTextAtCursor(textarea, token, onInserted);
-            if (enabledMetadata) {
-              this.saveImmediately();
-            }
           });
           fieldsListWrap.appendChild(btn);
         }
@@ -5478,6 +5818,10 @@ export class TemplatesSettingsPage {
         const token = `{{extra.${entry.key}}}`;
         const btn = createHtmlElement(this.doc, "button", {
           className: "ai-tpl-float-picker__option",
+          title: resolveVariableTooltip(token, {
+            steps: draft.steps,
+            fieldLabelMap,
+          }),
           attributes: {
             type: "button",
             "data-insert-extra": entry.key,
