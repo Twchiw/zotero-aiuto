@@ -2983,7 +2983,9 @@ export class TemplatesSettingsPage {
       });
       const concHintEl = createHtmlElement(this.doc, "div", {
         className: "ai-tpl-v2-chapter-inline-hint",
-        textContent: getString("settings-templates-step-concurrency-disabled-hint"),
+        textContent: getString(
+          "settings-templates-step-concurrency-disabled-hint",
+        ),
       });
       const chapterBar = createHtmlElement(this.doc, "div", {
         className: "ai-tpl-v2-chapter-bar",

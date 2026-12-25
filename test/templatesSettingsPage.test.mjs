@@ -2365,13 +2365,16 @@ test("Chapter loop card hides planningPrompt, labels prompts, folds preferences,
   );
 
   // Chapter title & step group title inputs both have clickable variable chips
-  const chapterTitleInput = container.querySelector("#setting-step-chapter-title-1");
+  const chapterTitleInput = container.querySelector(
+    "#setting-step-chapter-title-1",
+  );
   assert.ok(chapterTitleInput);
   chapterTitleInput.value = "## ";
   chapterTitleInput.selectionStart = 3;
   chapterTitleInput.selectionEnd = 3;
   const chapterTitleWrap = chapterTitleInput.parentNode;
-  const chapterTitleChipBtns = chapterTitleWrap.querySelectorAll(".ai-tpl-var-chip");
+  const chapterTitleChipBtns =
+    chapterTitleWrap.querySelectorAll(".ai-tpl-var-chip");
   assert.deepEqual(
     chapterTitleChipBtns.map((b) => b.textContent),
     [
@@ -2400,10 +2403,15 @@ test("Chapter loop card hides planningPrompt, labels prompts, folds preferences,
   secInput.selectionEnd = 0;
   secInput.parentNode.querySelectorAll(".ai-tpl-var-chip")[0].click();
   assert.equal(secInput.value, "{{stepName}}");
-  assert.equal(savedTemplates.at(-1).steps[1].sectionTitleTemplate, "{{stepName}}");
+  assert.equal(
+    savedTemplates.at(-1).steps[1].sectionTitleTemplate,
+    "{{stepName}}",
+  );
 
   // Single step section heading chip insertion
-  const singleSecInput = container.querySelector("#setting-step-section-title-0");
+  const singleSecInput = container.querySelector(
+    "#setting-step-section-title-0",
+  );
   assert.ok(singleSecInput);
   singleSecInput.value = "## ";
   singleSecInput.selectionStart = 3;
@@ -2412,7 +2420,9 @@ test("Chapter loop card hides planningPrompt, labels prompts, folds preferences,
   assert.equal(singleSecInput.value, "## {{date}}");
 
   // WriteNote titleTemplate variable chips
-  const noteTitleInput = container.querySelector("#setting-act-note-title-final-0");
+  const noteTitleInput = container.querySelector(
+    "#setting-act-note-title-final-0",
+  );
   assert.ok(noteTitleInput);
   noteTitleInput.value = "[AI] ";
   noteTitleInput.selectionStart = 5;
@@ -2442,8 +2452,13 @@ test("Chapter loop card hides planningPrompt, labels prompts, folds preferences,
 });
 
 test("Switching to chapter_loop initializes new defaults without planningPrompt and toggles concurrency visibility by contextPolicy", () => {
-  const { TemplatesSettingsPage, document, body, templatesStore, savedTemplates } =
-    loadPageModule();
+  const {
+    TemplatesSettingsPage,
+    document,
+    body,
+    templatesStore,
+    savedTemplates,
+  } = loadPageModule();
   const blankTpl = templatesStore.find((t) => t.id === "builtin-summary");
   blankTpl.steps[0].promptTemplate = "{{title}}\n\n{{abstract}}";
 
