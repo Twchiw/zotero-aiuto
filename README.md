@@ -1,4 +1,4 @@
-# zotero-aiuto
+# **Zotero Aiuto**
 
 面向 **Zotero 11** 的 TypeScript AI 文献处理插件，基于 [Zotero AI Butler](https://github.com/steven-jianhao-li/zotero-AI-Butler) 深度重构的独立分支，围绕**统一多模板处理流水线与自动化编排**构建。
 
@@ -13,9 +13,9 @@
 
 **语言 / Language**：简体中文 | [English](./README-EN.md)
 
-> **隐私说明**：本插件在本地运行，不提供模型代理服务，也不收集、存储或上传您的文献、笔记或密钥。所有 API 请求均由本地设备直接发往您配置的模型与解析服务商。
-
 ![zotero-aiuto 主窗口与多模板编辑器](./assets/images/zotero-aiuto-main-window.png)
+
+> **隐私说明**：本插件在本地运行，不提供模型代理服务，也不收集、存储或上传您的文献、笔记或密钥。所有 API 请求均由本地设备直接发往您配置的模型与解析服务商。
 
 ---
 
