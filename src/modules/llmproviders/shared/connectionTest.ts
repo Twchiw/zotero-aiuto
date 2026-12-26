@@ -11,7 +11,7 @@ export type ConnectionTestInput = {
   pdfBase64?: string;
 };
 
-export const CONNECTION_TEST_TEXT =
+const CONNECTION_TEST_TEXT =
   "Please respond with 'OK' to confirm connection.";
 
 // Thinking tokens share the output budget with the visible connection-test reply.
@@ -62,7 +62,7 @@ export function getConnectionTestInput(
   };
 }
 
-export function getConnectionTestModeLabel(mode: ConnectionTestMode): string {
+function getConnectionTestModeLabel(mode: ConnectionTestMode): string {
   return mode === "pdf-base64" ? "PDF Base64" : "Text";
 }
 
@@ -84,8 +84,4 @@ export function formatConnectionTestSuccess(options: {
       rawResponse,
     },
   });
-}
-
-export function formatProviderTimeout(ms: number): string {
-  return getString("provider-error-timeout", { args: { ms } });
 }

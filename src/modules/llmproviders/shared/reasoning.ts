@@ -45,7 +45,7 @@ export function isGPT6Model(model: string): boolean {
   return /^gpt-6(?:[.-]|$)/.test(openAIModelId(model));
 }
 
-export function isOpenAIReasoningModel(model: string): boolean {
+function isOpenAIReasoningModel(model: string): boolean {
   const id = openAIModelId(model);
   return (
     /^gpt-[56](?:[.-]|$)/.test(id) ||

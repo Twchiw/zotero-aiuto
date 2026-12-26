@@ -118,7 +118,6 @@ const protocols: TextProtocol[] = [
   "ollama",
 ];
 const providerIds = LLMEndpointManager.providerTypes();
-const multiPdfProviderIds = providerIds.filter((id) => id !== "ollama");
 
 describe("LLM completion", function () {
   describe("LLM completion parsing", function () {
@@ -438,30 +437,17 @@ describe("LLM completion", function () {
       });
     }
     for (const id of providerIds) {
-      for (const mode of ["summary", "chat", "multi"] as const) {
-        if (mode === "multi" && id === "ollama") continue;
+      for (const mode of ["summary", "chat"] as const) {
         const call = (options: LLMOptions): Promise<LLMProviderResult> => {
           const provider = ProviderRegistry.get(id)!;
           return mode === "summary"
             ? provider.generateSummary("paper", false, "task", options)
-            : mode === "chat"
-              ? provider.chat(
-                  "paper",
-                  false,
-                  [{ role: "user", content: "task" }],
-                  options,
-                )
-              : provider.generateMultiFileSummary!(
-                  [
-                    {
-                      filePath: "unused",
-                      displayName: "paper",
-                      base64Content: "YQ==",
-                    },
-                  ],
-                  "task",
-                  options,
-                );
+            : provider.chat(
+                "paper",
+                false,
+                [{ role: "user", content: "task" }],
+                options,
+              );
         };
         it(`${id} ${mode}: validates streams and reads final bytes even without progress`, async function () {
           currentProvider = id;
@@ -603,66 +589,6 @@ describe("LLM completion", function () {
           expect((error as LLMIncompleteError).response.finishReason).to.equal(
             "model_context_window_exceeded",
           );
-      });
-    }
-
-    for (const id of multiPdfProviderIds) {
-      it(`${id}: multi-PDF continuation preserves attachments, native assistant history, and output budget`, async function () {
-        currentProvider = id;
-        respond = (protocol, index) => ({
-          raw: events(
-            protocol,
-            index === 0 ? "first section" : " remaining section",
-            index === 0 ? "tokens" : "complete",
-          ).join(""),
-        });
-        const endpoint: LLMEndpoint = {
-          id: "multi-test",
-          name: "Fixture",
-          providerType: id,
-          enabled: true,
-          createdAt: "",
-          updatedAt: "",
-          apiUrl: optionsFor(id).apiUrl!,
-          apiKey: "mock-key",
-          model: "fixture",
-        };
-        LLMEndpointManager.saveEndpoints([endpoint]);
-        const response = await LLMService.generateWithEndpoint(endpoint.id, {
-          task: "summary",
-          prompt: "all sections",
-          content: {
-            kind: "pdf-files",
-            policy: "pdf-base64",
-            files: [
-              {
-                filePath: "unused",
-                displayName: "paper.pdf",
-                base64Content: "YQ==",
-              },
-            ],
-          },
-          generation: { maxOutputTokens: 1234 },
-          transport: { retry: false },
-        });
-        expect(response).to.include({
-          text: "first section remaining section",
-          completion: "complete",
-          continuationRounds: 1,
-          maxOutputTokens: 1234,
-        });
-        const history = (requests[1].body.messages ??
-          requests[1].body.input ??
-          requests[1].body.contents) as Array<{ role: string }>;
-        expect(
-          history.some(
-            (message) =>
-              message.role === "assistant" || message.role === "model",
-          ),
-        ).to.equal(true);
-        expect(JSON.stringify(requests[1].body))
-          .to.include("YQ==")
-          .and.include("first section");
       });
     }
 

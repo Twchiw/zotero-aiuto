@@ -15,8 +15,6 @@ import {
 import {
   providerMissingApiKey,
   providerMissingApiUrl,
-  providerNoPdfFiles,
-  providerNoPdfProcessed,
   providerRequestFailed,
 } from "./shared/localizedErrors";
 import {
@@ -325,96 +323,6 @@ export class OpenAIProvider implements ILlmProvider {
       requestBody: payloadStr,
       responseHeaders,
       responseBody: rawResponse,
-    });
-  }
-
-  /**
-   * 多文件摘要生成
-   * 使用 OpenAI Responses API 发送多个 PDF 文件
-   */
-  async generateMultiFileSummary(
-    pdfFiles: Array<{
-      filePath: string;
-      displayName: string;
-      base64Content?: string;
-    }>,
-    prompt: string,
-    options: LLMOptions,
-    onProgress?: ProgressCb,
-    history: ConversationMessage[] = [],
-  ): Promise<LLMProviderResult> {
-    const apiKey = (options.apiKey || "").trim();
-    const apiUrl = (options.apiUrl || "").trim();
-    const model = options.model?.trim() || modelDefaults.openaiApiModel;
-
-    if (!apiUrl) throw new Error(providerMissingApiUrl());
-    if (!apiKey) throw new Error(providerMissingApiKey());
-    if (pdfFiles.length === 0) throw new Error(providerNoPdfFiles());
-    throwIfAborted(options.abortSignal);
-
-    // 使用 Responses API
-    const responsesUrl = getResponsesUrl(apiUrl);
-
-    // 构建 input_file 部分
-    const fileParts: any[] = [];
-    for (let i = 0; i < pdfFiles.length; i++) {
-      const pdfFile = pdfFiles[i];
-      if (pdfFile.base64Content && pdfFile.base64Content.length > 0) {
-        fileParts.push({
-          type: "input_file",
-          filename: pdfFile.displayName || `document_${i + 1}.pdf`,
-          file_data: `data:application/pdf;base64,${pdfFile.base64Content}`,
-        });
-        ztoolkit.log(
-          `[zotero-aiuto] 添加 PDF 附件 (${i + 1}/${pdfFiles.length}): ${pdfFile.displayName}, base64 长度: ${pdfFile.base64Content.length}`,
-        );
-      } else {
-        ztoolkit.log(
-          `[zotero-aiuto] PDF 文件 ${pdfFile.displayName} 无 base64 内容，跳过`,
-        );
-      }
-    }
-
-    if (fileParts.length === 0) {
-      throw new Error(providerNoPdfProcessed());
-    }
-
-    ztoolkit.log(
-      `[zotero-aiuto] 准备发送 ${fileParts.length} 个 PDF 附件到 OpenAI`,
-    );
-
-    const input: any[] = [
-      {
-        role: "developer",
-        content: [{ type: "input_text", text: SYSTEM_ROLE_PROMPT }],
-      },
-      {
-        role: "user",
-        content: [{ type: "input_text", text: prompt }, ...fileParts],
-      },
-    ];
-
-    const payload = { model, input, stream: true } as any;
-    this.applyResponsesReasoning(payload, model, options);
-
-    Object.assign(payload, openAISamplingParams(model, options));
-    if (options.maxTokens !== undefined)
-      payload.max_output_tokens = options.maxTokens;
-    payload.input.push(...history);
-    return requestLLMText({
-      protocol: "responses",
-      provider: this.id,
-      url: responsesUrl,
-      headers: mergeRequestHeaders(
-        {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        options.customHeaders,
-      ),
-      payload,
-      options,
-      onProgress,
     });
   }
 

@@ -292,21 +292,6 @@ describe("Custom LLM request headers", function () {
                 streamedOptions,
               ),
           );
-          if (provider.generateMultiFileSummary) {
-            calls.push(() =>
-              provider.generateMultiFileSummary!(
-                [
-                  {
-                    filePath: "unused.pdf",
-                    displayName: "Test",
-                    base64Content: "JVBERi0K",
-                  },
-                ],
-                "Summarize.",
-                streamedOptions,
-              ),
-            );
-          }
         }
       }
       for (const call of calls) {

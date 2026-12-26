@@ -4,7 +4,7 @@ import {
 } from "./shared/generationParams";
 import modelDefaults from "../../utils/modelDefaults.json";
 import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
-import { ILlmProvider, PdfFileInfo } from "./ILlmProvider";
+import { ILlmProvider } from "./ILlmProvider";
 import {
   connectionTestTokenLimit,
   formatConnectionTestSuccess,
@@ -13,8 +13,6 @@ import {
 import {
   providerMissingApiKey,
   providerMissingApiUrl,
-  providerNoPdfFiles,
-  providerNoPdfProcessed,
   providerRequestFailed,
 } from "./shared/localizedErrors";
 import {
@@ -473,107 +471,6 @@ export class VolcanoArkProvider implements ILlmProvider {
     } catch {
       return "";
     }
-  }
-
-  /**
-   * 多文件摘要生成
-   * 使用 input_file 方式发送多个 PDF 文件
-   */
-  async generateMultiFileSummary(
-    pdfFiles: PdfFileInfo[],
-    prompt: string,
-    options: LLMOptions,
-    onProgress?: ProgressCb,
-    history: ConversationMessage[] = [],
-  ): Promise<LLMProviderResult> {
-    const baseUrl = (
-      options.apiUrl || "https://ark.cn-beijing.volces.com/api/v3/responses"
-    ).replace(/\/$/, "");
-    const apiKey = (options.apiKey || "").trim();
-    const model = options.model?.trim() || modelDefaults.volcanoArkModel;
-    const temperature = options.temperature ?? 0.7;
-    const maxTokens = options.maxTokens;
-
-    if (!baseUrl) throw new Error(providerMissingApiUrl("Volcano Ark"));
-    if (!apiKey) throw new Error(providerMissingApiKey("Volcano Ark"));
-    if (pdfFiles.length === 0) throw new Error(providerNoPdfFiles());
-    throwIfAborted(options.abortSignal);
-
-    // 如果 baseUrl 已经以 /responses 结尾，直接使用；否则追加
-    const endpoint = baseUrl.endsWith("/responses")
-      ? baseUrl
-      : `${baseUrl}/responses`;
-
-    // 构建 input_file 部分
-    const contentParts: any[] = [];
-
-    for (let i = 0; i < pdfFiles.length; i++) {
-      const pdfFile = pdfFiles[i];
-
-      if (pdfFile.base64Content && pdfFile.base64Content.length > 0) {
-        contentParts.push({
-          type: "input_file",
-          file_data: `data:application/pdf;base64,${pdfFile.base64Content}`,
-          filename: pdfFile.displayName || `document_${i + 1}.pdf`,
-        });
-        ztoolkit.log(
-          `[zotero-aiuto] 添加 PDF 附件 (${i + 1}/${pdfFiles.length}): ${pdfFile.displayName}, base64 长度: ${pdfFile.base64Content.length}`,
-        );
-      } else {
-        ztoolkit.log(
-          `[zotero-aiuto] PDF 文件 ${pdfFile.displayName} 无 base64 内容，跳过`,
-        );
-      }
-    }
-
-    if (contentParts.length === 0) {
-      throw new Error(providerNoPdfProcessed());
-    }
-
-    // 添加文本提示
-    contentParts.push({
-      type: "input_text",
-      text: prompt || "",
-    });
-
-    ztoolkit.log(
-      `[zotero-aiuto] 准备发送 ${contentParts.length - 1} 个 PDF 附件到火山引擎`,
-    );
-
-    const payload = {
-      model,
-      stream: true,
-      temperature,
-      max_output_tokens: maxTokens,
-      input: [
-        {
-          role: "system",
-          content: SYSTEM_ROLE_PROMPT,
-        },
-        {
-          role: "user",
-          content: contentParts,
-        },
-      ],
-    };
-
-    // 发送请求并处理流式响应
-    payload.input.push(...history);
-    return requestLLMText({
-      protocol: "responses",
-      provider: this.id,
-      url: endpoint,
-      headers: mergeRequestHeaders(
-        {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiKey}`,
-        },
-        options.customHeaders,
-      ),
-      payload: payload,
-      options,
-      onProgress,
-    });
   }
 }
 

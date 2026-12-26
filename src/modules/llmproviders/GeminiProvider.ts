@@ -14,8 +14,6 @@ import {
 import {
   providerMissingApiKey,
   providerMissingApiUrl,
-  providerNoPdfFiles,
-  providerNoPdfProcessed,
   providerRequestFailed,
   providerStreamUnexpectedEnd,
 } from "./shared/localizedErrors";
@@ -469,99 +467,6 @@ export class GeminiProvider implements ILlmProvider {
         { cause: error },
       );
     }
-  }
-
-  /**
-   * 多文件摘要生成
-   * 使用 inline_data 方式发送多个 PDF 文件
-   */
-  async generateMultiFileSummary(
-    pdfFiles: Array<{
-      filePath: string;
-      displayName: string;
-      base64Content?: string;
-    }>,
-    prompt: string,
-    options: LLMOptions,
-    onProgress?: ProgressCb,
-    history: ConversationMessage[] = [],
-  ): Promise<LLMProviderResult> {
-    const baseUrl = (
-      options.apiUrl || "https://generativelanguage.googleapis.com"
-    ).replace(/\/$/, "");
-    const apiKey = (options.apiKey || "").trim();
-    const model = options.model?.trim() || modelDefaults.geminiModel;
-
-    if (!baseUrl) throw new Error(providerMissingApiUrl("Gemini"));
-    if (!apiKey) throw new Error(providerMissingApiKey("Gemini"));
-    if (pdfFiles.length === 0) throw new Error(providerNoPdfFiles());
-    throwIfAborted(options.abortSignal);
-
-    // 构建 inline_data 部分
-    const fileParts: any[] = [];
-
-    for (let i = 0; i < pdfFiles.length; i++) {
-      const pdfFile = pdfFiles[i];
-
-      if (pdfFile.base64Content && pdfFile.base64Content.length > 0) {
-        // 直接使用已有的 base64 内容
-        fileParts.push({
-          inline_data: {
-            mime_type: "application/pdf",
-            data: pdfFile.base64Content,
-          },
-        });
-        ztoolkit.log(
-          `[zotero-aiuto] 添加 PDF 附件 (${i + 1}/${pdfFiles.length}): ${pdfFile.displayName}, base64 长度: ${pdfFile.base64Content.length}`,
-        );
-      } else {
-        ztoolkit.log(
-          `[zotero-aiuto] PDF 文件 ${pdfFile.displayName} 无 base64 内容，跳过`,
-        );
-      }
-    }
-
-    if (fileParts.length === 0) {
-      throw new Error(providerNoPdfProcessed());
-    }
-
-    ztoolkit.log(
-      `[zotero-aiuto] 准备发送 ${fileParts.length} 个 PDF 附件到 Gemini`,
-    );
-
-    // 构建请求
-    const endpoint = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-
-    const payload = {
-      generationConfig: geminiGenerationConfig(model, options),
-      contents: [
-        {
-          role: "user",
-          parts: [{ text: prompt || "" }, ...fileParts],
-        },
-      ],
-      systemInstruction: { parts: [{ text: SYSTEM_ROLE_PROMPT }] },
-    };
-
-    // 发送请求并处理流式响应
-    payload.contents.push(
-      ...history.map((message) => ({
-        role: message.role === "assistant" ? "model" : "user",
-        parts: [{ text: message.content }],
-      })),
-    );
-    return requestLLMText({
-      protocol: "gemini",
-      provider: this.id,
-      url: endpoint,
-      headers: mergeRequestHeaders(
-        { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        options.customHeaders,
-      ),
-      payload,
-      options,
-      onProgress,
-    });
   }
 }
 

@@ -1,9 +1,7 @@
 import { getString } from "../../../utils/locale";
 import type { LLMAbortSignal } from "../types";
 
-export const LLM_REQUEST_ABORT_MESSAGE = "LLM_REQUEST_ABORTED";
-
-export function getDefaultAbortMessage(): string {
+function getDefaultAbortMessage(): string {
   return getString("provider-error-aborted");
 }
 
@@ -16,7 +14,7 @@ export class LLMRequestAbortError extends Error {
   }
 }
 
-export function getAbortMessage(signal?: LLMAbortSignal): string {
+function getAbortMessage(signal?: LLMAbortSignal): string {
   const reason = signal?.reason;
   if (reason instanceof Error && reason.message) return reason.message;
   if (typeof reason === "string" && reason.trim()) return reason.trim();
@@ -91,22 +89,6 @@ export function raceAbortSignal(signal?: LLMAbortSignal): {
   // 竞速的另一侧胜出时不要留下未处理的拒绝。
   promise.catch(() => {});
   return { promise, dispose };
-}
-
-/** Release the caller even when an in-flight host operation ignores cancellation. */
-export async function waitWithAbort<T>(
-  operation: Promise<T>,
-  signal?: LLMAbortSignal,
-): Promise<T> {
-  if (!signal) return operation;
-  const abort = raceAbortSignal(signal);
-  try {
-    const result = await Promise.race([operation, abort.promise]);
-    throwIfAborted(signal);
-    return result;
-  } finally {
-    abort.dispose();
-  }
 }
 
 export function bindAbortSignal(

@@ -13,8 +13,6 @@ import {
 import {
   providerMissingApiKey,
   providerMissingApiUrl,
-  providerNoPdfFiles,
-  providerNoPdfProcessed,
   providerRequestFailed,
 } from "./shared/localizedErrors";
 import {
@@ -421,105 +419,6 @@ export class AnthropicProvider implements ILlmProvider {
       requestBody: payloadStr,
       responseHeaders,
       responseBody: rawResponse,
-    });
-  }
-
-  /**
-   * 多文件摘要生成
-   * 使用 Anthropic Messages API 发送多个 document 类型的 PDF 文件
-   */
-  async generateMultiFileSummary(
-    pdfFiles: Array<{
-      filePath: string;
-      displayName: string;
-      base64Content?: string;
-    }>,
-    prompt: string,
-    options: LLMOptions,
-    onProgress?: ProgressCb,
-    history: ConversationMessage[] = [],
-  ): Promise<LLMProviderResult> {
-    const baseUrl = (options.apiUrl || "https://api.anthropic.com").replace(
-      /\/$/,
-      "",
-    );
-    const apiKey = (options.apiKey || "").trim();
-    const model = options.model?.trim() || modelDefaults.anthropicModel;
-    const maxTokens = await getAnthropicMaxTokens(options);
-
-    if (!baseUrl) throw new Error(providerMissingApiUrl("Anthropic"));
-    if (!apiKey) throw new Error(providerMissingApiKey("Anthropic"));
-    if (pdfFiles.length === 0) throw new Error(providerNoPdfFiles());
-    throwIfAborted(options.abortSignal);
-
-    // 构建 document 部分
-    const documentParts: any[] = [];
-    for (let i = 0; i < pdfFiles.length; i++) {
-      const pdfFile = pdfFiles[i];
-      if (pdfFile.base64Content && pdfFile.base64Content.length > 0) {
-        documentParts.push({
-          type: "document",
-          source: {
-            type: "base64",
-            media_type: "application/pdf",
-            data: pdfFile.base64Content,
-          },
-        });
-        ztoolkit.log(
-          `[zotero-aiuto] 添加 PDF 附件 (${i + 1}/${pdfFiles.length}): ${pdfFile.displayName}, base64 长度: ${pdfFile.base64Content.length}`,
-        );
-      } else {
-        ztoolkit.log(
-          `[zotero-aiuto] PDF 文件 ${pdfFile.displayName} 无 base64 内容，跳过`,
-        );
-      }
-    }
-
-    if (documentParts.length === 0) {
-      throw new Error(providerNoPdfProcessed());
-    }
-
-    ztoolkit.log(
-      `[zotero-aiuto] 准备发送 ${documentParts.length} 个 PDF 附件到 Anthropic`,
-    );
-
-    const endpoint = `${baseUrl}/v1/messages`;
-
-    const payload = {
-      model,
-      max_tokens: maxTokens,
-      ...buildAnthropicTemperatureParam(model, options),
-      system: SYSTEM_ROLE_PROMPT,
-      messages: [
-        {
-          role: "user",
-          content: [{ type: "text", text: prompt }, ...documentParts],
-        },
-      ],
-      stream: true,
-    };
-
-    payload.messages.push(
-      ...history.map((message) => ({
-        role: message.role,
-        content: [{ type: "text", text: message.content }],
-      })),
-    );
-    return requestLLMText({
-      protocol: "anthropic",
-      provider: this.id,
-      url: endpoint,
-      headers: mergeRequestHeaders(
-        {
-          "Content-Type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": "2023-06-01",
-        },
-        options.customHeaders,
-      ),
-      payload: payload,
-      options,
-      onProgress,
     });
   }
 }

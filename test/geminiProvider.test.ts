@@ -88,19 +88,8 @@ describe("Gemini default requests (#464, #474)", function () {
       const messages = [{ role: "user" as const, content: "Summarize." }];
       await provider.generateSummary("text", false, "", options);
       await provider.chat("", false, messages, options);
-      await provider.generateMultiFileSummary(
-        [
-          {
-            filePath: "test.pdf",
-            displayName: "test.pdf",
-            base64Content: "JVBERg==",
-          },
-        ],
-        "",
-        options,
-      );
       await provider.testConnection(options);
-      expect(requests).to.have.length(4);
+      expect(requests).to.have.length(3);
       for (const request of requests) {
         expect(request.url).to.contain("/models/gemini-3.8-flash:");
         expect(request.generationConfig).to.have.property("maxOutputTokens");
@@ -111,8 +100,8 @@ describe("Gemini default requests (#464, #474)", function () {
         ...options,
         model: "my-existing-model",
       });
-      expect(requests[4].url).to.contain("/models/my-existing-model:");
-      expect(requests[4].generationConfig).to.deep.equal({
+      expect(requests[3].url).to.contain("/models/my-existing-model:");
+      expect(requests[3].generationConfig).to.deep.equal({
         temperature: 0.7,
         topP: 0.9,
         maxOutputTokens: 2048,

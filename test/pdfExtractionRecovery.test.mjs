@@ -523,29 +523,6 @@ test("an abort raised by the host getter is not swallowed as an empty PDF", asyn
   assert.equal(host.counters.indexes, 0);
 });
 
-test("explicit PDF attachment routing passes cancellation through extraction", async () => {
-  const host = routingHost();
-  const signal = { aborted: false };
-  let seenSignal;
-  host.PDFExtractor.extractTextFromAttachment = async (
-    _attachment,
-    receivedSignal,
-  ) => {
-    seenSignal = receivedSignal;
-    return "attachment text";
-  };
-  await host.LLMService.resolveContent(
-    {},
-    { kind: "pdf-attachment", attachment: host.attachment, policy: "text" },
-    [],
-    false,
-    undefined,
-    undefined,
-    signal,
-  );
-  assert.equal(seenSignal, signal);
-});
-
 test("modern host on-demand PDFWorker text keeps the no-index fast path", async () => {
   const host = extractionHost();
   let workerCalls = 0;

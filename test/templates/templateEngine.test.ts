@@ -234,7 +234,6 @@ describe("templateEngine", function () {
   let origChat: typeof LLMService.chat;
   let origChatWithEndpoint: typeof LLMService.chatWithEndpoint;
   let origExtract: typeof ContentExtractor.extractAnalyzableContentFromItem;
-  let origGetMode: typeof LLMService.getEffectivePdfProcessMode;
 
   beforeEach(function () {
     setPref("enablePdfSizeLimit", false);
@@ -245,8 +244,6 @@ describe("templateEngine", function () {
     origChat = LLMService.chat;
     origChatWithEndpoint = LLMService.chatWithEndpoint;
     origExtract = ContentExtractor.extractAnalyzableContentFromItem;
-    origGetMode = LLMService.getEffectivePdfProcessMode;
-    LLMService.getEffectivePdfProcessMode = () => "text";
   });
 
   afterEach(function () {
@@ -255,7 +252,6 @@ describe("templateEngine", function () {
     LLMService.chat = origChat;
     LLMService.chatWithEndpoint = origChatWithEndpoint;
     ContentExtractor.extractAnalyzableContentFromItem = origExtract;
-    LLMService.getEffectivePdfProcessMode = origGetMode;
     env.restore();
   });
 
@@ -838,15 +834,11 @@ describe("templateEngine", function () {
               apiUrl: "https://example.com",
               apiKey: "k",
               model: "m",
-              pdfProcessMode: "mineru",
               enabled: true,
               createdAt: "",
               updatedAt: "",
             } as ReturnType<typeof LLMEndpointManager.getEndpoint>)
           : undefined;
-      LLMService.getEffectivePdfProcessMode = (ep) => {
-        return ep?.pdfProcessMode === "mineru" ? "mineru" : "text";
-      };
       ContentExtractor.extractAnalyzableContentFromItem = async (
         _item,
         _preferBase64,

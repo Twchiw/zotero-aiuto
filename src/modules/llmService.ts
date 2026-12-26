@@ -10,7 +10,6 @@
 import { getString } from "../utils/locale";
 import modelDefaults from "../utils/modelDefaults.json";
 import { getPref } from "../utils/prefs";
-import { getConfiguredSummaryPrompt } from "../utils/prompts";
 import {
   applyOutputLanguageToConversation,
   applyOutputLanguageToPrompt,
@@ -19,15 +18,13 @@ import {
   LLMEndpointManager,
   type LLMEndpoint,
   type LLMEndpointProviderType,
-  type LLMPdfProcessMode,
 } from "./llmEndpointManager";
-import { ContentExtractor } from "./contentExtractor";
 import { EPUBExtractionError } from "./epubExtractor";
 import { PDFExtractor, PDFTextExtractionError } from "./pdfExtractor";
 import type { TaskProgressMeta } from "./taskQueue";
 import { ProviderRegistry } from "./llmproviders/ProviderRegistry";
 import "./llmproviders";
-import type { ILlmProvider, PdfFileInfo } from "./llmproviders/ILlmProvider";
+import type { ILlmProvider } from "./llmproviders/ILlmProvider";
 import {
   connectionTestTokenLimit,
   type ConnectionTestMode,
@@ -62,66 +59,18 @@ import type {
 
 export type LLMTask = "summary" | "custom";
 
-export type LLMContentPolicy = "auto" | "text" | "pdf-base64" | "mineru";
-export type LLMAttachmentMode = "default" | "all";
-
 export type LLMTextContent = {
   kind: "text";
   text: string;
-  policy?: LLMContentPolicy;
-};
-
-export type LLMZoteroItemContent = {
-  kind: "zotero-item";
-  item: Zotero.Item;
-  policy?: LLMContentPolicy;
-  attachmentMode?: LLMAttachmentMode;
-  maxAttachments?: number;
-  /** False prevents extraction from creating notes, attachments, or external files. */
-  persistExtractedContent?: boolean;
-  /** Single-item chat preload. Recheck the mode on every routed attempt. */
-  preloaded?: { mode: LLMPdfProcessMode; content: string; isBase64: boolean };
-};
-
-export type LLMPdfAttachmentContent = {
-  kind: "pdf-attachment";
-  item?: Zotero.Item;
-  attachment: Zotero.Item;
-  policy?: LLMContentPolicy;
-};
-
-export type LLMAnalyzableAttachmentContent = {
-  kind: "analyzable-attachment";
-  item?: Zotero.Item;
-  attachment: Zotero.Item;
-  policy?: LLMContentPolicy;
-};
-
-export type LLMPdfFileInput = PdfFileInfo & {
-  textContent?: string;
-};
-
-export type LLMPdfFilesContent = {
-  kind: "pdf-files";
-  files: LLMPdfFileInput[];
-  policy?: LLMContentPolicy;
-  maxAttachments?: number;
 };
 
 type LLMInlineContent = {
   kind: "inline";
   content: string;
   isBase64: boolean;
-  policy?: LLMContentPolicy;
 };
 
-export type LLMContentInput =
-  | LLMTextContent
-  | LLMZoteroItemContent
-  | LLMPdfAttachmentContent
-  | LLMAnalyzableAttachmentContent
-  | LLMPdfFilesContent
-  | LLMInlineContent;
+export type LLMContentInput = LLMTextContent | LLMInlineContent;
 
 export type LLMGenerationOptions = {
   systemPrompt?: string;
@@ -181,20 +130,11 @@ export type LLMChatRequest = {
   onProgress?: ProgressCb;
 };
 
-type ResolvedSingleContent = {
-  mode: "single";
+type ResolvedContent = {
   content: string;
   isBase64: boolean;
   warnings: string[];
 };
-
-type ResolvedMultiFileContent = {
-  mode: "multi-file";
-  files: PdfFileInfo[];
-  warnings: string[];
-};
-
-type ResolvedContent = ResolvedSingleContent | ResolvedMultiFileContent;
 
 type ResolvedProvider = {
   id: string;
@@ -322,14 +262,6 @@ export class LLMService {
     return { id: providerId, impl, endpoint };
   }
 
-  static getCurrentProvider(): ILlmProvider | null {
-    try {
-      return this.resolveProvider().impl;
-    } catch {
-      return null;
-    }
-  }
-
   static getProviderCapabilities(
     provider: ILlmProvider,
   ): LLMProviderCapabilities {
@@ -339,24 +271,10 @@ export class LLMService {
       supportsText: true,
       supportsStreaming: true,
       supportsPdfBase64: true,
-      maxPdfFiles:
-        typeof provider.generateMultiFileSummary === "function" ? 8 : 1,
+      maxPdfFiles: 1,
       supportsSystemPrompt: true,
       supportedParams: ["temperature", "topP", "maxTokens", "stream"],
     };
-  }
-
-  static getEffectivePdfProcessMode(endpoint?: LLMEndpoint): LLMPdfProcessMode {
-    if (endpoint) {
-      return LLMEndpointManager.getEffectivePdfProcessMode(endpoint);
-    }
-
-    try {
-      const activeEndpoint = LLMEndpointManager.prepareRoute().endpoints[0];
-      return LLMEndpointManager.getEffectivePdfProcessMode(activeEndpoint);
-    } catch {
-      return LLMEndpointManager.getGlobalPdfProcessMode();
-    }
   }
 
   static buildOptions(
@@ -442,13 +360,8 @@ export class LLMService {
     return { ...common, ...(extra || {}) };
   }
 
-  static getLLMOptions(): LLMOptions {
-    const { endpoint } = this.resolveProvider();
-    return this.buildOptions(endpoint);
-  }
-
   static async generate(request: LLMGenerateRequest): Promise<LLMResponse> {
-    const prompt = request.prompt ?? this.getDefaultPrompt();
+    const prompt = request.prompt ?? "";
     return this.runGenerateWithEndpointRouting(request, prompt);
   }
 
@@ -457,12 +370,8 @@ export class LLMService {
     request: LLMGenerateRequest,
   ): Promise<LLMResponse> {
     const endpoint = this.getRunnableEndpoint(endpointId);
-    const prompt = request.prompt ?? this.getDefaultPrompt();
+    const prompt = request.prompt ?? "";
     return this.runGenerateWithFixedEndpoint(endpoint, request, prompt);
-  }
-
-  static async generateText(request: LLMGenerateRequest): Promise<string> {
-    return (await this.generate(request)).text;
   }
 
   static async chat(request: LLMChatRequest): Promise<LLMResponse> {
@@ -493,20 +402,9 @@ export class LLMService {
     return this.runChatWithFixedEndpoint(endpoint, request);
   }
 
-  static async chatText(request: LLMChatRequest): Promise<string> {
-    return (await this.chat(request)).text;
-  }
-
   static async testConnection(): Promise<string> {
     const { impl, endpoint } = this.resolveProvider();
     const options = this.buildConnectionTestOptions(impl, endpoint);
-    return impl.testConnection(options);
-  }
-
-  static async testConnectionWithKey(apiKey: string): Promise<string> {
-    const { impl, endpoint } = this.resolveProvider();
-    const options = this.buildConnectionTestOptions(impl, endpoint);
-    options.apiKey = apiKey;
     return impl.testConnection(options);
   }
 
@@ -548,19 +446,6 @@ export class LLMService {
     const provider = this.getProviderForEndpoint(endpoint);
     const options = this.buildConnectionTestOptions(provider, endpoint);
     return provider.testConnection(options);
-  }
-
-  static endpointSupportsMultiFile(endpoint: LLMEndpoint): boolean {
-    const provider = this.getProviderForEndpoint(endpoint);
-    return (
-      this.getProviderCapabilities(provider).maxPdfFiles > 1 &&
-      typeof provider.generateMultiFileSummary === "function"
-    );
-  }
-
-  static endpointSupportsPdfBase64(endpoint: LLMEndpoint): boolean {
-    const provider = this.getProviderForEndpoint(endpoint);
-    return this.getProviderCapabilities(provider).supportsPdfBase64;
   }
 
   private static getRunnableEndpoint(endpointId: string): LLMEndpoint {
@@ -803,26 +688,6 @@ export class LLMService {
     );
   }
 
-  private static async autoContinueMultiFileSummary(
-    provider: ILlmProvider,
-    files: PdfFileInfo[],
-    prompt: string,
-    initial: LLMProviderResult,
-    options: LLMOptions,
-    onProgress?: ProgressCb,
-  ) {
-    return this.continueResult(
-      initial,
-      options,
-      (text) =>
-        provider.generateMultiFileSummary!(files, prompt, options, undefined, [
-          { role: "assistant", content: text },
-          { role: "user", content: this.buildContinuationPrompt(prompt) },
-        ]),
-      onProgress,
-    );
-  }
-
   private static async waitBeforeRetry(
     error: Error,
     attempt: number,
@@ -938,19 +803,8 @@ export class LLMService {
     });
     throwIfAborted(request.transport?.abortSignal);
     const resolved = await this.resolveContent(
-      provider,
       request.content,
       warnings,
-      true,
-      endpoint,
-      request.transport?.onStatus
-        ? (message, progress, meta) =>
-            request.transport?.onStatus?.({
-              ...(meta || {}),
-              message,
-              progress,
-            })
-        : undefined,
       request.transport?.abortSignal,
     );
     throwIfAborted(request.transport?.abortSignal);
@@ -985,73 +839,35 @@ export class LLMService {
       detail: getString("progress-llm-waiting-detail"),
     });
     let result: LLMProviderResult;
-    if (resolved.mode === "multi-file") {
-      if (typeof provider.generateMultiFileSummary !== "function") {
-        throw new Error(
-          getString("llm-error-provider-multi-file-unsupported", {
-            args: { provider: endpoint.providerType },
-          }),
-        );
+    try {
+      result = await provider.generateSummary(
+        resolved.content,
+        resolved.isBase64,
+        prompt,
+        options,
+        progressProxy,
+      );
+      const continued = await this.autoContinueSummaryText(
+        provider,
+        resolved.content,
+        resolved.isBase64,
+        prompt,
+        result,
+        options,
+        progressProxy,
+      );
+      result = continued.result;
+      this.appendAutoContinuationWarning(
+        warnings,
+        continued.rounds,
+        continued.result,
+      );
+    } catch (error: unknown) {
+      if (error instanceof LLMIncompleteError) throw error;
+      if (isAbortError(error, options.abortSignal)) {
+        throw normalizeAbortError(error, options.abortSignal);
       }
-      try {
-        result = await provider.generateMultiFileSummary!(
-          resolved.files,
-          prompt,
-          options,
-          progressProxy,
-        );
-        const continued = await this.autoContinueMultiFileSummary(
-          provider,
-          resolved.files,
-          prompt,
-          result,
-          options,
-          progressProxy,
-        );
-        result = continued.result;
-        this.appendAutoContinuationWarning(
-          warnings,
-          continued.rounds,
-          continued.result,
-        );
-      } catch (error: unknown) {
-        if (error instanceof LLMIncompleteError) throw error;
-        if (isAbortError(error, options.abortSignal)) {
-          throw normalizeAbortError(error, options.abortSignal);
-        }
-        throw this.toApiCallError(endpoint, error);
-      }
-    } else {
-      try {
-        result = await provider.generateSummary(
-          resolved.content,
-          resolved.isBase64,
-          prompt,
-          options,
-          progressProxy,
-        );
-        const continued = await this.autoContinueSummaryText(
-          provider,
-          resolved.content,
-          resolved.isBase64,
-          prompt,
-          result,
-          options,
-          progressProxy,
-        );
-        result = continued.result;
-        this.appendAutoContinuationWarning(
-          warnings,
-          continued.rounds,
-          continued.result,
-        );
-      } catch (error: unknown) {
-        if (error instanceof LLMIncompleteError) throw error;
-        if (isAbortError(error, options.abortSignal)) {
-          throw normalizeAbortError(error, options.abortSignal);
-        }
-        throw this.toApiCallError(endpoint, error);
-      }
+      throw this.toApiCallError(endpoint, error);
     }
     this.assertCompleteResult(result, endpoint, options, warnings);
     request.transport?.onStatus?.({
@@ -1131,25 +947,11 @@ export class LLMService {
     });
     throwIfAborted(request.transport?.abortSignal);
     const resolved = await this.resolveContent(
-      provider,
       request.content,
       warnings,
-      false,
-      endpoint,
-      request.transport?.onStatus
-        ? (message, progress, meta) =>
-            request.transport?.onStatus?.({
-              ...(meta || {}),
-              message,
-              progress,
-            })
-        : undefined,
       request.transport?.abortSignal,
     );
     throwIfAborted(request.transport?.abortSignal);
-    if (resolved.mode !== "single") {
-      throw new Error(getString("llm-error-chat-multi-file-unsupported"));
-    }
     const options = this.buildOptions(
       endpoint,
       request.generation,
@@ -1335,392 +1137,20 @@ export class LLMService {
   }
 
   private static async resolveContent(
-    provider: ILlmProvider,
     input: LLMContentInput,
     warnings: string[],
-    allowMultiFile: boolean,
-    endpoint?: LLMEndpoint,
-    statusCallback?: (
-      message: string,
-      progress: number,
-      meta?: TaskProgressMeta,
-    ) => void,
     abortSignal?: LLMAbortSignal,
   ): Promise<ResolvedContent> {
     throwIfAborted(abortSignal);
     if (input.kind === "text") {
-      return { mode: "single", content: input.text, isBase64: false, warnings };
-    }
-
-    if (input.kind === "inline") {
-      return {
-        mode: "single",
-        content: input.isBase64
-          ? input.content
-          : this.normalizeText(input.content),
-        isBase64: input.isBase64,
-        warnings,
-      };
-    }
-
-    const capabilities = this.getProviderCapabilities(provider);
-    const policy = this.choosePolicy(input.policy, capabilities, endpoint);
-
-    if (input.kind === "zotero-item") {
-      const cached = input.preloaded;
-      if (
-        !allowMultiFile &&
-        cached?.content &&
-        cached.mode === (policy === "pdf-base64" ? "base64" : policy) &&
-        (!cached.isBase64 || policy === "pdf-base64")
-      ) {
-        return {
-          mode: "single",
-          content: cached.isBase64
-            ? cached.content
-            : this.normalizeText(cached.content),
-          isBase64: cached.isBase64,
-          warnings,
-        };
-      }
-      return this.resolveZoteroItemContent(
-        provider,
-        input,
-        policy,
-        capabilities,
-        warnings,
-        allowMultiFile,
-        statusCallback,
-        abortSignal,
-      );
-    }
-
-    if (input.kind === "pdf-attachment") {
-      return this.resolvePdfAttachmentContent(
-        input,
-        policy,
-        warnings,
-        statusCallback,
-        abortSignal,
-      );
-    }
-
-    if (input.kind === "analyzable-attachment") {
-      return this.resolveAnalyzableAttachmentContent(
-        input,
-        policy,
-        warnings,
-        statusCallback,
-        abortSignal,
-      );
-    }
-
-    return this.resolvePdfFilesContent(
-      provider,
-      input,
-      policy,
-      capabilities,
-      warnings,
-      allowMultiFile,
-    );
-  }
-
-  private static choosePolicy(
-    requestedPolicy: LLMContentPolicy | undefined,
-    _capabilities: LLMProviderCapabilities,
-    endpoint?: LLMEndpoint,
-  ): LLMContentPolicy {
-    const rawMode = (
-      requestedPolicy || LLMEndpointManager.getEffectivePdfProcessMode(endpoint)
-    )
-      .trim()
-      .toLowerCase();
-    let policy: LLMContentPolicy;
-    if (rawMode === "text") policy = "text";
-    else if (rawMode === "mineru") policy = "mineru";
-    else if (rawMode === "auto") policy = "pdf-base64";
-    else {
-      policy = "pdf-base64";
-    }
-
-    return policy;
-  }
-
-  private static async resolveZoteroItemContent(
-    provider: ILlmProvider,
-    input: LLMZoteroItemContent,
-    policy: LLMContentPolicy,
-    capabilities: LLMProviderCapabilities,
-    warnings: string[],
-    allowMultiFile: boolean,
-    statusCallback?: (
-      message: string,
-      progress: number,
-      meta?: TaskProgressMeta,
-    ) => void,
-    abortSignal?: LLMAbortSignal,
-  ): Promise<ResolvedContent> {
-    const attachmentMode =
-      input.attachmentMode ||
-      (getPref("pdfAttachmentMode") as string) ||
-      "default";
-    const maxAttachments = Math.max(input.maxAttachments || Infinity, 1);
-    const pdfAttachments = await PDFExtractor.getAllPdfAttachments(input.item);
-    throwIfAborted(abortSignal);
-    const hasPdf = pdfAttachments.length > 0;
-
-    if (!hasPdf) {
-      const textContent =
-        await ContentExtractor.extractAnalyzableContentFromItem(
-          input.item,
-          false,
-          policy === "mineru" ? "mineru" : "text",
-          statusCallback,
-          { persist: input.persistExtractedContent, abortSignal },
-        );
-      if (textContent.kind === "web-snapshot") {
-        warnings.push(getString("llm-warning-web-snapshot-used"));
-      } else if (textContent.kind === "epub") {
-        warnings.push(getString("llm-warning-epub-used"));
-      }
-      return {
-        mode: "single",
-        content: this.normalizeText(textContent.content),
-        isBase64: false,
-        warnings,
-      };
-    }
-
-    if (allowMultiFile && policy === "pdf-base64" && attachmentMode === "all") {
-      if (pdfAttachments.length > 1) {
-        if (
-          capabilities.maxPdfFiles <= 1 ||
-          typeof provider.generateMultiFileSummary !== "function"
-        ) {
-          throw new Error(getString("llm-error-multi-pdf-unsupported"));
-        }
-
-        const limit = Math.min(maxAttachments, capabilities.maxPdfFiles);
-        const selected = pdfAttachments.slice(0, limit);
-        if (pdfAttachments.length > selected.length) {
-          warnings.push(
-            getString("llm-warning-pdf-provider-limit", {
-              args: { count: selected.length },
-            }),
-          );
-        }
-        const files = await Promise.all(
-          selected.map(async (pdf, index) => {
-            const filePath =
-              await PDFExtractor.ensurePdfAttachmentAvailable(pdf);
-            return {
-              filePath: filePath || "",
-              displayName:
-                String(pdf.getField("title") || "").trim() ||
-                "PDF-" + (index + 1),
-              base64Content:
-                await PDFExtractor.extractBase64FromAttachment(pdf),
-            };
-          }),
-        );
-        return { mode: "multi-file", files, warnings };
-      }
-    }
-
-    if (policy === "pdf-base64") {
-      const content = await PDFExtractor.extractBase64FromItem(
-        input.item,
-        statusCallback,
-        abortSignal,
-      );
-      return { mode: "single", content, isBase64: true, warnings };
-    }
-
-    if (attachmentMode === "all") {
-      const selected = pdfAttachments.slice(0, maxAttachments);
-      const parts = await Promise.all(
-        selected.map(async (pdf, index) => {
-          const title =
-            String(pdf.getField("title") || "").trim() || "PDF-" + (index + 1);
-          const text = await PDFExtractor.extractTextFromAttachment(
-            pdf,
-            abortSignal,
-          );
-          return "\n\n=== " + title + " ===\n" + this.normalizeText(text);
-        }),
-      );
-      return {
-        mode: "single",
-        content: this.normalizeText(parts.join("\n")),
-        isBase64: false,
-        warnings,
-      };
-    }
-
-    const text = await PDFExtractor.extractTextFromItem(
-      input.item,
-      policy,
-      statusCallback,
-      { persist: input.persistExtractedContent, abortSignal },
-    );
-    return {
-      mode: "single",
-      content: this.normalizeText(text),
-      isBase64: false,
-      warnings,
-    };
-  }
-
-  private static async resolvePdfAttachmentContent(
-    input: LLMPdfAttachmentContent,
-    policy: LLMContentPolicy,
-    warnings: string[],
-    statusCallback?: (
-      message: string,
-      progress: number,
-      meta?: TaskProgressMeta,
-    ) => void,
-    abortSignal?: LLMAbortSignal,
-  ): Promise<ResolvedContent> {
-    if (policy === "pdf-base64") {
-      const content = await PDFExtractor.extractBase64FromAttachment(
-        input.attachment,
-      );
-      return { mode: "single", content, isBase64: true, warnings };
-    }
-
-    const text =
-      policy === "mineru" && input.item
-        ? await PDFExtractor.extractTextFromItem(
-            input.item,
-            "mineru",
-            statusCallback,
-            { abortSignal },
-          )
-        : await PDFExtractor.extractTextFromAttachment(
-            input.attachment,
-            abortSignal,
-          );
-    return {
-      mode: "single",
-      content: this.normalizeText(text),
-      isBase64: false,
-      warnings,
-    };
-  }
-
-  private static async resolveAnalyzableAttachmentContent(
-    input: LLMAnalyzableAttachmentContent,
-    policy: LLMContentPolicy,
-    warnings: string[],
-    statusCallback?: (
-      message: string,
-      progress: number,
-      meta?: TaskProgressMeta,
-    ) => void,
-    abortSignal?: LLMAbortSignal,
-  ): Promise<ResolvedContent> {
-    if (PDFExtractor.isPdfAttachment(input.attachment)) {
-      return this.resolvePdfAttachmentContent(
-        {
-          kind: "pdf-attachment",
-          item: input.item,
-          attachment: input.attachment,
-          policy: input.policy,
-        },
-        policy,
-        warnings,
-        statusCallback,
-        abortSignal,
-      );
-    }
-
-    if (policy === "pdf-base64") {
-      warnings.push(getString("llm-warning-attachment-as-text"));
-    }
-
-    const text = await ContentExtractor.extractTextFromAnalyzableAttachment(
-      input.attachment,
-      abortSignal,
-    );
-    return {
-      mode: "single",
-      content: this.normalizeText(text),
-      isBase64: false,
-      warnings,
-    };
-  }
-
-  private static resolvePdfFilesContent(
-    provider: ILlmProvider,
-    input: LLMPdfFilesContent,
-    policy: LLMContentPolicy,
-    capabilities: LLMProviderCapabilities,
-    warnings: string[],
-    allowMultiFile: boolean,
-  ): ResolvedContent {
-    if (
-      allowMultiFile &&
-      policy === "pdf-base64" &&
-      capabilities.maxPdfFiles > 1 &&
-      typeof provider.generateMultiFileSummary === "function"
-    ) {
-      const limit = Math.min(
-        input.maxAttachments || Infinity,
-        capabilities.maxPdfFiles,
-      );
-      const files = input.files.slice(0, limit);
-      if (files.length < input.files.length) {
-        warnings.push(
-          getString("llm-warning-pdf-provider-limit", {
-            args: { count: files.length },
-          }),
-        );
-      }
-      return { mode: "multi-file", files, warnings };
-    }
-
-    const first = input.files[0];
-    if (!first) throw new Error(getString("llm-error-no-pdf-content"));
-
-    if (
-      policy === "pdf-base64" &&
-      input.files.length > 1 &&
-      (!allowMultiFile ||
-        capabilities.maxPdfFiles <= 1 ||
-        typeof provider.generateMultiFileSummary !== "function")
-    ) {
-      throw new Error(getString("llm-error-multi-pdf-unsupported"));
-    }
-
-    if (policy === "pdf-base64" && first.base64Content) {
-      return {
-        mode: "single",
-        content: first.base64Content,
-        isBase64: true,
-        warnings,
-      };
-    }
-
-    if (policy === "pdf-base64") {
-      throw new Error(getString("llm-error-missing-uploadable-pdf"));
-    }
-
-    const textParts = input.files
-      .map((file) =>
-        file.textContent
-          ? `\n\n=== ${file.displayName} ===\n${file.textContent}`
-          : "",
-      )
-      .filter((part) => part.trim().length > 0);
-    if (textParts.length === 0) {
-      throw new Error(getString("llm-error-missing-text-or-pdf"));
+      return { content: input.text, isBase64: false, warnings };
     }
 
     return {
-      mode: "single",
-      content: this.normalizeText(textParts.join("\n")),
-      isBase64: false,
+      content: input.isBase64
+        ? input.content
+        : this.normalizeText(input.content),
+      isBase64: input.isBase64,
       warnings,
     };
   }
@@ -1739,7 +1169,7 @@ export class LLMService {
       { stream: false },
       {
         vendorOptions: {
-          connectionTestMode: this.getConnectionTestMode(provider, endpoint),
+          connectionTestMode: this.getConnectionTestMode(provider),
         },
       },
     );
@@ -1751,19 +1181,11 @@ export class LLMService {
 
   private static getConnectionTestMode(
     provider: ILlmProvider,
-    endpoint?: LLMEndpoint,
   ): ConnectionTestMode {
-    const policy = this.choosePolicy(
-      undefined,
-      this.getProviderCapabilities(provider),
-      endpoint,
-    );
-    return policy === "pdf-base64" ? "pdf-base64" : "text";
-  }
-
-  private static getDefaultPrompt(): string {
-    const saved = (getPref("summaryPrompt") as string) || "";
-    return getConfiguredSummaryPrompt(saved);
+    return getPref("newTemplatePdfProcessMode") === "base64" &&
+      this.getProviderCapabilities(provider).supportsPdfBase64
+      ? "pdf-base64"
+      : "text";
   }
 
   private static notifyError(message: string): void {

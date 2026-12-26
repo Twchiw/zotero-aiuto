@@ -149,7 +149,7 @@ describe("OpenAI-compatible token limits and reasoning (#438)", function () {
     }
 
     for (const stream of [false, true]) {
-      it(`${model}: summaries, chats and multiple PDFs use the same limit (stream=${stream})`, async function () {
+      it(`${model}: summaries and chats use the same limit (stream=${stream})`, async function () {
         const configured = { ...options, model, stream };
         const operations = [
           () =>
@@ -164,8 +164,6 @@ describe("OpenAI-compatible token limits and reasoning (#438)", function () {
           () => provider.chat("text", false, conversation, configured),
           () =>
             provider.chat(pdf.base64Content, true, conversation, configured),
-          () =>
-            provider.generateMultiFileSummary([pdf], "Summarize.", configured),
         ];
         for (const operation of operations) {
           const result = await operation();

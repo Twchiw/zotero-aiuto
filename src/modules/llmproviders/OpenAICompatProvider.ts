@@ -7,8 +7,6 @@ import {
 import {
   providerMissingApiKey,
   providerMissingApiUrl,
-  providerNoPdfFiles,
-  providerNoPdfProcessed,
   providerRequestFailed,
 } from "./shared/localizedErrors";
 import {
@@ -388,85 +386,6 @@ export class OpenAICompatProvider implements ILlmProvider {
       requestBody: payloadStr,
       responseHeaders,
       responseBody: rawResponse,
-    });
-  }
-
-  /**
-   * 多文件摘要生成
-   * 使用 OpenAI 兼容 Chat Completions 格式发送多个 PDF 文件
-   */
-  async generateMultiFileSummary(
-    pdfFiles: Array<{
-      filePath: string;
-      displayName: string;
-      base64Content?: string;
-    }>,
-    prompt: string,
-    options: LLMOptions,
-    onProgress?: ProgressCb,
-    history: ConversationMessage[] = [],
-  ): Promise<LLMProviderResult> {
-    const { apiUrl, apiKey } = this.ensureUrlAndKey(options);
-    const model = this.resolveModel(options, apiUrl);
-    throwIfAborted(options.abortSignal);
-
-    if (pdfFiles.length === 0) throw new Error(providerNoPdfFiles());
-
-    // 构建 Chat Completions file 部分（使用 PDF data URI）
-    const fileParts: any[] = [];
-    for (let i = 0; i < pdfFiles.length; i++) {
-      const pdfFile = pdfFiles[i];
-      if (pdfFile.base64Content && pdfFile.base64Content.length > 0) {
-        fileParts.push(
-          this.buildPdfFilePart(
-            pdfFile.base64Content,
-            pdfFile.displayName || `document_${i + 1}.pdf`,
-          ),
-        );
-        ztoolkit.log(
-          `[zotero-aiuto] 添加 PDF 附件 (${i + 1}/${pdfFiles.length}): ${pdfFile.displayName}, base64 长度: ${pdfFile.base64Content.length}`,
-        );
-      } else {
-        ztoolkit.log(
-          `[zotero-aiuto] PDF 文件 ${pdfFile.displayName} 无 base64 内容，跳过`,
-        );
-      }
-    }
-
-    if (fileParts.length === 0) {
-      throw new Error(providerNoPdfProcessed());
-    }
-
-    ztoolkit.log(
-      `[zotero-aiuto] 准备发送 ${fileParts.length} 个 PDF 附件到 OpenAI 兼容接口`,
-    );
-
-    const messages: Array<{
-      role: "system" | "user" | "assistant";
-      content: any;
-    }> = [];
-    messages.push({ role: "system", content: SYSTEM_ROLE_PROMPT });
-    messages.push({
-      role: "user",
-      content: [{ type: "text", text: prompt }, ...fileParts],
-    });
-
-    const payload = {
-      model,
-      messages,
-      stream: true,
-      ...compatibleChatParams(model, options),
-    } as any;
-
-    payload.messages.push(...history);
-    return requestLLMText({
-      protocol: "chat",
-      provider: this.id,
-      url: apiUrl,
-      headers: this.buildHeaders(apiKey, options.customHeaders),
-      payload: payload,
-      options,
-      onProgress,
     });
   }
 }

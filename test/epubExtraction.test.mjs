@@ -401,28 +401,6 @@ test("the oldest EPUB is available to scanning and read as text under every PDF 
   }
 });
 
-test("LLM content routing uses EPUB text for item and attachment requests under all policies", async () => {
-  const h = extractionHost();
-  const provider = {
-    capabilities: { supportsPdfBase64: true, maxPdfFiles: 1 },
-  };
-  for (const policy of ["pdf-base64", "text", "mineru"]) {
-    for (const kind of ["zotero-item", "analyzable-attachment"]) {
-      const warnings = [];
-      const result = await h.LLMService.resolveContent(
-        provider,
-        { kind, item: h.item, attachment: h.book, policy },
-        warnings,
-        true,
-      );
-      assert.equal(result.isBase64, false);
-      assert.match(result.content, /First chapter.*Second chapter/);
-      if (kind === "zotero-item")
-        assert.ok(warnings.includes("llm-warning-epub-used"));
-    }
-  }
-});
-
 test("EPUB extraction failures do not rotate endpoints or masquerade as API failures", async () => {
   const h = extractionHost();
   h.state.readError = new Error("Invalid spine");

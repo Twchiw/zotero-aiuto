@@ -16,32 +16,8 @@ export function providerHttpRequestFailed(status: number | string): string {
   return getString("provider-error-http-request-failed", { args: { status } });
 }
 
-export function providerNoPdfFiles(): string {
-  return getString("provider-error-no-pdf-files");
-}
-
-export function providerNoPdfProcessed(): string {
-  return getString("provider-error-no-pdf-processed");
-}
-
 export function providerRequestFailed(provider: string): string {
   return getString("provider-error-request-failed", { args: { provider } });
-}
-
-export function providerStreamParseFailed(provider: string): string {
-  return getString("provider-error-stream-parse-failed", {
-    args: { provider },
-  });
-}
-
-export function providerStreamTruncated(provider: string): string {
-  return getString("provider-error-stream-truncated", { args: { provider } });
-}
-
-export function providerStreamMissingDone(provider: string): string {
-  return getString("provider-error-stream-missing-done", {
-    args: { provider },
-  });
 }
 
 export function providerStreamUnexpectedEnd(
