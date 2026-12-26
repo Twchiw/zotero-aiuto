@@ -33,9 +33,12 @@ pref("__prefsPrefix__.mineruModelVersion", "vlm");
 pref("__prefsPrefix__.mineruSaveMarkdown", false);
 pref("__prefsPrefix__.mineruSaveAsAttachment", true);
 pref("__prefsPrefix__.mineruFileNameMode", "citationKey-title");
+pref("__prefsPrefix__.mineruMaxImages", 20);
 
 // ==================== 提示词配置 ====================
+pref("__prefsPrefix__.globalSystemPrompt", "");
 pref("__prefsPrefix__.outputLanguage", "");
+pref("__prefsPrefix__.maxTextChars", 500000);
 
 // ==================== 任务队列配置 ====================
 pref("__prefsPrefix__.taskQueue", "");

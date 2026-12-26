@@ -56,7 +56,10 @@ const EXPORT_PREF_KEYS: readonly PrefKey[] = [
   "mineruSaveMarkdown",
   "mineruSaveAsAttachment",
   "mineruFileNameMode",
+  "mineruMaxImages",
+  "globalSystemPrompt",
   "outputLanguage",
+  "maxTextChars",
   "processingTemplates",
   "deletedBuiltinTemplateIds",
   "autoRunTemplateOrder",
@@ -89,6 +92,8 @@ const BOOLEAN_PREF_KEYS: ReadonlySet<PrefKey> = new Set<PrefKey>([
 
 const INTEGER_PREF_KEYS: ReadonlySet<PrefKey> = new Set<PrefKey>([
   "mineruRetryCount",
+  "mineruMaxImages",
+  "maxTextChars",
   "maxPdfSizeMB",
 ]);
 
@@ -703,7 +708,9 @@ export class GeneralDataSettingsPage {
     });
     if (!ok) return;
 
+    setPref("globalSystemPrompt", "");
     setPref("outputLanguage", "");
+    setPref("maxTextChars", 500000);
     setPref("llmEndpoints", "[]");
     setPref("llmRoutingStrategy", "priority");
     setPref("maxApiSwitchCount", "3");
@@ -733,6 +740,7 @@ export class GeneralDataSettingsPage {
     setPref("mineruSaveMarkdown", false);
     setPref("mineruSaveAsAttachment", true);
     setPref("mineruFileNameMode", "citationKey-title");
+    setPref("mineruMaxImages", 20);
     setPref("theme", DEFAULT_UI_THEME);
     setPref("openTaskPanelOnSummon", false);
     setPref("maxRetries", "3");

@@ -34,7 +34,10 @@ declare namespace _ZoteroTypes {
       "mineruSaveMarkdown": boolean;
       "mineruSaveAsAttachment": boolean;
       "mineruFileNameMode": string;
+      "mineruMaxImages": number;
+      "globalSystemPrompt": string;
       "outputLanguage": string;
+      "maxTextChars": number;
       "taskQueue": string;
       "maxRetries": string;
       "batchSize": string;
