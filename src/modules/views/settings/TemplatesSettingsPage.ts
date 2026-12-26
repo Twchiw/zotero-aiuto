@@ -3846,7 +3846,7 @@ export class TemplatesSettingsPage {
         `act-note-title-final-${idx}`,
         "text",
         action.titleTemplate,
-        getString("settings-templates-input-existing-pattern-placeholder"),
+        getString("settings-templates-v2-action-note-title-placeholder"),
         this.doc,
       );
       titleInput.addEventListener("input", () => {
@@ -3883,13 +3883,26 @@ export class TemplatesSettingsPage {
         `act-note-tags-final-${idx}`,
         "text",
         (action.noteTags || []).join(", "),
-        getTemplateNoteTag(draft.id),
+        getString("settings-templates-v2-action-note-tags-placeholder"),
         this.doc,
       );
       tagsInput.addEventListener("input", () => {
         action.noteTags = parseCommaList(tagsInput.value);
         this.scheduleDebouncedSave();
       });
+
+      const noteField = (label: string, input: HTMLInputElement) =>
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-field",
+          children: [
+            createHtmlElement(this.doc, "label", {
+              className: "ai-tpl-v2-field__label",
+              textContent: label,
+              attributes: { for: input.id },
+            }),
+            input,
+          ],
+        });
 
       card.appendChild(
         createHtmlElement(this.doc, "div", {
@@ -3899,9 +3912,15 @@ export class TemplatesSettingsPage {
               getString("settings-templates-v2-action-note-pill"),
               "info",
             ),
-            titleInput,
+            noteField(
+              getString("settings-templates-v2-action-note-title-label"),
+              titleInput,
+            ),
             modeSelect,
-            tagsInput,
+            noteField(
+              getString("settings-templates-v2-action-note-tags-label"),
+              tagsInput,
+            ),
             makeDeleteBtn(),
           ],
         }),

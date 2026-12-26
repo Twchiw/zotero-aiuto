@@ -2421,6 +2421,33 @@ test("Chapter loop card hides planningPrompt, labels prompts, folds preferences,
     "#setting-act-note-title-final-0",
   );
   assert.ok(noteTitleInput);
+  const noteTitleLabel = container
+    .querySelectorAll("label")
+    .find((label) => label.getAttribute("for") === noteTitleInput.id);
+  const noteTagsInput = container.querySelector(
+    "#setting-act-note-tags-final-0",
+  );
+  const noteTagsLabel = container
+    .querySelectorAll("label")
+    .find((label) => label.getAttribute("for") === noteTagsInput.id);
+  assert.equal(
+    noteTitleLabel?.textContent,
+    "settings-templates-v2-action-note-title-label",
+  );
+  assert.equal(
+    noteTagsLabel?.textContent,
+    "settings-templates-v2-action-note-tags-label",
+  );
+  assert.equal(
+    noteTitleInput.placeholder,
+    "settings-templates-v2-action-note-title-placeholder",
+  );
+  assert.equal(
+    noteTagsInput.placeholder,
+    "settings-templates-v2-action-note-tags-placeholder",
+  );
+  assert.equal(noteTitleInput.value, "[精读] {{title}}");
+  assert.equal(noteTagsInput.value, "AI-Template:builtin-deep-read");
   noteTitleInput.value = "[AI] ";
   noteTitleInput.selectionStart = 5;
   noteTitleInput.selectionEnd = 5;
