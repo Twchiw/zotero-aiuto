@@ -1010,7 +1010,9 @@ async function callModelGenerate(
     syncPreferredEndpoint(session, response);
     return response;
   }
-  return LLMService.generate(req);
+  const response = await LLMService.generate(req);
+  syncPreferredEndpoint(session, response);
+  return response;
 }
 
 async function callModelChat(
@@ -1034,7 +1036,9 @@ async function callModelChat(
     syncPreferredEndpoint(session, response);
     return response;
   }
-  return LLMService.chat(req);
+  const response = await LLMService.chat(req);
+  syncPreferredEndpoint(session, response);
+  return response;
 }
 
 interface SlotResumeNoteBinding {

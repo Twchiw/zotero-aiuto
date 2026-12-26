@@ -849,4 +849,278 @@ describe("end-to-end cross-template pipeline integration", function () {
       }
     }
   });
+
+  it("strips explicit-bound peer data when Step 1 succeeds on A, Step 2 fails over to B, and subsequent global template runs on B (P0-B multi-step)", async function () {
+    const origGen = LLMService.generate;
+    const origGenEndpoint = LLMService.generateWithEndpoint;
+    const origGenPref = LLMService.generateWithPreferredEndpoint;
+    const origHttp = (globals.Zotero as Record<string, unknown>).HTTP;
+    const origHasUsable = ContentExtractor.hasUsableAnalyzableAttachment;
+    const origHasAnalyzable = ContentExtractor.hasAnalyzableAttachment;
+    const origExtract = ContentExtractor.extractAnalyzableContentFromItem;
+
+    try {
+      const recordedHttp: Array<{ url: string; body: string }> = [];
+      let epACalls = 0;
+
+      setPref("enablePromptCacheOptimization", true);
+      setPref("llmRoutingStrategy", "priority");
+      setPref("maxApiSwitchCount", "2");
+      setPref("stream", false);
+      setPref(
+        "llmEndpoints",
+        JSON.stringify([
+          {
+            id: "ep-a",
+            name: "Endpoint A",
+            providerType: "openai-compat",
+            apiUrl: "https://ep-a.example/v1/chat/completions",
+            apiKey: "key-a",
+            model: "model-a",
+            enabled: true,
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+          },
+          {
+            id: "ep-b",
+            name: "Endpoint B",
+            providerType: "openai-compat",
+            apiUrl: "https://ep-b.example/v1/chat/completions",
+            apiKey: "key-b",
+            model: "model-b",
+            enabled: true,
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+          },
+        ]),
+      );
+
+      (globals.Zotero as Record<string, unknown>).HTTP = {
+        request: async (
+          _method: string,
+          url: string,
+          opts: { body?: string },
+        ) => {
+          recordedHttp.push({ url, body: String(opts?.body || "") });
+          if (url.includes("ep-a.example")) {
+            epACalls += 1;
+            if (epACalls === 1) {
+              return {
+                status: 200,
+                response: JSON.stringify({
+                  id: "resp-a-1",
+                  choices: [
+                    {
+                      message: { content: "step1-ok-from-a" },
+                      finish_reason: "stop",
+                    },
+                  ],
+                  usage: { prompt_tokens: 100, completion_tokens: 10 },
+                }),
+              };
+            }
+            const err = Object.assign(new Error("HTTP 401: unauthorized"), {
+              status: 401,
+              xmlhttp: { status: 401, responseText: "unauthorized" },
+            });
+            throw err;
+          }
+          return {
+            status: 200,
+            response: JSON.stringify({
+              id: "resp-b",
+              choices: [
+                { message: { content: "ok-from-b" }, finish_reason: "stop" },
+              ],
+              usage: { prompt_tokens: 50, completion_tokens: 10 },
+            }),
+          };
+        },
+      };
+
+      const privateNote = {
+        id: 801,
+        deleted: false,
+        getNote: () => "<h1>PRIVATE</h1><p>ULTRA_PRIVATE_NOTE_TEXT</p>",
+        getTags: () => [],
+      };
+      const item = {
+        id: 210,
+        key: "ITEM210",
+        libraryID: 1,
+        library: { editable: true },
+        itemType: "journalArticle",
+        deleted: false,
+        isRegularItem: () => true,
+        isNote: () => false,
+        isAttachment: () => false,
+        getField: (f: string) => (f === "title" ? "Multi-Step Paper" : ""),
+        getCreators: () => [],
+        getTags: () => [],
+        getCollections: () => [],
+        getNotes: () => [801],
+        getAttachments: () => [910],
+        saveTx: async () => {},
+      } as unknown as Zotero.Item;
+
+      (globals.Zotero as Record<string, unknown>).Items = {
+        getAsync: async (id: number) =>
+          id === 210 ? item : id === 801 ? privateNote : null,
+      };
+      ContentExtractor.hasUsableAnalyzableAttachment = async () => true;
+      ContentExtractor.hasAnalyzableAttachment = async () => true;
+      ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+        content: "SECRET_FULLTEXT_BODY_FOR_EP_A",
+        isBase64: false,
+        kind: "pdf",
+        textSource: "zotero-pdf-text",
+      });
+
+      const tplGlobal1: ProcessingTemplate = {
+        id: "tpl-p0b-ms-g1",
+        name: "Global Multi-Step",
+        enabled: true,
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          itemTags: false,
+          libraryAllTags: false,
+          libraryAllCollections: false,
+          attachmentFulltext: false,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "s1",
+            name: "S1",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "First step on title {{title}}",
+          },
+          {
+            id: "s2",
+            name: "S2",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "Second step on title {{title}}",
+          },
+        ],
+        finalActions: [],
+      };
+      const tplGlobal2: ProcessingTemplate = {
+        id: "tpl-p0b-ms-g2",
+        name: "Global Followup",
+        enabled: true,
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          itemTags: false,
+          libraryAllTags: false,
+          libraryAllCollections: false,
+          attachmentFulltext: false,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "s1",
+            name: "S1",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "Followup step on title {{title}}",
+          },
+        ],
+        finalActions: [],
+      };
+      const tplExplicitA: ProcessingTemplate = {
+        id: "tpl-p0b-ms-explicit-a",
+        name: "Explicit A Peer",
+        enabled: true,
+        endpointId: "ep-a",
+        pdfModeOverride: "text",
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          existingNotes: {
+            enabled: true,
+            titlePattern: "^PRIVATE$",
+            matchMode: "regex",
+          },
+          itemTags: false,
+          libraryAllTags: false,
+          libraryAllCollections: false,
+          attachmentFulltext: true,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "s1",
+            name: "S1",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "Analyze private note and fulltext",
+          },
+        ],
+        finalActions: [],
+      };
+
+      TemplateStore.saveTemplate(tplGlobal1);
+      TemplateStore.saveTemplate(tplGlobal2);
+      TemplateStore.saveTemplate(tplExplicitA);
+
+      type PipelineQueue = TaskQueueManager & {
+        isRunning: boolean;
+        executeNextBatch(): Promise<void>;
+      };
+      const QueueCtor = TaskQueueManager as unknown as new () => PipelineQueue;
+      const manager = new QueueCtor();
+      manager.start = () => {
+        manager.isRunning = true;
+      };
+
+      const [taskG1Id, taskG2Id] = await manager.addTemplatePipeline(
+        item,
+        [
+          { templateId: tplGlobal1.id },
+          { templateId: tplGlobal2.id },
+          { templateId: tplExplicitA.id },
+        ],
+        { pipelineRunId: "p0b-ms-e2e-run" },
+      );
+      manager.stop();
+      await manager.executeNextBatch();
+      await manager.executeNextBatch();
+
+      expect(manager.getTask(taskG1Id)?.status).to.equal(TaskStatus.COMPLETED);
+      expect(manager.getTask(taskG2Id)?.status).to.equal(TaskStatus.COMPLETED);
+
+      const sentToA = recordedHttp.filter((r) =>
+        r.url.includes("ep-a.example"),
+      );
+      const sentToB = recordedHttp.filter((r) =>
+        r.url.includes("ep-b.example"),
+      );
+      // A saw G1 step 1 (200) and G1 step 2 (401); G2 skipped dead A and went straight to B
+      expect(sentToA).to.have.lengthOf(2);
+      expect(sentToB).to.have.lengthOf(2);
+      for (const reqToB of sentToB) {
+        expect(reqToB.body).to.not.include("ULTRA_PRIVATE_NOTE_TEXT");
+        expect(reqToB.body).to.not.include("SECRET_FULLTEXT_BODY_FOR_EP_A");
+      }
+    } finally {
+      LLMService.generate = origGen;
+      LLMService.generateWithEndpoint = origGenEndpoint;
+      LLMService.generateWithPreferredEndpoint = origGenPref;
+      ContentExtractor.hasUsableAnalyzableAttachment = origHasUsable;
+      ContentExtractor.hasAnalyzableAttachment = origHasAnalyzable;
+      ContentExtractor.extractAnalyzableContentFromItem = origExtract;
+      if (origHttp === undefined) {
+        delete (globals.Zotero as Record<string, unknown>).HTTP;
+      } else {
+        (globals.Zotero as Record<string, unknown>).HTTP = origHttp;
+      }
+    }
+  });
 });

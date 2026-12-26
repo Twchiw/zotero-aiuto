@@ -2023,8 +2023,8 @@ export class TaskQueueManager {
 
         if (runContext && !template.endpointId?.trim()) {
           const effectiveEndpointId =
-            pipelineContext?.pinnedEndpointId ||
-            result.lastResponse?.endpointId;
+            result.lastResponse?.endpointId ||
+            pipelineContext?.pinnedEndpointId;
           if (effectiveEndpointId) {
             runContext.pinnedEndpointId = effectiveEndpointId;
           }
