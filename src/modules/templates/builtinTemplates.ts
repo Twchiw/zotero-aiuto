@@ -148,10 +148,7 @@ export function buildBuiltinSummaryTemplate(): ProcessingTemplate {
       {
         type: "writeNote",
         titleTemplate: "[总结] {{title}}",
-        noteTags: [
-          getTemplateNoteTag(BUILTIN_SUMMARY_TEMPLATE_ID),
-          "AI-Summary",
-        ],
+        noteTags: [getTemplateNoteTag(BUILTIN_SUMMARY_TEMPLATE_ID)],
         writeMode: "overwrite",
         contentSource: "merged",
       },
@@ -250,10 +247,7 @@ export function buildBuiltinDeepReadTemplate(): ProcessingTemplate {
       {
         type: "writeNote",
         titleTemplate: "[精读] {{title}}",
-        noteTags: [
-          getTemplateNoteTag(BUILTIN_DEEP_READ_TEMPLATE_ID),
-          "AI-DeepRead",
-        ],
+        noteTags: [getTemplateNoteTag(BUILTIN_DEEP_READ_TEMPLATE_ID)],
         writeMode: "overwrite",
         contentSource: "merged",
         enableSlotResume: true,

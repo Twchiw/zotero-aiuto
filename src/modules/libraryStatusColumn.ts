@@ -3,8 +3,7 @@ import { getString } from "../utils/locale";
 import {
   getTemplateIdsFromNoteTags,
   hasNoteTag,
-  SUMMARY_NOTE_TAG,
-  DEEP_READ_NOTE_TAG,
+  isTemplateNote,
   type NoteTag,
 } from "./aiNoteClassifier";
 import {
@@ -379,19 +378,7 @@ export function isAiStatusTrackedNote(
   tags: NoteTag[],
   _noteHtml: string,
 ): boolean {
-  if (
-    tags.some((entry) =>
-      String(entry?.tag || "")
-        .trim()
-        .toLowerCase()
-        .startsWith("ai-template:"),
-    )
-  ) {
-    return true;
-  }
-  return (
-    hasNoteTag(tags, SUMMARY_NOTE_TAG) || hasNoteTag(tags, DEEP_READ_NOTE_TAG)
-  );
+  return isTemplateNote(tags);
 }
 
 /**

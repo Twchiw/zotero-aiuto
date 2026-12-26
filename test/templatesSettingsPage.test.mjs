@@ -304,7 +304,7 @@ function loadPageModule(options = {}) {
         {
           type: "writeNote",
           titleTemplate: "[总结] {{title}}",
-          noteTags: ["AI-Template:builtin-summary", "AI-Summary"],
+          noteTags: ["AI-Template:builtin-summary"],
           writeMode: "overwrite",
           contentSource: "merged",
         },
@@ -375,7 +375,7 @@ function loadPageModule(options = {}) {
         {
           type: "writeNote",
           titleTemplate: "[精读] {{title}}",
-          noteTags: ["AI-Template:builtin-deep-read", "AI-DeepRead"],
+          noteTags: ["AI-Template:builtin-deep-read"],
           writeMode: "overwrite",
           contentSource: "merged",
           enableSlotResume: true,

@@ -5,12 +5,10 @@ import {
 
 export type NoteTag = { tag: string };
 
-export const SUMMARY_NOTE_TAG = "AI-Summary";
-export const DEEP_READ_NOTE_TAG = "AI-DeepRead";
 export const INCOMPLETE_NOTE_TAG = "AI-Incomplete";
 export const TEMPLATE_NOTE_TAG_PREFIX = "AI-Template:";
 
-export type ZoteroAiutoNoteType = "summary" | "deepRead" | "template";
+export type ZoteroAiutoNoteType = "template";
 
 export interface ZoteroAiutoNoteInspection {
   category: ZoteroAiutoNoteType | null;
@@ -41,34 +39,18 @@ export function isTemplateNote(tags: NoteTag[]): boolean {
   return getTemplateIdsFromNoteTags(tags).length > 0;
 }
 
-export function isRegularSummaryNote(
-  tags: NoteTag[],
-  _noteHtml?: string,
-): boolean {
-  if (hasNoteTag(tags, INCOMPLETE_NOTE_TAG)) return false;
-  if (hasNoteTag(tags, DEEP_READ_NOTE_TAG)) return false;
-  return hasNoteTag(tags, SUMMARY_NOTE_TAG);
-}
-
-export function isDeepReadNote(tags: NoteTag[], _noteHtml?: string): boolean {
-  if (hasNoteTag(tags, INCOMPLETE_NOTE_TAG)) return false;
-  return hasNoteTag(tags, DEEP_READ_NOTE_TAG);
-}
-
 export function classifyZoteroAiutoNote(
   tags: NoteTag[],
   _noteHtml?: string,
 ): ZoteroAiutoNoteType | null {
   if (hasNoteTag(tags, INCOMPLETE_NOTE_TAG)) return null;
   if (isTemplateNote(tags)) return "template";
-  if (isDeepReadNote(tags)) return "deepRead";
-  if (isRegularSummaryNote(tags)) return "summary";
   return null;
 }
 
 /**
- * Canonical AI note inspection combining tag classification with zab:slot
- * completion status from deepReadEngine.ts.
+ * Canonical AI note inspection combining AI-Template:<id> tag classification
+ * with zab:slot completion status from deepReadEngine.ts.
  */
 export function inspectZoteroAiutoNote(
   tags: NoteTag[],
@@ -80,14 +62,8 @@ export function inspectZoteroAiutoNote(
   const hasSlots = hasDeepReadV2Slots(html);
   const hasIncompleteSlots = hasSlots && hasIncompleteDeepReadContent(html);
 
-  let category: ZoteroAiutoNoteType | null = null;
-  if (templateIds.length > 0) {
-    category = "template";
-  } else if (hasNoteTag(tags, DEEP_READ_NOTE_TAG) || hasSlots) {
-    category = "deepRead";
-  } else if (hasNoteTag(tags, SUMMARY_NOTE_TAG)) {
-    category = "summary";
-  }
+  const category: ZoteroAiutoNoteType | null =
+    templateIds.length > 0 ? "template" : null;
 
   return {
     category,

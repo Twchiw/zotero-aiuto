@@ -1792,3 +1792,13 @@ chapter-confirm-merge-prev = 合并到上一章
 chapter-confirm-move-up = 上移
 chapter-confirm-move-down = 下移
 chapter-confirm-confirm = 确认并开始精读
+
+collection-clean-scope-all-templates = 清空全部模板笔记（含已删除模板遗留笔记）
+collection-clean-scope-templates = 按指定模板清空：{ $templates }
+collection-clean-option-all-templates-title = 清空全部模板笔记
+collection-clean-option-all-templates-description = 删除全部带 AI-Template 标签的 AI 笔记（含未完成草稿及已删除模板遗留笔记）；不会触碰手动笔记。
+collection-clean-option-templates-title = 按指定模板清空
+collection-clean-option-templates-description = 仅删除所选模板生成的 AI 笔记（含未完成草稿），并在重新生成时仅重新入队所选模板。
+collection-clean-templates-empty = 当前没有可用模板。
+collection-clean-templates-select-required = 请至少选择一个模板。
+collection-clean-regen-item-template-count = { $count } 篇论文重新运行「{ $template }」

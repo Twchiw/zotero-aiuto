@@ -336,7 +336,7 @@ describe("library status column (Phase 4A)", function () {
     expect(hasFailed.status).to.equal("failed");
   });
 
-  it("tracks AI-Template and current AI note tags", function () {
+  it("tracks AI-Template note tags only", function () {
     expect(isAiStatusTrackedNote([], "<p>plain</p>")).to.equal(false);
     expect(
       isAiStatusTrackedNote([{ tag: "AI-Template:custom-1" }], "<p>ok</p>"),
@@ -346,10 +346,10 @@ describe("library status column (Phase 4A)", function () {
     ).to.equal(false);
     expect(
       isAiStatusTrackedNote([{ tag: "AI-Summary" }], "<p>summary</p>"),
-    ).to.equal(true);
+    ).to.equal(false);
     expect(
       isAiStatusTrackedNote([{ tag: "AI-DeepRead" }], "<p>deep</p>"),
-    ).to.equal(true);
+    ).to.equal(false);
   });
 
   it("registers overall column and dynamically diffs per-template columns", function () {

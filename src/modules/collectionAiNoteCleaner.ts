@@ -1,36 +1,23 @@
-import {
-  classifyZoteroAiutoNote,
-  getTemplateIdsFromNoteTags,
-  type ZoteroAiutoNoteType,
-  type NoteTag,
-} from "./aiNoteClassifier";
+import { getTemplateIdsFromNoteTags, type NoteTag } from "./aiNoteClassifier";
 import { TaskQueueManager } from "./taskQueue";
 import { TemplateStore } from "./templates/templateStore";
-import {
-  BUILTIN_DEEP_READ_TEMPLATE_ID,
-  BUILTIN_SUMMARY_TEMPLATE_ID,
-} from "./templates/builtinTemplates";
 import { getString } from "../utils/locale";
 
-export type CollectionAiNoteCleanScope = "summary" | "all";
+export type CollectionAiNoteCleanScope =
+  { mode: "all" } | { mode: "templates"; templateIds: string[] };
 export type CollectionAiNoteCleanAction = "delete" | "deleteAndRegenerate";
-
-export type RegeneratableAiNoteType = "summary" | "deepRead" | "template";
-export type CleanableAiNoteType = RegeneratableAiNoteType;
 
 export interface CollectionAiNoteRecord {
   noteId: number;
   itemId: number;
   itemTitle: string;
-  type: CleanableAiNoteType;
-  templateIds?: string[];
+  templateIds: string[];
 }
 
 export interface CollectionAiNoteItemPlan {
   itemId: number;
   itemTitle: string;
-  types: CleanableAiNoteType[];
-  templateIds?: string[];
+  templateIds: string[];
 }
 
 export interface CollectionAiNoteCleanPlan {
@@ -40,69 +27,15 @@ export interface CollectionAiNoteCleanPlan {
   scannedItemCount: number;
   notes: CollectionAiNoteRecord[];
   itemPlans: CollectionAiNoteItemPlan[];
-  counts: Record<CleanableAiNoteType, number>;
+  templateCounts: Record<string, number>;
 }
 
 export interface CollectionAiNoteCleanResult {
   deletedNotes: number;
   failedDeletes: number;
   clearedTasks: number;
-  queued: Record<RegeneratableAiNoteType, number>;
-}
-
-const REGENERATABLE_NOTE_TYPES: RegeneratableAiNoteType[] = [
-  "summary",
-  "deepRead",
-  "template",
-];
-
-const CLEANABLE_NOTE_TYPES: CleanableAiNoteType[] = [
-  "template",
-  "summary",
-  "deepRead",
-];
-
-const EMPTY_COUNTS: Record<CleanableAiNoteType, number> = {
-  template: 0,
-  summary: 0,
-  deepRead: 0,
-};
-
-const EMPTY_REGENERATABLE_COUNTS: Record<RegeneratableAiNoteType, number> = {
-  summary: 0,
-  deepRead: 0,
-  template: 0,
-};
-
-const COLLECTION_CLEAN_TYPE_LABEL_KEYS: Record<
-  CleanableAiNoteType,
-  Parameters<typeof getString>[0]
-> = {
-  template: "collection-clean-type-template",
-  summary: "collection-clean-type-summary",
-  deepRead: "collection-clean-type-deepRead",
-};
-
-function isRegeneratableNoteType(
-  type: ZoteroAiutoNoteType | null,
-): type is RegeneratableAiNoteType {
-  return type === "summary" || type === "deepRead" || type === "template";
-}
-
-function isCleanableNoteType(
-  type: ZoteroAiutoNoteType | null,
-): type is CleanableAiNoteType {
-  return type === "template" || type === "summary" || type === "deepRead";
-}
-
-function getScopeTypes(
-  scope: CollectionAiNoteCleanScope,
-): Set<CleanableAiNoteType> {
-  if (scope === "summary") {
-    return new Set(["summary"]);
-  }
-
-  return new Set(CLEANABLE_NOTE_TYPES);
+  queuedCount: number;
+  queuedTemplateCounts: Record<string, number>;
 }
 
 function getItemTitle(item: Zotero.Item): string {
@@ -111,20 +44,30 @@ function getItemTitle(item: Zotero.Item): string {
   );
 }
 
-export class CollectionAiNoteCleaner {
-  public static getTypeLabel(type: CleanableAiNoteType): string {
-    return getString(COLLECTION_CLEAN_TYPE_LABEL_KEYS[type]);
+function normalizeTemplateIdSet(templateIds: string[]): Set<string> {
+  const result = new Set<string>();
+  for (const id of templateIds) {
+    const trimmed = String(id || "").trim();
+    if (trimmed) {
+      result.add(trimmed);
+    }
   }
+  return result;
+}
 
+export class CollectionAiNoteCleaner {
   public static async inspectCollection(
     collection: Zotero.Collection,
     scope: CollectionAiNoteCleanScope,
   ): Promise<CollectionAiNoteCleanPlan> {
     const items = await this.collectRegularItemsFromCollectionTree(collection);
-    const cleanableTypes = getScopeTypes(scope);
+    const targetTemplateIds =
+      scope.mode === "templates"
+        ? normalizeTemplateIdSet(scope.templateIds)
+        : null;
     const notes: CollectionAiNoteRecord[] = [];
-    const itemTypeMap = new Map<number, CollectionAiNoteItemPlan>();
-    const counts = { ...EMPTY_COUNTS };
+    const itemPlanMap = new Map<number, CollectionAiNoteItemPlan>();
+    const templateCounts: Record<string, number> = {};
 
     for (const item of items) {
       const noteIds =
@@ -137,43 +80,44 @@ export class CollectionAiNoteCleaner {
 
         const tags: NoteTag[] =
           (note as { getTags?: () => NoteTag[] }).getTags?.() || [];
-        const noteHtml = (note as { getNote?: () => string }).getNote?.() || "";
-        const noteType = classifyZoteroAiutoNote(tags, noteHtml);
-
-        if (!isCleanableNoteType(noteType) || !cleanableTypes.has(noteType)) {
+        // 直接按 AI-Template:<id> 标签识别，确保含 AI-Incomplete 的模板草稿也会被清理
+        const noteTemplateIds = getTemplateIdsFromNoteTags(tags);
+        if (noteTemplateIds.length === 0) {
           continue;
         }
 
-        const templateIds =
-          noteType === "template" ? getTemplateIdsFromNoteTags(tags) : [];
+        const matchedTemplateIds = targetTemplateIds
+          ? noteTemplateIds.filter((id) => targetTemplateIds.has(id))
+          : noteTemplateIds;
+        if (matchedTemplateIds.length === 0) {
+          continue;
+        }
+
         notes.push({
           noteId,
           itemId: item.id,
           itemTitle,
-          type: noteType,
-          ...(templateIds.length ? { templateIds } : {}),
+          templateIds: matchedTemplateIds,
         });
-        counts[noteType] += 1;
 
-        const itemPlan =
-          itemTypeMap.get(item.id) ||
-          ({
+        for (const templateId of matchedTemplateIds) {
+          templateCounts[templateId] = (templateCounts[templateId] || 0) + 1;
+        }
+
+        const existingPlan = itemPlanMap.get(item.id);
+        if (existingPlan) {
+          const merged = new Set([
+            ...existingPlan.templateIds,
+            ...matchedTemplateIds,
+          ]);
+          existingPlan.templateIds = Array.from(merged);
+        } else {
+          itemPlanMap.set(item.id, {
             itemId: item.id,
             itemTitle,
-            types: [],
-            templateIds: [],
-          } satisfies CollectionAiNoteItemPlan);
-        if (!itemPlan.types.includes(noteType)) {
-          itemPlan.types.push(noteType);
+            templateIds: Array.from(new Set(matchedTemplateIds)),
+          });
         }
-        if (templateIds.length) {
-          const merged = new Set([
-            ...(itemPlan.templateIds || []),
-            ...templateIds,
-          ]);
-          itemPlan.templateIds = Array.from(merged);
-        }
-        itemTypeMap.set(item.id, itemPlan);
       }
     }
 
@@ -183,11 +127,8 @@ export class CollectionAiNoteCleaner {
       scope,
       scannedItemCount: items.length,
       notes,
-      itemPlans: Array.from(itemTypeMap.values()).map((plan) => ({
-        ...plan,
-        types: this.sortTypes(plan.types),
-      })),
-      counts,
+      itemPlans: Array.from(itemPlanMap.values()),
+      templateCounts,
     };
   }
 
@@ -198,7 +139,7 @@ export class CollectionAiNoteCleaner {
     const manager = TaskQueueManager.getInstance();
     let clearedTasks = 0;
     for (const itemPlan of plan.itemPlans) {
-      if (!itemPlan.types.some(isRegeneratableNoteType)) continue;
+      if (itemPlan.templateIds.length === 0) continue;
       clearedTasks += await manager.clearTasksForItems([itemPlan.itemId]);
     }
 
@@ -231,35 +172,25 @@ export class CollectionAiNoteCleaner {
       }
     }
 
-    const queued = { ...EMPTY_REGENERATABLE_COUNTS };
+    let queuedCount = 0;
+    const queuedTemplateCounts: Record<string, number> = {};
     if (action === "deleteAndRegenerate") {
       for (const itemPlan of plan.itemPlans) {
         const item = await Zotero.Items.getAsync(itemPlan.itemId);
         if (!item || !item.isRegularItem()) continue;
 
-        for (const type of itemPlan.types) {
-          if (!isRegeneratableNoteType(type)) continue;
-          if (type === "template") {
-            const tplIds = itemPlan.templateIds || [];
-            for (const templateId of tplIds) {
-              if (!TemplateStore.getTemplate(templateId)) continue;
-              await manager.addTemplateTask(item, templateId, {
-                forceOverwrite: true,
-                source: "manual",
-              });
-              queued.template += 1;
-            }
-          } else {
-            const templateId =
-              type === "summary"
-                ? BUILTIN_SUMMARY_TEMPLATE_ID
-                : BUILTIN_DEEP_READ_TEMPLATE_ID;
-            await manager.addTemplateTask(item, templateId, {
-              forceOverwrite: true,
-              source: "manual",
-            });
-            queued[type] += 1;
-          }
+        const uniqueTemplateIds = Array.from(
+          normalizeTemplateIdSet(itemPlan.templateIds),
+        );
+        for (const templateId of uniqueTemplateIds) {
+          if (!TemplateStore.getTemplate(templateId)) continue;
+          await manager.addTemplateTask(item, templateId, {
+            forceOverwrite: true,
+            source: "manual",
+          });
+          queuedCount += 1;
+          queuedTemplateCounts[templateId] =
+            (queuedTemplateCounts[templateId] || 0) + 1;
         }
       }
     }
@@ -268,7 +199,8 @@ export class CollectionAiNoteCleaner {
       deletedNotes,
       failedDeletes,
       clearedTasks,
-      queued,
+      queuedCount,
+      queuedTemplateCounts,
     };
   }
 
@@ -298,13 +230,6 @@ export class CollectionAiNoteCleaner {
     }
 
     return items;
-  }
-
-  private static sortTypes(
-    types: Iterable<CleanableAiNoteType>,
-  ): CleanableAiNoteType[] {
-    const typeSet = new Set(types);
-    return CLEANABLE_NOTE_TYPES.filter((type) => typeSet.has(type));
   }
 }
 

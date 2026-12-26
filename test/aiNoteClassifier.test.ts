@@ -1,78 +1,56 @@
 import { expect } from "chai";
 import {
   classifyZoteroAiutoNote,
+  getTemplateIdsFromNoteTags,
   inspectZoteroAiutoNote,
-  isDeepReadNote,
-  isRegularSummaryNote,
+  isTemplateNote,
 } from "../src/modules/aiNoteClassifier";
 
 describe("AI note classifier", function () {
-  it("does not treat saved follow-up chat notes as summary notes", function () {
-    const noteHtml = "<h2>zotero-aiuto - 后续追问 - Paper</h2><p>Q: why?</p>";
-    const oldTitleHtml = "<h2>zotero-aiuto - 后续追问笔记</h2><p>Q: why?</p>";
-
-    expect(isRegularSummaryNote([], noteHtml)).to.equal(false);
-    expect(isRegularSummaryNote([], oldTitleHtml)).to.equal(false);
-    expect(
-      isRegularSummaryNote([{ tag: "zotero-aiuto-Chat" }], noteHtml),
-    ).to.equal(false);
-  });
-
-  it("recognizes regular summary notes only by the current tag", function () {
-    expect(isRegularSummaryNote([{ tag: "AI-Generated" }], "")).to.equal(false);
-    expect(
-      isRegularSummaryNote([], "<h2>AI 总结 - Paper</h2><p>Summary</p>"),
-    ).to.equal(false);
-    expect(isRegularSummaryNote([{ tag: "AI-Summary" }], "")).to.equal(true);
-  });
-
-  it("does not reject a tagged summary with arbitrary HTML", function () {
-    const noteHtml = "<h2>[总结] 作为研究主题</h2>";
-
-    expect(isRegularSummaryNote([{ tag: "AI-Summary" }], noteHtml)).to.equal(
+  it("recognizes only AI-Template:<id> tagged notes as template notes", function () {
+    expect(isTemplateNote([])).to.equal(false);
+    expect(isTemplateNote([{ tag: "AI-Generated" }])).to.equal(false);
+    expect(isTemplateNote([{ tag: "AI-Summary" }])).to.equal(false);
+    expect(isTemplateNote([{ tag: "AI-DeepRead" }])).to.equal(false);
+    expect(isTemplateNote([{ tag: "zotero-aiuto-Chat" }])).to.equal(false);
+    expect(isTemplateNote([{ tag: "AI-Template:builtin-summary" }])).to.equal(
       true,
     );
-  });
-
-  it("recognizes AI summary and deep-read tags separately", function () {
-    expect(isRegularSummaryNote([{ tag: "AI-Summary" }], "")).to.equal(true);
-    expect(isRegularSummaryNote([{ tag: "AI-DeepRead" }], "")).to.equal(false);
-    expect(isDeepReadNote([{ tag: "AI-DeepRead" }], "")).to.equal(true);
-    expect(classifyZoteroAiutoNote([{ tag: "AI-Summary" }], "")).to.equal(
-      "summary",
-    );
-    expect(classifyZoteroAiutoNote([{ tag: "AI-DeepRead" }], "")).to.equal(
-      "deepRead",
-    );
-  });
-
-  it("recognizes deep-read notes only by the current tag", function () {
-    const oldDeepReadHtml = "<h2>AI 精读 - Paper</h2><p>Detail</p>";
-
-    expect(isDeepReadNote([], oldDeepReadHtml)).to.equal(false);
-    expect(isDeepReadNote([{ tag: "AI-DeepRead" }], "<p>Detail</p>")).to.equal(
-      true,
-    );
-    expect(isRegularSummaryNote([], oldDeepReadHtml)).to.equal(false);
     expect(
-      classifyZoteroAiutoNote([{ tag: "AI-DeepRead" }], oldDeepReadHtml),
-    ).to.equal("deepRead");
+      getTemplateIdsFromNoteTags([
+        { tag: "ai-template:custom-1" },
+        { tag: "AI-Template:custom-1" },
+        { tag: "AI-Template:custom-2" },
+        { tag: "reading" },
+      ]),
+    ).to.deep.equal(["custom-1", "custom-2"]);
   });
 
-  it("keeps current deep-read slot notes classified by tag", function () {
-    const deepReadHtml = [
-      "<h1>[精读] Paper</h1>",
-      "<!-- zab:slot:overview:done -->",
-      "<p>Detailed reading</p>",
-      "<!-- zab:slot:overview:end -->",
-    ].join("\n");
-    const tags = [{ tag: "AI-DeepRead" }];
-
-    expect(isRegularSummaryNote(tags, deepReadHtml)).to.equal(false);
-    expect(isDeepReadNote(tags, deepReadHtml)).to.equal(true);
+  it("classifies completed AI-Template:<id> notes and excludes incomplete drafts", function () {
+    expect(
+      classifyZoteroAiutoNote([{ tag: "AI-Template:builtin-summary" }], ""),
+    ).to.equal("template");
+    expect(
+      classifyZoteroAiutoNote(
+        [{ tag: "AI-Template:builtin-deep-read" }, { tag: "AI-Incomplete" }],
+        "<p>Draft</p>",
+      ),
+    ).to.equal(null);
+    expect(
+      classifyZoteroAiutoNote(
+        [{ tag: "AI-Summary" }],
+        "<h2>AI 总结 - Paper</h2><p>Summary</p>",
+      ),
+    ).to.equal(null);
+    expect(
+      classifyZoteroAiutoNote(
+        [{ tag: "AI-DeepRead" }],
+        "<h2>AI 精读 - Paper</h2><p>Detail</p>",
+      ),
+    ).to.equal(null);
   });
 
-  it("inspects AI note categories together with zab:slot completeness", function () {
+  it("inspects AI-Template notes together with zab:slot completeness", function () {
     const completeSlots = [
       "<h1>Deep Read</h1>",
       "<!-- zab:slot:ch1:done --><p>A</p><!-- zab:slot:ch1:end -->",
@@ -85,30 +63,27 @@ describe("AI note classifier", function () {
     ].join("\n");
 
     expect(
-      inspectZoteroAiutoNote([{ tag: "AI-Summary" }], "<p>ok</p>"),
+      inspectZoteroAiutoNote(
+        [{ tag: "AI-Template:builtin-summary" }],
+        "<p>ok</p>",
+      ),
     ).to.deep.equal({
-      category: "summary",
+      category: "template",
       hasSlots: false,
       isComplete: true,
-      templateIds: [],
+      templateIds: ["builtin-summary"],
     });
 
     expect(
-      inspectZoteroAiutoNote([{ tag: "AI-DeepRead" }], completeSlots),
+      inspectZoteroAiutoNote(
+        [{ tag: "AI-Template:builtin-deep-read" }],
+        completeSlots,
+      ),
     ).to.deep.equal({
-      category: "deepRead",
+      category: "template",
       hasSlots: true,
       isComplete: true,
-      templateIds: [],
-    });
-
-    expect(
-      inspectZoteroAiutoNote([{ tag: "AI-DeepRead" }], incompleteSlots),
-    ).to.deep.equal({
-      category: "deepRead",
-      hasSlots: true,
-      isComplete: false,
-      templateIds: [],
+      templateIds: ["builtin-deep-read"],
     });
 
     expect(
@@ -123,8 +98,30 @@ describe("AI note classifier", function () {
       templateIds: ["builtin-deep-read"],
     });
 
+    expect(
+      inspectZoteroAiutoNote(
+        [{ tag: "AI-Template:builtin-summary" }, { tag: "AI-Incomplete" }],
+        "<p>partial</p>",
+      ),
+    ).to.deep.equal({
+      category: "template",
+      hasSlots: false,
+      isComplete: false,
+      templateIds: ["builtin-summary"],
+    });
+
+    // Legacy tags and untagged slot HTML without AI-Template:<id> return null category
+    expect(
+      inspectZoteroAiutoNote([{ tag: "AI-Summary" }], "<p>ok</p>"),
+    ).to.deep.equal({
+      category: null,
+      hasSlots: false,
+      isComplete: false,
+      templateIds: [],
+    });
+
     expect(inspectZoteroAiutoNote([], incompleteSlots)).to.deep.equal({
-      category: "deepRead",
+      category: null,
       hasSlots: true,
       isComplete: false,
       templateIds: [],

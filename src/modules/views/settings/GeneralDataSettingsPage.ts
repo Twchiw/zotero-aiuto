@@ -15,12 +15,7 @@ import {
   type PrefKey,
 } from "../../../utils/prefs";
 import { getDefaultSummaryPrompt } from "../../../utils/prompts";
-import {
-  DEEP_READ_NOTE_TAG,
-  SUMMARY_NOTE_TAG,
-  hasNoteTag,
-  isTemplateNote,
-} from "../../aiNoteClassifier";
+import { isTemplateNote } from "../../aiNoteClassifier";
 import { AutoScanManager } from "../../autoScanManager";
 import { syncTemplateStatusColumns } from "../../libraryStatusColumn";
 import { TaskQueueManager } from "../../taskQueue";
@@ -840,10 +835,7 @@ export class GeneralDataSettingsPage {
 
           const tags: Array<{ tag: string }> = (note as any).getTags?.() || [];
           const noteHtml: string = (note as any).getNote?.() || "";
-          const isTargetNote =
-            isTemplateNote(tags) ||
-            hasNoteTag(tags, SUMMARY_NOTE_TAG) ||
-            hasNoteTag(tags, DEEP_READ_NOTE_TAG);
+          const isTargetNote = isTemplateNote(tags);
           if (!isTargetNote) continue;
           if (/<img\b/i.test(noteHtml)) continue;
 

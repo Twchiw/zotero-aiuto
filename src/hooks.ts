@@ -22,11 +22,10 @@ import {
 } from "./modules/libraryStatusColumn";
 import {
   CollectionAiNoteCleaner,
-  type CleanableAiNoteType,
   type CollectionAiNoteCleanAction,
   type CollectionAiNoteCleanPlan,
+  type CollectionAiNoteCleanResult,
   type CollectionAiNoteCleanScope,
-  type RegeneratableAiNoteType,
 } from "./modules/collectionAiNoteCleaner";
 import { MainWindow } from "./modules/views/MainWindow";
 import { openTemplateRunDialog } from "./modules/views/TemplateRunDialog";
@@ -96,7 +95,6 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   );
 
   registerContextMenuItem(win);
-  bindUICustomizationRefreshEvent(win);
   registerLibraryToolbarButton(win);
 
   if (!(addon.data as any).startupPopupShown) {
@@ -175,7 +173,6 @@ async function openMainWindowTasks(): Promise<void> {
   await mainWin.open("tasks");
 }
 
-const UI_CUSTOMIZATION_CHANGED_EVENT = "zotero-aiuto-ui-customization-changed";
 const windowListenerCleanups = new Map<Window, (() => void)[]>();
 
 const CONTEXT_MENU_DOM_IDS: Record<ContextMenuItemId, string> = {
@@ -351,25 +348,6 @@ export function refreshTemplateContextMenus(): void {
   registerContextMenuItem();
 }
 
-export function refreshZoteroAiutoContextMenuItems(): void {
-  refreshTemplateContextMenus();
-}
-
-function bindUICustomizationRefreshEvent(win: Window): void {
-  const flagKey = "__zoteroAiutoUICustomizationRefreshBound";
-  if ((win as any)[flagKey]) return;
-  (win as any)[flagKey] = true;
-
-  const refreshMenus = () => {
-    refreshZoteroAiutoContextMenuItems();
-  };
-  win.addEventListener(UI_CUSTOMIZATION_CHANGED_EVENT, refreshMenus);
-  windowListenerCleanups.get(win)?.push(() => {
-    win.removeEventListener(UI_CUSTOMIZATION_CHANGED_EVENT, refreshMenus);
-    delete (win as any)[flagKey];
-  });
-}
-
 function unregisterWindowListeners(win: Window): void {
   for (const cleanup of windowListenerCleanups.get(win) || []) cleanup();
   windowListenerCleanups.delete(win);
@@ -399,73 +377,65 @@ function getPlanTotalNotes(plan: CollectionAiNoteCleanPlan): number {
   return plan.notes.length;
 }
 
-function getRegenerationCounts(
+function getTemplateLabel(templateId: string): string {
+  return TemplateStore.getTemplate(templateId)?.name || templateId;
+}
+
+function getRegenerationTemplateCounts(
   plan: CollectionAiNoteCleanPlan,
-): Record<RegeneratableAiNoteType, number> {
-  const counts: Record<RegeneratableAiNoteType, number> = {
-    summary: 0,
-    deepRead: 0,
-    template: 0,
-  };
+): Record<string, number> {
+  const counts: Record<string, number> = {};
 
   for (const itemPlan of plan.itemPlans) {
-    for (const type of itemPlan.types) {
-      if (type === "summary" || type === "deepRead") {
-        counts[type] += 1;
-      } else if (type === "template") {
-        counts.template += itemPlan.templateIds?.length || 1;
-      }
+    const uniqueIds = new Set(itemPlan.templateIds);
+    for (const templateId of uniqueIds) {
+      if (!TemplateStore.getTemplate(templateId)) continue;
+      counts[templateId] = (counts[templateId] || 0) + 1;
     }
   }
 
   return counts;
 }
 
-function getCleanTypeLabel(type: CleanableAiNoteType): string {
-  return CollectionAiNoteCleaner.getTypeLabel(type);
-}
-
 function formatLocalizedList(parts: string[]): string {
   return parts.join(getString("collection-clean-list-separator"));
 }
 
-function formatCleanScope(plan: CollectionAiNoteCleanPlan): string {
-  if (plan.scope === "summary") {
-    return getString("collection-clean-scope-summary");
-  }
-  return getString("collection-clean-scope-all");
-}
-
-function formatPlanTypeCounts(plan: CollectionAiNoteCleanPlan): string {
-  const parts = (Object.keys(plan.counts) as CleanableAiNoteType[])
-    .filter((type) => plan.counts[type] > 0)
-    .map((type) =>
+function formatTemplateCountMap(counts: Record<string, number>): string {
+  const parts = Object.entries(counts)
+    .filter(([, count]) => count > 0)
+    .map(([templateId, count]) =>
       getString("collection-clean-plan-type-count", {
-        args: { count: plan.counts[type], type: getCleanTypeLabel(type) },
+        args: { count, type: getTemplateLabel(templateId) },
       }),
     );
   return formatLocalizedList(parts);
 }
 
-function formatRegenerationCounts(plan: CollectionAiNoteCleanPlan): string {
-  const counts = getRegenerationCounts(plan);
-  const parts = [
-    counts.template > 0
-      ? getString("collection-clean-regen-template-count", {
-          args: { count: counts.template },
-        })
-      : "",
-    counts.summary > 0
-      ? getString("collection-clean-regen-summary-count", {
-          args: { count: counts.summary },
-        })
-      : "",
-    counts.deepRead > 0
-      ? getString("collection-clean-regen-deep-read-count", {
-          args: { count: counts.deepRead },
-        })
-      : "",
-  ].filter(Boolean);
+function formatCleanScope(plan: CollectionAiNoteCleanPlan): string {
+  if (plan.scope.mode === "templates") {
+    const names = plan.scope.templateIds.map((id) => getTemplateLabel(id));
+    return getString("collection-clean-scope-templates", {
+      args: { templates: formatLocalizedList(names) },
+    });
+  }
+  return getString("collection-clean-scope-all-templates");
+}
+
+function formatPlanTemplateCounts(plan: CollectionAiNoteCleanPlan): string {
+  return formatTemplateCountMap(plan.templateCounts);
+}
+
+function formatRegenerationTemplateCounts(
+  counts: Record<string, number>,
+): string {
+  const parts = Object.entries(counts)
+    .filter(([, count]) => count > 0)
+    .map(([templateId, count]) =>
+      getString("collection-clean-regen-item-template-count", {
+        args: { count, template: getTemplateLabel(templateId) },
+      }),
+    );
 
   return parts.length > 0
     ? formatLocalizedList(parts)
@@ -475,7 +445,7 @@ function formatRegenerationCounts(plan: CollectionAiNoteCleanPlan): string {
 function buildPlanExamples(plan: CollectionAiNoteCleanPlan): string[] {
   return plan.itemPlans.slice(0, 3).map((itemPlan) => {
     const typeText = formatLocalizedList(
-      itemPlan.types.map((type) => getCleanTypeLabel(type)),
+      itemPlan.templateIds.map((templateId) => getTemplateLabel(templateId)),
     );
     return getString("collection-clean-plan-example", {
       args: { title: truncateForDialog(itemPlan.itemTitle), types: typeText },
@@ -493,6 +463,7 @@ function showCollectionCleanChoiceDialog(collectionName: string): Promise<{
       Zotero.getMainWindow().document;
     let settled = false;
     let sheet: ReturnType<typeof openModalSheet> | null = null;
+    const templates = TemplateStore.listTemplates();
 
     const finish = (
       value: {
@@ -528,33 +499,29 @@ function showCollectionCleanChoiceDialog(collectionName: string): Promise<{
     });
 
     const options: Array<{
-      value: CollectionAiNoteCleanScope;
+      value: "all" | "templates";
       label: string;
       description: string;
       checked: boolean;
     }> = [
       {
-        value: "summary",
-        label: getString("collection-clean-option-summary-title"),
-        description: getString("collection-clean-option-summary-description"),
+        value: "all",
+        label: getString("collection-clean-option-all-templates-title"),
+        description: getString(
+          "collection-clean-option-all-templates-description",
+        ),
         checked: true,
       },
       {
-        value: "all",
-        label: getString("collection-clean-option-all-title"),
-        description: getString("collection-clean-option-all-description"),
+        value: "templates",
+        label: getString("collection-clean-option-templates-title"),
+        description: getString("collection-clean-option-templates-description"),
         checked: false,
       },
     ];
 
     const optionRows: Array<{ labelEl: HTMLElement; input: HTMLInputElement }> =
       [];
-
-    const updateChoiceLayout = () => {
-      for (const item of optionRows) {
-        item.labelEl.classList.toggle("is-selected", item.input.checked);
-      }
-    };
 
     for (const option of options) {
       const input = createHtmlElement(doc, "input", {
@@ -588,15 +555,84 @@ function showCollectionCleanChoiceDialog(collectionName: string): Promise<{
         ],
       });
 
-      input.addEventListener("change", updateChoiceLayout);
       optionRows.push({ labelEl, input });
       scopeWrap.appendChild(labelEl);
     }
     body.appendChild(scopeWrap);
 
-    const getScope = (): CollectionAiNoteCleanScope => {
+    // 按指定模板清空时展示模板复选框列表
+    const templateSection = createHtmlElement(doc, "div", {
+      className: "ai-clean-modal__options",
+      styles: {
+        maxHeight: "220px",
+        overflowY: "auto",
+      },
+    });
+    const templateCheckboxes: Array<{
+      id: string;
+      input: HTMLInputElement;
+      labelEl: HTMLElement;
+    }> = [];
+
+    if (templates.length === 0) {
+      templateSection.appendChild(
+        createHtmlElement(doc, "div", {
+          className: "ai-clean-modal__detail-row",
+          textContent: getString("collection-clean-templates-empty"),
+        }),
+      );
+    } else {
+      for (const tpl of templates) {
+        const cb = createHtmlElement(doc, "input", {
+          className: "ai-clean-modal__radio",
+          attributes: {
+            type: "checkbox",
+            value: tpl.id,
+          },
+        });
+        cb.checked = true;
+        const labelEl = createHtmlElement(doc, "label", {
+          className: "ai-clean-modal__option is-selected",
+          children: [
+            cb,
+            createHtmlElement(doc, "div", {
+              children: [
+                createHtmlElement(doc, "div", {
+                  className: "ai-clean-modal__option-title",
+                  textContent: tpl.name,
+                }),
+              ],
+            }),
+          ],
+        });
+        templateCheckboxes.push({ id: tpl.id, input: cb, labelEl });
+        templateSection.appendChild(labelEl);
+      }
+    }
+
+    const templateHint = createHtmlElement(doc, "div", {
+      className: "ai-clean-modal__detail-row",
+      textContent: getString("collection-clean-templates-select-required"),
+    });
+    templateHint.hidden = true;
+    body.appendChild(templateSection);
+    body.appendChild(templateHint);
+
+    const getScopeMode = (): "all" | "templates" => {
       const selected = optionRows.find((item) => item.input.checked);
-      return selected?.input.value === "all" ? "all" : "summary";
+      return selected?.input.value === "templates" ? "templates" : "all";
+    };
+
+    const getSelectedTemplateIds = (): string[] =>
+      templateCheckboxes
+        .filter((item) => item.input.checked)
+        .map((item) => item.id);
+
+    const getScope = (): CollectionAiNoteCleanScope => {
+      if (getScopeMode() === "templates") {
+        return { mode: "templates", templateIds: getSelectedTemplateIds() };
+      }
+      return { mode: "all" };
     };
 
     const cancelBtn = createButton({
@@ -609,15 +645,45 @@ function showCollectionCleanChoiceDialog(collectionName: string): Promise<{
       label: getString("dialog-button-confirm"),
       variant: "danger-outline",
       doc,
-      onClick: () => finish({ scope: getScope(), action: "delete" }),
+      onClick: () => {
+        if (!confirmBtn.disabled) {
+          finish({ scope: getScope(), action: "delete" });
+        }
+      },
     });
     const regenBtn = createButton({
       label: getString("collection-clean-button-delete-and-regenerate"),
       variant: "danger",
       doc,
-      onClick: () =>
-        finish({ scope: getScope(), action: "deleteAndRegenerate" }),
+      onClick: () => {
+        if (!regenBtn.disabled) {
+          finish({ scope: getScope(), action: "deleteAndRegenerate" });
+        }
+      },
     });
+
+    const updateChoiceLayout = () => {
+      const isTemplateMode = getScopeMode() === "templates";
+      for (const item of optionRows) {
+        item.labelEl.classList.toggle("is-selected", item.input.checked);
+      }
+      for (const item of templateCheckboxes) {
+        item.labelEl.classList.toggle("is-selected", item.input.checked);
+      }
+      templateSection.hidden = !isTemplateMode;
+      const missingSelection =
+        isTemplateMode && getSelectedTemplateIds().length === 0;
+      templateHint.hidden = !missingSelection || templates.length === 0;
+      confirmBtn.disabled = missingSelection;
+      regenBtn.disabled = missingSelection;
+    };
+
+    for (const item of optionRows) {
+      item.input.addEventListener("change", updateChoiceLayout);
+    }
+    for (const item of templateCheckboxes) {
+      item.input.addEventListener("change", updateChoiceLayout);
+    }
 
     sheet = openModalSheet({
       title: getString("collection-clean-dialog-title"),
@@ -751,7 +817,7 @@ function buildFinalConfirmDetails(
       args: {
         scanned: plan.scannedItemCount,
         notes: getPlanTotalNotes(plan),
-        counts: formatPlanTypeCounts(plan),
+        counts: formatPlanTemplateCounts(plan),
       },
     }),
     getString("collection-clean-confirm-detail-clear-queue"),
@@ -760,7 +826,11 @@ function buildFinalConfirmDetails(
   if (action === "deleteAndRegenerate") {
     details.push(
       getString("collection-clean-confirm-detail-regenerate", {
-        args: { counts: formatRegenerationCounts(plan) },
+        args: {
+          counts: formatRegenerationTemplateCounts(
+            getRegenerationTemplateCounts(plan),
+          ),
+        },
       }),
     );
     details.push(getString("collection-clean-confirm-detail-token-cost"));
@@ -1167,15 +1237,6 @@ function onShutdown(): void {
   delete Zotero[addon.data.config.addonInstance];
 }
 
-async function onNotify(
-  _event: string,
-  _type: string,
-  _ids: Array<string | number>,
-  _extraData: { [key: string]: any },
-) {
-  // 预留
-}
-
 async function onPrefsEvent(type: string, data: { [key: string]: any }) {
   switch (type) {
     case "load":
@@ -1186,8 +1247,10 @@ async function onPrefsEvent(type: string, data: { [key: string]: any }) {
   }
 }
 
-function onShortcuts(_type: string) {
-  // 预留
+function formatAppliedRegenerationCounts(
+  result: CollectionAiNoteCleanResult,
+): string {
+  return formatRegenerationTemplateCounts(result.queuedTemplateCounts);
 }
 
 async function handleClearCollectionAiNotes() {
@@ -1255,7 +1318,7 @@ async function handleClearCollectionAiNotes() {
     const queuedText =
       choice.action === "deleteAndRegenerate"
         ? getString("collection-clean-toast-queued", {
-            args: { counts: formatRegenerationCounts(plan) },
+            args: { counts: formatAppliedRegenerationCounts(result) },
           })
         : "";
     const failedText =
@@ -1289,18 +1352,11 @@ async function handleClearCollectionAiNotes() {
   }
 }
 
-function onDialogEvents(_type: string) {
-  // 预留
-}
-
 export default {
   onOpenSettings: () => MainWindow.getInstance().open("settings"),
   onStartup,
   onShutdown,
   onMainWindowLoad,
   onMainWindowUnload,
-  onNotify,
   onPrefsEvent,
-  onShortcuts,
-  onDialogEvents,
 };

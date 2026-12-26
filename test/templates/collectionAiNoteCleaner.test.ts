@@ -1,7 +1,8 @@
 import { expect } from "chai";
-import { classifyZoteroAiutoNote } from "../../src/modules/aiNoteClassifier";
 import { CollectionAiNoteCleaner } from "../../src/modules/collectionAiNoteCleaner";
 import { TaskQueueManager } from "../../src/modules/taskQueue";
+import { TemplateStore } from "../../src/modules/templates/templateStore";
+import type { ProcessingTemplate } from "../../src/modules/templates/types";
 
 interface MockNote {
   id: number;
@@ -13,13 +14,16 @@ interface MockNote {
   eraseTx: () => Promise<void>;
 }
 
-describe("collectionAiNoteCleaner & aiNoteClassifier regression", function () {
+describe("collectionAiNoteCleaner (pure AI-Template mode)", function () {
   const globals = globalThis as unknown as Record<string, unknown>;
   let prevZotero: unknown;
   let prevCollections: unknown;
   let notes: Map<number, MockNote>;
   let clearedCalls: Array<{ itemIds: number[] }>;
+  let queuedCalls: Array<{ itemId: number; templateId: string }>;
+  let existingTemplates: Set<string>;
   let originalGetInstance: typeof TaskQueueManager.getInstance;
+  let originalGetTemplate: typeof TemplateStore.getTemplate;
 
   function makeNote(id: number, tags: string[], html: string): MockNote {
     const note: MockNote = {
@@ -37,12 +41,32 @@ describe("collectionAiNoteCleaner & aiNoteClassifier regression", function () {
     return note;
   }
 
+  function makeCollection() {
+    const paper = {
+      id: 1,
+      isRegularItem: () => true,
+      getField: () => "Sample Paper",
+      getNotes: () => Array.from(notes.keys()),
+    } as unknown as Zotero.Item;
+
+    return {
+      paper,
+      collection: {
+        id: 10,
+        name: "Test Collection",
+        getChildItems: () => [paper],
+      } as unknown as Zotero.Collection,
+    };
+  }
+
   beforeEach(function () {
     prevZotero = globals.Zotero;
     prevCollections = (globals.Zotero as Record<string, unknown> | undefined)
       ?.Collections;
     notes = new Map();
     clearedCalls = [];
+    queuedCalls = [];
+    existingTemplates = new Set(["builtin-summary", "custom-tpl-1"]);
 
     originalGetInstance = TaskQueueManager.getInstance;
     TaskQueueManager.getInstance = () =>
@@ -51,13 +75,29 @@ describe("collectionAiNoteCleaner & aiNoteClassifier regression", function () {
           clearedCalls.push({ itemIds });
           return itemIds.length;
         },
-        addTemplateTask: async () => "tpl-task",
+        addTemplateTask: async (item: Zotero.Item, templateId: string) => {
+          queuedCalls.push({ itemId: item.id, templateId });
+          return `tpl-task-${templateId}`;
+        },
       }) as unknown as TaskQueueManager;
+
+    originalGetTemplate = TemplateStore.getTemplate;
+    TemplateStore.getTemplate = (id: string) =>
+      existingTemplates.has(id)
+        ? ({ id, name: id } as ProcessingTemplate)
+        : null;
 
     globals.Zotero = {
       Prefs: (prevZotero as { Prefs?: unknown } | undefined)?.Prefs,
       Items: {
-        getAsync: async (id: number) => notes.get(id) || null,
+        getAsync: async (id: number) =>
+          notes.get(id) ||
+          (id === 1
+            ? {
+                id: 1,
+                isRegularItem: () => true,
+              }
+            : null),
       },
       Collections: {
         getByParent: () => [],
@@ -67,99 +107,114 @@ describe("collectionAiNoteCleaner & aiNoteClassifier regression", function () {
 
   afterEach(function () {
     TaskQueueManager.getInstance = originalGetInstance;
+    TemplateStore.getTemplate = originalGetTemplate;
     if (prevZotero && typeof prevZotero === "object" && prevCollections) {
       (prevZotero as Record<string, unknown>).Collections = prevCollections;
     }
     globals.Zotero = prevZotero;
   });
 
-  it("classifies current template and tagged AI notes only", function () {
-    expect(
-      classifyZoteroAiutoNote(
-        [{ tag: "AI-Template:builtin-summary" }, { tag: "AI-Summary" }],
-        "<h1>[总结] Paper</h1><p>Content</p>",
-      ),
-    ).to.equal("template");
-    expect(
-      classifyZoteroAiutoNote(
-        [{ tag: "AI-Summary" }],
-        "<h1>[总结] Paper</h1><p>Summary</p>",
-      ),
-    ).to.equal("summary");
-    expect(
-      classifyZoteroAiutoNote(
-        [{ tag: "AI-DeepRead" }],
-        "<h2>[精读] Paper</h2><p>Deep read</p>",
-      ),
-    ).to.equal("deepRead");
-    expect(
-      classifyZoteroAiutoNote(
-        [{ tag: "AI-Generated" }],
-        "<h2>AI Butler - Paper</h2><p>Old note</p>",
-      ),
-    ).to.equal(null);
-    expect(
-      classifyZoteroAiutoNote(
-        [],
-        "<h2>Reading thoughts</h2><p>Manual note</p>",
-      ),
-    ).to.equal(null);
-  });
-
-  it("inspects and cleans current template and tagged AI notes", async function () {
+  it("inspects and cleans all AI-Template notes including incomplete drafts and deleted templates", async function () {
     makeNote(
       101,
       ["AI-Template:custom-tpl-1"],
       "<h1>[自定义] Paper</h1><p>Template output</p>",
     );
-    makeNote(102, ["AI-Summary"], "<h1>[总结] Paper</h1><p>Summary</p>");
-    makeNote(103, ["AI-DeepRead"], "<h2>[精读] Paper</h2><p>Deep read</p>");
     makeNote(
-      104,
-      [],
-      "<h2>AI Butler - Legacy Title</h2><p>Legacy butler note</p>",
+      102,
+      ["AI-Template:builtin-summary"],
+      "<h1>[总结] Paper</h1><p>Summary</p>",
     );
-    makeNote(105, ["reading"], "<h2>My Manual Note</h2><p>Do not delete</p>");
-
-    const paper = {
-      id: 1,
-      isRegularItem: () => true,
-      getField: () => "Sample Paper",
-      getNotes: () => [101, 102, 103, 104, 105],
-    } as unknown as Zotero.Item;
-
-    const collection = {
-      id: 10,
-      name: "Test Collection",
-      getChildItems: () => [paper],
-    } as unknown as Zotero.Collection;
-
-    const summaryPlan = await CollectionAiNoteCleaner.inspectCollection(
-      collection,
-      "summary",
+    makeNote(
+      103,
+      ["AI-Template:deleted-tpl", "AI-Incomplete"],
+      "<h1>[旧模板] Paper</h1><p>Draft</p>",
     );
-    expect(summaryPlan.notes.map((n) => n.noteId)).to.deep.equal([102]);
+    makeNote(104, ["AI-Summary"], "<h1>Legacy Summary</h1>");
+    makeNote(105, ["AI-DeepRead"], "<h2>Legacy Deep Read</h2>");
+    makeNote(106, ["reading"], "<h2>My Manual Note</h2><p>Do not delete</p>");
 
+    const { collection } = makeCollection();
     const allPlan = await CollectionAiNoteCleaner.inspectCollection(
       collection,
-      "all",
+      { mode: "all" },
     );
-    expect(allPlan.notes.map((n) => n.noteId)).to.deep.equal([101, 102, 103]);
-    expect(allPlan.counts.template).to.equal(1);
-    expect(allPlan.counts.summary).to.equal(1);
-    expect(allPlan.counts.deepRead).to.equal(1);
-    expect(allPlan.itemPlans[0].templateIds).to.deep.equal(["custom-tpl-1"]);
 
-    const result = await CollectionAiNoteCleaner.applyPlan(allPlan, "delete");
+    expect(allPlan.notes.map((n) => n.noteId)).to.deep.equal([101, 102, 103]);
+    expect(allPlan.templateCounts).to.deep.equal({
+      "custom-tpl-1": 1,
+      "builtin-summary": 1,
+      "deleted-tpl": 1,
+    });
+    expect(allPlan.itemPlans[0].templateIds).to.deep.equal([
+      "custom-tpl-1",
+      "builtin-summary",
+      "deleted-tpl",
+    ]);
+
+    const result = await CollectionAiNoteCleaner.applyPlan(
+      allPlan,
+      "deleteAndRegenerate",
+    );
     expect(result.deletedNotes).to.equal(3);
     expect(result.failedDeletes).to.equal(0);
-    expect(clearedCalls).to.have.lengthOf(1);
-    expect(clearedCalls[0].itemIds).to.deep.equal([1]);
+    expect(clearedCalls).to.deep.equal([{ itemIds: [1] }]);
+
+    // Deleted template is cleaned but not re-queued
+    expect(queuedCalls).to.deep.equal([
+      { itemId: 1, templateId: "custom-tpl-1" },
+      { itemId: 1, templateId: "builtin-summary" },
+    ]);
+    expect(result.queuedCount).to.equal(2);
+    expect(result.queuedTemplateCounts).to.deep.equal({
+      "custom-tpl-1": 1,
+      "builtin-summary": 1,
+    });
 
     expect(notes.get(101)?.deleted).to.equal(true);
     expect(notes.get(102)?.deleted).to.equal(true);
     expect(notes.get(103)?.deleted).to.equal(true);
     expect(notes.get(104)?.deleted).to.equal(false);
     expect(notes.get(105)?.deleted).to.equal(false);
+    expect(notes.get(106)?.deleted).to.equal(false);
+  });
+
+  it("filters and regenerates only selected template IDs in templates mode", async function () {
+    makeNote(201, ["AI-Template:custom-tpl-1"], "<h1>[自定义] Paper 1</h1>");
+    makeNote(
+      202,
+      ["AI-Template:custom-tpl-1", "AI-Incomplete"],
+      "<h1>[自定义] Paper 1 draft</h1>",
+    );
+    makeNote(203, ["AI-Template:builtin-summary"], "<h1>[总结] Paper 1</h1>");
+
+    const { collection } = makeCollection();
+    const scopedPlan = await CollectionAiNoteCleaner.inspectCollection(
+      collection,
+      { mode: "templates", templateIds: ["custom-tpl-1"] },
+    );
+
+    expect(scopedPlan.notes.map((n) => n.noteId)).to.deep.equal([201, 202]);
+    expect(scopedPlan.templateCounts).to.deep.equal({
+      "custom-tpl-1": 2,
+    });
+    expect(scopedPlan.itemPlans[0].templateIds).to.deep.equal(["custom-tpl-1"]);
+
+    const result = await CollectionAiNoteCleaner.applyPlan(
+      scopedPlan,
+      "deleteAndRegenerate",
+    );
+    expect(result.deletedNotes).to.equal(2);
+    expect(result.queuedCount).to.equal(1);
+    expect(result.queuedTemplateCounts).to.deep.equal({
+      "custom-tpl-1": 1,
+    });
+    // Deduplicated: only one regenerate task for custom-tpl-1 on item 1
+    expect(queuedCalls).to.deep.equal([
+      { itemId: 1, templateId: "custom-tpl-1" },
+    ]);
+    expect(notes.get(201)?.deleted).to.equal(true);
+    expect(notes.get(202)?.deleted).to.equal(true);
+    expect(notes.get(203)?.deleted).to.equal(false);
   });
 });
