@@ -284,6 +284,9 @@ const CONTEXT_LENGTH_ERROR_RE =
 const IMAGE_PAYLOAD_ERROR_RE =
   /\b(?:invalid\s+base64|base64\s+decode|corrupt(?:ed)?|malformed|cannot\s+decode|failed\s+to\s+decode|decode\s+(?:error|failed)|too\s+large|size\s+limit|file\s+size|payload\s+too\s+large|exceeds?\s+(?:the\s+)?(?:max(?:imum)?\s+)?(?:image|file|size|limit|pixel|dimension|resolution)|dimensions?\s+too\s+large)\b/i;
 
+const IMAGE_FORMAT_ERROR_RE =
+  /\b(?:unsupported\s+(?:image\s+)?(?:format|mime(?:\s+type)?|media\s+type)|unsupported\s+image\s+type\b|image\s+(?:format|type)\b[^\n.]{0,60}\b(?:only|jpeg|jpg|png|webp|gif|bmp)|only\s+(?:jpeg|jpg|png|webp|gif|bmp)\b|invalid\s+image\s+(?:format|type|data|url))\b/i;
+
 const VISION_UNSUPPORTED_PATTERNS: RegExp[] = [
   /\b(?:image_url|input_image|image|images|vision|multimodal)\b[^\n.]{0,60}\b(?:not\s+supported|unsupported|does\s+not\s+support|is\s+not\s+allowed|not\s+accepted|disabled|unavailable)\b/i,
   /\b(?:not\s+supported|unsupported|does\s+not\s+support|cannot\s+(?:read|process|accept|handle)|unrecognized|invalid\s+(?:content\s+)?type|unknown\s+variant)\b[^\n.]{0,60}\b(?:image_url|input_image|image|images|vision|multimodal)\b/i,
@@ -297,7 +300,7 @@ const VISION_UNSUPPORTED_PATTERNS: RegExp[] = [
 
 /**
  * 识别模型/网关返回的不支持图片/多模态输入错误。
- * AbortError、鉴权(401/403)、限流(429)、上下文超限、图片损坏或体积超限错误一律返回 false。
+ * AbortError、鉴权(401/403)、限流(429)、上下文超限、图片格式/MIME 限制、图片损坏或体积超限错误一律返回 false。
  */
 export function isVisionUnsupportedError(error: unknown): boolean {
   if (!error) return false;
@@ -327,7 +330,11 @@ export function isVisionUnsupportedError(error: unknown): boolean {
 
   const text = readErrorText(error);
   if (!text) return false;
-  if (CONTEXT_LENGTH_ERROR_RE.test(text) || IMAGE_PAYLOAD_ERROR_RE.test(text)) {
+  if (
+    CONTEXT_LENGTH_ERROR_RE.test(text) ||
+    IMAGE_PAYLOAD_ERROR_RE.test(text) ||
+    IMAGE_FORMAT_ERROR_RE.test(text)
+  ) {
     return false;
   }
 

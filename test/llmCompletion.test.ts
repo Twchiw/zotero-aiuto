@@ -743,5 +743,71 @@ describe("LLM completion", function () {
       expect(fixedFailed).to.equal(true);
       expect(called).to.deep.equal([epA.apiUrl, epA.apiUrl]);
     });
+
+    it("rethrows structured output unsupported error immediately without retrying or failing over (P1-1)", async function () {
+      const epA: LLMEndpoint = {
+        id: "ep-a",
+        name: "A",
+        providerType: "openai-compat",
+        enabled: true,
+        createdAt: "",
+        updatedAt: "",
+        apiUrl: "https://a.invalid/v1/chat/completions",
+        apiKey: "ka",
+        model: "ma",
+      };
+      const epB: LLMEndpoint = {
+        id: "ep-b",
+        name: "B",
+        providerType: "openai-compat",
+        enabled: true,
+        createdAt: "",
+        updatedAt: "",
+        apiUrl: "https://b.invalid/v1/chat/completions",
+        apiKey: "kb",
+        model: "mb",
+      };
+      LLMEndpointManager.saveEndpoints([epA, epB]);
+      LLMEndpointManager.setRoutingStrategy("priority");
+      Zotero.Prefs.set("extensions.zotero.zotero-aiuto.maxApiSwitchCount", "3");
+
+      const called: string[] = [];
+      Zotero.HTTP.request = async (_method, url) => {
+        called.push(url);
+        throw Object.assign(new Error("HTTP 400: json_schema not supported"), {
+          status: 400,
+          xmlhttp: {
+            status: 400,
+            response: JSON.stringify({
+              error: {
+                message: "response_format json_schema is not supported",
+              },
+            }),
+          },
+        });
+      };
+
+      let caught: unknown;
+      try {
+        await LLMService.chatWithPreferredEndpoint(epA.id, {
+          content: { kind: "text", text: "doc" },
+          conversation: [{ role: "user", content: "plan" }],
+          generation: {
+            responseFormat: {
+              type: "json_schema",
+              name: "chapter_plan",
+              schema: { type: "object" },
+              strict: true,
+            },
+          },
+        });
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).to.be.instanceOf(Error);
+      expect((caught as Error).message).to.include("json_schema");
+      expect(called).to.deep.equal([epA.apiUrl]);
+    });
   });
 });

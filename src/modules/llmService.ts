@@ -53,6 +53,7 @@ import {
   normalizeAbortError,
   throwIfAborted,
 } from "./llmproviders/shared/requestAbort";
+import { isStructuredOutputUnsupportedError } from "./templates/chapterPlanner";
 import type {
   ConversationMessage,
   LLMAbortSignal,
@@ -120,6 +121,7 @@ export type LLMTransportOptions = {
   totalTimeoutMs?: number;
   retry?: boolean;
   keyRotation?: boolean;
+  excludeEndpointIds?: string[];
   abortSignal?: LLMAbortSignal;
   onStatus?: LLMLifecycleCallback;
 };
@@ -437,24 +439,49 @@ export class LLMService {
     }
   }
 
-  private static buildPreferredRoute(preferredEndpointId: string) {
+  private static filterExcludedEndpoints(
+    endpoints: LLMEndpoint[],
+    excludeEndpointIds?: string[],
+  ): LLMEndpoint[] {
+    const excluded = new Set(
+      (excludeEndpointIds || []).map((id) => id.trim()).filter(Boolean),
+    );
+    if (excluded.size === 0) return endpoints;
+    const filtered = endpoints.filter((endpoint) => !excluded.has(endpoint.id));
+    if (filtered.length === 0) {
+      throw Object.assign(
+        new Error(getString("llm-error-no-enabled-endpoints")),
+        { noFallbackEndpoints: true, suppressTaskRetry: true },
+      );
+    }
+    return filtered;
+  }
+
+  private static buildPreferredRoute(
+    preferredEndpointId: string,
+    excludeEndpointIds?: string[],
+  ) {
     const route = LLMEndpointManager.prepareRoute();
+    const candidates = this.filterExcludedEndpoints(
+      route.endpoints,
+      excludeEndpointIds,
+    );
     const targetId = preferredEndpointId.trim();
-    const preferredIndex = route.endpoints.findIndex(
+    const preferredIndex = candidates.findIndex(
       (endpoint) => endpoint.id === targetId,
     );
     if (preferredIndex > 0) {
-      const preferred = route.endpoints[preferredIndex];
+      const preferred = candidates[preferredIndex];
       return {
         ...route,
         endpoints: [
           preferred,
-          ...route.endpoints.slice(0, preferredIndex),
-          ...route.endpoints.slice(preferredIndex + 1),
+          ...candidates.slice(0, preferredIndex),
+          ...candidates.slice(preferredIndex + 1),
         ],
       };
     }
-    return route;
+    return { ...route, endpoints: candidates };
   }
 
   static async generateWithEndpoint(
@@ -473,7 +500,10 @@ export class LLMService {
     preferredEndpointId: string,
     request: LLMGenerateRequest,
   ): Promise<LLMResponse> {
-    const route = this.buildPreferredRoute(preferredEndpointId);
+    const route = this.buildPreferredRoute(
+      preferredEndpointId,
+      request.transport?.excludeEndpointIds,
+    );
     const prompt = request.prompt ?? "";
     return this.runEndpointAttempts(
       route.endpoints,
@@ -486,7 +516,11 @@ export class LLMService {
 
   static async chat(request: LLMChatRequest): Promise<LLMResponse> {
     const route = LLMEndpointManager.prepareRoute();
-    return this.chatWithEndpointRouting(request, route);
+    const endpoints = this.filterExcludedEndpoints(
+      route.endpoints,
+      request.transport?.excludeEndpointIds,
+    );
+    return this.chatWithEndpointRouting(request, { ...route, endpoints });
   }
 
   /**
@@ -519,7 +553,10 @@ export class LLMService {
     preferredEndpointId: string,
     request: LLMChatRequest,
   ): Promise<LLMResponse> {
-    const route = this.buildPreferredRoute(preferredEndpointId);
+    const route = this.buildPreferredRoute(
+      preferredEndpointId,
+      request.transport?.excludeEndpointIds,
+    );
     return this.runEndpointAttempts(
       route.endpoints,
       request.transport?.retry === false ? 1 : route.maxAttempts,
@@ -854,6 +891,7 @@ export class LLMService {
         const extractionError = PDFTextExtractionError.find(error);
         if (extractionError) throw extractionError;
         if (error instanceof EPUBExtractionError) throw error;
+        if (isStructuredOutputUnsupportedError(error)) throw error;
         if (markAttempted)
           LLMEndpointManager.markEndpointAttempted(endpoint.id);
         lastError = this.toApiCallError(endpoint, error);
@@ -880,8 +918,12 @@ export class LLMService {
     prompt: string,
   ): Promise<LLMResponse> {
     const route = LLMEndpointManager.prepareRoute();
-    return this.runEndpointAttempts(
+    const endpoints = this.filterExcludedEndpoints(
       route.endpoints,
+      request.transport?.excludeEndpointIds,
+    );
+    return this.runEndpointAttempts(
+      endpoints,
       request.transport?.retry === false ? 1 : route.maxAttempts,
       request.transport,
       true,
@@ -959,7 +1001,9 @@ export class LLMService {
             args: { model: modelLabel },
           });
       if (!warnings.includes(warning)) warnings.push(warning);
-      ztoolkit.log(`[LLMService] Vision fallback for ${cacheKey}: ${warning}`);
+      ztoolkit.log(
+        `[LLMService] Vision fallback for ${endpoint.id}::${endpoint.providerType}::${modelLabel}: ${warning}`,
+      );
       const fallbackOptions: LLMOptions = {
         ...options,
         documentParts: undefined,

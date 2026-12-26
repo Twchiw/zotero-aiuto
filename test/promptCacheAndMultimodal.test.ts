@@ -353,6 +353,39 @@ describe("Prompt caching, system prompts, output language prefix, and multimodal
       expect(
         isVisionUnsupportedError(new Error("HTTP 404: model not found")),
       ).to.equal(false);
+      // P1-6 residual: image format/MIME restrictions must NOT be cached as text-only model
+      expect(
+        isVisionUnsupportedError(
+          new Error("HTTP 400: Unsupported image format: image/gif"),
+        ),
+      ).to.equal(false);
+      expect(
+        isVisionUnsupportedError(
+          new Error(
+            "HTTP 400: Unsupported image type. Only JPEG or PNG accepted",
+          ),
+        ),
+      ).to.equal(false);
+      expect(
+        isVisionUnsupportedError(
+          new Error("HTTP 400: Unsupported media type: image/tiff"),
+        ),
+      ).to.equal(false);
+      expect(
+        isVisionUnsupportedError(
+          new Error("HTTP 400: invalid image url format"),
+        ),
+      ).to.equal(false);
+      expect(
+        isVisionUnsupportedError(
+          new Error("HTTP 400: model does not support images"),
+        ),
+      ).to.equal(true);
+      expect(
+        isVisionUnsupportedError(
+          new Error("HTTP 400: unsupported content type: image_url"),
+        ),
+      ).to.equal(true);
     });
 
     it("computes cache hit rate and merges usage safely", function () {
@@ -1226,6 +1259,64 @@ describe("Prompt caching, system prompts, output language prefix, and multimodal
         transport: { stream: false, retry: false },
       });
       expect(newRes.text).to.equal("new-url-vision");
+    });
+
+    it("does not leak apiUrl query parameters into vision fallback logs (P2)", async function () {
+      const secretEp: LLMEndpoint = {
+        ...endpoint,
+        id: "ep-secret-url",
+        apiUrl: "https://compat.example/v1/chat/completions?api_key=secret",
+      };
+      LLMEndpointManager.saveEndpoints([secretEp]);
+      const logs: string[] = [];
+      const globals = globalThis as unknown as {
+        ztoolkit: { log: (...args: unknown[]) => void };
+      };
+      const origLog = globals.ztoolkit.log;
+      globals.ztoolkit.log = (...args: unknown[]) => {
+        logs.push(args.map((a) => String(a)).join(" "));
+      };
+      try {
+        mockHandler = async (_url, payload) => {
+          const userContent = (
+            payload.messages as Array<{ content: unknown }>
+          )[1].content;
+          if (Array.isArray(userContent)) {
+            throw Object.assign(
+              new Error("HTTP 400: image_url is not supported"),
+              {
+                xmlhttp: {
+                  status: 400,
+                  response: JSON.stringify({
+                    error: { message: "image_url is not supported" },
+                  }),
+                },
+              },
+            );
+          }
+          return {
+            status: 200,
+            response: JSON.stringify({
+              choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+            }),
+          };
+        };
+
+        await LLMService.generateWithEndpoint(secretEp.id, {
+          task: "summary",
+          prompt: "LOG_CHECK",
+          content: { kind: "multimodal", parts: sampleParts },
+          transport: { stream: false, retry: false },
+        });
+        const joinedLogs = logs.join("\n");
+        expect(joinedLogs).to.include(
+          `Vision fallback for ${secretEp.id}::${secretEp.providerType}::${secretEp.model}`,
+        );
+        expect(joinedLogs).to.not.include("api_key=secret");
+        expect(joinedLogs).to.not.include("?api_key");
+      } finally {
+        globals.ztoolkit.log = origLog;
+      }
     });
   });
 });
