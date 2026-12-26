@@ -32,10 +32,11 @@ An independent, streamlined fork of [Zotero AI Butler by Steven Jianhao Li](http
 
 Single-round summaries, chapter-by-chapter deep reads, field extraction, auto-tagging, and collection assignment all share one customizable **ProcessingTemplate** engine:
 
-- **3 editable built-in templates** (with one-click reset to defaults):
+- **4 editable built-in templates** (with one-click reset to defaults):
   - **Single-Round Paper Summary**: Generates a structured Markdown note from the paper attachment and metadata.
-  - **Chapter-by-Chapter Deep Read**: Plans paper sections, analyzes each chapter sequentially, and appends core-contribution and limitation reviews, with incremental `zab:slot` checkpoint resume after interruption.
+  - **Chapter-by-Chapter Deep Read**: Plans paper sections and analyzes each chapter sequentially, with incremental `zab:slot` checkpoint resume after interruption.
   - **Auto Tagging & Collection Assignment**: Runs purely on metadata, abstract, existing tags, and library tag/collection trees without requiring a PDF attachment.
+  - **Metadata & Method Extraction**: Runs on metadata and abstract only, mapping JSON output back to standard Zotero fields and `Extra` keys.
 - **Composable context inputs & template variables**: Mix metadata/abstracts, standard Zotero item fields, `Extra` key-value pairs, filtered existing child notes (to consume earlier templates' outputs), item tags, full library tags, full collection hierarchy trees, and attachment full text.
 - **Rich output actions**: Write notes (custom title templates, overwrite / append / create new), write standard fields or `Extra` keys, add structured tags (reuse-first with optional creation), and assign collections (multi-collection, bounded subcollection creation under chosen roots, optional removal from inbox/source collections).
 - **4 skip condition types & force rerun**: Combine field/`Extra` non-empty, note title template/regex match, non-empty tags, and target collection membership with `OR` or `AND` logic. Unfinished `zab:slot` deep-read notes automatically resume instead of being skipped; right-click **Run Custom / Force…** bypasses skip rules on demand.
@@ -52,8 +53,8 @@ Single-round summaries, chapter-by-chapter deep reads, field extraction, auto-ta
 ### 3. Multimodal Parsing & Multi-Provider Endpoint Routing
 
 - **7 provider integrations**: Native support for **Google Gemini**, **OpenAI Responses**, **Anthropic Claude**, **OpenAI-Compatible**, **OpenRouter**, **Volcano Ark**, and local **Ollama**, with **Priority** / **Round Robin** routing, custom JSON request headers, prompt-cache optimization, and automatic continuation on truncation.
-- **Three-tier overrides**: Configure defaults globally under **Models & Services**, override per endpoint, and override per template (endpoint binding, PDF processing mode, output language, reasoning effort, and generation parameters).
-- **3 PDF modes + native EPUB & snapshots**: Choose **PDF Base64**, **Zotero 11 text extraction**, or **MinerU OCR** (official v4 or self-hosted `file-parse` / `v1` / `v4` servers with SHA-256 cached Markdown attachments and external folder sync), alongside native Zotero 11 EPUB and web snapshot extraction.
+- **Layered overrides**: Configure defaults globally under **Models & Services** and override per template (endpoint binding, PDF processing mode, output language, reasoning effort, and generation parameters), plus per-endpoint reasoning effort and custom request headers.
+- **3 PDF modes + native EPUB & snapshots**: Choose **PDF Base64**, **Zotero 11 text extraction**, or **MinerU OCR** (official v4 or self-hosted `file-parse` / `v1` / `v4` servers with SHA-256 cached Markdown attachments), alongside native Zotero 11 EPUB and web snapshot extraction.
 
 ![Generated note in Zotero](./assets/images/Zotero中由AI管家生成的笔记.png)
 
