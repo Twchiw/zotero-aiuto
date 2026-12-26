@@ -1598,8 +1598,13 @@ describe("MinerU service selection and extraction", function () {
     }
     const md = "![f](images/fig%231.png) and ![g](images/fig%3F1.png?v=2)";
     const names = ["images/fig#1.png", "images/fig?1.png"];
+    const validPng = new Uint8Array(24);
+    validPng.set([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13], 0);
+    validPng.set([73, 72, 68, 82], 12);
+    new DataView(validPng.buffer).setUint32(16, 100);
+    new DataView(validPng.buffer).setUint32(20, 100);
     const zip = new JSZip();
-    for (const name of names) zip.file(`document/auto/${name}`, imageBytes);
+    for (const name of names) zip.file(`document/auto/${name}`, validPng);
     const zipped = await (MineruClient as any).extractMarkdownAssets(zip, md);
     expect(
       zipped.map((asset: MineruMarkdownAsset) => asset.relativePath),
@@ -1609,7 +1614,7 @@ describe("MinerU service selection and extraction", function () {
     const digest = await MineruMarkdownSaver.digestBytes(new Uint8Array([1]));
     const marked = `<!-- zotero-aiuto:mineru:v3:0:2:${digest} -->\n<!-- zotero-aiuto:assets:%5B%5D -->\n${md}`;
     files.set("/storage/7/result.md", new TextEncoder().encode(marked));
-    for (const name of names) files.set(`/storage/7/${name}`, imageBytes);
+    for (const name of names) files.set(`/storage/7/${name}`, validPng);
     (globals.IOUtils as any).read = async (path: string) =>
       path === "/paper.pdf" ? new Uint8Array([1]) : files.get(path);
     const attachment = {
