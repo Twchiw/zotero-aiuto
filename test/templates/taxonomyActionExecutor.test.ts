@@ -385,8 +385,10 @@ describe("taxonomyActionExecutor", function () {
       };
 
       let capturedPrompt = "";
+      let capturedStaticBlocks: string[] = [];
       LLMService.generate = async (req) => {
         capturedPrompt = req.prompt || "";
+        capturedStaticBlocks = req.generation?.staticPrefixBlocks || [];
         return {
           text: [
             "分析完成：",
@@ -431,12 +433,15 @@ describe("taxonomyActionExecutor", function () {
       expect(extractCalled).to.equal(false);
       expect(result.status).to.equal("completed");
 
-      // 上下文注入校验：过滤 AI- 系统标签与黑名单合集，保留清晰层级路径树
-      expect(capturedPrompt).to.include("Multimodal");
-      expect(capturedPrompt).to.include("Efficient Inference");
-      expect(capturedPrompt).to.not.include("AI-Summary");
-      expect(capturedPrompt).to.include("领域 / 多模态");
-      expect(capturedPrompt).to.not.include("归档");
+      // 上下文注入校验：过滤 AI- 系统标签与黑名单合集，结构化注入到 staticPrefixBlocks
+      const prefixText = capturedStaticBlocks.join("\n\n");
+      expect(prefixText).to.include("<LibraryContext>");
+      expect(prefixText).to.include("Multimodal");
+      expect(prefixText).to.include("Efficient Inference");
+      expect(prefixText).to.not.include("AI-Summary");
+      expect(prefixText).to.include("领域 / 多模态");
+      expect(prefixText).to.not.include("归档");
+      expect(capturedPrompt).to.include("<LibraryContext>");
 
       // 标签落盘校验：默认 allowCreateNew=false，归一复用 + 拦截系统/未收录标签 + 保留原标签
       const addTagsRes = result.actionResults.find((r) => r.type === "addTags");

@@ -22,9 +22,16 @@ import {
 } from "../../src/modules/templates/chapterPlanner";
 import { INCOMPLETE_NOTE_TAG } from "../../src/modules/aiNoteClassifier";
 import { buildBuiltinMetadataExtractTemplate } from "../../src/modules/templates/builtinTemplates";
-import { buildEmptyContextSnapshot } from "../../src/modules/templates/templateRenderer";
+import {
+  buildEmptyContextSnapshot,
+  mergeTemplateInputsUnion,
+} from "../../src/modules/templates/templateRenderer";
 import { getTemplateNoteTag } from "../../src/modules/templates/types";
-import type { ProcessingTemplate } from "../../src/modules/templates/types";
+import type {
+  ProcessingTemplate,
+  TemplatePipelineSharedContext,
+} from "../../src/modules/templates/types";
+import { getGlobalSystemPrompt } from "../../src/utils/prompts";
 import { setPref } from "../../src/utils/prefs";
 
 interface FakeNote {
@@ -265,6 +272,7 @@ describe("templateEngine", function () {
     const calls: Array<{
       endpointId?: string;
       prompt: string;
+      staticPrefixBlocks?: string[];
       text: string;
       language?: string;
     }> = [];
@@ -273,6 +281,7 @@ describe("templateEngine", function () {
         endpointId,
         language: req.outputLanguage,
         prompt: req.prompt || "",
+        staticPrefixBlocks: req.generation?.staticPrefixBlocks,
         text: req.content.kind === "text" ? req.content.text : "",
       });
       if (calls.length === 1) {
@@ -388,9 +397,17 @@ describe("templateEngine", function () {
     ]);
     expect(calls[0].text).to.equal("");
     expect(calls[0].prompt).to.include("Key=vaswani2017");
-    expect(calls[0].prompt).to.include("Tags=NLP");
-    expect(calls[0].prompt).to.not.include("AI-Summary");
-    expect(calls[0].prompt).to.include("Colls=AI\nAI / NLP");
+    expect(calls[0].prompt).to.include(
+      "Tags=[见上文 <LibraryContext> 中的文库现有标签]",
+    );
+    expect(calls[0].prompt).to.include(
+      "Colls=[见上文 <LibraryContext> 中的文库现有合集]",
+    );
+    const layer1 = calls[0].staticPrefixBlocks?.[0] || "";
+    expect(layer1).to.include("<LibraryContext>");
+    expect(layer1).to.include("NLP");
+    expect(layer1).to.not.include("AI-Summary");
+    expect(layer1).to.include("AI\nAI / NLP");
     expect(calls[1].prompt).to.include(
       "Refine: Core idea summary / Core idea summary",
     );
@@ -628,7 +645,7 @@ describe("templateEngine", function () {
           chapterConfig: {
             chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
             maxChapters: 12,
-            contextPolicy: "last_round",
+            contextPolicy: "full_history",
           },
         },
       ],
@@ -1248,6 +1265,7 @@ describe("templateEngine", function () {
 
     const planningRequests: Array<{
       systemPrompt?: string;
+      userPrompt?: string;
       responseFormat?: unknown;
     }> = [];
     let callIdx = 0;
@@ -1256,6 +1274,7 @@ describe("templateEngine", function () {
       if (callIdx <= 2) {
         planningRequests.push({
           systemPrompt: req.generation?.systemPrompt,
+          userPrompt: req.conversation[0]?.content,
           responseFormat: req.generation?.responseFormat,
         });
       }
@@ -1340,11 +1359,13 @@ describe("templateEngine", function () {
     );
     expect(res.status).to.equal("completed");
     expect(planningRequests).to.have.lengthOf(2);
-    expect(planningRequests[0].systemPrompt).to.include("优先合并附录");
+    expect(planningRequests[0].systemPrompt).to.equal(getGlobalSystemPrompt());
+    expect(planningRequests[0].userPrompt).to.include("优先合并附录");
     expect(planningRequests[0].responseFormat).to.deep.equal(
       CHAPTER_PLAN_RESPONSE_FORMAT,
     );
-    expect(planningRequests[1].systemPrompt).to.include("优先合并附录");
+    expect(planningRequests[1].systemPrompt).to.equal(getGlobalSystemPrompt());
+    expect(planningRequests[1].userPrompt).to.include("优先合并附录");
     expect(planningRequests[1].responseFormat).to.equal(undefined);
   });
 
@@ -1757,7 +1778,7 @@ describe("templateEngine", function () {
           chapterConfig: {
             chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
             maxChapters: 12,
-            contextPolicy: "last_round",
+            contextPolicy: "full_history",
           },
         },
         {
@@ -2515,5 +2536,363 @@ describe("templateEngine", function () {
     expect(legacyNote.tags.map((t) => t.tag)).to.not.include(
       INCOMPLETE_NOTE_TAG,
     );
+  });
+
+  it("builds multimodal MinerU input, enforces systemPromptMode inherit/append/override, and keeps LibraryContext out of fulltext staticPrefixBlocks", async function () {
+    // 100x100 minimal PNG (valid IHDR header)
+    const pngBytes = new Uint8Array(24);
+    pngBytes.set([137, 80, 78, 71, 13, 10, 26, 10], 0);
+    pngBytes.set([0, 0, 0, 13, 73, 72, 68, 82], 8);
+    pngBytes.set([0, 0, 0, 100, 0, 0, 0, 100], 16);
+
+    ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+      content: "# Title\n\nSee figure:\n\n![Arch](images/fig1.png)\n\nEnd.",
+      isBase64: false,
+      kind: "pdf",
+      textSource: "mineru-markdown",
+      assets: [{ relativePath: "images/fig1.png", data: pngBytes }],
+    });
+
+    const paper = env.createPaperItem({});
+    const seenReqs: Array<{
+      contentKind: string;
+      hasImage: boolean;
+      systemPrompt?: string;
+      staticPrefixBlocks?: string[];
+      postDocumentPrefix?: string;
+      outputLanguagePlacement?: string;
+      prompt?: string;
+      promptCacheKey?: string;
+    }> = [];
+    LLMService.generate = async (req) => {
+      seenReqs.push({
+        contentKind: req.content.kind,
+        hasImage:
+          req.content.kind === "multimodal" &&
+          req.content.parts.some((p) => p.type === "image"),
+        systemPrompt: req.generation?.systemPrompt,
+        staticPrefixBlocks: req.generation?.staticPrefixBlocks,
+        postDocumentPrefix: req.generation?.postDocumentPrefix,
+        outputLanguagePlacement: req.generation?.outputLanguagePlacement,
+        prompt: req.prompt,
+        promptCacheKey: req.generation?.promptCacheKey,
+      });
+      return {
+        text: "ok",
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-26T00:00:00.000Z",
+        usage: {
+          inputTokens: 1000,
+          outputTokens: 200,
+          totalTokens: 1200,
+          cachedInputTokens: 800,
+        },
+      };
+    };
+
+    const baseTpl: ProcessingTemplate = {
+      id: "tpl-mm",
+      name: "MM",
+      enabled: true,
+      sendMineruImages: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: true,
+        libraryAllCollections: false,
+        attachmentFulltext: true,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "s1",
+          name: "S1",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "Analyze {{allTags}}",
+        },
+      ],
+      finalActions: [],
+    };
+
+    // append mode: global system prompt stays unchanged, append goes to postDocumentPrefix
+    const resAppend = await executeTemplate(
+      { ...baseTpl, systemPromptMode: "append", systemPrompt: "Extra rule" },
+      paper as unknown as Zotero.Item,
+    );
+    expect(seenReqs[0].contentKind).to.equal("multimodal");
+    expect(seenReqs[0].hasImage).to.equal(true);
+    expect(seenReqs[0].systemPrompt).to.equal(getGlobalSystemPrompt());
+    expect(seenReqs[0].postDocumentPrefix).to.equal("Extra rule");
+    expect(seenReqs[0].outputLanguagePlacement).to.equal("postDocument");
+    expect(seenReqs[0].staticPrefixBlocks?.join("\n")).to.include(
+      "<ItemMetadata>",
+    );
+    expect(seenReqs[0].staticPrefixBlocks?.join("\n")).to.not.include(
+      "<LibraryContext>",
+    );
+    expect(seenReqs[0].prompt).to.include("<LibraryContext>");
+    expect(seenReqs[0].prompt).to.include(
+      "[见上文 <LibraryContext> 中的文库现有标签]",
+    );
+    expect(resAppend.usageSummary).to.deep.equal({
+      inputTokens: 1000,
+      outputTokens: 200,
+      totalTokens: 1200,
+      cachedInputTokens: 800,
+      cacheHitRate: 80,
+      calls: 1,
+    });
+
+    // override + sendMineruImages: false
+    await executeTemplate(
+      {
+        ...baseTpl,
+        sendMineruImages: false,
+        systemPromptMode: "override",
+        systemPrompt: "Custom System",
+      },
+      paper as unknown as Zotero.Item,
+    );
+    expect(seenReqs[1].contentKind).to.equal("inline");
+    expect(seenReqs[1].hasImage).to.equal(false);
+    expect(seenReqs[1].systemPrompt).to.equal("Custom System");
+    expect(seenReqs[1].postDocumentPrefix).to.equal(undefined);
+    expect(seenReqs[1].promptCacheKey).to.not.equal(seenReqs[0].promptCacheKey);
+  });
+
+  it("shares byte-identical Layer 1 and Layer 2 prefixes across pure-metadata templates and appends ItemUpdates delta", async function () {
+    const paper = env.createPaperItem({
+      extra: "Citation Key: vaswani2017",
+    });
+
+    const tplA: ProcessingTemplate = {
+      id: "tpl-meta-a",
+      name: "Meta A",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "s1",
+          name: "S1",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "First {{title}}",
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeField",
+          targetType: "extraKey",
+          fieldName: "AI-Topic",
+          writeMode: "overwrite",
+          contentSource: "step",
+          stepId: "s1",
+        },
+      ],
+    };
+    const tplB: ProcessingTemplate = {
+      id: "tpl-meta-b",
+      name: "Meta B",
+      enabled: true,
+      systemPromptMode: "append",
+      systemPrompt: "Classify strictly",
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: ["AI-Topic"],
+        itemTags: false,
+        libraryAllTags: true,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "s1",
+          name: "S1",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "Topic={{extra.AI-Topic}} All={{allTags}}",
+        },
+      ],
+      finalActions: [],
+    };
+
+    const sharedCtx: TemplatePipelineSharedContext = {
+      pipelineRunId: "meta-pipe-1",
+      endpointGroupKey: "__global__",
+      sameEndpointTemplateCount: 2,
+      sharedInputs: mergeTemplateInputsUnion([tplA.inputs, tplB.inputs]),
+      hasSharedFulltext: false,
+    };
+
+    const calls: Array<{
+      systemPrompt?: string;
+      staticPrefixBlocks?: string[];
+      postDocumentPrefix?: string;
+      outputLanguagePlacement?: string;
+      prompt?: string;
+      promptCacheKey?: string;
+    }> = [];
+    LLMService.generate = async (req) => {
+      calls.push({
+        systemPrompt: req.generation?.systemPrompt,
+        staticPrefixBlocks: req.generation?.staticPrefixBlocks,
+        postDocumentPrefix: req.generation?.postDocumentPrefix,
+        outputLanguagePlacement: req.generation?.outputLanguagePlacement,
+        prompt: req.prompt,
+        promptCacheKey: req.generation?.promptCacheKey,
+      });
+      return {
+        text: "Neural Attention",
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-26T00:00:00.000Z",
+      };
+    };
+
+    await executeTemplate(tplA, paper as unknown as Zotero.Item, {
+      pipelineContext: sharedCtx,
+    });
+    await executeTemplate(tplB, paper as unknown as Zotero.Item, {
+      pipelineContext: sharedCtx,
+    });
+
+    expect(calls).to.have.lengthOf(2);
+    expect(calls[0].systemPrompt).to.equal(calls[1].systemPrompt);
+    expect(calls[0].outputLanguagePlacement).to.equal("postDocument");
+    expect(calls[1].outputLanguagePlacement).to.equal("postDocument");
+    expect(calls[1].postDocumentPrefix).to.equal("Classify strictly");
+    expect(calls[0].staticPrefixBlocks).to.deep.equal(
+      calls[1].staticPrefixBlocks,
+    );
+    expect(calls[0].promptCacheKey).to.equal(calls[1].promptCacheKey);
+    expect(calls[0].promptCacheKey).to.match(/^meta-pipe:/);
+    expect(calls[1].prompt).to.include("<ItemUpdates>");
+    expect(calls[1].prompt).to.include("Extra[AI-Topic]：Neural Attention");
+    expect(calls[1].prompt).to.include("Topic=Neural Attention");
+    expect(calls[1].prompt).to.include(
+      "[见上文 <LibraryContext> 中的文库现有标签]",
+    );
+  });
+
+  it("warms up the first incomplete chapter serially before running remaining chapters concurrently when contextPolicy is none", async function () {
+    ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+      content: "Full paper text",
+      isBase64: false,
+      kind: "pdf",
+      textSource: "zotero-pdf-text",
+    });
+
+    const events: string[] = [];
+    let callCount = 0;
+    let maxConcurrentAfterWarmup = 0;
+    let activeAfterWarmup = 0;
+    LLMService.chat = async (req) => {
+      callCount++;
+      const prompt = req.conversation[0]?.content || "";
+      if (callCount === 1) {
+        return {
+          text: JSON.stringify({
+            chapters: [
+              { id: "c1", chapter_title_zh: "章1", chapter_title_en: "Ch1" },
+              { id: "c2", chapter_title_zh: "章2", chapter_title_en: "Ch2" },
+              { id: "c3", chapter_title_zh: "章3", chapter_title_en: "Ch3" },
+            ],
+          }),
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-26T00:00:00.000Z",
+          usage: { inputTokens: 1000, outputTokens: 100, cachedInputTokens: 0 },
+        };
+      }
+      events.push(`start:${prompt}`);
+      if (!prompt.includes("章1")) {
+        activeAfterWarmup++;
+        maxConcurrentAfterWarmup = Math.max(
+          maxConcurrentAfterWarmup,
+          activeAfterWarmup,
+        );
+      }
+      await new Promise((r) => setTimeout(r, prompt.includes("章1") ? 20 : 25));
+      if (!prompt.includes("章1")) {
+        activeAfterWarmup--;
+      }
+      events.push(`end:${prompt}`);
+      return {
+        text: `Done ${prompt}`,
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-26T00:00:00.000Z",
+        usage: {
+          inputTokens: 1000,
+          outputTokens: 200,
+          cachedInputTokens: prompt.includes("章1") ? 0 : 900,
+        },
+      };
+    };
+
+    const paper = env.createPaperItem({});
+    const res = await executeTemplate(
+      {
+        id: "tpl-warmup",
+        name: "Warmup",
+        enabled: true,
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          itemTags: false,
+          libraryAllTags: false,
+          libraryAllCollections: false,
+          attachmentFulltext: true,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "ch",
+            name: "Chapters",
+            mode: "chapter_loop",
+            includeInMergedOutput: true,
+            promptTemplate: "{{chapter_title_zh}}",
+            chapterConfig: {
+              maxChapters: 12,
+              contextPolicy: "none",
+              concurrency: 3,
+            },
+          },
+        ],
+        finalActions: [],
+      },
+      paper as unknown as Zotero.Item,
+    );
+
+    expect(events[0]).to.equal("start:章1");
+    expect(events[1]).to.equal("end:章1");
+    expect(maxConcurrentAfterWarmup).to.equal(2);
+    expect(res.usageSummary).to.deep.equal({
+      inputTokens: 4000,
+      outputTokens: 700,
+      cachedInputTokens: 1800,
+      cacheHitRate: 45,
+      calls: 4,
+    });
   });
 });

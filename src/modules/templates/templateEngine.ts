@@ -13,6 +13,7 @@ import { getString } from "../../utils/locale";
 import { getPref } from "../../utils/prefs";
 import {
   clampDeepReadChapterLimit,
+  getGlobalSystemPrompt,
   parseChapterStructureResult,
   type ChapterInfo,
 } from "../../utils/prompts";
@@ -21,6 +22,15 @@ import {
   ContentExtractor,
   type AnalyzableTextSource,
 } from "../contentExtractor";
+import {
+  buildMineruMultimodalParts,
+  type MineruMultimodalBuildResult,
+} from "../mineruImageProcessor";
+import type { MineruMarkdownAsset } from "../mineruMarkdownSaver";
+import {
+  computeCacheHitRate,
+  mergeLlmUsage,
+} from "../llmproviders/shared/multimodal";
 import {
   extractDoneDeepReadSlotHtml,
   isDeepReadSlotDone,
@@ -32,6 +42,7 @@ import type {
   ConversationMessage,
   LLMAbortSignal,
   LLMResponse,
+  LLMUsage,
 } from "../llmproviders/types";
 import {
   isAbortError,
@@ -94,10 +105,14 @@ import {
   assembleMergedOutput,
   buildChapterSectionTitle,
   buildEmptyContextSnapshot,
+  buildItemMetadataBlock,
+  buildItemMetadataDeltaBlock,
+  buildLibraryContextBlock,
   buildStepSectionTitle,
   formatIsoDate,
   formatMergedSection,
   renderTemplateString,
+  renderTemplateStringWithDedup,
 } from "./templateRenderer";
 import type {
   ActionContentSource,
@@ -111,8 +126,11 @@ import type {
   TemplateContextSnapshot,
   TemplateExecutionOptions,
   TemplateExecutionResult,
+  TemplateInputs,
+  TemplatePipelineSharedContext,
   TemplateStep,
   TemplateStepResult,
+  TemplateUsageSummary,
   WriteNoteAction,
 } from "./types";
 
@@ -120,6 +138,196 @@ interface LoadedAttachmentPayload {
   content: string;
   isBase64: boolean;
   textSource?: AnalyzableTextSource;
+  assets?: MineruMarkdownAsset[];
+  missingAssetPaths?: string[];
+  pdfMode: LLMPdfProcessMode;
+  includeImages: boolean;
+  multimodalResult?: MineruMultimodalBuildResult;
+  contentInput: LLMContentInput;
+  warnings: string[];
+}
+
+interface ResolvedPrefixPlan {
+  systemPrompt: string;
+  staticPrefixBlocks?: string[];
+  postDocumentPrefix?: string;
+  outputLanguagePlacement: "system" | "postDocument";
+  promptCacheKey: string;
+  dynamicHeader: string;
+  injectedLargeVars: Set<string>;
+}
+
+function fnv1aHex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function clampCacheKey(key: string): string {
+  if (key.length <= 64) return key;
+  const suffix = fnv1aHex(key);
+  return `${key.slice(0, 55)}:${suffix}`;
+}
+
+function isLoadedAttachmentPayload(
+  value: unknown,
+): value is LoadedAttachmentPayload {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<LoadedAttachmentPayload>;
+  return (
+    typeof candidate.content === "string" &&
+    typeof candidate.isBase64 === "boolean" &&
+    typeof candidate.pdfMode === "string" &&
+    typeof candidate.includeImages === "boolean" &&
+    Boolean(candidate.contentInput)
+  );
+}
+
+function resolveLibraryInjectedVarsFromBlock(block: string): Set<string> {
+  const vars = new Set<string>();
+  if (!block) return vars;
+  if (block.includes("文库现有标签：")) vars.add("allTags");
+  if (block.includes("文库现有合集路径：")) vars.add("allCollections");
+  return vars;
+}
+
+function areTemplateInputsEqual(a: TemplateInputs, b: TemplateInputs): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function buildPrefixPlan(params: {
+  template: ProcessingTemplate;
+  parentItem: Zotero.Item;
+  contextSnapshot: TemplateContextSnapshot;
+  baseItemSnapshot?: TemplateContextSnapshot;
+  pipelineContext?: TemplatePipelineSharedContext;
+  attachmentPayload: LoadedAttachmentPayload | null;
+  effectivePdfMode: LLMPdfProcessMode;
+}): ResolvedPrefixPlan {
+  const {
+    template,
+    parentItem,
+    contextSnapshot,
+    pipelineContext,
+    attachmentPayload,
+    effectivePdfMode,
+  } = params;
+  const globalSystem = getGlobalSystemPrompt();
+  const tplSystem = template.systemPrompt?.trim() || "";
+  const mode = template.systemPromptMode || "inherit";
+  const hasOverride = mode === "override" && Boolean(tplSystem);
+  const hasAppend = mode === "append" && Boolean(tplSystem);
+  const baseSnap = params.baseItemSnapshot || contextSnapshot;
+
+  // 模式 A：全文模式 / 含全文同端点流水线
+  if (attachmentPayload) {
+    const systemPrompt = hasOverride ? tplSystem : globalSystem;
+    const systemOverrideSig = hasOverride ? fnv1aHex(tplSystem) : "global";
+    const metaInputs = pipelineContext?.sharedInputs || template.inputs;
+    const metaBlock = buildItemMetadataBlock(baseSnap, metaInputs);
+    const libBlock = buildLibraryContextBlock(contextSnapshot, template.inputs);
+    const deltaBlock = pipelineContext?.baseItemSnapshot
+      ? buildItemMetadataDeltaBlock(
+          pipelineContext.baseItemSnapshot,
+          contextSnapshot,
+          template.inputs,
+        )
+      : "";
+    const injectedLargeVars = new Set<string>([
+      ...metaBlock.injectedVars,
+      ...libBlock.injectedVars,
+    ]);
+    const dynamicParts: string[] = [];
+    if (libBlock.block) dynamicParts.push(libBlock.block);
+    if (deltaBlock) dynamicParts.push(deltaBlock);
+    const itemKey = String(
+      (parentItem as { key?: string }).key || parentItem.id,
+    );
+    return {
+      systemPrompt,
+      ...(metaBlock.block ? { staticPrefixBlocks: [metaBlock.block] } : {}),
+      ...(hasAppend ? { postDocumentPrefix: tplSystem } : {}),
+      outputLanguagePlacement: "postDocument",
+      promptCacheKey: clampCacheKey(
+        `paper:${itemKey}:${effectivePdfMode}:${systemOverrideSig}`,
+      ),
+      dynamicHeader: dynamicParts.join("\n\n"),
+      injectedLargeVars,
+    };
+  }
+
+  // 模式 B：纯元数据模式
+  const isSharedMetaGroup =
+    Boolean(pipelineContext) &&
+    (pipelineContext?.sameEndpointTemplateCount ?? 0) >= 2 &&
+    !pipelineContext?.hasSharedFulltext;
+
+  if (isSharedMetaGroup && pipelineContext) {
+    const sharedInputs = pipelineContext.sharedInputs || template.inputs;
+    const systemPrompt = hasOverride ? tplSystem : globalSystem;
+    let libBlockText = pipelineContext.cachedLibraryContextBlock;
+    if (libBlockText === undefined) {
+      libBlockText = buildLibraryContextBlock(baseSnap, sharedInputs).block;
+      pipelineContext.cachedLibraryContextBlock = libBlockText;
+    }
+    const libInjectedVars = resolveLibraryInjectedVarsFromBlock(libBlockText);
+    const metaBlock = buildItemMetadataBlock(baseSnap, sharedInputs);
+    const staticPrefixBlocks = [libBlockText, metaBlock.block].filter(Boolean);
+    const deltaBlock = pipelineContext.baseItemSnapshot
+      ? buildItemMetadataDeltaBlock(
+          pipelineContext.baseItemSnapshot,
+          contextSnapshot,
+          template.inputs,
+        )
+      : "";
+    const injectedLargeVars = new Set<string>([
+      ...libInjectedVars,
+      ...metaBlock.injectedVars,
+    ]);
+    const groupKey = pipelineContext.endpointGroupKey || "default";
+    const librarySig = libBlockText ? fnv1aHex(libBlockText) : "nolib";
+    return {
+      systemPrompt,
+      ...(staticPrefixBlocks.length > 0 ? { staticPrefixBlocks } : {}),
+      ...(hasAppend ? { postDocumentPrefix: tplSystem } : {}),
+      outputLanguagePlacement: "postDocument",
+      promptCacheKey: clampCacheKey(`meta-pipe:${groupKey}:${librarySig}`),
+      dynamicHeader: deltaBlock,
+      injectedLargeVars,
+    };
+  }
+
+  // 单模板纯元数据模式
+  const systemPrompt = hasOverride
+    ? tplSystem
+    : hasAppend
+      ? `${globalSystem}\n\n${tplSystem}`
+      : globalSystem;
+  const libBlock = buildLibraryContextBlock(contextSnapshot, template.inputs);
+  const metaBlock = buildItemMetadataBlock(contextSnapshot, template.inputs);
+  const staticPrefixBlocks = [libBlock.block, metaBlock.block].filter(Boolean);
+  const injectedLargeVars = new Set<string>([
+    ...libBlock.injectedVars,
+    ...metaBlock.injectedVars,
+  ]);
+  const librarySig = libBlock.block ? fnv1aHex(libBlock.block) : "nolib";
+  return {
+    systemPrompt,
+    ...(staticPrefixBlocks.length > 0 ? { staticPrefixBlocks } : {}),
+    outputLanguagePlacement: "system",
+    promptCacheKey: clampCacheKey(`tpl:${template.id}:${librarySig}`),
+    dynamicHeader: "",
+    injectedLargeVars,
+  };
+}
+
+function withDynamicHeader(header: string, prompt: string): string {
+  if (!header) return prompt;
+  if (!prompt) return header;
+  return `${header}\n\n${prompt}`;
 }
 
 interface SessionEndpointState {
@@ -329,8 +537,9 @@ async function readMatchingExistingNotes(
 export async function buildTemplateContextSnapshot(
   template: ProcessingTemplate,
   item: Zotero.Item,
-  options: { date?: string } = {},
+  options: { date?: string; inputsOverride?: TemplateInputs } = {},
 ): Promise<TemplateContextSnapshot> {
+  const inputs = options.inputsOverride || template.inputs;
   const snapshot = buildEmptyContextSnapshot(
     template.id,
     template.name,
@@ -343,7 +552,7 @@ export async function buildTemplateContextSnapshot(
   const dateField = readItemFieldValue(item, "standardField", "date");
   snapshot.year = extractYear(dateField);
 
-  if (template.inputs.metadataAndAbstract) {
+  if (inputs.metadataAndAbstract) {
     const { authors, firstAuthor } = formatCreators(item);
     snapshot.authors = authors;
     snapshot.firstAuthor = firstAuthor;
@@ -371,7 +580,7 @@ export async function buildTemplateContextSnapshot(
     }
   }
 
-  for (const fieldName of template.inputs.itemFields || []) {
+  for (const fieldName of inputs.itemFields || []) {
     const trimmed = fieldName.trim();
     if (!trimmed) continue;
     snapshot.itemFields[trimmed] = readItemFieldValue(
@@ -381,7 +590,7 @@ export async function buildTemplateContextSnapshot(
     );
   }
 
-  const extraKeys = template.inputs.extraKeys || [];
+  const extraKeys = inputs.extraKeys || [];
   if (extraKeys.length > 0) {
     const rawExtra = readItemFieldValue(item, "standardField", "extra");
     const extraMap = parseExtraMap(rawExtra);
@@ -396,12 +605,12 @@ export async function buildTemplateContextSnapshot(
     }
   }
 
-  if (template.inputs.itemTags) {
+  if (inputs.itemTags) {
     const tags = getItemTags(item);
     snapshot.itemTags = tags.join(", ");
   }
 
-  if (template.inputs.libraryAllTags) {
+  if (inputs.libraryAllTags) {
     const excludePrefixes = collectExcludeTagPrefixes(template);
     const allTags = await listLibraryTags(item.libraryID, {
       excludePrefixes: excludePrefixes.length ? excludePrefixes : undefined,
@@ -409,16 +618,19 @@ export async function buildTemplateContextSnapshot(
     snapshot.allTags = allTags.join(", ");
   }
 
-  if (template.inputs.libraryAllCollections) {
+  if (inputs.libraryAllCollections) {
     const filter = collectCollectionFilter(template);
     const nodes = listLibraryCollections(item.libraryID, filter);
     snapshot.allCollections = nodes.map((node) => node.path).join("\n");
   }
 
-  if (template.inputs.existingNotes?.enabled) {
+  if (inputs.existingNotes?.enabled) {
+    const effectiveTemplate = options.inputsOverride
+      ? { ...template, inputs }
+      : template;
     snapshot.existingNotes = await readMatchingExistingNotes(
       item,
-      template,
+      effectiveTemplate,
       snapshot,
     );
   }
@@ -431,6 +643,7 @@ async function extractAttachmentPayload(
   abortSignal?: LLMAbortSignal,
   _endpointId?: string,
   pdfModeOverride?: LLMPdfProcessMode,
+  includeImages: boolean = true,
   onProgress?: import("../pdfExtractor").PdfExtractionProgressCallback,
 ): Promise<LoadedAttachmentPayload> {
   throwIfAborted(abortSignal);
@@ -456,16 +669,61 @@ async function extractAttachmentPayload(
     onProgress,
     { abortSignal },
   );
+
+  const warnings: string[] = [];
+  let multimodalResult: MineruMultimodalBuildResult | undefined;
+  let contentInput: LLMContentInput;
+
+  if (extracted.textSource === "mineru-markdown" && !extracted.isBase64) {
+    multimodalResult = await buildMineruMultimodalParts(
+      extracted.content,
+      extracted.assets || [],
+      { includeImages },
+    );
+    const hasImages =
+      includeImages &&
+      multimodalResult.parts.some((part) => part.type === "image");
+    contentInput = hasImages
+      ? {
+          kind: "multimodal",
+          parts: multimodalResult.parts,
+          fallbackText: multimodalResult.textOnlyFallback,
+        }
+      : {
+          kind: "inline",
+          content: multimodalResult.textOnlyFallback,
+          isBase64: false,
+          preserveFormatting: true,
+        };
+    if (multimodalResult.truncated) {
+      warnings.push("MinerU 文档正文超出字符上限，已在边界处截断。");
+    }
+  } else {
+    contentInput = {
+      kind: "inline",
+      content: extracted.content,
+      isBase64: extracted.isBase64,
+    };
+  }
+
   return {
     content: extracted.content,
     isBase64: extracted.isBase64,
     textSource: extracted.textSource,
+    assets: extracted.assets,
+    missingAssetPaths: extracted.missingAssetPaths,
+    pdfMode,
+    includeImages,
+    multimodalResult,
+    contentInput,
+    warnings,
   };
 }
 
 function createSessionEndpoint(
   template: ProcessingTemplate,
   needsMultiTurnCache: boolean,
+  pinnedEndpointId?: string,
 ): SessionEndpointState {
   const boundEndpointId = template.endpointId?.trim();
   if (boundEndpointId) {
@@ -473,6 +731,14 @@ function createSessionEndpoint(
       endpointId: boundEndpointId,
       fixedByTemplate: true,
       allowFallback: false,
+    };
+  }
+  const pinned = pinnedEndpointId?.trim();
+  if (pinned) {
+    return {
+      endpointId: pinned,
+      fixedByTemplate: false,
+      allowFallback: true,
     };
   }
   if (needsMultiTurnCache && getPref("enablePromptCacheOptimization")) {
@@ -857,11 +1123,7 @@ function buildContentInput(
   attachment: LoadedAttachmentPayload | null,
 ): LLMContentInput {
   if (attachment) {
-    return {
-      kind: "inline",
-      content: attachment.content,
-      isBase64: attachment.isBase64,
-    };
+    return attachment.contentInput;
   }
   return {
     kind: "text",
@@ -1224,34 +1486,108 @@ export async function executeTemplate(
     });
   }
 
-  // 4. 创建会话端点，PDF 处理模式由模板独立指定
+  // 4. 创建会话端点，PDF 处理模式与多模态开关按模板/共享上下文确定
+  const pipelineContext = options.pipelineContext;
   const session = createSessionEndpoint(
     template,
     hasChapterLoopStep || template.steps.length > 1,
+    pipelineContext?.pinnedEndpointId,
   );
 
-  // 5. 仅在勾选 attachmentFulltext 时提取附件全文
+  // 5. 在勾选 attachmentFulltext 或共享全文流水线时提取附件（支持内存复用）
+  const shouldLoadFulltext = Boolean(
+    template.inputs.attachmentFulltext || pipelineContext?.hasSharedFulltext,
+  );
+  const effectivePdfMode: LLMPdfProcessMode = template.inputs.attachmentFulltext
+    ? template.pdfModeOverride || pipelineContext?.sharedPdfMode || "mineru"
+    : pipelineContext?.sharedPdfMode || template.pdfModeOverride || "mineru";
+  const includeImages =
+    (template.inputs.attachmentFulltext
+      ? template.sendMineruImages
+      : pipelineContext?.sharedSendMineruImages) !== false;
+
+  const collectedWarnings: string[] = [];
+  const pushWarning = (warning: string) => {
+    const trimmed = warning.trim();
+    if (trimmed && !collectedWarnings.includes(trimmed)) {
+      collectedWarnings.push(trimmed);
+    }
+  };
+  let accumulatedUsage: LLMUsage | undefined;
+  let usageCalls = 0;
+  const recordResponse = (response: LLMResponse) => {
+    usageCalls += 1;
+    accumulatedUsage = mergeLlmUsage(accumulatedUsage, response.usage);
+    if (Array.isArray(response.warnings)) {
+      for (const w of response.warnings) {
+        if (typeof w === "string") pushWarning(w);
+      }
+    }
+  };
+
   let attachmentPayload: LoadedAttachmentPayload | null = null;
-  if (template.inputs.attachmentFulltext) {
-    options.onProgress?.({
-      stage: "extracting",
-      progress: 15,
-      message: getString("progress-note-pdf-processing-message"),
-    });
-    attachmentPayload = await extractAttachmentPayload(
-      parentItem,
-      options.abortSignal,
-      session.endpointId,
-      template.pdfModeOverride,
-      (message, progress, meta) =>
-        options.onProgress?.({
-          stage: "extracting",
-          progress,
-          message,
-          extractionFallback: meta?.extractionFallback,
-        }),
-    );
+  if (shouldLoadFulltext) {
+    const cached = pipelineContext?.cachedAttachment;
+    if (
+      isLoadedAttachmentPayload(cached) &&
+      cached.pdfMode === effectivePdfMode &&
+      cached.includeImages === includeImages
+    ) {
+      attachmentPayload = cached;
+    } else {
+      options.onProgress?.({
+        stage: "extracting",
+        progress: 15,
+        message: getString("progress-note-pdf-processing-message"),
+      });
+      attachmentPayload = await extractAttachmentPayload(
+        parentItem,
+        options.abortSignal,
+        session.endpointId,
+        effectivePdfMode,
+        includeImages,
+        (message, progress, meta) =>
+          options.onProgress?.({
+            stage: "extracting",
+            progress,
+            message,
+            extractionFallback: meta?.extractionFallback,
+          }),
+      );
+      if (pipelineContext) {
+        pipelineContext.cachedAttachment = attachmentPayload;
+      }
+    }
+    for (const w of attachmentPayload.warnings) pushWarning(w);
   }
+
+  // 5b. 捕获共享流水线基准快照（不可变第 2 层）并构造三层前缀计划
+  let baseItemSnapshot: TemplateContextSnapshot | undefined =
+    pipelineContext?.baseItemSnapshot;
+  const isSharedGroup =
+    Boolean(pipelineContext) &&
+    (Boolean(pipelineContext?.hasSharedFulltext) ||
+      (pipelineContext?.sameEndpointTemplateCount ?? 0) >= 2);
+  if (pipelineContext && isSharedGroup && !baseItemSnapshot) {
+    const sharedInputs = pipelineContext.sharedInputs || template.inputs;
+    baseItemSnapshot = areTemplateInputsEqual(sharedInputs, template.inputs)
+      ? JSON.parse(JSON.stringify(contextSnapshot))
+      : await buildTemplateContextSnapshot(template, parentItem, {
+          date: options.date,
+          inputsOverride: sharedInputs,
+        });
+    pipelineContext.baseItemSnapshot = baseItemSnapshot;
+  }
+
+  const prefixPlan = buildPrefixPlan({
+    template,
+    parentItem,
+    contextSnapshot,
+    baseItemSnapshot,
+    pipelineContext,
+    attachmentPayload,
+    effectivePdfMode,
+  });
 
   // 6. 执行步骤流水线
   const stepResults: TemplateStepResult[] = [];
@@ -1409,16 +1745,20 @@ export async function executeTemplate(
         );
 
         const runChapterPlanAttempt = async (useHeadingTree: boolean) => {
-          const systemPrompt = buildChapterPlanningSystemPrompt({
-            maxChapters,
-            planningPreference,
-            hasHeadingTree: useHeadingTree,
-          });
+          const systemPrompt = useHeadingTree
+            ? buildChapterPlanningSystemPrompt({
+                maxChapters,
+                planningPreference,
+                hasHeadingTree: true,
+              })
+            : prefixPlan.systemPrompt;
           const userPrompt = buildChapterPlanningUserPrompt({
             title: contextSnapshot.title,
             abstract: contextSnapshot.abstract,
             headingTreeText: useHeadingTree ? headingTreeText : undefined,
             maxChapters,
+            planningPreference,
+            includeRules: !useHeadingTree,
           });
           const contentInput: LLMContentInput = useHeadingTree
             ? { kind: "text", text: "" }
@@ -1430,6 +1770,17 @@ export async function executeTemplate(
             conversation: [{ role: "user", content: userPrompt }],
             generation: {
               systemPrompt,
+              ...(useHeadingTree
+                ? {}
+                : {
+                    ...(prefixPlan.staticPrefixBlocks
+                      ? { staticPrefixBlocks: prefixPlan.staticPrefixBlocks }
+                      : {}),
+                    ...(prefixPlan.postDocumentPrefix
+                      ? { postDocumentPrefix: prefixPlan.postDocumentPrefix }
+                      : {}),
+                    promptCacheKey: prefixPlan.promptCacheKey,
+                  }),
               responseFormat: buildChapterPlanResponseFormat(useHeadingTree),
               reasoningEffort: template.generationOverrides?.reasoningEffort,
             },
@@ -1448,6 +1799,21 @@ export async function executeTemplate(
                 ...chatReq,
                 generation: {
                   systemPrompt,
+                  ...(useHeadingTree
+                    ? {}
+                    : {
+                        ...(prefixPlan.staticPrefixBlocks
+                          ? {
+                              staticPrefixBlocks: prefixPlan.staticPrefixBlocks,
+                            }
+                          : {}),
+                        ...(prefixPlan.postDocumentPrefix
+                          ? {
+                              postDocumentPrefix: prefixPlan.postDocumentPrefix,
+                            }
+                          : {}),
+                        promptCacheKey: prefixPlan.promptCacheKey,
+                      }),
                   reasoningEffort:
                     template.generationOverrides?.reasoningEffort,
                 },
@@ -1458,6 +1824,7 @@ export async function executeTemplate(
             }
           }
 
+          recordResponse(response);
           return {
             response,
             parsed: parseChapterStructureResult(response.text, maxChapters),
@@ -1698,12 +2065,12 @@ export async function executeTemplate(
         slotManagedStepIds.add(step.id);
       }
 
-      // 6c. 逐章执行（支持 contextPolicy 与可选独立章节并发）
+      // 6c. 逐章执行（支持 full_history / none 与独立章节先预热首章再并发）
+      const isFullHistory = cfg.contextPolicy !== "none";
       const chapterResults: TemplateChapterResult[] = new Array(
         chapters.length,
       );
       const history: ConversationMessage[] = [];
-      let lastRoundPair: ConversationMessage[] = [];
 
       const runSingleChapter = async (idx: number): Promise<void> => {
         const chapter = chapters[idx];
@@ -1716,7 +2083,7 @@ export async function executeTemplate(
           contextSnapshot,
         );
 
-        const chapterPrompt = renderTemplateString(
+        const renderedChapterPrompt = renderTemplateStringWithDedup(
           step.promptTemplate,
           contextSnapshot,
           {
@@ -1725,7 +2092,12 @@ export async function executeTemplate(
             chapter_title_zh: chapter.chapter_title_zh || "",
             chapter_title_en: chapter.chapter_title_en || "",
           },
+          prefixPlan.injectedLargeVars,
         );
+        const chapterPrompt =
+          idx === 0 || !isFullHistory
+            ? withDynamicHeader(prefixPlan.dynamicHeader, renderedChapterPrompt)
+            : renderedChapterPrompt;
 
         if (
           chapterManagedBySlot &&
@@ -1737,18 +2109,11 @@ export async function executeTemplate(
             activeResumeHtml,
             slot.id,
           );
-          if (existingContent) {
-            if (cfg.contextPolicy === "full_history") {
-              history.push(
-                { role: "user", content: chapterPrompt },
-                { role: "assistant", content: existingContent },
-              );
-            } else if (cfg.contextPolicy === "last_round") {
-              lastRoundPair = [
-                { role: "user", content: chapterPrompt },
-                { role: "assistant", content: existingContent },
-              ];
-            }
+          if (existingContent && isFullHistory) {
+            history.push(
+              { role: "user", content: chapterPrompt },
+              { role: "assistant", content: existingContent },
+            );
           }
           chapterResults[idx] = {
             chapter,
@@ -1802,35 +2167,39 @@ export async function executeTemplate(
           });
         }
 
-        const conversation: ConversationMessage[] =
-          cfg.contextPolicy === "full_history"
-            ? [...history, { role: "user", content: chapterPrompt }]
-            : cfg.contextPolicy === "last_round"
-              ? [...lastRoundPair, { role: "user", content: chapterPrompt }]
-              : [{ role: "user", content: chapterPrompt }];
+        const conversation: ConversationMessage[] = isFullHistory
+          ? [...history, { role: "user", content: chapterPrompt }]
+          : [{ role: "user", content: chapterPrompt }];
 
         try {
           const response = await callModelChat(session, {
             content: buildContentInput(attachmentPayload),
             conversation,
             outputLanguage: template.outputLanguage,
-            generation: template.generationOverrides,
+            generation: {
+              ...template.generationOverrides,
+              systemPrompt: prefixPlan.systemPrompt,
+              ...(prefixPlan.staticPrefixBlocks
+                ? { staticPrefixBlocks: prefixPlan.staticPrefixBlocks }
+                : {}),
+              ...(prefixPlan.postDocumentPrefix
+                ? { postDocumentPrefix: prefixPlan.postDocumentPrefix }
+                : {}),
+              outputLanguagePlacement: prefixPlan.outputLanguagePlacement,
+              promptCacheKey: prefixPlan.promptCacheKey,
+            },
             transport: { abortSignal: options.abortSignal },
             onProgress: (chunk) => options.onStreamChunk?.(chunk, step.id),
           });
+          recordResponse(response);
           lastResponse = response;
           const chapterOutput = response.text.trim();
 
-          if (cfg.contextPolicy === "full_history") {
+          if (isFullHistory) {
             history.push(
               { role: "user", content: chapterPrompt },
               { role: "assistant", content: chapterOutput },
             );
-          } else if (cfg.contextPolicy === "last_round") {
-            lastRoundPair = [
-              { role: "user", content: chapterPrompt },
-              { role: "assistant", content: chapterOutput },
-            ];
           }
 
           if (chapterManagedBySlot && activeResumeNote) {
@@ -1896,15 +2265,36 @@ export async function executeTemplate(
           : 1;
 
       if (concurrency > 1) {
-        let nextIndex = 0;
-        const workerCount = Math.min(concurrency, chapters.length);
-        const workers = Array.from({ length: workerCount }, async () => {
-          while (nextIndex < chapters.length) {
-            const current = nextIndex++;
-            await runSingleChapter(current);
+        const pendingIndices: number[] = [];
+        for (let idx = 0; idx < chapters.length; idx++) {
+          const slot = plannedSlots[idx];
+          if (
+            chapterManagedBySlot &&
+            activeResumeNote &&
+            activeResumeHtml &&
+            isSlotDoneInHtml(activeResumeHtml, slot.id)
+          ) {
+            await runSingleChapter(idx);
+          } else {
+            pendingIndices.push(idx);
           }
-        });
-        await Promise.all(workers);
+        }
+        if (pendingIndices.length > 0) {
+          // 先串行执行首个未完成章节以完成论文前缀缓存预热，再并发执行其余章节
+          const warmupIdx = pendingIndices.shift()!;
+          await runSingleChapter(warmupIdx);
+        }
+        if (pendingIndices.length > 0) {
+          let nextPos = 0;
+          const workerCount = Math.min(concurrency, pendingIndices.length);
+          const workers = Array.from({ length: workerCount }, async () => {
+            while (nextPos < pendingIndices.length) {
+              const targetIdx = pendingIndices[nextPos++];
+              await runSingleChapter(targetIdx);
+            }
+          });
+          await Promise.all(workers);
+        }
       } else {
         for (let idx = 0; idx < chapters.length; idx++) {
           await runSingleChapter(idx);
@@ -2110,9 +2500,14 @@ export async function executeTemplate(
       });
     }
 
-    const renderedPrompt = renderTemplateString(
-      step.promptTemplate,
-      contextSnapshot,
+    const renderedPrompt = withDynamicHeader(
+      prefixPlan.dynamicHeader,
+      renderTemplateStringWithDedup(
+        step.promptTemplate,
+        contextSnapshot,
+        undefined,
+        prefixPlan.injectedLargeVars,
+      ),
     );
 
     let response: LLMResponse;
@@ -2124,10 +2519,22 @@ export async function executeTemplate(
         outputLanguage: template.outputLanguage,
         prompt: renderedPrompt,
         content: buildContentInput(attachmentPayload),
-        generation: template.generationOverrides,
+        generation: {
+          ...template.generationOverrides,
+          systemPrompt: prefixPlan.systemPrompt,
+          ...(prefixPlan.staticPrefixBlocks
+            ? { staticPrefixBlocks: prefixPlan.staticPrefixBlocks }
+            : {}),
+          ...(prefixPlan.postDocumentPrefix
+            ? { postDocumentPrefix: prefixPlan.postDocumentPrefix }
+            : {}),
+          outputLanguagePlacement: prefixPlan.outputLanguagePlacement,
+          promptCacheKey: prefixPlan.promptCacheKey,
+        },
         transport: { abortSignal: options.abortSignal },
         onProgress: (chunk) => options.onStreamChunk?.(chunk, step.id),
       });
+      recordResponse(response);
       lastResponse = response;
       outputText = response.text.trim();
 
@@ -2272,6 +2679,16 @@ export async function executeTemplate(
     }),
   });
 
+  const cacheHitRate = computeCacheHitRate(accumulatedUsage);
+  const usageSummary: TemplateUsageSummary | undefined =
+    usageCalls > 0
+      ? {
+          ...(accumulatedUsage || {}),
+          ...(cacheHitRate !== undefined ? { cacheHitRate } : {}),
+          calls: usageCalls,
+        }
+      : undefined;
+
   return {
     status: "completed",
     templateId: template.id,
@@ -2282,5 +2699,7 @@ export async function executeTemplate(
     actionResults: finalActionResults,
     contextSnapshot,
     lastResponse,
+    ...(usageSummary ? { usageSummary } : {}),
+    ...(collectedWarnings.length > 0 ? { warnings: collectedWarnings } : {}),
   };
 }

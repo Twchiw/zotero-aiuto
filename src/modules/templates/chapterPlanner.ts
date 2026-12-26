@@ -120,6 +120,8 @@ export function buildChapterPlanningUserPrompt(options: {
   abstract?: string;
   headingTreeText?: string;
   maxChapters: number;
+  planningPreference?: string;
+  includeRules?: boolean;
 }): string {
   const maxChapters = clampDeepReadChapterLimit(options.maxChapters);
   const title = options.title?.trim();
@@ -140,9 +142,20 @@ export function buildChapterPlanningUserPrompt(options: {
     return lines.join("\n");
   }
 
-  const lines: string[] = [
+  const lines: string[] = [];
+  if (options.includeRules) {
+    lines.push(
+      buildChapterPlanningSystemPrompt({
+        maxChapters,
+        planningPreference: options.planningPreference,
+        hasHeadingTree: false,
+      }),
+      "",
+    );
+  }
+  lines.push(
     `请根据所附论文全文识别主要章节结构（最多 ${maxChapters} 章），并严格按 JSON Schema 返回章节清单。`,
-  ];
+  );
   if (title) {
     lines.push("", `论文标题：${title}`);
   }

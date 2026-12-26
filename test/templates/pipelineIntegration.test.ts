@@ -329,7 +329,11 @@ describe("end-to-end cross-template pipeline integration", function () {
     TemplateStore.saveTemplate(templateA);
     TemplateStore.saveTemplate(templateB);
 
-    const seenPrompts: string[] = [];
+    const seenRequests: Array<{
+      prompt: string;
+      staticPrefixBlocks?: string[];
+      outputLanguagePlacement?: string;
+    }> = [];
     LLMService.generate = async (request: LLMGenerateRequest) => {
       const prompt = String(
         request.contents?.[0] &&
@@ -338,8 +342,12 @@ describe("end-to-end cross-template pipeline integration", function () {
           ? request.contents[0].text
           : request.prompt || "",
       );
-      seenPrompts.push(prompt);
-      if (seenPrompts.length === 1) {
+      seenRequests.push({
+        prompt,
+        staticPrefixBlocks: request.generation?.staticPrefixBlocks,
+        outputLanguagePlacement: request.generation?.outputLanguagePlacement,
+      });
+      if (seenRequests.length === 1) {
         return {
           text: "Neural Attention & Transformers",
           provider: "openai-compat",
@@ -400,9 +408,13 @@ describe("end-to-end cross-template pipeline integration", function () {
     );
     expect(createdNote.html).to.include("Neural Attention &amp; Transformers");
 
-    // 验证模板 B 实时读到了模板 A 写入的 Extra 自定义键
-    expect(seenPrompts).to.have.lengthOf(2);
-    expect(seenPrompts[1]).to.include(
+    // 验证模板 B 实时读到了模板 A 写入的 Extra 自定义键，且第 1/2 层共享前缀字节一致
+    expect(seenRequests).to.have.lengthOf(2);
+    expect(seenRequests[0].staticPrefixBlocks).to.deep.equal(
+      seenRequests[1].staticPrefixBlocks,
+    );
+    expect(seenRequests[1].prompt).to.include("<ItemUpdates>");
+    expect(seenRequests[1].prompt).to.include(
       "TopicFromA=Neural Attention & Transformers",
     );
 
