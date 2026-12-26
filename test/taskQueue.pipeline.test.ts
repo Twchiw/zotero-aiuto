@@ -1,5 +1,7 @@
 import { expect } from "chai";
 import { config } from "../package.json";
+import { ContentExtractor } from "../src/modules/contentExtractor";
+import LLMService from "../src/modules/llmService";
 import {
   TaskQueueManager,
   TaskStatus,
@@ -610,5 +612,146 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     expect(removed).to.equal(1);
     expect(manager.getTask(taskA)).to.equal(undefined);
     expect(manager.getTask(taskB)?.templateId).to.equal("tpl-b");
+  });
+
+  it("shares fulltext context and pins endpoint across same-endpoint pipeline tasks, while isolating different endpoints", async function () {
+    prefs.set(`${config.prefsPrefix}.enablePromptCacheOptimization`, true);
+    const origHasUsable = ContentExtractor.hasUsableAnalyzableAttachment;
+    const origHasAnalyzable = ContentExtractor.hasAnalyzableAttachment;
+    const origAcquire = LLMService.acquireChatSessionEndpoint;
+    ContentExtractor.hasUsableAnalyzableAttachment = async () => true;
+    ContentExtractor.hasAnalyzableAttachment = async () => true;
+    let acquireCalls = 0;
+    LLMService.acquireChatSessionEndpoint = () => {
+      acquireCalls++;
+      return { id: `ep-sticky-${acquireCalls}` } as ReturnType<
+        typeof LLMService.acquireChatSessionEndpoint
+      >;
+    };
+
+    try {
+      templates.set("tpl-meta", makeTemplate("tpl-meta", "Meta", false));
+      templates.set("tpl-ft", makeTemplate("tpl-ft", "Fulltext", true));
+      templates.set("tpl-other-ep", {
+        ...makeTemplate("tpl-other-ep", "Other EP", true),
+        endpointId: "ep-explicit-2",
+      });
+
+      const manager = createQueue();
+      const paper = addPaper(10);
+      const seenContexts = new Map<
+        string,
+        TemplateExecutionOptions["pipelineContext"]
+      >();
+
+      manager.runTemplate = async (tpl, _item, opts) => {
+        seenContexts.set(tpl.id, opts.pipelineContext);
+        if (tpl.id === "tpl-meta" && opts.pipelineContext) {
+          opts.pipelineContext.cachedAttachment = { marker: "mineru-once" };
+        }
+        return makeCompletedResult(tpl);
+      };
+
+      const ids = await manager.addTemplatePipeline(
+        paper,
+        [
+          { templateId: "tpl-meta" },
+          { templateId: "tpl-other-ep" },
+          { templateId: "tpl-ft" },
+        ],
+        { pipelineRunId: "run-shared-ep" },
+      );
+      manager.stop();
+      await manager.executeNextBatch();
+      await manager.executeNextBatch();
+      await manager.executeNextBatch();
+
+      expect(acquireCalls).to.equal(1);
+      const metaCtx = seenContexts.get("tpl-meta");
+      const otherCtx = seenContexts.get("tpl-other-ep");
+      const ftCtx = seenContexts.get("tpl-ft");
+      expect(metaCtx?.hasSharedFulltext).to.equal(true);
+      expect(metaCtx?.pinnedEndpointId).to.equal("ep-sticky-1");
+      expect(ftCtx?.pinnedEndpointId).to.equal("ep-sticky-1");
+      expect(ftCtx?.cachedAttachment).to.deep.equal({ marker: "mineru-once" });
+      expect(otherCtx?.pinnedEndpointId).to.equal(undefined);
+      expect(otherCtx?.cachedAttachment).to.equal(undefined);
+      expect(
+        ids.every((id) => manager.getTask(id)?.status === TaskStatus.COMPLETED),
+      ).to.equal(true);
+    } finally {
+      ContentExtractor.hasUsableAnalyzableAttachment = origHasUsable;
+      ContentExtractor.hasAnalyzableAttachment = origHasAnalyzable;
+      LLMService.acquireChatSessionEndpoint = origAcquire;
+    }
+  });
+
+  it("aggregates standalone pure-metadata tasks by templateId, advances without 60s wait, and persists usageSummary", async function () {
+    prefs.set(`${config.prefsPrefix}.enablePromptCacheOptimization`, true);
+    prefs.set(`${config.prefsPrefix}.batchSize`, "1");
+    prefs.set(`${config.prefsPrefix}.batchInterval`, "60");
+    const origAcquire = LLMService.acquireChatSessionEndpoint;
+    LLMService.acquireChatSessionEndpoint = () =>
+      ({ id: "ep-meta-sticky" }) as ReturnType<
+        typeof LLMService.acquireChatSessionEndpoint
+      >;
+
+    try {
+      const manager = createQueue(true);
+      manager.batchSize = 1;
+      manager.maxConcurrency = 1;
+      const p1 = addPaper(1);
+      const p2 = addPaper(2);
+      const p3 = addPaper(3);
+
+      const executionOrder: string[] = [];
+      const pinnedIds: Array<string | undefined> = [];
+      manager.runTemplate = async (tpl, item, opts) => {
+        executionOrder.push(`${item.id}:${tpl.id}`);
+        pinnedIds.push(opts.pipelineContext?.pinnedEndpointId);
+        return {
+          ...makeCompletedResult(tpl),
+          usageSummary: {
+            inputTokens: 50000,
+            outputTokens: 1000,
+            totalTokens: 51000,
+            cachedInputTokens: 42100,
+            cacheHitRate: 84.2,
+            calls: 1,
+          },
+        };
+      };
+
+      const id1 = await manager.addTemplateTask(p1, "tpl-a");
+      const id2 = await manager.addTemplateTask(p2, "tpl-b");
+      const id3 = await manager.addTemplateTask(p3, "tpl-a");
+
+      const deadline = Date.now() + 2000;
+      while (
+        Date.now() < deadline &&
+        [id1, id2, id3].some(
+          (id) => manager.getTask(id)?.status !== TaskStatus.COMPLETED,
+        )
+      ) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      manager.stop();
+
+      expect(executionOrder).to.deep.equal(["1:tpl-a", "3:tpl-a", "2:tpl-b"]);
+      expect(pinnedIds).to.deep.equal([
+        "ep-meta-sticky",
+        "ep-meta-sticky",
+        "ep-meta-sticky",
+      ]);
+
+      const task1 = manager.getTask(id1)!;
+      expect(task1.usageSummary?.cacheHitRate).to.equal(84.2);
+      expect(task1.outputSummary).to.include(
+        "缓存命中 84.2% (42100/50000 tokens)",
+      );
+      expect(String(prefs.get(queuePref))).to.include("42100");
+    } finally {
+      LLMService.acquireChatSessionEndpoint = origAcquire;
+    }
   });
 });

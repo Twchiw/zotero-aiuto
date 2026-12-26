@@ -54,6 +54,7 @@ interface PendingParentState {
 }
 
 const DEFAULT_INITIAL_DELAY_MS = 2000;
+const DEFAULT_PDF_GRACE_DELAY_MS = 3000;
 const DEFAULT_DEBOUNCE_MS = 200;
 const MAX_RETRY_ATTEMPTS = 5;
 const MAX_RETRY_DELAY_MS = 30000;
@@ -202,12 +203,17 @@ export class AutoScanManager {
   private retryTimers: Map<number, number> = new Map();
   /** 条目事件防抖计时器 */
   private debounceTimers: Map<number, number> = new Map();
+  /** 同端点混合流水线等待 PDF 短暂就绪计时器 */
+  private pdfGraceTimers: Map<number, number> = new Map();
+  /** 本轮短暂等待已超时的条目集合（到期后直接拆分） */
+  private graceExpiredItems: Set<number> = new Set();
   /** 纯元数据前缀去重窗口清理计时器 */
   private prefixCleanupTimers: Map<number, number> = new Map();
   /** 已为当前轮次立即派发过纯元数据前缀的条目 -> pipelineRunId */
   private dispatchedPrefixRuns: Map<number, string> = new Map();
 
   private initialDelayMs = DEFAULT_INITIAL_DELAY_MS;
+  private pdfGraceDelayMs = DEFAULT_PDF_GRACE_DELAY_MS;
   private debounceMs = DEFAULT_DEBOUNCE_MS;
 
   private constructor() {}
@@ -255,6 +261,9 @@ export class AutoScanManager {
     this.retryTimers.clear();
     for (const timer of this.debounceTimers.values()) clearTimeout(timer);
     this.debounceTimers.clear();
+    for (const timer of this.pdfGraceTimers.values()) clearTimeout(timer);
+    this.pdfGraceTimers.clear();
+    this.graceExpiredItems.clear();
     for (const timer of this.prefixCleanupTimers.values()) clearTimeout(timer);
     this.prefixCleanupTimers.clear();
     this.pendingParents.clear();
@@ -415,6 +424,32 @@ export class AutoScanManager {
     }
   }
 
+  private clearPdfGraceTimer(itemId: number): void {
+    const timer = this.pdfGraceTimers.get(itemId);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.pdfGraceTimers.delete(itemId);
+    }
+  }
+
+  private hasSameEndpointSharedGroup(
+    prefix: ResolvedAutoRunTemplate[],
+    suffix: ResolvedAutoRunTemplate[],
+  ): boolean {
+    const groupKey = (tpl: ProcessingTemplate) =>
+      tpl.endpointId?.trim() || "__global__";
+    const fulltextGroups = new Set<string>();
+    for (const { template } of suffix) {
+      if (template.inputs.attachmentFulltext) {
+        fulltextGroups.add(groupKey(template));
+      }
+    }
+    if (fulltextGroups.size === 0) return false;
+    return prefix.some(({ template }) =>
+      fulltextGroups.has(groupKey(template)),
+    );
+  }
+
   private async handleNotify(
     event: string,
     type: string,
@@ -449,7 +484,11 @@ export class AutoScanManager {
 
         if (item.isAttachment?.()) {
           const parentID = Number(item.parentID);
-          if (parentID > 0 && this.pendingParents.has(parentID)) {
+          if (
+            parentID > 0 &&
+            (this.pendingParents.has(parentID) ||
+              this.pdfGraceTimers.has(parentID))
+          ) {
             this.scheduleDebouncedCheck(parentID);
           }
           continue;
@@ -472,6 +511,8 @@ export class AutoScanManager {
     if (!item || !this.shouldProcess(item)) {
       this.pendingParents.delete(itemId);
       this.clearRetryTimer(itemId);
+      this.clearPdfGraceTimer(itemId);
+      this.graceExpiredItems.delete(itemId);
       this.clearPrefixCleanupTimer(itemId);
       this.dispatchedPrefixRuns.delete(itemId);
       return;
@@ -480,6 +521,8 @@ export class AutoScanManager {
     if (!this.matchesCollectionFilters(item)) {
       this.pendingParents.delete(itemId);
       this.clearRetryTimer(itemId);
+      this.clearPdfGraceTimer(itemId);
+      this.graceExpiredItems.delete(itemId);
       this.clearPrefixCleanupTimer(itemId);
       this.dispatchedPrefixRuns.delete(itemId);
       return;
@@ -522,6 +565,8 @@ export class AutoScanManager {
 
     // 情况 2：附件已就绪 -> 整链同 pipelineRunId 串联入队
     if (await this.hasUsableAnalyzableAttachment(item)) {
+      this.clearPdfGraceTimer(itemId);
+      this.graceExpiredItems.delete(itemId);
       const allEntries = toPipelineEntries(resolved);
       if (!this.hasActiveAutoTasks(itemId, allEntries)) {
         const runId =
@@ -540,7 +585,35 @@ export class AutoScanManager {
       return;
     }
 
-    // 情况 3：附件未就绪 -> 前缀立即入队，剩余片段进入 pendingParents 延迟重试
+    // 情况 3a：开启缓存优化且存在同端点混合共享组时，短暂等待 PDF 就绪
+    if (
+      plan.immediatePrefix.length > 0 &&
+      getPref("enablePromptCacheOptimization") === true &&
+      this.hasSameEndpointSharedGroup(
+        plan.immediatePrefix,
+        plan.attachmentSuffix,
+      ) &&
+      !this.dispatchedPrefixRuns.has(itemId) &&
+      !this.graceExpiredItems.has(itemId)
+    ) {
+      if (!this.pdfGraceTimers.has(itemId)) {
+        const timer = globalThis.setTimeout(() => {
+          this.pdfGraceTimers.delete(itemId);
+          this.graceExpiredItems.add(itemId);
+          void this.handleCandidateItem(itemId);
+        }, this.pdfGraceDelayMs) as unknown as number;
+        this.pdfGraceTimers.set(itemId, timer);
+        logAutoScan(
+          `[AutoScan] 等待 PDF 就绪以合并同端点流水线 (${this.pdfGraceDelayMs}ms): ${item.getField("title")}`,
+        );
+      }
+      return;
+    }
+
+    this.clearPdfGraceTimer(itemId);
+    this.graceExpiredItems.delete(itemId);
+
+    // 情况 3b：附件未就绪 -> 前缀立即入队，剩余片段进入 pendingParents 延迟重试
     const runId =
       this.dispatchedPrefixRuns.get(itemId) || generatePipelineRunId(itemId);
     if (

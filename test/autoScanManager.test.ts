@@ -385,4 +385,69 @@ describe("AutoScanManager (Phase 4A)", function () {
     await scanner.handleCandidateItem(5);
     expect(enqueued).to.have.length(0);
   });
+
+  it("waits briefly for PDF when cache optimization is enabled and prefix shares endpoint with fulltext suffix", async function () {
+    const prevPrefsGet = (
+      globals.Zotero as { Prefs: { get: (k: string) => unknown } }
+    ).Prefs.get;
+    (globals.Zotero as { Prefs: { get: (k: string) => unknown } }).Prefs.get = (
+      key: string,
+    ) => (key.endsWith(".enablePromptCacheOptimization") ? true : undefined);
+
+    const scanner = AutoScanManager.getInstance();
+    const scannerInternals = scanner as unknown as { pdfGraceDelayMs: number };
+    const prevGrace = scannerInternals.pdfGraceDelayMs;
+    scannerInternals.pdfGraceDelayMs = 80;
+    scanner.stop();
+    try {
+      // Case A: PDF arrives within grace window -> whole chain merged in one pipelineRunId
+      createPaper(10, [10]);
+      includeCols = [10];
+      await scanner.handleCandidateItem(10);
+      expect(enqueued).to.have.length(0);
+      hasAttachment = true;
+      await scanner.handleCandidateItem(10);
+      expect(enqueued).to.have.length(1);
+      expect(enqueued[0].entries.map((e) => e.templateId)).to.deep.equal([
+        "tpl-meta",
+        "tpl-summary",
+        "tpl-post",
+      ]);
+
+      // Case B: grace window times out without PDF -> falls back to immediate prefix + pendingParents
+      hasAttachment = false;
+      enqueued = [];
+      createPaper(11, [10]);
+      await scanner.handleCandidateItem(11);
+      expect(enqueued).to.have.length(0);
+      await new Promise((r) => setTimeout(r, 120));
+      expect(enqueued).to.have.length(1);
+      expect(enqueued[0].entries.map((e) => e.templateId)).to.deep.equal([
+        "tpl-meta",
+      ]);
+      expect(scanner.getPendingParentIds()).to.deep.equal([11]);
+
+      // Case C: different explicit endpoints -> splits immediately without waiting
+      enqueued = [];
+      templates.set("tpl-meta", {
+        ...makeTemplate("tpl-meta", false),
+        endpointId: "ep-1",
+      });
+      templates.set("tpl-summary", {
+        ...makeTemplate("tpl-summary", true),
+        endpointId: "ep-2",
+      });
+      createPaper(12, [10]);
+      await scanner.handleCandidateItem(12);
+      expect(enqueued).to.have.length(1);
+      expect(enqueued[0].entries.map((e) => e.templateId)).to.deep.equal([
+        "tpl-meta",
+      ]);
+      expect(scanner.getPendingParentIds()).to.include(12);
+    } finally {
+      scannerInternals.pdfGraceDelayMs = prevGrace;
+      (globals.Zotero as { Prefs: { get: (k: string) => unknown } }).Prefs.get =
+        prevPrefsGet;
+    }
+  });
 });

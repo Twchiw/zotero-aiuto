@@ -34,14 +34,18 @@ import type {
   LLMAbortSignal,
   LLMRequestDiagnostics,
 } from "./llmproviders/types";
-import type { LLMApiAttemptDiagnostic } from "./llmService";
+import { computeCacheHitRate } from "./llmproviders/shared/multimodal";
 import { isAbortError } from "./llmproviders/shared/requestAbort";
+import LLMService, { type LLMApiAttemptDiagnostic } from "./llmService";
 import { executeTemplate } from "./templates/templateEngine";
+import { mergeTemplateInputsUnion } from "./templates/templateRenderer";
 import { TemplateStore } from "./templates/templateStore";
 import type {
   ProcessingTemplate,
   TemplateExecutionOptions,
   TemplateExecutionResult,
+  TemplatePipelineSharedContext,
+  TemplateUsageSummary,
 } from "./templates/types";
 
 function logTaskQueue(...args: Parameters<ZToolkit["log"]>): void {
@@ -259,6 +263,8 @@ export interface TaskItem {
   blockedByTemplateIds?: string[];
   /** 模板执行输出摘要 */
   outputSummary?: string;
+  /** 累计 token 用量与缓存命中率摘要 */
+  usageSummary?: TemplateUsageSummary;
   /** 工作流阶段/当前状态标签 */
   workflowStage?: string;
   /** 结构化任务阶段，供任务队列展示与诊断使用 */
@@ -366,6 +372,20 @@ export class TaskQueueManager {
 
   /** 同一串联批次推进下一模板的快速调度定时器ID */
   private pipelineAdvanceTimerId: number | null = null;
+
+  /** 同篇流水线共享缓存上下文（按 `${itemId}::${pipelineRunId}` 索引，全部终态时清理） */
+  private pipelineContexts: Map<string, TemplatePipelineSharedContext> =
+    new Map();
+
+  /** 同篇流水线按端点分组的共享上下文（按 `${itemId}::${pipelineRunId}::${groupKey}` 索引） */
+  private pipelineGroupContexts: Map<string, TemplatePipelineSharedContext> =
+    new Map();
+
+  /** 上一个完成的独立纯元数据模板及其粘性端点（用于批量同模板聚合调度） */
+  private lastCompletedStandaloneMeta: {
+    templateId: string;
+    endpointId?: string;
+  } | null = null;
 
   /** 最近一次加载到的持久化快照时间 */
   private lastLoadedSnapshotAt: string | null = null;
@@ -494,6 +514,188 @@ export class TaskQueueManager {
     options: TemplateExecutionOptions,
   ): Promise<TemplateExecutionResult> {
     return executeTemplate(template, item, options);
+  }
+
+  private formatUsageCacheSummary(usage?: TemplateUsageSummary): string {
+    if (!usage) return "";
+    const cached = usage.cachedInputTokens;
+    const input = usage.inputTokens ?? 0;
+    if (cached === undefined || input <= 0) return "";
+    const rate = usage.cacheHitRate ?? computeCacheHitRate(usage);
+    if (rate === undefined) return "";
+    return `缓存命中 ${rate.toFixed(1)}% (${cached}/${input} tokens)`;
+  }
+
+  private getEndpointGroupKey(template: ProcessingTemplate): string {
+    return template.endpointId?.trim() || "__global__";
+  }
+
+  private cleanupPipelineContext(itemId: number, pipelineRunId?: string): void {
+    if (!pipelineRunId) return;
+    const runKey = `${itemId}::${pipelineRunId}`;
+    const hasActive = Array.from(this.tasks.values()).some(
+      (task) =>
+        task.itemId === itemId &&
+        task.pipelineRunId === pipelineRunId &&
+        (task.status === TaskStatus.PENDING ||
+          task.status === TaskStatus.PRIORITY ||
+          task.status === TaskStatus.PROCESSING),
+    );
+    if (hasActive) return;
+    this.pipelineContexts.delete(runKey);
+    const prefix = `${runKey}::`;
+    for (const key of Array.from(this.pipelineGroupContexts.keys())) {
+      if (key.startsWith(prefix)) {
+        this.pipelineGroupContexts.delete(key);
+      }
+    }
+  }
+
+  private cleanupOrphanedPipelineContexts(): void {
+    const activeRunKeys = new Set<string>();
+    for (const task of this.tasks.values()) {
+      if (
+        task.pipelineRunId &&
+        (task.status === TaskStatus.PENDING ||
+          task.status === TaskStatus.PRIORITY ||
+          task.status === TaskStatus.PROCESSING)
+      ) {
+        activeRunKeys.add(`${task.itemId}::${task.pipelineRunId}`);
+      }
+    }
+    for (const key of Array.from(this.pipelineContexts.keys())) {
+      if (!activeRunKeys.has(key)) {
+        this.pipelineContexts.delete(key);
+      }
+    }
+    for (const key of Array.from(this.pipelineGroupContexts.keys())) {
+      const parts = key.split("::");
+      const runKey = `${parts[0]}::${parts[1]}`;
+      if (!activeRunKeys.has(runKey)) {
+        this.pipelineGroupContexts.delete(key);
+      }
+    }
+  }
+
+  private async prepareTemplatePipelineContext(
+    task: TaskItem,
+    template: ProcessingTemplate,
+    item: Zotero.Item,
+  ): Promise<TemplatePipelineSharedContext | undefined> {
+    const cacheOptEnabled = getPref("enablePromptCacheOptimization") === true;
+    const endpointGroupKey = this.getEndpointGroupKey(template);
+
+    // 独立纯元数据任务：复用同模板粘性端点
+    if (!task.pipelineRunId) {
+      if (cacheOptEnabled && !template.inputs.attachmentFulltext) {
+        if (!template.endpointId?.trim()) {
+          if (
+            this.lastCompletedStandaloneMeta?.templateId === template.id &&
+            this.lastCompletedStandaloneMeta.endpointId
+          ) {
+            return {
+              pinnedEndpointId: this.lastCompletedStandaloneMeta.endpointId,
+            };
+          }
+          try {
+            const endpoint = LLMService.acquireChatSessionEndpoint();
+            return { pinnedEndpointId: endpoint.id };
+          } catch {
+            return undefined;
+          }
+        }
+      }
+      return undefined;
+    }
+
+    const runKey = `${task.itemId}::${task.pipelineRunId}`;
+    let runCtx = this.pipelineContexts.get(runKey);
+    if (!runCtx) {
+      runCtx = { pipelineRunId: task.pipelineRunId };
+      this.pipelineContexts.set(runKey, runCtx);
+    }
+
+    const currentOrder = task.pipelineOrder ?? 0;
+    const remainingTasks = Array.from(this.tasks.values())
+      .filter(
+        (sibling) =>
+          sibling.itemId === task.itemId &&
+          sibling.pipelineRunId === task.pipelineRunId &&
+          (sibling.pipelineOrder ?? 0) >= currentOrder &&
+          (sibling.id === task.id ||
+            sibling.status === TaskStatus.PENDING ||
+            sibling.status === TaskStatus.PRIORITY ||
+            sibling.status === TaskStatus.PROCESSING),
+      )
+      .sort((a, b) => (a.pipelineOrder ?? 0) - (b.pipelineOrder ?? 0));
+
+    const remainingResolved: ProcessingTemplate[] = [];
+    for (const sibling of remainingTasks) {
+      if (sibling.id === task.id) {
+        remainingResolved.push(template);
+      } else if (sibling.templateId) {
+        const siblingTpl = TemplateStore.getTemplate(sibling.templateId);
+        if (siblingTpl) remainingResolved.push(siblingTpl);
+      }
+    }
+
+    const usesGlobalRoute = !template.endpointId?.trim();
+    const anyUsesGlobalRoute = remainingResolved.some(
+      (tpl) => !tpl.endpointId?.trim(),
+    );
+    if (cacheOptEnabled && anyUsesGlobalRoute && !runCtx.pinnedEndpointId) {
+      try {
+        const endpoint = LLMService.acquireChatSessionEndpoint();
+        runCtx.pinnedEndpointId = endpoint.id;
+      } catch {
+        // 无可用端点时保持未固定，由执行层报错或回退
+      }
+    }
+
+    const groupKey = `${runKey}::${endpointGroupKey}`;
+    let groupCtx = this.pipelineGroupContexts.get(groupKey);
+    if (!groupCtx) {
+      groupCtx = {
+        pipelineRunId: task.pipelineRunId,
+        endpointGroupKey,
+      };
+      this.pipelineGroupContexts.set(groupKey, groupCtx);
+    }
+    if (usesGlobalRoute && runCtx.pinnedEndpointId) {
+      groupCtx.pinnedEndpointId = runCtx.pinnedEndpointId;
+    }
+
+    const sameGroupTemplates = remainingResolved.filter(
+      (tpl) => this.getEndpointGroupKey(tpl) === endpointGroupKey,
+    );
+    if (!groupCtx.sharedInputs) {
+      groupCtx.sharedInputs = mergeTemplateInputsUnion(
+        sameGroupTemplates.map((tpl) => tpl.inputs),
+      );
+    }
+    groupCtx.sameEndpointTemplateCount = Math.max(
+      groupCtx.sameEndpointTemplateCount ?? 0,
+      sameGroupTemplates.length,
+    );
+
+    if (!groupCtx.hasSharedFulltext) {
+      const firstFulltextTpl = sameGroupTemplates.find(
+        (tpl) => tpl.inputs.attachmentFulltext,
+      );
+      if (firstFulltextTpl) {
+        const canShare = template.inputs.attachmentFulltext
+          ? true
+          : await ContentExtractor.hasUsableAnalyzableAttachment(item);
+        if (canShare) {
+          groupCtx.hasSharedFulltext = true;
+          groupCtx.sharedPdfMode = firstFulltextTpl.pdfModeOverride || "mineru";
+          groupCtx.sharedSendMineruImages =
+            firstFulltextTpl.sendMineruImages !== false;
+        }
+      }
+    }
+
+    return groupCtx;
   }
 
   private buildTemplateOutputSummary(result: TemplateExecutionResult): string {
@@ -949,6 +1151,7 @@ export class TaskQueueManager {
     }
 
     if (removedCount > 0) {
+      this.cleanupOrphanedPipelineContexts();
       await this.saveToStorage();
       for (const id of removedIds) this.notifyRemoved(id);
       logTaskQueue(`清空指定文献队列任务: ${removedCount} 个`);
@@ -986,6 +1189,7 @@ export class TaskQueueManager {
     this.tasks.delete(taskId);
     this.processingTasks.delete(taskId);
     this.taskAbortControllers.delete(taskId);
+    this.cleanupPipelineContext(task.itemId, task.pipelineRunId);
     await this.saveToStorage();
 
     this.notifyRemoved(taskId);
@@ -1027,6 +1231,9 @@ export class TaskQueueManager {
     // 清空队列
     this.tasks.clear();
     this.processingTasks.clear();
+    this.pipelineContexts.clear();
+    this.pipelineGroupContexts.clear();
+    this.lastCompletedStandaloneMeta = null;
 
     await this.saveToStorage();
     for (const id of removedIds) this.notifyRemoved(id);
@@ -1349,7 +1556,12 @@ export class TaskQueueManager {
         if (task) processingItemIds.add(task.itemId);
       }
 
-      // 获取待处理任务（按优先级、pipelineOrder、创建时间排序）
+      // 获取待处理任务（按优先级、pipelineOrder、同纯元数据模板聚合、创建时间排序）
+      const preferredMetaTemplateId =
+        getPref("enablePromptCacheOptimization") === true &&
+        this.lastCompletedStandaloneMeta
+          ? this.lastCompletedStandaloneMeta.templateId
+          : undefined;
       const pendingTasks = this.getAllTasks()
         .filter(
           (task) =>
@@ -1377,6 +1589,13 @@ export class TaskQueueManager {
           ) {
             const orderDiff = (a.pipelineOrder ?? 0) - (b.pipelineOrder ?? 0);
             if (orderDiff !== 0) return orderDiff;
+          }
+          if (preferredMetaTemplateId) {
+            const aMatch =
+              !a.pipelineRunId && a.templateId === preferredMetaTemplateId;
+            const bMatch =
+              !b.pipelineRunId && b.templateId === preferredMetaTemplateId;
+            if (aMatch !== bMatch) return aMatch ? -1 : 1;
           }
           return a.createdAt.getTime() - b.createdAt.getTime();
         });
@@ -1436,19 +1655,29 @@ export class TaskQueueManager {
 
       if (!hasPending && this.processingTasks.size === 0 && this.isRunning) {
         this.stop();
-      } else if (
-        !this.isShutDown &&
-        this.isRunning &&
-        progressedPipelineIds.size > 0
-      ) {
-        const hasMoreInPipeline = this.getAllTasks().some(
-          (task) =>
-            Boolean(task.pipelineRunId) &&
-            progressedPipelineIds.has(task.pipelineRunId!) &&
-            (task.status === TaskStatus.PRIORITY ||
-              task.status === TaskStatus.PENDING),
-        );
-        if (hasMoreInPipeline && this.pipelineAdvanceTimerId === null) {
+      } else if (!this.isShutDown && this.isRunning) {
+        const hasMoreInPipeline =
+          progressedPipelineIds.size > 0 &&
+          this.getAllTasks().some(
+            (task) =>
+              Boolean(task.pipelineRunId) &&
+              progressedPipelineIds.has(task.pipelineRunId!) &&
+              (task.status === TaskStatus.PRIORITY ||
+                task.status === TaskStatus.PENDING),
+          );
+        const hasRunnableTask =
+          getPref("enablePromptCacheOptimization") === true &&
+          this.getAllTasks().some(
+            (task) =>
+              (task.status === TaskStatus.PRIORITY ||
+                task.status === TaskStatus.PENDING) &&
+              this.isTaskPipelineEligible(task) &&
+              !this.isItemProcessing(task.itemId),
+          );
+        if (
+          (hasMoreInPipeline || hasRunnableTask) &&
+          this.pipelineAdvanceTimerId === null
+        ) {
           this.pipelineAdvanceTimerId = globalThis.setTimeout(() => {
             this.pipelineAdvanceTimerId = null;
             void this.executeNextBatch();
@@ -1576,12 +1805,19 @@ export class TaskQueueManager {
           }
         }
 
+        const pipelineContext = await this.prepareTemplatePipelineContext(
+          task,
+          template,
+          item,
+        );
+
         let extractionFallbackDetail = "";
         const result = await this.runTemplate(template, item, {
           forceOverwrite: Boolean(
             task.forceOverwrite ?? task.options?.forceOverwrite,
           ),
           abortSignal: abortController.signal,
+          ...(pipelineContext ? { pipelineContext } : {}),
           onProgress: (info) => {
             if (info.extractionFallback)
               extractionFallbackDetail = info.message;
@@ -1644,12 +1880,28 @@ export class TaskQueueManager {
         }
 
         task.status = TaskStatus.COMPLETED;
+        task.usageSummary = result.usageSummary;
+        const cacheSummary = this.formatUsageCacheSummary(result.usageSummary);
+        const warningDetails = (result.warnings || []).filter(Boolean);
         task.outputSummary = [
           this.buildTemplateOutputSummary(result),
+          cacheSummary,
           extractionFallbackDetail,
+          ...warningDetails,
         ]
           .filter(Boolean)
           .join("\n");
+        if (!task.pipelineRunId && !template.inputs.attachmentFulltext) {
+          this.lastCompletedStandaloneMeta = {
+            templateId: template.id,
+            endpointId:
+              result.lastResponse?.endpointId ||
+              pipelineContext?.pinnedEndpointId ||
+              template.endpointId,
+          };
+        } else {
+          this.lastCompletedStandaloneMeta = null;
+        }
         this.updateTaskProgress(
           task,
           100,
@@ -1779,6 +2031,7 @@ export class TaskQueueManager {
       this.processingTasks.delete(taskId);
       this.taskAbortControllers.delete(taskId);
       this.abortingTasks.delete(taskId);
+      this.cleanupPipelineContext(task.itemId, task.pipelineRunId);
       await this.saveToStorage();
     }
   }
