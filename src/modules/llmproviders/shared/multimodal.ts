@@ -1,0 +1,486 @@
+import type { LLMContentPart, LLMUsage } from "../types";
+
+export const MAX_CACHE_BREAKPOINTS = 4;
+
+export type FirstUserBlock =
+  | {
+      type: "text";
+      text: string;
+      cacheBreakpoint?: boolean;
+      cacheRole?: "staticPrefix" | "document" | "postDocument" | "prompt";
+    }
+  | {
+      type: "pdf";
+      data: string;
+      filename: string;
+      cacheBreakpoint?: boolean;
+      cacheRole?: "document";
+    }
+  | {
+      type: "image";
+      mimeType: string;
+      data: string;
+      label?: string;
+      cacheBreakpoint?: boolean;
+      cacheRole?: "document";
+    };
+
+export interface BuildFirstUserBlocksInput {
+  pdfContent?: string;
+  isBase64?: boolean;
+  documentParts?: readonly LLMContentPart[];
+  staticPrefixBlocks?: readonly string[];
+  postDocumentPrefix?: string;
+  firstUserPrompt?: string;
+  pdfFilename?: string;
+}
+
+const DATA_URL_PREFIX_RE = /^data:[^;,]+;base64,/i;
+
+function stripDataUrlPrefix(value: string): string {
+  return value.trim().replace(DATA_URL_PREFIX_RE, "");
+}
+
+/**
+ * 构建首条 user 消息的有序内容块序列。
+ *
+ * 严格遵循前缀缓存友好顺序：
+ * 1. staticPrefixBlocks（每块带 cacheBreakpoint: true）
+ * 2. 文档块（PDF 文件 / 多模态 <Paper> 图文 / 纯文本 <Paper>，末块带 cacheBreakpoint: true）
+ * 3. postDocumentPrefix（非空时带 cacheBreakpoint: true）
+ * 4. firstUserPrompt（动态指令，置于最末，不打断点）
+ */
+export function buildFirstUserBlocks(
+  input: BuildFirstUserBlocksInput,
+): FirstUserBlock[] {
+  const blocks: FirstUserBlock[] = [];
+
+  if (Array.isArray(input.staticPrefixBlocks)) {
+    for (const raw of input.staticPrefixBlocks) {
+      const trimmed = typeof raw === "string" ? raw.trim() : "";
+      if (!trimmed) continue;
+      blocks.push({
+        type: "text",
+        text: trimmed,
+        cacheBreakpoint: true,
+        cacheRole: "staticPrefix",
+      });
+    }
+  }
+
+  const pdfContent = input.pdfContent ?? "";
+  if (input.isBase64 && pdfContent.trim()) {
+    blocks.push({
+      type: "pdf",
+      data: stripDataUrlPrefix(pdfContent),
+      filename: input.pdfFilename?.trim() || "paper.pdf",
+      cacheBreakpoint: true,
+      cacheRole: "document",
+    });
+  } else if (
+    Array.isArray(input.documentParts) &&
+    input.documentParts.length > 0
+  ) {
+    const validParts: FirstUserBlock[] = [];
+    for (const part of input.documentParts) {
+      if (!part) continue;
+      if (part.type === "text") {
+        if (typeof part.text === "string" && part.text.length > 0) {
+          validParts.push({
+            type: "text",
+            text: part.text,
+            cacheRole: "document",
+          });
+        }
+      } else if (part.type === "image") {
+        const data =
+          typeof part.data === "string" ? stripDataUrlPrefix(part.data) : "";
+        if (!data) continue;
+        validParts.push({
+          type: "image",
+          mimeType: part.mimeType?.trim() || "image/png",
+          data,
+          ...(part.label?.trim() ? { label: part.label.trim() } : {}),
+          cacheRole: "document",
+        });
+      }
+    }
+    if (validParts.length > 0) {
+      blocks.push({
+        type: "text",
+        text: "<Paper>\n",
+        cacheRole: "document",
+      });
+      blocks.push(...validParts);
+      blocks.push({
+        type: "text",
+        text: "\n</Paper>",
+        cacheBreakpoint: true,
+        cacheRole: "document",
+      });
+    } else if (pdfContent.trim()) {
+      blocks.push({
+        type: "text",
+        text: `<Paper>\n${pdfContent}\n</Paper>`,
+        cacheBreakpoint: true,
+        cacheRole: "document",
+      });
+    }
+  } else if (pdfContent.trim()) {
+    blocks.push({
+      type: "text",
+      text: `<Paper>\n${pdfContent}\n</Paper>`,
+      cacheBreakpoint: true,
+      cacheRole: "document",
+    });
+  }
+
+  const postDoc =
+    typeof input.postDocumentPrefix === "string"
+      ? input.postDocumentPrefix.trim()
+      : "";
+  if (postDoc) {
+    blocks.push({
+      type: "text",
+      text: postDoc,
+      cacheBreakpoint: true,
+      cacheRole: "postDocument",
+    });
+  }
+
+  const firstUserPrompt = input.firstUserPrompt ?? "";
+  if (firstUserPrompt) {
+    blocks.push({
+      type: "text",
+      text: firstUserPrompt,
+      cacheRole: "prompt",
+    });
+  }
+
+  return blocks;
+}
+
+export function hasImageBlocks(blocks: readonly FirstUserBlock[]): boolean {
+  return blocks.some((block) => block.type === "image");
+}
+
+export function hasPdfBlocks(blocks: readonly FirstUserBlock[]): boolean {
+  return blocks.some((block) => block.type === "pdf");
+}
+
+export function hasImageParts(parts?: readonly LLMContentPart[]): boolean {
+  return (
+    Array.isArray(parts) &&
+    parts.some(
+      (part) =>
+        part?.type === "image" &&
+        typeof part.data === "string" &&
+        Boolean(part.data.trim()),
+    )
+  );
+}
+
+/**
+ * 将纯文本 FirstUserBlock 列表合并为单个字符串。
+ * 在 `<Paper>\n` 与 `\n</Paper>` 边界避免插入多余空行。
+ */
+export function joinFirstUserBlocksAsText(
+  blocks: readonly FirstUserBlock[],
+): string {
+  let out = "";
+  let prevWasPaperOpen = false;
+  for (const block of blocks) {
+    if (block.type !== "text") continue;
+    const text = block.text;
+    if (!text) continue;
+    if (!out) {
+      out = text;
+    } else if (prevWasPaperOpen || text === "\n</Paper>") {
+      out += text;
+    } else if (out.endsWith("\n") && text.startsWith("\n")) {
+      out += text;
+    } else {
+      out += `\n\n${text}`;
+    }
+    prevWasPaperOpen = text === "<Paper>\n";
+  }
+  return out;
+}
+
+export function stripMultimodalImagesToText(
+  parts: readonly LLMContentPart[],
+): string {
+  const chunks: string[] = [];
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.type === "text") {
+      if (part.text) chunks.push(part.text);
+    } else if (part.type === "image") {
+      const label = part.label?.trim() || "image";
+      chunks.push(`[图片未发送: ${label}]`);
+    }
+  }
+  return chunks.join("\n\n");
+}
+
+function readErrorHttpStatus(error: unknown): number | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const err = error as Record<string, unknown>;
+  const diag = err.requestDiagnostics as Record<string, unknown> | undefined;
+  const orig = err.originalError as Record<string, unknown> | undefined;
+  const origDiag = orig?.requestDiagnostics as
+    Record<string, unknown> | undefined;
+  const details = err.details as Record<string, unknown> | undefined;
+  const xmlhttp =
+    (err.xmlhttp as Record<string, unknown> | undefined) ??
+    (orig?.xmlhttp as Record<string, unknown> | undefined);
+
+  for (const candidate of [
+    diag?.httpStatus,
+    origDiag?.httpStatus,
+    err.status,
+    details?.statusCode,
+    xmlhttp?.status,
+  ]) {
+    if (typeof candidate === "number" && Number.isFinite(candidate)) {
+      return candidate;
+    }
+  }
+  const message =
+    typeof err.message === "string"
+      ? err.message
+      : typeof orig?.message === "string"
+        ? orig.message
+        : "";
+  const match = /\bHTTP\s+(\d{3})\b/i.exec(message);
+  return match ? Number(match[1]) : undefined;
+}
+
+function readErrorText(error: unknown): string {
+  if (!error) return "";
+  if (typeof error === "string") return error;
+  if (typeof error !== "object") return String(error);
+  const err = error as Record<string, unknown>;
+  const orig = err.originalError as Record<string, unknown> | undefined;
+  const details = err.details as Record<string, unknown> | undefined;
+  const xmlhttp =
+    (err.xmlhttp as Record<string, unknown> | undefined) ??
+    (orig?.xmlhttp as Record<string, unknown> | undefined);
+  return [
+    err.message,
+    orig?.message,
+    details?.errorMessage,
+    details?.responseBody,
+    xmlhttp?.response,
+    xmlhttp?.responseText,
+  ]
+    .filter((value): value is string => typeof value === "string" && !!value)
+    .join(" ");
+}
+
+const CONTEXT_LENGTH_ERROR_RE =
+  /context[\s_-]?length|maximum\s+context|too\s+many\s+tokens|exceeds?\s+(?:the\s+)?(?:available\s+)?context|context[\s_-]?window/i;
+
+const VISION_UNSUPPORTED_PATTERNS: RegExp[] = [
+  /\bimage_url\b/i,
+  /\binput_image\b/i,
+  /\bdoes\s+not\s+support\s+(?:images?|vision|multimodal)\b/i,
+  /\b(?:image|images|vision|multimodal)\s+(?:is|are)\s+not\s+supported\b/i,
+  /\bnot\s+(?:a\s+)?multimodal\b/i,
+  /\bcontent\s+must\s+be\s+a\s+string\b/i,
+  /\bunknown\s+variant\s+[`'" ]*(?:image|image_url|input_image)\b/i,
+  /\bunsupported\s+(?:content\s+)?type\s*[:=]?\s*[`'" ]*(?:image|image_url|input_image)\b/i,
+  /\b(?:image|vision)\s+input\s+(?:is\s+)?not\s+supported\b/i,
+  /\bno\s+endpoints?\s+found\s+that\s+support\s+image/i,
+  /\bcannot\s+(?:read|process|accept)\s+images?\b/i,
+  /\bexpected\s+(?:a\s+)?string\b.*\bcontent\b/i,
+  /\bcontent\b.*\bexpected\s+(?:a\s+)?string\b/i,
+  /\b(?:vision|multimodal)\b.*\b(?:not\s+supported|unsupported|disabled|unavailable)\b/i,
+  /不支持\s*(?:图片|图像|视觉|多模态)/,
+];
+
+/**
+ * 识别模型/网关返回的不支持图片/多模态输入错误。
+ * AbortError、鉴权(401/403)、限流(429)、上下文超限错误一律返回 false。
+ */
+export function isVisionUnsupportedError(error: unknown): boolean {
+  if (!error) return false;
+  if (typeof error === "object") {
+    const name = (error as { name?: unknown }).name;
+    const origName = (error as { originalError?: { name?: unknown } })
+      .originalError?.name;
+    if (
+      name === "AbortError" ||
+      name === "LLMRequestAbortError" ||
+      origName === "AbortError" ||
+      origName === "LLMRequestAbortError"
+    ) {
+      return false;
+    }
+  }
+
+  const status = readErrorHttpStatus(error);
+  if (status !== undefined && status !== 400 && status !== 422) {
+    return false;
+  }
+
+  const text = readErrorText(error);
+  if (!text) return false;
+  if (CONTEXT_LENGTH_ERROR_RE.test(text)) return false;
+
+  return VISION_UNSUPPORTED_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+export function computeCacheHitRate(usage?: LLMUsage): number | undefined {
+  if (!usage) return undefined;
+  const input = usage.inputTokens;
+  const cached = usage.cachedInputTokens;
+  if (
+    typeof input !== "number" ||
+    !Number.isFinite(input) ||
+    input <= 0 ||
+    typeof cached !== "number" ||
+    !Number.isFinite(cached) ||
+    cached < 0
+  ) {
+    return undefined;
+  }
+  const bounded = Math.min(cached, input);
+  return Math.round((bounded / input) * 1000) / 10;
+}
+
+function sumOptionalMetric(a?: number, b?: number): number | undefined {
+  const hasA = typeof a === "number" && Number.isFinite(a);
+  const hasB = typeof b === "number" && Number.isFinite(b);
+  if (!hasA && !hasB) return undefined;
+  return (hasA ? a : 0) + (hasB ? b : 0);
+}
+
+export function mergeLlmUsage(
+  a?: LLMUsage,
+  b?: LLMUsage,
+): LLMUsage | undefined {
+  if (!a && !b) return undefined;
+  const merged: LLMUsage = {};
+  const inputTokens = sumOptionalMetric(a?.inputTokens, b?.inputTokens);
+  const outputTokens = sumOptionalMetric(a?.outputTokens, b?.outputTokens);
+  const totalTokens = sumOptionalMetric(a?.totalTokens, b?.totalTokens);
+  const cachedInputTokens = sumOptionalMetric(
+    a?.cachedInputTokens,
+    b?.cachedInputTokens,
+  );
+  const cacheCreationInputTokens = sumOptionalMetric(
+    a?.cacheCreationInputTokens,
+    b?.cacheCreationInputTokens,
+  );
+  if (inputTokens !== undefined) merged.inputTokens = inputTokens;
+  if (outputTokens !== undefined) merged.outputTokens = outputTokens;
+  if (totalTokens !== undefined) merged.totalTokens = totalTokens;
+  if (cachedInputTokens !== undefined)
+    merged.cachedInputTokens = cachedInputTokens;
+  if (cacheCreationInputTokens !== undefined)
+    merged.cacheCreationInputTokens = cacheCreationInputTokens;
+  return merged;
+}
+
+/**
+ * 为 Anthropic / OpenRouter(Claude & Gemini) 规范化并注入最多 4 个 ephemeral 缓存断点。
+ *
+ * 优先级（从高到低）：
+ * 1. 文档末块（无文档时为最后一个静态前缀块）
+ * 2. 最后一条 assistant 消息
+ * 3. postDocumentPrefix
+ * 4. system
+ * 5. 其余静态前缀块（从后向前填补剩余额度）
+ */
+export function applyEphemeralCacheBreakpoints(args: {
+  systemBlock?: Record<string, unknown>;
+  firstUserContent: Array<Record<string, unknown>>;
+  firstUserBlocks: readonly FirstUserBlock[];
+  messages: Array<{ role: string; content: unknown }>;
+  maxBreakpoints?: number;
+}): void {
+  const limit = args.maxBreakpoints ?? MAX_CACHE_BREAKPOINTS;
+  if (limit <= 0) return;
+
+  const docBreakpoints: Array<Record<string, unknown>> = [];
+  const staticPrefixBreakpoints: Array<Record<string, unknown>> = [];
+  const postDocBreakpoints: Array<Record<string, unknown>> = [];
+
+  for (let i = 0; i < args.firstUserBlocks.length; i++) {
+    const block = args.firstUserBlocks[i];
+    const encoded = args.firstUserContent[i];
+    if (!block?.cacheBreakpoint || !encoded) continue;
+    if (block.cacheRole === "document") {
+      docBreakpoints.push(encoded);
+    } else if (block.cacheRole === "staticPrefix") {
+      staticPrefixBreakpoints.push(encoded);
+    } else if (block.cacheRole === "postDocument") {
+      postDocBreakpoints.push(encoded);
+    }
+  }
+
+  let primaryTarget: Record<string, unknown> | undefined;
+  const remainingStatic: Array<Record<string, unknown>> = [];
+  if (docBreakpoints.length > 0) {
+    primaryTarget = docBreakpoints[docBreakpoints.length - 1];
+    remainingStatic.push(...staticPrefixBreakpoints.reverse());
+  } else if (staticPrefixBreakpoints.length > 0) {
+    primaryTarget = staticPrefixBreakpoints[staticPrefixBreakpoints.length - 1];
+    remainingStatic.push(...staticPrefixBreakpoints.slice(0, -1).reverse());
+  }
+
+  let lastAssistantMessage: { role: string; content: unknown } | undefined;
+  for (let i = args.messages.length - 1; i > 0; i--) {
+    if (args.messages[i]?.role === "assistant") {
+      lastAssistantMessage = args.messages[i];
+      break;
+    }
+  }
+
+  const orderedTargets: Array<() => void> = [];
+  const addBlockTarget = (target: Record<string, unknown> | undefined) => {
+    if (!target) return;
+    orderedTargets.push(() => {
+      target.cache_control = { type: "ephemeral" };
+    });
+  };
+
+  addBlockTarget(primaryTarget);
+  if (lastAssistantMessage) {
+    orderedTargets.push(() => {
+      if (typeof lastAssistantMessage!.content === "string") {
+        lastAssistantMessage!.content = [
+          { type: "text", text: lastAssistantMessage!.content },
+        ];
+      }
+      if (
+        Array.isArray(lastAssistantMessage!.content) &&
+        lastAssistantMessage!.content.length > 0
+      ) {
+        const last =
+          lastAssistantMessage!.content[
+            lastAssistantMessage!.content.length - 1
+          ];
+        if (last && typeof last === "object") {
+          (last as Record<string, unknown>).cache_control = {
+            type: "ephemeral",
+          };
+        }
+      }
+    });
+  }
+  addBlockTarget(postDocBreakpoints[postDocBreakpoints.length - 1]);
+  addBlockTarget(args.systemBlock);
+  for (const staticTarget of remainingStatic) {
+    addBlockTarget(staticTarget);
+  }
+
+  const count = Math.min(limit, orderedTargets.length);
+  for (let i = 0; i < count; i++) {
+    orderedTargets[i]();
+  }
+}
+
+export const OPENROUTER_CACHE_CONTROL_MODEL_RE =
+  /(?:^|\/)(?:anthropic|claude|google\/gemini)/i;

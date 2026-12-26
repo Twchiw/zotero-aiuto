@@ -13,6 +13,16 @@ export type LLMAbortSignal = {
   throwIfAborted?(): void;
 };
 
+export type LLMTextPart = { type: "text"; text: string };
+export type LLMImagePart = {
+  type: "image";
+  mimeType: string;
+  /** Pure base64 string without data: URI prefix */
+  data: string;
+  label?: string;
+};
+export type LLMContentPart = LLMTextPart | LLMImagePart;
+
 export type ConversationMessage = {
   role: "system" | "user" | "assistant";
   content: string;
@@ -82,6 +92,14 @@ export type LLMOptions = {
   maxTokens?: number;
   reasoningEffort?: LLMReasoningEffort;
   enablePromptCache?: boolean;
+  /** Multimodal document content parts (e.g. MinerU Markdown + images). */
+  documentParts?: LLMContentPart[];
+  /** Static cacheable text blocks placed before the document. */
+  staticPrefixBlocks?: string[];
+  /** Stable text prefix placed after the document and before the dynamic task prompt. */
+  postDocumentPrefix?: string;
+  /** Stable prompt cache key (used for OpenAI prompt_cache_key). */
+  promptCacheKey?: string;
   vendorOptions?: Record<string, unknown>;
   abortSignal?: LLMAbortSignal;
   truncation?: LLMTruncationState;
@@ -100,6 +118,7 @@ export type LLMProviderCapabilities = {
   supportsText: boolean;
   supportsStreaming: boolean;
   supportsPdfBase64: boolean;
+  supportsVision?: boolean;
   supportsSystemPrompt: boolean;
   supportedParams: LLMProviderParam[];
 };
@@ -118,6 +137,8 @@ export type LLMUsage = {
   inputTokens?: number;
   outputTokens?: number;
   totalTokens?: number;
+  cachedInputTokens?: number;
+  cacheCreationInputTokens?: number;
 };
 
 export type LLMContinuationRoundDiagnostic = {

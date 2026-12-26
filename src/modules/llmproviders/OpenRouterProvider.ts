@@ -2,7 +2,7 @@ import {
   formatChatResponseFormat,
   resolveSystemPrompt,
 } from "./shared/generationParams";
-import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
+import { SYSTEM_ROLE_PROMPT } from "../../utils/prompts";
 import { ILlmProvider } from "./ILlmProvider";
 import {
   formatConnectionTestSuccess,
@@ -19,6 +19,15 @@ import {
   parseModelListResponse,
   requestModelListJson,
 } from "./shared/modelList";
+import {
+  OPENROUTER_CACHE_CONTROL_MODEL_RE,
+  applyEphemeralCacheBreakpoints,
+  buildFirstUserBlocks,
+  hasImageBlocks,
+  hasPdfBlocks,
+  joinFirstUserBlocksAsText,
+  type FirstUserBlock,
+} from "./shared/multimodal";
 import { resolveOpenRouterReasoningEffort } from "./shared/reasoning";
 import { mergeRequestHeaders } from "./shared/requestHeaders";
 import { requestLLMText } from "./shared/textTransport";
@@ -42,6 +51,7 @@ export class OpenRouterProvider implements ILlmProvider {
     supportsText: true,
     supportsStreaming: true,
     supportsPdfBase64: true,
+    supportsVision: true,
     supportsSystemPrompt: true,
     supportedParams: [
       "temperature",
@@ -100,6 +110,106 @@ export class OpenRouterProvider implements ILlmProvider {
     return params;
   }
 
+  private encodeFirstUserContent(
+    blocks: readonly FirstUserBlock[],
+    forceBlockArray: boolean,
+  ): string | Array<Record<string, unknown>> {
+    if (!forceBlockArray && !hasPdfBlocks(blocks) && !hasImageBlocks(blocks)) {
+      return joinFirstUserBlocksAsText(blocks);
+    }
+    return blocks.map((block) => {
+      if (block.type === "pdf") {
+        return {
+          type: "file",
+          file: {
+            filename: block.filename,
+            file_data: block.data,
+          },
+        };
+      }
+      if (block.type === "image") {
+        return {
+          type: "image_url",
+          image_url: {
+            url: `data:${block.mimeType};base64,${block.data}`,
+          },
+        };
+      }
+      return { type: "text", text: block.text };
+    });
+  }
+
+  private buildMessagesWithCacheControl(
+    model: string,
+    pdfContent: string,
+    isBase64: boolean,
+    conversation: ConversationMessage[],
+    options: LLMOptions,
+  ): Array<{ role: "system" | "user" | "assistant"; content: any }> {
+    const systemPrompt = resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT);
+    const useCacheControl =
+      Boolean(options.enablePromptCache) &&
+      OPENROUTER_CACHE_CONTROL_MODEL_RE.test(model);
+
+    const systemBlock: Record<string, unknown> = {
+      type: "text",
+      text: systemPrompt,
+    };
+    const messages: Array<{
+      role: "system" | "user" | "assistant";
+      content: any;
+    }> = [
+      {
+        role: "system",
+        content: useCacheControl ? [systemBlock] : systemPrompt,
+      },
+    ];
+
+    let firstUserBlocks: FirstUserBlock[] = [];
+    let firstUserContentArray: Array<Record<string, unknown>> = [];
+    let firstUserHandled = false;
+
+    for (const msg of conversation) {
+      let role: "system" | "user" | "assistant" = msg.role;
+      if (role !== "system" && role !== "user" && role !== "assistant") {
+        role = "user";
+      }
+      if (role === "user" && !firstUserHandled) {
+        firstUserHandled = true;
+        firstUserBlocks = buildFirstUserBlocks({
+          pdfContent,
+          isBase64,
+          documentParts: options.documentParts,
+          staticPrefixBlocks: options.staticPrefixBlocks,
+          postDocumentPrefix: options.postDocumentPrefix,
+          firstUserPrompt: msg.content,
+          pdfFilename: "document.pdf",
+        });
+        const encoded = this.encodeFirstUserContent(
+          firstUserBlocks,
+          useCacheControl,
+        );
+        if (Array.isArray(encoded)) {
+          firstUserContentArray = encoded;
+        }
+        messages.push({ role: "user", content: encoded });
+      } else {
+        messages.push({ role, content: msg.content });
+      }
+    }
+
+    if (useCacheControl) {
+      applyEphemeralCacheBreakpoints({
+        systemBlock,
+        firstUserContent: firstUserContentArray,
+        firstUserBlocks,
+        messages,
+      });
+    }
+
+    return messages;
+  }
+
   async generateSummary(
     content: string,
     isBase64: boolean,
@@ -110,39 +220,17 @@ export class OpenRouterProvider implements ILlmProvider {
     const { apiUrl, apiKey } = this.ensureUrlAndKey(options);
     const model = (options.model || "google/gemma-3-27b-it").trim();
     const streamEnabled = options.stream ?? true;
+    const firstUserPrompt = isBase64
+      ? prompt || "Please analyze this document."
+      : prompt || "";
 
-    const messages: Array<{
-      role: "system" | "user" | "assistant";
-      content: any;
-    }> = [];
-    messages.push({
-      role: "system",
-      content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
-    });
-
-    if (isBase64) {
-      // OpenRouter PDF Specific Format
-      // https://openrouter.ai/docs/guides/overview/multimodal/pdfs#using-base64-encoded-pdfs
-      messages.push({
-        role: "user",
-        content: [
-          {
-            type: "text",
-            text: prompt || "Please analyze this document.",
-          },
-          {
-            type: "file",
-            file: {
-              filename: "document.pdf",
-              file_data: content, // base64 string
-            },
-          },
-        ],
-      });
-    } else {
-      const userText = buildUserMessage(prompt || "", content);
-      messages.push({ role: "user", content: userText });
-    }
+    const messages = this.buildMessagesWithCacheControl(
+      model,
+      content,
+      isBase64,
+      [{ role: "user", content: firstUserPrompt }],
+      options,
+    );
 
     const basePayload: any = {
       model,
@@ -184,49 +272,13 @@ export class OpenRouterProvider implements ILlmProvider {
     const { apiUrl, apiKey } = this.ensureUrlAndKey(options);
     const model = (options.model || "google/gemma-3-27b-it").trim();
 
-    const messages: Array<{
-      role: "system" | "user" | "assistant";
-      content: any;
-    }> = [
-      {
-        role: "system",
-        content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
-      },
-    ];
-
-    if (conversation && conversation.length > 0) {
-      for (const msg of conversation) {
-        let role: "system" | "user" | "assistant" = msg.role as any;
-        if (role !== "system" && role !== "user" && role !== "assistant") {
-          role = "user";
-        }
-        const isFirstUserMessage = role === "user" && msg === conversation[0];
-        if (isFirstUserMessage) {
-          if (isBase64) {
-            messages.push({
-              role: "user",
-              content: [
-                { type: "text", text: msg.content },
-                {
-                  type: "file",
-                  file: {
-                    filename: "document.pdf",
-                    file_data: pdfContent,
-                  },
-                },
-              ],
-            });
-          } else {
-            messages.push({
-              role: "user",
-              content: buildUserMessage(msg.content, pdfContent),
-            });
-          }
-        } else {
-          messages.push({ role, content: msg.content });
-        }
-      }
-    }
+    const messages = this.buildMessagesWithCacheControl(
+      model,
+      pdfContent,
+      isBase64,
+      conversation || [],
+      options,
+    );
 
     const payload = {
       model,

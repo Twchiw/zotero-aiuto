@@ -21,6 +21,7 @@ import {
   providerHttpRequestFailed,
   providerRequestFailed,
 } from "./localizedErrors";
+import { computeCacheHitRate } from "./multimodal";
 import { validateOutputTokens } from "./outputTokens";
 
 export type TextProtocol =
@@ -80,9 +81,10 @@ export class TextResponseParser {
     }
   }
 
-  private readUsage(value: unknown): void {
+  private readUsage(value: unknown, preserveInputOnZero = false): void {
     const usage = object(value);
-    const input = number(
+    if (!Object.keys(usage).length) return;
+    const rawInput = number(
       usage.input_tokens ??
         usage.prompt_tokens ??
         usage.promptTokenCount ??
@@ -95,7 +97,47 @@ export class TextResponseParser {
         usage.eval_count,
     );
     const total = number(usage.total_tokens ?? usage.totalTokenCount);
-    if (input !== undefined) this.usage.inputTokens = input;
+    const promptDetails = object(usage.prompt_tokens_details);
+    const inputDetails = object(usage.input_tokens_details);
+    const cacheReadAnthropic = number(usage.cache_read_input_tokens);
+    const cacheCreationAnthropic = number(usage.cache_creation_input_tokens);
+    const cachedTokens = number(
+      promptDetails.cached_tokens ??
+        inputDetails.cached_tokens ??
+        usage.prompt_cache_hit_tokens ??
+        usage.cachedContentTokenCount ??
+        cacheReadAnthropic,
+    );
+
+    if (cachedTokens !== undefined) {
+      this.usage.cachedInputTokens = cachedTokens;
+    }
+    if (cacheCreationAnthropic !== undefined) {
+      this.usage.cacheCreationInputTokens = cacheCreationAnthropic;
+    }
+    if (rawInput !== undefined) {
+      const shouldPreserve =
+        preserveInputOnZero &&
+        rawInput === 0 &&
+        this.usage.inputTokens !== undefined &&
+        this.usage.inputTokens > 0 &&
+        cacheReadAnthropic === undefined &&
+        cacheCreationAnthropic === undefined;
+      if (!shouldPreserve) {
+        if (
+          this.protocol === "anthropic" &&
+          (cacheReadAnthropic !== undefined ||
+            cacheCreationAnthropic !== undefined)
+        ) {
+          this.usage.inputTokens =
+            rawInput +
+            (cacheReadAnthropic ?? 0) +
+            (cacheCreationAnthropic ?? 0);
+        } else {
+          this.usage.inputTokens = rawInput;
+        }
+      }
+    }
     if (output !== undefined) this.usage.outputTokens = output;
     if (total !== undefined) this.usage.totalTokens = total;
   }
@@ -107,7 +149,10 @@ export class TextResponseParser {
       return;
     }
     this.requestId ||= string(event.id) || undefined;
-    this.readUsage(event.usage ?? event.usageMetadata);
+    this.readUsage(
+      event.usage ?? event.usageMetadata,
+      this.protocol === "anthropic" && event.type === "message_delta",
+    );
     if (
       event.error ||
       event.type === "error" ||
@@ -418,8 +463,9 @@ export async function requestLLMText(args: {
       object(payload.generationConfig).maxOutputTokens ??
       object(payload.options).num_predict,
   );
+  const hitRate = computeCacheHitRate(result.usage);
   ztoolkit.log(
-    `[zotero-aiuto] ${provider}: completion=${result.completion}, reason=${result.finishReason}, maxOutputTokens=${result.maxOutputTokens ?? "server-default"}, outputTokens=${result.usage?.outputTokens ?? "unknown"}`,
+    `[zotero-aiuto] ${provider}: completion=${result.completion}, reason=${result.finishReason}, maxOutputTokens=${result.maxOutputTokens ?? "server-default"}, inputTokens=${result.usage?.inputTokens ?? "unknown"}, cachedInputTokens=${result.usage?.cachedInputTokens ?? "unknown"}, cacheHitRate=${hitRate !== undefined ? `${hitRate}%` : "n/a"}, outputTokens=${result.usage?.outputTokens ?? "unknown"}`,
   );
   return result;
 }

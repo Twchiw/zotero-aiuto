@@ -3,7 +3,7 @@ import {
   resolveSystemPrompt,
 } from "./shared/generationParams";
 import modelDefaults from "../../utils/modelDefaults.json";
-import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
+import { SYSTEM_ROLE_PROMPT } from "../../utils/prompts";
 import { ILlmProvider } from "./ILlmProvider";
 import {
   connectionTestTokenLimit,
@@ -20,6 +20,13 @@ import {
   parseModelListResponse,
   requestModelListJson,
 } from "./shared/modelList";
+import {
+  buildFirstUserBlocks,
+  hasImageBlocks,
+  hasPdfBlocks,
+  joinFirstUserBlocksAsText,
+  type FirstUserBlock,
+} from "./shared/multimodal";
 import { throwIfAborted } from "./shared/requestAbort";
 import { mergeRequestHeaders } from "./shared/requestHeaders";
 import { requestLLMText } from "./shared/textTransport";
@@ -43,9 +50,34 @@ export class VolcanoArkProvider implements ILlmProvider {
     supportsText: true,
     supportsStreaming: true,
     supportsPdfBase64: true,
+    supportsVision: true,
     supportsSystemPrompt: true,
     supportedParams: ["temperature", "maxTokens", "stream", "responseFormat"],
   };
+
+  private encodeFirstUserContent(
+    blocks: readonly FirstUserBlock[],
+  ): string | Array<Record<string, unknown>> {
+    if (!hasPdfBlocks(blocks) && !hasImageBlocks(blocks)) {
+      return joinFirstUserBlocksAsText(blocks);
+    }
+    return blocks.map((block) => {
+      if (block.type === "pdf") {
+        return {
+          type: "input_file",
+          file_data: `data:application/pdf;base64,${block.data}`,
+          filename: block.filename,
+        };
+      }
+      if (block.type === "image") {
+        return {
+          type: "input_image",
+          image_url: `data:${block.mimeType};base64,${block.data}`,
+        };
+      }
+      return { type: "input_text", text: block.text };
+    });
+  }
 
   async generateSummary(
     content: string,
@@ -72,55 +104,31 @@ export class VolcanoArkProvider implements ILlmProvider {
       : `${baseUrl}/responses`;
 
     const systemPrompt = resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT);
-    let payload: any;
-    if (isBase64) {
-      // PDF Base64 模式 - 使用 input_file
-      payload = {
-        model,
-        stream: true,
-        temperature,
-        max_output_tokens: maxTokens,
-        input: [
-          {
-            role: "system",
-            content: systemPrompt,
-          },
-          {
-            role: "user",
-            content: [
-              {
-                type: "input_file",
-                file_data: `data:application/pdf;base64,${content}`,
-                filename: "document.pdf",
-              },
-              {
-                type: "input_text",
-                text: prompt || "",
-              },
-            ],
-          },
-        ],
-      };
-    } else {
-      // 纯文本模式
-      const userContent = buildUserMessage(prompt || "", content);
-      payload = {
-        model,
-        stream: true,
-        temperature,
-        max_output_tokens: maxTokens,
-        input: [
-          {
-            role: "system",
-            content: systemPrompt,
-          },
-          {
-            role: "user",
-            content: userContent,
-          },
-        ],
-      };
-    }
+    const blocks = buildFirstUserBlocks({
+      pdfContent: content,
+      isBase64,
+      documentParts: options.documentParts,
+      staticPrefixBlocks: options.staticPrefixBlocks,
+      postDocumentPrefix: options.postDocumentPrefix,
+      firstUserPrompt: prompt || "",
+      pdfFilename: "document.pdf",
+    });
+    const payload: Record<string, unknown> = {
+      model,
+      stream: true,
+      temperature,
+      max_output_tokens: maxTokens,
+      input: [
+        {
+          role: "system",
+          content: systemPrompt,
+        },
+        {
+          role: "user",
+          content: this.encodeFirstUserContent(blocks),
+        },
+      ],
+    };
     if (options.responseFormat) {
       payload.text = {
         format: formatResponsesTextFormat(options.responseFormat),
@@ -176,44 +184,29 @@ export class VolcanoArkProvider implements ILlmProvider {
     ];
 
     if (conversation && conversation.length > 0) {
-      const firstUserMsg = conversation[0];
-      if (isBase64) {
-        // 第一条消息包含 PDF
-        inputMessages.push({
-          role: "user",
-          content: [
-            {
-              type: "input_file",
-              file_data: `data:application/pdf;base64,${pdfContent}`,
-              filename: "document.pdf",
-            },
-            {
-              type: "input_text",
-              text: firstUserMsg.content,
-            },
-          ],
-        });
-      } else {
-        inputMessages.push({
-          role: "user",
-          content: buildUserMessage(firstUserMsg.content, pdfContent || ""),
-        });
-      }
-
-      // 添加后续对话
-      if (conversation.length > 1) {
-        inputMessages.push({
-          role: "assistant",
-          content: conversation[1].content,
-        });
-      }
-
-      for (let i = 2; i < conversation.length; i++) {
-        const msg = conversation[i];
-        inputMessages.push({
-          role: msg.role === "user" ? "user" : "assistant",
-          content: msg.content,
-        });
+      let firstUserHandled = false;
+      for (const msg of conversation) {
+        if (msg.role === "user" && !firstUserHandled) {
+          firstUserHandled = true;
+          const blocks = buildFirstUserBlocks({
+            pdfContent,
+            isBase64,
+            documentParts: options.documentParts,
+            staticPrefixBlocks: options.staticPrefixBlocks,
+            postDocumentPrefix: options.postDocumentPrefix,
+            firstUserPrompt: msg.content,
+            pdfFilename: "document.pdf",
+          });
+          inputMessages.push({
+            role: "user",
+            content: this.encodeFirstUserContent(blocks),
+          });
+        } else {
+          inputMessages.push({
+            role: msg.role === "user" ? "user" : "assistant",
+            content: msg.content,
+          });
+        }
       }
     }
 

@@ -3,7 +3,7 @@ import {
   shouldOmitAnthropicTemperature,
 } from "./shared/generationParams";
 import modelDefaults from "../../utils/modelDefaults.json";
-import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
+import { SYSTEM_ROLE_PROMPT } from "../../utils/prompts";
 import { ILlmProvider } from "./ILlmProvider";
 import {
   connectionTestTokenLimit,
@@ -20,6 +20,11 @@ import {
   parseModelListResponse,
   requestModelListJson,
 } from "./shared/modelList";
+import {
+  applyEphemeralCacheBreakpoints,
+  buildFirstUserBlocks,
+  type FirstUserBlock,
+} from "./shared/multimodal";
 import { getAnthropicMaxTokens } from "./shared/outputTokens";
 import { throwIfAborted } from "./shared/requestAbort";
 import { mergeRequestHeaders } from "./shared/requestHeaders";
@@ -55,6 +60,7 @@ export class AnthropicProvider implements ILlmProvider {
     supportsText: true,
     supportsStreaming: true,
     supportsPdfBase64: true,
+    supportsVision: true,
     supportsSystemPrompt: true,
     supportedParams: ["temperature", "maxTokens", "stream"],
   };
@@ -66,75 +72,40 @@ export class AnthropicProvider implements ILlmProvider {
     options: LLMOptions,
     onProgress?: ProgressCb,
   ): Promise<LLMProviderResult> {
-    const baseUrl = (options.apiUrl || "https://api.anthropic.com").replace(
-      /\/$/,
-      "",
-    );
-    const apiKey = (options.apiKey || "").trim();
-    const model = options.model?.trim() || modelDefaults.anthropicModel;
-    const maxTokens = await getAnthropicMaxTokens(options);
-
-    if (!baseUrl) throw new Error(providerMissingApiUrl("Anthropic"));
-    if (!apiKey) throw new Error(providerMissingApiKey("Anthropic"));
-    throwIfAborted(options.abortSignal);
-
-    const endpoint = `${baseUrl}/v1/messages`;
-
-    const systemPrompt = resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT);
-    let payload: any;
-    if (isBase64) {
-      payload = {
-        model,
-        max_tokens: maxTokens,
-        ...buildAnthropicTemperatureParam(model, options),
-        system: systemPrompt,
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: prompt || "" },
-              {
-                type: "document",
-                source: {
-                  type: "base64",
-                  media_type: "application/pdf",
-                  data: content,
-                },
-              },
-            ],
-          },
-        ],
-        stream: true,
-      };
-    } else {
-      const userContent = buildUserMessage(prompt || "", content);
-      payload = {
-        model,
-        max_tokens: maxTokens,
-        ...buildAnthropicTemperatureParam(model, options),
-        system: systemPrompt,
-        messages: [
-          { role: "user", content: [{ type: "text", text: userContent }] },
-        ],
-        stream: true,
-      };
-    }
-
-    return requestLLMText({
-      protocol: "anthropic",
-      provider: this.id,
-      url: endpoint,
-      headers: mergeRequestHeaders(
-        {
-          "Content-Type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": "2023-06-01",
-        },
-        options.customHeaders,
-      ),
-      payload: payload,
+    return this.chat(
+      content,
+      isBase64,
+      [{ role: "user", content: prompt || "" }],
       options,
       onProgress,
+    );
+  }
+
+  private encodeFirstUserBlocks(
+    blocks: readonly FirstUserBlock[],
+  ): Array<Record<string, unknown>> {
+    return blocks.map((block) => {
+      if (block.type === "pdf") {
+        return {
+          type: "document",
+          source: {
+            type: "base64",
+            media_type: "application/pdf",
+            data: block.data,
+          },
+        };
+      }
+      if (block.type === "image") {
+        return {
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: block.mimeType,
+            data: block.data,
+          },
+        };
+      }
+      return { type: "text", text: block.text };
     });
   }
 
@@ -158,62 +129,60 @@ export class AnthropicProvider implements ILlmProvider {
     throwIfAborted(options.abortSignal);
 
     const endpoint = `${baseUrl}/v1/messages`;
+    const systemPrompt = resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT);
 
-    const messages: any[] = [];
+    const messages: Array<{ role: "user" | "assistant"; content: any }> = [];
+    let firstUserBlocks: FirstUserBlock[] = [];
+    let firstUserContent: Array<Record<string, unknown>> = [];
+    let firstUserHandled = false;
+
     if (conversation && conversation.length > 0) {
-      const firstUserMsg = conversation[0];
-      if (isBase64) {
-        messages.push({
-          role: "user",
-          content: [
-            { type: "text", text: firstUserMsg.content },
-            {
-              type: "document",
-              source: {
-                type: "base64",
-                media_type: "application/pdf",
-                data: pdfContent,
-              },
-            },
-          ],
-        });
-      } else {
-        messages.push({
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: buildUserMessage(firstUserMsg.content, pdfContent || ""),
-            },
-          ],
-        });
-      }
-      if (conversation.length > 1)
-        messages.push({ role: "assistant", content: conversation[1].content });
-      for (let i = 2; i < conversation.length; i++) {
-        const msg = conversation[i];
-        messages.push({
-          role: msg.role === "user" ? "user" : "assistant",
-          content: msg.content,
-        });
-      }
-    }
-
-    if (options.enablePromptCache && messages.length > 0) {
-      this.attachCacheBreakpoint(messages[0]);
-      for (let i = messages.length - 1; i > 0; i--) {
-        if (messages[i].role === "assistant") {
-          this.attachCacheBreakpoint(messages[i]);
-          break;
+      for (const msg of conversation) {
+        if (msg.role === "user" && !firstUserHandled) {
+          firstUserHandled = true;
+          firstUserBlocks = buildFirstUserBlocks({
+            pdfContent,
+            isBase64,
+            documentParts: options.documentParts,
+            staticPrefixBlocks: options.staticPrefixBlocks,
+            postDocumentPrefix: options.postDocumentPrefix,
+            firstUserPrompt: msg.content,
+            pdfFilename: "paper.pdf",
+          });
+          firstUserContent = this.encodeFirstUserBlocks(firstUserBlocks);
+          messages.push({
+            role: "user",
+            content: firstUserContent,
+          });
+        } else {
+          messages.push({
+            role: msg.role === "user" ? "user" : "assistant",
+            content: msg.content,
+          });
         }
       }
     }
 
-    const payload: any = {
+    let systemField: string | Array<Record<string, unknown>> = systemPrompt;
+    if (options.enablePromptCache) {
+      const systemBlock: Record<string, unknown> = {
+        type: "text",
+        text: systemPrompt,
+      };
+      systemField = [systemBlock];
+      applyEphemeralCacheBreakpoints({
+        systemBlock,
+        firstUserContent,
+        firstUserBlocks,
+        messages,
+      });
+    }
+
+    const payload: Record<string, unknown> = {
       model,
       max_tokens: maxTokens,
       ...buildAnthropicTemperatureParam(model, options),
-      system: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
+      system: systemField,
       messages,
       stream: true,
     };
@@ -234,22 +203,6 @@ export class AnthropicProvider implements ILlmProvider {
       options,
       onProgress,
     });
-  }
-
-  /**
-   * 在消息最后一个内容块标注 Anthropic prompt caching 断点。
-   * 字符串 content 仅在开关开启时规范化为内容块数组，关闭路径保持原请求体不变。
-   */
-  private attachCacheBreakpoint(message: any): void {
-    if (!message) return;
-    if (typeof message.content === "string") {
-      message.content = [{ type: "text", text: message.content }];
-    }
-    if (!Array.isArray(message.content) || message.content.length === 0) return;
-    const last = message.content[message.content.length - 1];
-    if (last && typeof last === "object") {
-      last.cache_control = { type: "ephemeral" };
-    }
   }
 
   async listModels(options: LLMOptions): Promise<LLMModelInfo[]> {

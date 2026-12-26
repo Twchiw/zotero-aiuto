@@ -5,7 +5,7 @@ import {
   resolveSystemPrompt,
 } from "./shared/generationParams";
 import modelDefaults from "../../utils/modelDefaults.json";
-import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
+import { SYSTEM_ROLE_PROMPT } from "../../utils/prompts";
 import { ILlmProvider } from "./ILlmProvider";
 import {
   connectionTestTokenLimit,
@@ -22,6 +22,13 @@ import {
   parseModelListResponse,
   requestModelListJson,
 } from "./shared/modelList";
+import {
+  buildFirstUserBlocks,
+  hasImageBlocks,
+  hasPdfBlocks,
+  joinFirstUserBlocksAsText,
+  type FirstUserBlock,
+} from "./shared/multimodal";
 import { parseOpenAIResponsesText } from "./shared/openaiResponses";
 import { buildChatCompletionTokenLimit } from "./shared/outputTokens";
 import { resolveOpenAIReasoningEffort } from "./shared/reasoning";
@@ -50,6 +57,7 @@ export class OpenAIProvider implements ILlmProvider {
     supportsText: true,
     supportsStreaming: true,
     supportsPdfBase64: true,
+    supportsVision: true,
     supportsSystemPrompt: true,
     supportedParams: [
       "temperature",
@@ -96,26 +104,33 @@ export class OpenAIProvider implements ILlmProvider {
         content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
       },
     ];
-    conversation.forEach((message, index) => {
-      if (index === 0 && message.role === "user") {
+    let firstUserHandled = false;
+    conversation.forEach((message) => {
+      if (message.role === "user" && !firstUserHandled) {
+        firstUserHandled = true;
+        const blocks = buildFirstUserBlocks({
+          pdfContent,
+          isBase64,
+          documentParts: options.documentParts,
+          staticPrefixBlocks: options.staticPrefixBlocks,
+          postDocumentPrefix: options.postDocumentPrefix,
+          firstUserPrompt: message.content,
+          pdfFilename: "paper.pdf",
+        });
         messages.push({
           role: "user",
-          content: isBase64
-            ? [
-                { type: "input_text", text: message.content },
-                {
-                  type: "input_file",
-                  filename: "paper.pdf",
-                  file_data: `data:application/pdf;base64,${pdfContent}`,
-                },
-              ]
-            : buildUserMessage(message.content, pdfContent),
+          content: this.encodeFirstUserContent(blocks, responses),
         });
-      } else messages.push({ role: message.role, content: message.content });
+      } else {
+        messages.push({ role: message.role, content: message.content });
+      }
     });
     const payload: Record<string, unknown> = responses
       ? { model, input: messages }
       : { model, messages };
+    if (options.enablePromptCache && options.promptCacheKey?.trim()) {
+      payload.prompt_cache_key = options.promptCacheKey.trim();
+    }
     Object.assign(payload, openAISamplingParams(model, options));
     if (options.maxTokens !== undefined) {
       if (responses) payload.max_output_tokens = options.maxTokens;
@@ -321,6 +336,53 @@ export class OpenAIProvider implements ILlmProvider {
       requestBody: payloadStr,
       responseHeaders,
       responseBody: rawResponse,
+    });
+  }
+
+  private encodeFirstUserContent(
+    blocks: readonly FirstUserBlock[],
+    responses: boolean,
+  ): string | Array<Record<string, unknown>> {
+    if (!hasPdfBlocks(blocks) && !hasImageBlocks(blocks)) {
+      return joinFirstUserBlocksAsText(blocks);
+    }
+    if (responses) {
+      return blocks.map((block) => {
+        if (block.type === "pdf") {
+          return {
+            type: "input_file",
+            filename: block.filename,
+            file_data: `data:application/pdf;base64,${block.data}`,
+          };
+        }
+        if (block.type === "image") {
+          return {
+            type: "input_image",
+            image_url: `data:${block.mimeType};base64,${block.data}`,
+          };
+        }
+        return { type: "input_text", text: block.text };
+      });
+    }
+    return blocks.map((block) => {
+      if (block.type === "pdf") {
+        return {
+          type: "file",
+          file: {
+            filename: block.filename,
+            file_data: `data:application/pdf;base64,${block.data}`,
+          },
+        };
+      }
+      if (block.type === "image") {
+        return {
+          type: "image_url",
+          image_url: {
+            url: `data:${block.mimeType};base64,${block.data}`,
+          },
+        };
+      }
+      return { type: "text", text: block.text };
     });
   }
 

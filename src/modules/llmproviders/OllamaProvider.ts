@@ -1,6 +1,6 @@
 import { resolveSystemPrompt } from "./shared/generationParams";
 import { getString } from "../../utils/locale";
-import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
+import { SYSTEM_ROLE_PROMPT } from "../../utils/prompts";
 import { ILlmProvider } from "./ILlmProvider";
 import {
   formatConnectionTestSuccess,
@@ -14,6 +14,11 @@ import {
   parseModelListResponse,
   requestModelListJson,
 } from "./shared/modelList";
+import {
+  buildFirstUserBlocks,
+  joinFirstUserBlocksAsText,
+  type FirstUserBlock,
+} from "./shared/multimodal";
 import { mergeRequestHeaders } from "./shared/requestHeaders";
 import { requestLLMText } from "./shared/textTransport";
 import { recordFinishReason } from "./shared/truncation";
@@ -30,6 +35,7 @@ import {
 type OllamaChatMessage = {
   role: "system" | "user" | "assistant";
   content: string;
+  images?: string[];
 };
 
 type OllamaConfig = {
@@ -51,6 +57,7 @@ export class OllamaProvider implements ILlmProvider {
     supportsText: true,
     supportsStreaming: true,
     supportsPdfBase64: false,
+    supportsVision: true,
     supportsSystemPrompt: true,
     supportedParams: [
       "temperature",
@@ -138,7 +145,33 @@ export class OllamaProvider implements ILlmProvider {
     const value = vendor.keepAlive ?? vendor.keep_alive;
     if (typeof value === "string" && value.trim()) return value.trim();
     if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (options.enablePromptCache) return "10m";
     return undefined;
+  }
+
+  private encodeFirstUserMessage(
+    blocks: readonly FirstUserBlock[],
+  ): OllamaChatMessage {
+    const images: string[] = [];
+    const textBlocks: FirstUserBlock[] = [];
+    let imageIndex = 0;
+    for (const block of blocks) {
+      if (block.type === "image") {
+        imageIndex++;
+        images.push(block.data);
+        const label = block.label ? `: ${block.label}` : "";
+        textBlocks.push({
+          type: "text",
+          text: `[Image ${imageIndex}${label}]`,
+        });
+      } else if (block.type === "text") {
+        textBlocks.push(block);
+      }
+    }
+    const content = joinFirstUserBlocksAsText(textBlocks);
+    return images.length > 0
+      ? { role: "user", content, images }
+      : { role: "user", content };
   }
 
   private buildPayload(
@@ -184,12 +217,20 @@ export class OllamaProvider implements ILlmProvider {
 
     const { chatUrl, apiKey } = this.ensureConfig(options);
     const model = (options.model || "llama3.2").trim();
+    const blocks = buildFirstUserBlocks({
+      pdfContent: content,
+      isBase64: false,
+      documentParts: options.documentParts,
+      staticPrefixBlocks: options.staticPrefixBlocks,
+      postDocumentPrefix: options.postDocumentPrefix,
+      firstUserPrompt: prompt || "",
+    });
     const messages: OllamaChatMessage[] = [
       {
         role: "system",
         content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
       },
-      { role: "user", content: buildUserMessage(prompt || "", content) },
+      this.encodeFirstUserMessage(blocks),
     ];
     const streamEnabled = options.stream ?? true;
     const payload = this.buildPayload(model, messages, options, streamEnabled);
@@ -218,13 +259,23 @@ export class OllamaProvider implements ILlmProvider {
       },
     ];
 
-    conversation.forEach((msg, index) => {
+    let firstUserHandled = false;
+    conversation.forEach((msg) => {
       const role = this.normalizeRole(msg.role);
-      const content =
-        index === 0 && role === "user"
-          ? buildUserMessage(msg.content, pdfContent)
-          : msg.content;
-      messages.push({ role, content });
+      if (role === "user" && !firstUserHandled) {
+        firstUserHandled = true;
+        const blocks = buildFirstUserBlocks({
+          pdfContent,
+          isBase64: false,
+          documentParts: options.documentParts,
+          staticPrefixBlocks: options.staticPrefixBlocks,
+          postDocumentPrefix: options.postDocumentPrefix,
+          firstUserPrompt: msg.content,
+        });
+        messages.push(this.encodeFirstUserMessage(blocks));
+      } else {
+        messages.push({ role, content: msg.content });
+      }
     });
 
     const payload = this.buildPayload(model, messages, options, true);

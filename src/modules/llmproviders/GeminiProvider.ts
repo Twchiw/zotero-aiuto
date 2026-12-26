@@ -4,7 +4,7 @@ import {
 } from "./shared/generationParams";
 import { getString } from "../../utils/locale";
 import modelDefaults from "../../utils/modelDefaults.json";
-import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
+import { SYSTEM_ROLE_PROMPT } from "../../utils/prompts";
 import { ILlmProvider } from "./ILlmProvider";
 import {
   connectionTestTokenLimit,
@@ -21,6 +21,13 @@ import {
   parseModelListResponse,
   requestModelListJson,
 } from "./shared/modelList";
+import {
+  buildFirstUserBlocks,
+  hasImageBlocks,
+  hasPdfBlocks,
+  joinFirstUserBlocksAsText,
+  type FirstUserBlock,
+} from "./shared/multimodal";
 import { throwIfAborted } from "./shared/requestAbort";
 import { mergeRequestHeaders } from "./shared/requestHeaders";
 import { requestLLMText, TextResponseParser } from "./shared/textTransport";
@@ -39,6 +46,7 @@ export class GeminiProvider implements ILlmProvider {
     supportsText: true,
     supportsStreaming: true,
     supportsPdfBase64: true,
+    supportsVision: true,
     supportsSystemPrompt: true,
     supportedParams: [
       "temperature",
@@ -48,6 +56,27 @@ export class GeminiProvider implements ILlmProvider {
       "responseFormat",
     ],
   };
+
+  private encodeFirstUserParts(
+    blocks: readonly FirstUserBlock[],
+  ): Array<Record<string, unknown>> {
+    if (!hasPdfBlocks(blocks) && !hasImageBlocks(blocks)) {
+      return [{ text: joinFirstUserBlocksAsText(blocks) }];
+    }
+    return blocks.map((block) => {
+      if (block.type === "pdf") {
+        return {
+          inlineData: { mimeType: "application/pdf", data: block.data },
+        };
+      }
+      if (block.type === "image") {
+        return {
+          inlineData: { mimeType: block.mimeType, data: block.data },
+        };
+      }
+      return { text: block.text };
+    });
+  }
 
   async generateSummary(
     content: string,
@@ -66,13 +95,16 @@ export class GeminiProvider implements ILlmProvider {
     throwIfAborted(options.abortSignal);
 
     const endpoint = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-
-    const parts = isBase64
-      ? [
-          { text: prompt || "" },
-          { inlineData: { mimeType: "application/pdf", data: content } },
-        ]
-      : [{ text: buildUserMessage(prompt || "", content) }];
+    const blocks = buildFirstUserBlocks({
+      pdfContent: content,
+      isBase64,
+      documentParts: options.documentParts,
+      staticPrefixBlocks: options.staticPrefixBlocks,
+      postDocumentPrefix: options.postDocumentPrefix,
+      firstUserPrompt: prompt || "",
+      pdfFilename: "paper.pdf",
+    });
+    const parts = this.encodeFirstUserParts(blocks);
     const payload = {
       generationConfig: geminiGenerationConfig(model, options),
       contents: [{ role: "user", parts }],
@@ -116,35 +148,29 @@ export class GeminiProvider implements ILlmProvider {
 
     const contents: any[] = [];
     if (conversation && conversation.length > 0) {
-      const firstUserMsg = conversation[0];
-      if (isBase64) {
-        contents.push({
-          role: "user",
-          parts: [
-            { text: firstUserMsg.content },
-            { inlineData: { mimeType: "application/pdf", data: pdfContent } },
-          ],
-        });
-      } else {
-        contents.push({
-          role: "user",
-          parts: [
-            { text: buildUserMessage(firstUserMsg.content, pdfContent || "") },
-          ],
-        });
-      }
-      if (conversation.length > 1) {
-        contents.push({
-          role: "model",
-          parts: [{ text: conversation[1].content }],
-        });
-      }
-      for (let i = 2; i < conversation.length; i++) {
-        const msg = conversation[i];
-        contents.push({
-          role: msg.role === "user" ? "user" : "model",
-          parts: [{ text: msg.content }],
-        });
+      let firstUserHandled = false;
+      for (const msg of conversation) {
+        if (msg.role === "user" && !firstUserHandled) {
+          firstUserHandled = true;
+          const blocks = buildFirstUserBlocks({
+            pdfContent,
+            isBase64,
+            documentParts: options.documentParts,
+            staticPrefixBlocks: options.staticPrefixBlocks,
+            postDocumentPrefix: options.postDocumentPrefix,
+            firstUserPrompt: msg.content,
+            pdfFilename: "paper.pdf",
+          });
+          contents.push({
+            role: "user",
+            parts: this.encodeFirstUserParts(blocks),
+          });
+        } else {
+          contents.push({
+            role: msg.role === "user" ? "user" : "model",
+            parts: [{ text: msg.content }],
+          });
+        }
       }
     }
 

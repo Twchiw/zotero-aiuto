@@ -1,4 +1,4 @@
-import { SYSTEM_ROLE_PROMPT, buildUserMessage } from "../../utils/prompts";
+import { SYSTEM_ROLE_PROMPT } from "../../utils/prompts";
 import { ILlmProvider } from "./ILlmProvider";
 import {
   formatConnectionTestSuccess,
@@ -20,6 +20,13 @@ import {
   formatChatResponseFormat,
   resolveSystemPrompt,
 } from "./shared/generationParams";
+import {
+  buildFirstUserBlocks,
+  hasImageBlocks,
+  hasPdfBlocks,
+  joinFirstUserBlocksAsText,
+  type FirstUserBlock,
+} from "./shared/multimodal";
 import { getString } from "../../utils/locale";
 import { throwIfAborted } from "./shared/requestAbort";
 import { mergeRequestHeaders } from "./shared/requestHeaders";
@@ -49,6 +56,7 @@ export class OpenAICompatProvider implements ILlmProvider {
     supportsText: true,
     supportsStreaming: true,
     supportsPdfBase64: true,
+    supportsVision: true,
     supportsSystemPrompt: true,
     supportedParams: [
       "temperature",
@@ -115,6 +123,28 @@ export class OpenAICompatProvider implements ILlmProvider {
     };
   }
 
+  private encodeFirstUserContent(
+    blocks: readonly FirstUserBlock[],
+  ): string | Array<Record<string, unknown>> {
+    if (!hasPdfBlocks(blocks) && !hasImageBlocks(blocks)) {
+      return joinFirstUserBlocksAsText(blocks);
+    }
+    return blocks.map((block) => {
+      if (block.type === "pdf") {
+        return this.buildPdfFilePart(block.data, block.filename);
+      }
+      if (block.type === "image") {
+        return {
+          type: "image_url",
+          image_url: {
+            url: `data:${block.mimeType};base64,${block.data}`,
+          },
+        };
+      }
+      return { type: "text", text: block.text };
+    });
+  }
+
   async generateSummary(
     content: string,
     isBase64: boolean,
@@ -126,29 +156,30 @@ export class OpenAICompatProvider implements ILlmProvider {
     const model = this.resolveModel(options, apiUrl);
     throwIfAborted(options.abortSignal);
 
+    const blocks = buildFirstUserBlocks({
+      pdfContent: content,
+      isBase64,
+      documentParts: options.documentParts,
+      staticPrefixBlocks: options.staticPrefixBlocks,
+      postDocumentPrefix: options.postDocumentPrefix,
+      firstUserPrompt: isBase64 ? prompt || "请分析这个文档。" : prompt || "",
+      pdfFilename: "paper.pdf",
+    });
+
     // Chat Completions 的消息结构
     const messages: Array<{
       role: "system" | "user" | "assistant";
       content: any;
-    }> = [];
-    messages.push({
-      role: "system",
-      content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
-    });
-
-    if (isBase64) {
-      // Chat Completions 文件部件格式；PDF 用 application/pdf data URL。
-      messages.push({
+    }> = [
+      {
+        role: "system",
+        content: resolveSystemPrompt(options, SYSTEM_ROLE_PROMPT),
+      },
+      {
         role: "user",
-        content: [
-          { type: "text", text: prompt || "请分析这个文档。" },
-          this.buildPdfFilePart(content, "paper.pdf"),
-        ],
-      });
-    } else {
-      const userText = buildUserMessage(prompt || "", content);
-      messages.push({ role: "user", content: userText });
-    }
+        content: this.encodeFirstUserContent(blocks),
+      },
+    ];
 
     const basePayload: any = {
       model,
@@ -193,29 +224,27 @@ export class OpenAICompatProvider implements ILlmProvider {
     ];
 
     if (conversation && conversation.length > 0) {
+      let firstUserHandled = false;
       for (const msg of conversation) {
         let role: "system" | "user" | "assistant" = msg.role as any;
         if (role !== "system" && role !== "user" && role !== "assistant") {
           role = "user";
         }
-        const isFirstUserMessage = role === "user" && msg === conversation[0];
-        if (isFirstUserMessage) {
-          // 第一条用户消息需要附带论文内容
-          if (isBase64) {
-            messages.push({
-              role: "user",
-              content: [
-                { type: "text", text: msg.content },
-                this.buildPdfFilePart(pdfContent, "paper.pdf"),
-              ],
-            });
-          } else {
-            // 文本模式：将论文内容附加到消息中
-            messages.push({
-              role: "user",
-              content: buildUserMessage(msg.content, pdfContent),
-            });
-          }
+        if (role === "user" && !firstUserHandled) {
+          firstUserHandled = true;
+          const blocks = buildFirstUserBlocks({
+            pdfContent,
+            isBase64,
+            documentParts: options.documentParts,
+            staticPrefixBlocks: options.staticPrefixBlocks,
+            postDocumentPrefix: options.postDocumentPrefix,
+            firstUserPrompt: msg.content,
+            pdfFilename: "paper.pdf",
+          });
+          messages.push({
+            role: "user",
+            content: this.encodeFirstUserContent(blocks),
+          });
         } else {
           messages.push({ role, content: msg.content });
         }
