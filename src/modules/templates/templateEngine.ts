@@ -421,9 +421,32 @@ interface SessionEndpointState {
   fixedByTemplate: boolean;
   requiresPinnedIsolation?: boolean;
   consumedPinnedPeerContext?: boolean;
+  consumedPinnedEndpointId?: string;
   detached?: boolean;
   excludeEndpointIds?: string[];
   pipelineContext?: TemplatePipelineSharedContext;
+}
+
+export function isExistingNotesInputAuthorized(
+  own: TemplateInputs["existingNotes"],
+  shared: TemplateInputs["existingNotes"],
+): boolean {
+  if (!shared?.enabled) return true;
+  if (!own?.enabled) return false;
+  const ownPattern = (own.titlePattern || "").trim();
+  const sharedPattern = (shared.titlePattern || "").trim();
+  const ownMode = own.matchMode || "template";
+  const sharedMode = shared.matchMode || "template";
+  const ownMax = own.maxChars && own.maxChars > 0 ? own.maxChars : 20000;
+  const sharedMax =
+    shared.maxChars && shared.maxChars > 0 ? shared.maxChars : 20000;
+  if (ownMode !== "regex" && /\{\{/.test(ownPattern)) return false;
+  if (sharedMode !== "regex" && /\{\{/.test(sharedPattern)) return false;
+  return (
+    ownPattern === sharedPattern &&
+    ownMode === sharedMode &&
+    ownMax === sharedMax
+  );
 }
 
 function hasExtraPeerInputData(
@@ -448,9 +471,31 @@ function hasExtraPeerInputData(
   if (!shared) return false;
   if (shared.metadataAndAbstract && !own.metadataAndAbstract) return true;
   if (shared.itemTags && !own.itemTags) return true;
-  if (shared.libraryAllTags && !own.libraryAllTags) return true;
-  if (shared.libraryAllCollections && !own.libraryAllCollections) return true;
-  if (shared.existingNotes?.enabled && !own.existingNotes?.enabled) return true;
+  if (shared.libraryAllTags) {
+    if (!own.libraryAllTags) return true;
+    const ownTagKey = normalizeTagPrefixesKey(
+      collectExcludeTagPrefixes(template),
+    );
+    const sharedTagKey = normalizeTagPrefixesKey(
+      pipelineContext.sharedExcludeTagPrefixes || [],
+    );
+    if (ownTagKey !== sharedTagKey) return true;
+  }
+  if (shared.libraryAllCollections) {
+    if (!own.libraryAllCollections) return true;
+    const ownColKey = normalizeCollectionFilterKey(
+      collectCollectionFilter(template),
+    );
+    const sharedColKey = normalizeCollectionFilterKey(
+      pipelineContext.sharedCollectionFilter || {},
+    );
+    if (ownColKey !== sharedColKey) return true;
+  }
+  if (
+    !isExistingNotesInputAuthorized(own.existingNotes, shared.existingNotes)
+  ) {
+    return true;
+  }
   if (shared.attachmentFulltext && !own.attachmentFulltext) return true;
   const ownFields = new Set(
     (own.itemFields || []).map((f) => f.trim()).filter(Boolean),
@@ -475,6 +520,70 @@ function hasExtraPeerInputData(
     return true;
   }
   return false;
+}
+
+/**
+ * 判断故障切换后动态加入已有端点组的模板，是否与该组既有共享输入/过滤规则完全兼容。
+ * 若旧组包含该模板未授权的已有笔记、文库过滤规则或显式绑定伙伴的额外输入，禁止直接并入旧组。
+ */
+export function isTemplateCompatibleWithExistingGroup(
+  template: ProcessingTemplate,
+  groupCtx: TemplatePipelineSharedContext,
+): boolean {
+  const shared = groupCtx.sharedInputs;
+  if (!shared) return true;
+  if (
+    shared.existingNotes?.enabled &&
+    !isExistingNotesInputAuthorized(
+      template.inputs.existingNotes,
+      shared.existingNotes,
+    )
+  ) {
+    return false;
+  }
+  if (shared.libraryAllTags) {
+    if (
+      template.inputs.libraryAllTags &&
+      normalizeTagPrefixesKey(collectExcludeTagPrefixes(template)) !==
+        normalizeTagPrefixesKey(groupCtx.sharedExcludeTagPrefixes || [])
+    ) {
+      return false;
+    }
+    if (!template.inputs.libraryAllTags && groupCtx.hasExplicitBoundPeers) {
+      return false;
+    }
+  }
+  if (shared.libraryAllCollections) {
+    if (
+      template.inputs.libraryAllCollections &&
+      normalizeCollectionFilterKey(collectCollectionFilter(template)) !==
+        normalizeCollectionFilterKey(groupCtx.sharedCollectionFilter || {})
+    ) {
+      return false;
+    }
+    if (
+      !template.inputs.libraryAllCollections &&
+      groupCtx.hasExplicitBoundPeers
+    ) {
+      return false;
+    }
+  }
+  if (groupCtx.hasExplicitBoundPeers && !template.endpointId?.trim()) {
+    const effectivePdfMode: LLMPdfProcessMode = template.inputs
+      .attachmentFulltext
+      ? template.pdfModeOverride || groupCtx.sharedPdfMode || "mineru"
+      : groupCtx.sharedPdfMode || template.pdfModeOverride || "mineru";
+    const includeImages =
+      (template.inputs.attachmentFulltext
+        ? template.sendMineruImages
+        : groupCtx.sharedSendMineruImages) !== false;
+    if (
+      hasExtraPeerInputData(template, groupCtx, effectivePdfMode, includeImages)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function syncPreferredEndpoint(
@@ -1773,6 +1882,19 @@ export async function executeTemplate(
     });
   }
 
+  const resumablePlanMeta = resumableNote?.html
+    ? extractTemplatePlanMetadata(resumableNote.html)
+    : null;
+  const persistedRestrictedEndpointId =
+    resumablePlanMeta?.restrictedEndpointId?.trim() || "";
+  if (persistedRestrictedEndpointId) {
+    const boundEndpointId = template.endpointId?.trim();
+    if (boundEndpointId && boundEndpointId !== persistedRestrictedEndpointId) {
+      // 模板已被显式改绑至其他端点时，放弃恢复原受限端点的槽位历史，从头安全重算
+      resumableNote = null;
+    }
+  }
+
   // 4. 创建会话端点，PDF 处理模式与多模态开关按模板/共享上下文确定
   const pipelineContext = options.pipelineContext;
   const session = createSessionEndpoint(
@@ -1780,6 +1902,14 @@ export async function executeTemplate(
     hasChapterLoopStep || template.steps.length > 1,
     pipelineContext,
   );
+  if (persistedRestrictedEndpointId && resumableNote) {
+    // 槽位笔记已记录受限来源端点：即使经过任务失败清理与手动重试，仍严格锁定回原端点，禁止向其他端点发送历史
+    session.endpointId = persistedRestrictedEndpointId;
+    session.fixedByTemplate = true;
+    session.requiresPinnedIsolation = false;
+    session.consumedPinnedPeerContext = true;
+    session.consumedPinnedEndpointId = persistedRestrictedEndpointId;
+  }
 
   // 5. 在勾选 attachmentFulltext 或共享全文流水线时提取附件（两层内存缓存：原始文档 + 构建结果）
   const shouldLoadFulltext = Boolean(
@@ -2035,6 +2165,7 @@ export async function executeTemplate(
           transport: { ...initialReq.transport, retry: false },
         });
         session.consumedPinnedPeerContext = true;
+        session.consumedPinnedEndpointId = pinnedId;
         if (pipelineContext) {
           pipelineContext.taintedTemplateIds ??= new Set();
           pipelineContext.taintedTemplateIds.add(template.id);
@@ -2098,6 +2229,7 @@ export async function executeTemplate(
           transport: { ...initialReq.transport, retry: false },
         });
         session.consumedPinnedPeerContext = true;
+        session.consumedPinnedEndpointId = pinnedId;
         if (pipelineContext) {
           pipelineContext.taintedTemplateIds ??= new Set();
           pipelineContext.taintedTemplateIds.add(template.id);
@@ -2570,6 +2702,10 @@ export async function executeTemplate(
           ...upcomingSingleSlots,
         ];
 
+        const activeRestrictedEndpointId =
+          session.consumedPinnedEndpointId ||
+          existingPlanMeta?.restrictedEndpointId;
+
         if (!activeResumeNote || !hasDeepReadV2Slots(activeResumeHtml)) {
           let skeletonHtml = buildTemplateChapterSkeletonHtml({
             title: noteTitle,
@@ -2577,6 +2713,7 @@ export async function executeTemplate(
             stepId: step.id,
             chapters,
             stepPlans,
+            restrictedEndpointId: activeRestrictedEndpointId,
             slots: allInitialSlots,
           });
           for (const entry of pendingSingleStepSlots) {
@@ -2627,6 +2764,7 @@ export async function executeTemplate(
                   ? existingPlanMeta.chapters
                   : chapters,
                 stepPlans,
+                restrictedEndpointId: activeRestrictedEndpointId,
               });
             },
           });
@@ -2802,15 +2940,30 @@ export async function executeTemplate(
                 parentItem,
                 templateId: template.id,
                 note: activeResumeNote,
-                updater: (html) =>
-                  fillDeepReadSlot(
+                updater: (html) => {
+                  const filled = fillDeepReadSlot(
                     html,
                     slot.id,
                     chapterOutput,
                     slot.title,
                     "done",
                     chapterHeadingLevel,
-                  ),
+                  );
+                  if (session.consumedPinnedEndpointId) {
+                    const currentMeta = extractTemplatePlanMetadata(filled);
+                    if (
+                      currentMeta &&
+                      currentMeta.restrictedEndpointId !==
+                        session.consumedPinnedEndpointId
+                    ) {
+                      return upsertTemplatePlanMetadataComment(filled, {
+                        ...currentMeta,
+                        restrictedEndpointId: session.consumedPinnedEndpointId,
+                      });
+                    }
+                  }
+                  return filled;
+                },
               });
             } catch (slotErr) {
               slotWriteFailed = true;
@@ -2896,7 +3049,17 @@ export async function executeTemplate(
                     ),
                 });
               } catch {
-                // 保持原始错误。
+                // 写入 error 槽位失败时降级重置 running 状态，避免残留运行中标记，同时保持原始模型错误。
+                try {
+                  activeResumeHtml = await updateTemplateSlotNote({
+                    parentItem,
+                    templateId: template.id,
+                    note: activeResumeNote,
+                    updater: (html) => resetRunningDeepReadSlots(html),
+                  });
+                } catch {
+                  // 保持原始错误。
+                }
               }
             }
           }
@@ -3279,15 +3442,30 @@ export async function executeTemplate(
           parentItem,
           templateId: template.id,
           note: activeResumeNote,
-          updater: (html) =>
-            fillDeepReadSlot(
+          updater: (html) => {
+            const filled = fillDeepReadSlot(
               html,
               singleSlotId,
               outputText,
               singleSlotTitle,
               "done",
               2,
-            ),
+            );
+            if (session.consumedPinnedEndpointId) {
+              const currentMeta = extractTemplatePlanMetadata(filled);
+              if (
+                currentMeta &&
+                currentMeta.restrictedEndpointId !==
+                  session.consumedPinnedEndpointId
+              ) {
+                return upsertTemplatePlanMetadataComment(filled, {
+                  ...currentMeta,
+                  restrictedEndpointId: session.consumedPinnedEndpointId,
+                });
+              }
+            }
+            return filled;
+          },
         });
         slotManagedStepIds.add(step.id);
       } else if (managedBySlot) {
@@ -3301,29 +3479,46 @@ export async function executeTemplate(
     } catch (error) {
       if (managedBySlot && activeResumeNote) {
         if (isAbortError(error, options.abortSignal)) {
-          activeResumeHtml = await updateTemplateSlotNote({
-            parentItem,
-            templateId: template.id,
-            note: activeResumeNote,
-            updater: (html) => resetRunningDeepReadSlots(html),
-          });
+          try {
+            activeResumeHtml = await updateTemplateSlotNote({
+              parentItem,
+              templateId: template.id,
+              note: activeResumeNote,
+              updater: (html) => resetRunningDeepReadSlots(html),
+            });
+          } catch {
+            // 保持原始中止错误。
+          }
         } else {
           const message =
             error instanceof Error ? error.message : String(error);
-          activeResumeHtml = await updateTemplateSlotNote({
-            parentItem,
-            templateId: template.id,
-            note: activeResumeNote,
-            updater: (html) =>
-              fillDeepReadSlot(
-                html,
-                singleSlotId,
-                message,
-                singleSlotTitle,
-                "error",
-                2,
-              ),
-          });
+          try {
+            activeResumeHtml = await updateTemplateSlotNote({
+              parentItem,
+              templateId: template.id,
+              note: activeResumeNote,
+              updater: (html) =>
+                fillDeepReadSlot(
+                  html,
+                  singleSlotId,
+                  message,
+                  singleSlotTitle,
+                  "error",
+                  2,
+                ),
+            });
+          } catch {
+            try {
+              activeResumeHtml = await updateTemplateSlotNote({
+                parentItem,
+                templateId: template.id,
+                note: activeResumeNote,
+                updater: (html) => resetRunningDeepReadSlots(html),
+              });
+            } catch {
+              // 保持原始错误。
+            }
+          }
         }
       }
       throw error;

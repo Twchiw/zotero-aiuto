@@ -1787,6 +1787,397 @@ describe("end-to-end cross-template pipeline integration", function () {
             expect(hosts).to.deep.equal(expectedHosts);
           }
         }
+
+        // Case E (Wave 9 P0-1): Real TaskQueueManager cleanup + manual retryTask() must NOT leak Ch1 history to B
+        {
+          setPref("taskQueue", "[]");
+          setPref("maxRetries", "1");
+          setPref("maxApiSwitchCount", "2");
+          createdSlotNotes.length = 0;
+
+          const recorded: Array<{ url: string; body: string }> = [];
+          let epACalls = 0;
+          zot.HTTP = {
+            request: async (
+              _method: string,
+              url: string,
+              opts: { body?: string },
+            ) => {
+              recorded.push({ url, body: String(opts?.body || "") });
+              if (url.includes("ep-a.example")) {
+                epACalls += 1;
+                if (epACalls === 1) {
+                  return {
+                    status: 200,
+                    response: JSON.stringify({
+                      choices: [
+                        {
+                          message: {
+                            content: JSON.stringify({
+                              chapters: [
+                                {
+                                  id: "c1",
+                                  chapter_title_zh: "章1",
+                                  chapter_title_en: "Ch 1",
+                                },
+                                {
+                                  id: "c2",
+                                  chapter_title_zh: "章2",
+                                  chapter_title_en: "Ch 2",
+                                },
+                              ],
+                            }),
+                          },
+                          finish_reason: "stop",
+                        },
+                      ],
+                    }),
+                  };
+                }
+                if (epACalls === 2) {
+                  return {
+                    status: 200,
+                    response: JSON.stringify({
+                      choices: [
+                        {
+                          message: {
+                            content:
+                              "Ch1 summary mentioning ULTRA_PRIVATE_NOTE_TEXT",
+                          },
+                          finish_reason: "stop",
+                        },
+                      ],
+                    }),
+                  };
+                }
+                throw Object.assign(new Error("HTTP 401: unauthorized"), {
+                  status: 401,
+                  xmlhttp: { status: 401, responseText: "unauthorized" },
+                });
+              }
+              return {
+                status: 200,
+                response: JSON.stringify({
+                  choices: [
+                    { message: { content: "from-b" }, finish_reason: "stop" },
+                  ],
+                }),
+              };
+            },
+          };
+
+          const tplGlobalDeep: ProcessingTemplate = {
+            id: "tpl-p0-retry-global-deep",
+            name: "Global Deep Retry",
+            enabled: true,
+            inputs: {
+              metadataAndAbstract: true,
+              itemFields: [],
+              extraKeys: [],
+              itemTags: false,
+              libraryAllTags: false,
+              libraryAllCollections: false,
+              attachmentFulltext: false,
+            },
+            skipRules: { enabled: false, logic: "OR", conditions: [] },
+            steps: [
+              {
+                id: "ch",
+                name: "Chapters",
+                mode: "chapter_loop",
+                includeInMergedOutput: true,
+                promptTemplate: "Read {{chapter_title_zh}}",
+                chapterConfig: {
+                  maxChapters: 6,
+                  contextPolicy: "full_history",
+                },
+              },
+            ],
+            finalActions: [
+              {
+                type: "writeNote",
+                titleTemplate: "[精读-Retry] {{title}}",
+                writeMode: "overwrite",
+                contentSource: "merged",
+                enableSlotResume: true,
+              },
+            ],
+          };
+          TemplateStore.saveTemplate(tplGlobalDeep);
+          TemplateStore.saveTemplate(tplExplicitA);
+
+          const QueueCtor =
+            TaskQueueManager as unknown as new () => TaskQueueManager & {
+              isRunning: boolean;
+              pipelineGroupContexts: Map<string, unknown>;
+              executeNextBatch(): Promise<void>;
+            };
+          const manager = new QueueCtor();
+          manager.start = () => {
+            manager.isRunning = true;
+          };
+
+          const [deepTaskId] = await manager.addTemplatePipeline(
+            item,
+            [
+              { templateId: tplGlobalDeep.id },
+              {
+                templateId: tplExplicitA.id,
+                dependsOnTemplateIds: [tplGlobalDeep.id],
+              },
+            ],
+            { pipelineRunId: "p0-retry-cleanup-run" },
+          );
+          manager.stop();
+          await manager.executeNextBatch();
+
+          expect(manager.getTask(deepTaskId)?.status).to.equal(
+            TaskStatus.FAILED,
+          );
+          // Verify pipelineGroupContexts was actually cleaned up in real queue lifecycle
+          expect(manager.pipelineGroupContexts.size).to.equal(0);
+
+          // Manual retryTask() after cleanup must still stay locked to ep-a and NEVER send Ch1 history to ep-b
+          await manager.retryTask(deepTaskId);
+          manager.stop();
+          await manager.executeNextBatch();
+
+          expect(manager.getTask(deepTaskId)?.status).to.equal(
+            TaskStatus.FAILED,
+          );
+          const toB = recorded.filter((r) => r.url.includes("ep-b.example"));
+          expect(toB).to.have.lengthOf(0);
+        }
+
+        // Case F (Wave 9 P0-2): Dynamic failover re-grouping into existing explicit-B group must NOT leak PRIVATE notes
+        {
+          const publicNote = {
+            id: 812,
+            deleted: false,
+            getNote: () => "<h1>PUBLIC</h1><p>SAFE_PUBLIC_NOTE_TEXT</p>",
+            getTags: () => [],
+          };
+          const itemWithBothNotes = {
+            ...item,
+            id: 221,
+            key: "ITEM221",
+            getField: (f: string) =>
+              f === "title" ? "Regroup Paper" : f === "DOI" ? "" : "",
+            getNotes: () => [811, 812],
+          } as unknown as Zotero.Item;
+          zot.Items = {
+            get: (id: number) =>
+              id === 221
+                ? itemWithBothNotes
+                : id === 811
+                  ? privateNote
+                  : id === 812
+                    ? publicNote
+                    : undefined,
+            getAsync: async (id: number) =>
+              id === 221
+                ? itemWithBothNotes
+                : id === 811
+                  ? privateNote
+                  : id === 812
+                    ? publicNote
+                    : null,
+          };
+
+          for (const g2NotePattern of ["^PUBLIC$", "{{doi}}"] as const) {
+            setPref("taskQueue", "[]");
+            setPref("maxRetries", "1");
+            setPref("maxApiSwitchCount", "2");
+            setPref("llmRoutingStrategy", "priority");
+
+            const recorded: Array<{ url: string; body: string }> = [];
+            let aFailFirst = true;
+            let bCalls = 0;
+            zot.HTTP = {
+              request: async (
+                _method: string,
+                url: string,
+                opts: { body?: string },
+              ) => {
+                const body = String(opts?.body || "");
+                recorded.push({ url, body });
+                if (url.includes("ep-a.example")) {
+                  if (aFailFirst) {
+                    aFailFirst = false;
+                    throw Object.assign(new Error("HTTP 401: A down for G1"), {
+                      status: 401,
+                      xmlhttp: { status: 401, responseText: "unauthorized" },
+                    });
+                  }
+                  return {
+                    status: 200,
+                    response: JSON.stringify({
+                      choices: [
+                        { message: { content: "ok-a" }, finish_reason: "stop" },
+                      ],
+                    }),
+                  };
+                }
+                bCalls += 1;
+                // B succeeds for E_B (call 1) and G1 (call 2), then fails on G2 (call 3) forcing G2 -> A
+                if (bCalls >= 3) {
+                  throw Object.assign(new Error("HTTP 401: B down for G2"), {
+                    status: 401,
+                    xmlhttp: { status: 401, responseText: "unauthorized" },
+                  });
+                }
+                return {
+                  status: 200,
+                  response: JSON.stringify({
+                    choices: [
+                      { message: { content: "ok-b" }, finish_reason: "stop" },
+                    ],
+                  }),
+                };
+              },
+            };
+
+            const tplExplicitB: ProcessingTemplate = {
+              id: "tpl-p02-explicit-b",
+              name: "Explicit B Private",
+              enabled: true,
+              endpointId: "ep-b",
+              inputs: {
+                metadataAndAbstract: true,
+                itemFields: [],
+                extraKeys: [],
+                existingNotes: {
+                  enabled: true,
+                  titlePattern: "^PRIVATE$",
+                  matchMode: "regex",
+                },
+                itemTags: false,
+                libraryAllTags: false,
+                libraryAllCollections: false,
+                attachmentFulltext: true,
+              },
+              skipRules: { enabled: false, logic: "OR", conditions: [] },
+              steps: [
+                {
+                  id: "s1",
+                  name: "S1",
+                  mode: "single",
+                  includeInMergedOutput: true,
+                  promptTemplate: "EB_PROMPT {{existingNotes}}",
+                },
+              ],
+              finalActions: [],
+            };
+            const tplG1: ProcessingTemplate = {
+              id: "tpl-p02-g1",
+              name: "Global G1",
+              enabled: true,
+              inputs: {
+                metadataAndAbstract: true,
+                itemFields: [],
+                extraKeys: [],
+                itemTags: false,
+                libraryAllTags: false,
+                libraryAllCollections: false,
+                attachmentFulltext: false,
+              },
+              skipRules: { enabled: false, logic: "OR", conditions: [] },
+              steps: [
+                {
+                  id: "s1",
+                  name: "S1",
+                  mode: "single",
+                  includeInMergedOutput: true,
+                  promptTemplate: "G1_PROMPT {{title}}",
+                },
+              ],
+              finalActions: [],
+            };
+            const tplG2: ProcessingTemplate = {
+              id: `tpl-p02-g2-${g2NotePattern === "^PUBLIC$" ? "pub" : "doi"}`,
+              name: "Global G2",
+              enabled: true,
+              inputs: {
+                metadataAndAbstract: true,
+                itemFields: [],
+                extraKeys: [],
+                existingNotes: {
+                  enabled: true,
+                  titlePattern: g2NotePattern,
+                  matchMode:
+                    g2NotePattern === "^PUBLIC$" ? "regex" : "template",
+                },
+                itemTags: false,
+                libraryAllTags: false,
+                libraryAllCollections: false,
+                attachmentFulltext: true,
+              },
+              skipRules: { enabled: false, logic: "OR", conditions: [] },
+              steps: [
+                {
+                  id: "s1",
+                  name: "S1",
+                  mode: "single",
+                  includeInMergedOutput: true,
+                  promptTemplate: "G2_PROMPT {{existingNotes}}",
+                },
+              ],
+              finalActions: [],
+            };
+
+            TemplateStore.saveTemplate(tplExplicitB);
+            TemplateStore.saveTemplate(tplG1);
+            TemplateStore.saveTemplate(tplG2);
+
+            const QueueCtor =
+              TaskQueueManager as unknown as new () => TaskQueueManager & {
+                isRunning: boolean;
+                executeNextBatch(): Promise<void>;
+              };
+            const manager = new QueueCtor();
+            manager.start = () => {
+              manager.isRunning = true;
+            };
+
+            const [idEB, idG1, idG2] = await manager.addTemplatePipeline(
+              itemWithBothNotes,
+              [
+                { templateId: tplExplicitB.id },
+                { templateId: tplG1.id },
+                { templateId: tplG2.id },
+              ],
+              { pipelineRunId: `p02-regroup-${g2NotePattern}` },
+            );
+            manager.stop();
+            await manager.executeNextBatch();
+            await manager.executeNextBatch();
+            await manager.executeNextBatch();
+
+            expect(manager.getTask(idEB)?.status).to.equal(
+              TaskStatus.COMPLETED,
+            );
+            expect(manager.getTask(idG1)?.status).to.equal(
+              TaskStatus.COMPLETED,
+            );
+            expect(manager.getTask(idG2)?.status).to.equal(
+              TaskStatus.COMPLETED,
+            );
+
+            const g2Requests = recorded.filter((r) =>
+              r.body.includes("G2_PROMPT"),
+            );
+            expect(g2Requests).to.have.lengthOf(2);
+            // Neither G2->B nor G2->A may ever contain E_B's PRIVATE note
+            for (const req of g2Requests) {
+              expect(req.body).to.not.include("ULTRA_PRIVATE_NOTE_TEXT");
+              if (g2NotePattern === "^PUBLIC$") {
+                expect(req.body).to.include("SAFE_PUBLIC_NOTE_TEXT");
+              } else {
+                expect(req.body).to.not.include("SAFE_PUBLIC_NOTE_TEXT");
+              }
+            }
+          }
+        }
       } finally {
         zot.Item = origItemCtor;
       }

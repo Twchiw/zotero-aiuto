@@ -57,6 +57,8 @@ export interface TemplatePlanMetadata {
   stepId: string;
   chapters: ChapterInfo[];
   stepPlans?: Record<string, ChapterInfo[]>;
+  /** 若该槽位笔记在受限上下文（如显式绑定伙伴共享数据）下生成过内容，持久化记录来源端点 ID 以阻止后续重试跨端点泄露 */
+  restrictedEndpointId?: string;
 }
 
 export interface TemplateWriteResult {
@@ -246,7 +248,16 @@ export function upsertTemplatePlanMetadataComment(
   noteHtml: string,
   meta: TemplatePlanMetadata,
 ): string {
-  const comment = buildTemplatePlanMetadataComment(meta);
+  const existing = extractTemplatePlanMetadata(noteHtml);
+  const restrictedEndpointId =
+    meta.restrictedEndpointId?.trim() ||
+    existing?.restrictedEndpointId?.trim() ||
+    undefined;
+  const mergedMeta: TemplatePlanMetadata = {
+    ...meta,
+    ...(restrictedEndpointId ? { restrictedEndpointId } : {}),
+  };
+  const comment = buildTemplatePlanMetadataComment(mergedMeta);
   const pattern = new RegExp(
     `<!-- ${TEMPLATE_PLAN_META_PREFIX}:[\\s\\S]*? -->`,
   );
@@ -281,12 +292,18 @@ export function extractTemplatePlanMetadata(
             }
           }
         }
+        const restrictedEndpointId =
+          typeof parsed.restrictedEndpointId === "string" &&
+          parsed.restrictedEndpointId.trim()
+            ? parsed.restrictedEndpointId.trim()
+            : undefined;
         return {
           templateId:
             typeof parsed.templateId === "string" ? parsed.templateId : "",
           stepId: typeof parsed.stepId === "string" ? parsed.stepId : "",
           chapters: normalizePlanChapters(parsed.chapters),
           ...(Object.keys(stepPlans).length > 0 ? { stepPlans } : {}),
+          ...(restrictedEndpointId ? { restrictedEndpointId } : {}),
         };
       }
     } catch {
@@ -306,8 +323,10 @@ export function buildTemplateChapterSkeletonHtml(params: {
   stepId: string;
   chapters: ChapterInfo[];
   stepPlans?: Record<string, ChapterInfo[]>;
+  restrictedEndpointId?: string;
   slots: Array<DeepReadSlot | AppendTemplateSlotItem>;
 }): string {
+  const restrictedEndpointId = params.restrictedEndpointId?.trim() || undefined;
   const meta: TemplatePlanMetadata = {
     templateId: params.templateId,
     stepId: params.stepId,
@@ -315,6 +334,7 @@ export function buildTemplateChapterSkeletonHtml(params: {
     ...(params.stepPlans && Object.keys(params.stepPlans).length > 0
       ? { stepPlans: params.stepPlans }
       : {}),
+    ...(restrictedEndpointId ? { restrictedEndpointId } : {}),
   };
   const header = [
     buildTemplatePlanMetadataComment(meta),

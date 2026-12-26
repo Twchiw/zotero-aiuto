@@ -42,6 +42,7 @@ import LLMService, {
 } from "./llmService";
 import {
   executeTemplate,
+  isTemplateCompatibleWithExistingGroup,
   resolveSharedLibraryFilterPolicy,
 } from "./templates/templateEngine";
 import { mergeTemplateInputsUnion } from "./templates/templateRenderer";
@@ -728,7 +729,18 @@ export class TaskQueueManager {
       globalGroupEndpointId,
     );
 
-    const groupKey = `${runKey}::${endpointGroupKey}`;
+    const baseGroupKey = `${runKey}::${endpointGroupKey}`;
+    const existingGroupCtx = this.pipelineGroupContexts.get(baseGroupKey);
+    const dynamicIncompatibleJoin = Boolean(
+      existingGroupCtx &&
+      existingGroupCtx.sharedInputs &&
+      !existingGroupCtx.memberTemplateIds?.has(template.id) &&
+      !isTemplateCompatibleWithExistingGroup(template, existingGroupCtx),
+    );
+
+    const groupKey = dynamicIncompatibleJoin
+      ? `${baseGroupKey}::rebound::${template.id}`
+      : baseGroupKey;
     let groupCtx = this.pipelineGroupContexts.get(groupKey);
     if (!groupCtx) {
       groupCtx = {
@@ -746,11 +758,13 @@ export class TaskQueueManager {
       groupCtx.pinnedEndpointId = runCtx.pinnedEndpointId;
     }
 
-    const sameGroupTemplates = remainingResolved.filter(
-      (tpl) =>
-        this.getEndpointGroupKey(tpl, globalGroupEndpointId) ===
-        endpointGroupKey,
-    );
+    const sameGroupTemplates = dynamicIncompatibleJoin
+      ? [template]
+      : remainingResolved.filter(
+          (tpl) =>
+            this.getEndpointGroupKey(tpl, globalGroupEndpointId) ===
+            endpointGroupKey,
+        );
     const hasExplicitBoundPeers = sameGroupTemplates.some((tpl) =>
       Boolean(tpl.endpointId?.trim()),
     );
@@ -771,6 +785,12 @@ export class TaskQueueManager {
       groupCtx.sharedInputs = mergedInputs;
       groupCtx.sharedExcludeTagPrefixes = libPolicy.sharedExcludeTagPrefixes;
       groupCtx.sharedCollectionFilter = libPolicy.sharedCollectionFilter;
+      groupCtx.memberTemplateIds = new Set(
+        sameGroupTemplates.map((tpl) => tpl.id),
+      );
+    } else {
+      groupCtx.memberTemplateIds ??= new Set();
+      groupCtx.memberTemplateIds.add(template.id);
     }
     groupCtx.sameEndpointTemplateCount = Math.max(
       groupCtx.sameEndpointTemplateCount ?? 0,

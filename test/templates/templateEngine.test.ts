@@ -4071,5 +4071,69 @@ describe("templateEngine", function () {
       const note = env.createdNotes[env.createdNotes.length - 1];
       expect(note.html).to.not.include(":running");
     }
+
+    // Case 3 (Wave 9 P1-2): chapter 1 warmup model fails AND writing error slot fails once -> resets running slot and preserves original error
+    {
+      const paper = env.createPaperItem({
+        title: "Warmup Model And Error Write Fail",
+      });
+      let call = 0;
+      LLMService.chat = async () => {
+        call += 1;
+        if (call === 1) {
+          return {
+            text: planJson,
+            providerId: "openai",
+            providerName: "Mock",
+            model: "m",
+            generatedAt: "2026-12-26T00:00:00.000Z",
+            warnings: [],
+          };
+        }
+        throw new Error("model-fail");
+      };
+
+      let patched = false;
+      let threwOnErrorSlot = false;
+      let caught: unknown;
+      try {
+        await executeTemplate(
+          makeWarmupTemplate("tpl-warmup-error-slot-fail"),
+          paper as unknown as Zotero.Item,
+          {
+            onProgress: (info) => {
+              if (
+                !patched &&
+                info.stage === "chapter" &&
+                info.chapterIndex === 1
+              ) {
+                const note = env.createdNotes[env.createdNotes.length - 1];
+                if (!note) return;
+                patched = true;
+                const realSave = note.saveTx.bind(note);
+                note.saveTx = async () => {
+                  if (
+                    !threwOnErrorSlot &&
+                    note.html.includes("zab:slot:ch_c1:error")
+                  ) {
+                    threwOnErrorSlot = true;
+                    throw new Error("error-slot-saveTx-failed");
+                  }
+                  return realSave();
+                };
+              }
+            },
+          },
+        );
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).to.be.instanceOf(Error);
+      expect((caught as Error).message).to.equal("model-fail");
+      expect(threwOnErrorSlot).to.equal(true);
+      const note = env.createdNotes[env.createdNotes.length - 1];
+      expect(note.html).to.not.include(":running");
+    }
   });
 });
