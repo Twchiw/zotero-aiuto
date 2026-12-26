@@ -7,10 +7,12 @@ import {
   buildItemMetadataDeltaBlock,
   buildLibraryContextBlock,
   buildStepSectionTitle,
+  extractDeltaUpdatedLargeVars,
   formatMergedSection,
   mergeTemplateInputsUnion,
   renderTemplateString,
   renderTemplateStringWithDedup,
+  type LargeVarSource,
 } from "../../src/modules/templates/templateRenderer";
 import type { TemplateStep } from "../../src/modules/templates/types";
 
@@ -218,8 +220,8 @@ describe("templateRenderer", function () {
     );
   });
 
-  it("merges TemplateInputs deterministically with union booleans, sorted keys, and max existingNotes chars", function () {
-    const merged = mergeTemplateInputsUnion([
+  it("merges TemplateInputs deterministically and disables shared existingNotes on any filter divergence (P0-1)", function () {
+    const divergedPattern = mergeTemplateInputsUnion([
       {
         metadataAndAbstract: true,
         itemFields: ["shortTitle", "archive", "shortTitle"],
@@ -243,7 +245,7 @@ describe("templateRenderer", function () {
           enabled: true,
           titlePattern: "[精读]",
           matchMode: "template",
-          maxChars: 12000,
+          maxChars: 5000,
         },
         itemTags: true,
         libraryAllTags: false,
@@ -252,20 +254,120 @@ describe("templateRenderer", function () {
       },
     ]);
 
-    expect(merged).to.deep.equal({
+    expect(divergedPattern).to.deep.equal({
       metadataAndAbstract: true,
       itemFields: ["archive", "publicationTitle", "shortTitle"],
       extraKeys: ["AI-Score", "Method", "Summary"],
-      existingNotes: {
-        enabled: true,
-        titlePattern: "",
-        matchMode: "template",
-        maxChars: 12000,
-      },
+      existingNotes: { enabled: false },
       itemTags: true,
       libraryAllTags: true,
       libraryAllCollections: true,
       attachmentFulltext: true,
+    });
+
+    const divergedMode = mergeTemplateInputsUnion([
+      {
+        metadataAndAbstract: false,
+        itemFields: [],
+        extraKeys: [],
+        existingNotes: {
+          enabled: true,
+          titlePattern: " ^A$ ",
+          matchMode: "regex",
+          maxChars: 20000,
+        },
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      {
+        metadataAndAbstract: false,
+        itemFields: [],
+        extraKeys: [],
+        existingNotes: {
+          enabled: true,
+          titlePattern: "^A$",
+          matchMode: "template",
+        },
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+    ]);
+    expect(divergedMode.existingNotes).to.deep.equal({ enabled: false });
+
+    const divergedMaxChars = mergeTemplateInputsUnion([
+      {
+        metadataAndAbstract: false,
+        itemFields: [],
+        extraKeys: [],
+        existingNotes: {
+          enabled: true,
+          titlePattern: "^A$",
+          matchMode: "regex",
+          maxChars: 5000,
+        },
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      {
+        metadataAndAbstract: false,
+        itemFields: [],
+        extraKeys: [],
+        existingNotes: {
+          enabled: true,
+          titlePattern: "^A$",
+          matchMode: "regex",
+          maxChars: 8000,
+        },
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+    ]);
+    expect(divergedMaxChars.existingNotes).to.deep.equal({ enabled: false });
+
+    const identicalDefaultMax = mergeTemplateInputsUnion([
+      {
+        metadataAndAbstract: false,
+        itemFields: [],
+        extraKeys: [],
+        existingNotes: {
+          enabled: true,
+          titlePattern: " ^A$ ",
+          matchMode: "regex",
+        },
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      {
+        metadataAndAbstract: false,
+        itemFields: [],
+        extraKeys: [],
+        existingNotes: {
+          enabled: true,
+          titlePattern: "^A$",
+          matchMode: "regex",
+          maxChars: 20000,
+        },
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+    ]);
+    expect(identicalDefaultMax.existingNotes).to.deep.equal({
+      enabled: true,
+      titlePattern: "^A$",
+      matchMode: "regex",
+      maxChars: 20000,
     });
   });
 
@@ -384,5 +486,66 @@ describe("templateRenderer", function () {
     expect(rendered).to.not.include("Very long abstract...");
     expect(rendered).to.not.include("tag-a, tag-b");
     expect(rendered).to.not.include("Very long note...");
+  });
+
+  it("reports cleared fields in ItemUpdates and points updated large vars to <ItemUpdates> (P2-5)", function () {
+    const inputs = {
+      metadataAndAbstract: true,
+      itemFields: ["shortTitle"],
+      extraKeys: ["AI-Topic"],
+      existingNotes: { enabled: true },
+      itemTags: true,
+      libraryAllTags: false,
+      libraryAllCollections: false,
+      attachmentFulltext: false,
+    };
+    const baseSnapshot = {
+      ...buildEmptyContextSnapshot("tpl-a", "A", "2026-12-26"),
+      abstract: "Original abstract",
+      itemFields: { shortTitle: "OrigShort" },
+      extraValues: { "AI-Topic": "NLP" },
+      itemTags: "old-tag",
+      existingNotes: "Old note",
+    };
+    const clearedSnapshot = {
+      ...buildEmptyContextSnapshot("tpl-b", "B", "2026-12-26"),
+      abstract: "",
+      itemFields: { shortTitle: "" },
+      extraValues: { "AI-Topic": "" },
+      itemTags: "",
+      existingNotes: "",
+    };
+
+    const delta = buildItemMetadataDeltaBlock(
+      baseSnapshot,
+      clearedSnapshot,
+      inputs,
+    );
+    expect(delta).to.include("摘要：（已清空）");
+    expect(delta).to.include("字段[shortTitle]：（已清空）");
+    expect(delta).to.include("Extra[AI-Topic]：（已清空）");
+    expect(delta).to.include("条目标签：（已清空）");
+    expect(delta).to.include("已有笔记：（已清空）");
+
+    const updatedVars = extractDeltaUpdatedLargeVars(delta);
+    expect(Array.from(updatedVars)).to.have.members([
+      "abstract",
+      "existingNotes",
+    ]);
+
+    const sourceMap = new Map<string, LargeVarSource>([
+      ["abstract", "ItemUpdates"],
+      ["allTags", "LibraryContext"],
+      ["existingNotes", "ItemUpdates"],
+    ]);
+    const rendered = renderTemplateStringWithDedup(
+      "Abs={{abstract}} Tags={{allTags}} Notes={{existingNotes}}",
+      clearedSnapshot,
+      undefined,
+      sourceMap,
+    );
+    expect(rendered).to.equal(
+      "Abs=[见上文 <ItemUpdates> 中的摘要] Tags=[见上文 <LibraryContext> 中的文库现有标签] Notes=[见上文 <ItemUpdates> 中的已有笔记]",
+    );
   });
 });

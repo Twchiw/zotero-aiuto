@@ -153,12 +153,23 @@ function resolveVariableValue(
   return undefined;
 }
 
-const LARGE_VAR_DEDUP_HINTS: Record<string, string> = {
-  abstract: "[见上文 <ItemMetadata> 中的摘要]",
-  allTags: "[见上文 <LibraryContext> 中的文库现有标签]",
-  allCollections: "[见上文 <LibraryContext> 中的文库现有合集]",
-  existingNotes: "[见上文 <ItemMetadata> 中的已有笔记]",
+export type LargeVarSource = "ItemMetadata" | "LibraryContext" | "ItemUpdates";
+
+const LARGE_VAR_LABELS: Record<string, string> = {
+  abstract: "摘要",
+  allTags: "文库现有标签",
+  allCollections: "文库现有合集",
+  existingNotes: "已有笔记",
 };
+
+const DEFAULT_LARGE_VAR_SOURCES: Record<string, LargeVarSource> = {
+  abstract: "ItemMetadata",
+  allTags: "LibraryContext",
+  allCollections: "LibraryContext",
+  existingNotes: "ItemMetadata",
+};
+
+const DEFAULT_EXISTING_NOTES_MAX_CHARS = 20000;
 
 function compareStable(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -187,10 +198,10 @@ export function mergeTemplateInputsUnion(
   const itemFields: string[] = [];
   const extraKeys: string[] = [];
   let hasEnabledExistingNotes = false;
-  let maxExistingNotesChars: number | undefined;
   let unifiedPattern: string | undefined;
   let unifiedMatchMode: "template" | "regex" | undefined;
-  let patternDiverged = false;
+  let unifiedMaxChars: number | undefined;
+  let notesRuleDiverged = false;
 
   for (const inputs of inputsList) {
     if (inputs.metadataAndAbstract) metadataAndAbstract = true;
@@ -202,23 +213,25 @@ export function mergeTemplateInputsUnion(
     extraKeys.push(...(inputs.extraKeys || []));
     if (inputs.existingNotes?.enabled) {
       hasEnabledExistingNotes = true;
-      const mc = inputs.existingNotes.maxChars;
-      if (typeof mc === "number" && Number.isFinite(mc) && mc > 0) {
-        const rounded = Math.round(mc);
-        maxExistingNotesChars =
-          maxExistingNotesChars === undefined
-            ? rounded
-            : Math.max(maxExistingNotesChars, rounded);
-      }
+      const rawMc = inputs.existingNotes.maxChars;
+      const mc =
+        typeof rawMc === "number" && Number.isFinite(rawMc) && rawMc > 0
+          ? Math.round(rawMc)
+          : DEFAULT_EXISTING_NOTES_MAX_CHARS;
       const pat = (inputs.existingNotes.titlePattern || "").trim();
       const mode: "template" | "regex" =
         inputs.existingNotes.matchMode === "regex" ? "regex" : "template";
-      if (!patternDiverged) {
+      if (!notesRuleDiverged) {
         if (unifiedPattern === undefined) {
           unifiedPattern = pat;
           unifiedMatchMode = mode;
-        } else if (unifiedPattern !== pat || unifiedMatchMode !== mode) {
-          patternDiverged = true;
+          unifiedMaxChars = mc;
+        } else if (
+          unifiedPattern !== pat ||
+          unifiedMatchMode !== mode ||
+          unifiedMaxChars !== mc
+        ) {
+          notesRuleDiverged = true;
         }
       }
     }
@@ -230,16 +243,14 @@ export function mergeTemplateInputsUnion(
     extraKeys: dedupeAndSortStrings(extraKeys),
     ...(hasEnabledExistingNotes
       ? {
-          existingNotes: {
-            enabled: true,
-            titlePattern: patternDiverged ? "" : unifiedPattern || "",
-            matchMode: patternDiverged
-              ? "template"
-              : unifiedMatchMode || "template",
-            ...(maxExistingNotesChars !== undefined
-              ? { maxChars: maxExistingNotesChars }
-              : {}),
-          },
+          existingNotes: notesRuleDiverged
+            ? { enabled: false }
+            : {
+                enabled: true,
+                titlePattern: unifiedPattern || "",
+                matchMode: unifiedMatchMode || "template",
+                maxChars: unifiedMaxChars ?? DEFAULT_EXISTING_NOTES_MAX_CHARS,
+              },
         }
       : {}),
     itemTags,
@@ -348,8 +359,12 @@ export function buildItemMetadataDeltaBlock(
   const pushIfChanged = (label: string, baseVal: string, currVal: string) => {
     const cleanCurr = (currVal ?? "").trim();
     const cleanBase = (baseVal ?? "").trim();
-    if (cleanCurr && cleanCurr !== cleanBase) {
-      lines.push(`${label}：${cleanCurr}`);
+    if (cleanCurr !== cleanBase) {
+      if (cleanCurr) {
+        lines.push(`${label}：${cleanCurr}`);
+      } else if (cleanBase) {
+        lines.push(`${label}：（已清空）`);
+      }
     }
   };
 
@@ -390,8 +405,12 @@ export function buildItemMetadataDeltaBlock(
   if (inputs.existingNotes?.enabled) {
     const cleanCurr = (currentSnapshot.existingNotes ?? "").trim();
     const cleanBase = (baseSnapshot.existingNotes ?? "").trim();
-    if (cleanCurr && cleanCurr !== cleanBase) {
-      lines.push(`已有笔记：\n${cleanCurr}`);
+    if (cleanCurr !== cleanBase) {
+      if (cleanCurr) {
+        lines.push(`已有笔记：\n${cleanCurr}`);
+      } else if (cleanBase) {
+        lines.push("已有笔记：（已清空）");
+      }
     }
   }
 
@@ -402,6 +421,17 @@ export function buildItemMetadataDeltaBlock(
 }
 
 /**
+ * 从 `<ItemUpdates>` 增量块中识别发生变更（含清空）的大字段变量名。
+ */
+export function extractDeltaUpdatedLargeVars(deltaBlock: string): Set<string> {
+  const vars = new Set<string>();
+  if (!deltaBlock) return vars;
+  if (/(?:^|\n)摘要：/.test(deltaBlock)) vars.add("abstract");
+  if (/(?:^|\n)已有笔记：/.test(deltaBlock)) vars.add("existingNotes");
+  return vars;
+}
+
+/**
  * 渲染模板字符串并对已在共享前缀区注入的大字段自动去重为简短引用提示。
  * 短字段（title、authors、year、shortTitle、doi、itemTags、field.*、extra.*、steps.*.output 等）一律保持原位渲染。
  */
@@ -409,7 +439,7 @@ export function renderTemplateStringWithDedup(
   template: string,
   context: TemplateContextSnapshot,
   extras?: Record<string, string>,
-  injectedLargeVars?: ReadonlySet<string>,
+  injectedLargeVars?: ReadonlyMap<string, LargeVarSource> | ReadonlySet<string>,
   options: RenderTemplateOptions = {},
 ): string {
   const source = String(template ?? "");
@@ -419,10 +449,18 @@ export function renderTemplateStringWithDedup(
   return source.replace(TEMPLATE_VARIABLE_RE, (match, rawToken: string) => {
     const token = rawToken.trim();
     if (
-      injectedLargeVars?.has(token) &&
-      Object.prototype.hasOwnProperty.call(LARGE_VAR_DEDUP_HINTS, token)
+      injectedLargeVars &&
+      Object.prototype.hasOwnProperty.call(LARGE_VAR_LABELS, token)
     ) {
-      return LARGE_VAR_DEDUP_HINTS[token];
+      const targetSource =
+        injectedLargeVars instanceof Map
+          ? injectedLargeVars.get(token)
+          : injectedLargeVars.has(token)
+            ? DEFAULT_LARGE_VAR_SOURCES[token]
+            : undefined;
+      if (targetSource) {
+        return `[见上文 <${targetSource}> 中的${LARGE_VAR_LABELS[token]}]`;
+      }
     }
     const resolved = resolveVariableValue(token, context, extras);
     if (resolved === undefined) {

@@ -352,10 +352,17 @@ export interface TemplatePipelineSharedContext {
   endpointGroupKey?: string;
   sameEndpointTemplateCount?: number;
   sharedInputs?: TemplateInputs;
+  sharedExcludeTagPrefixes?: string[];
+  sharedCollectionFilter?: {
+    scopeCollectionIds?: number[];
+    excludedCollectionIds?: number[];
+  };
   hasSharedFulltext?: boolean;
   sharedPdfMode?: LLMPdfProcessMode;
   sharedSendMineruImages?: boolean;
   cachedAttachment?: unknown;
+  cachedRawAttachments?: Map<string, unknown>;
+  cachedBuiltPayloads?: Map<string, unknown>;
   baseItemSnapshot?: TemplateContextSnapshot;
   cachedLibraryContextBlock?: string;
 }

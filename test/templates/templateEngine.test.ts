@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { config } from "../../package.json";
 import { ContentExtractor } from "../../src/modules/contentExtractor";
 import { LLMEndpointManager } from "../../src/modules/llmEndpointManager";
 import LLMService from "../../src/modules/llmService";
@@ -2894,5 +2895,544 @@ describe("templateEngine", function () {
       cacheHitRate: 45,
       calls: 4,
     });
+  });
+
+  it("isolates existingNotes per template in shared group so PRIVATE notes are never leaked (P0-1)", async function () {
+    const paper = env.createPaperItem({});
+    paper._addExistingNote("<h1>A</h1><p>Secret body of A</p>", []);
+    paper._addExistingNote("<h1>B</h1><p>Secret body of B</p>", []);
+    paper._addExistingNote("<h1>PRIVATE</h1><p>ULTRA_PRIVATE_CONTENT</p>", []);
+
+    const makeNotesTpl = (id: string, pattern: string): ProcessingTemplate => ({
+      id,
+      name: id,
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        existingNotes: {
+          enabled: true,
+          titlePattern: pattern,
+          matchMode: "regex",
+          maxChars: 20000,
+        },
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "s1",
+          name: "S1",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "Read {{existingNotes}}",
+        },
+      ],
+      finalActions: [],
+    });
+
+    const tplA = makeNotesTpl("tpl-notes-a", "^A$");
+    const tplB = makeNotesTpl("tpl-notes-b", "^B$");
+    const sharedCtx: TemplatePipelineSharedContext = {
+      pipelineRunId: "notes-pipe-1",
+      endpointGroupKey: "__global__",
+      sameEndpointTemplateCount: 2,
+      sharedInputs: mergeTemplateInputsUnion([tplA.inputs, tplB.inputs]),
+      hasSharedFulltext: false,
+    };
+
+    expect(sharedCtx.sharedInputs?.existingNotes).to.deep.equal({
+      enabled: false,
+    });
+
+    const seenTexts: string[] = [];
+    LLMService.generate = async (req) => {
+      seenTexts.push(
+        [
+          req.generation?.systemPrompt || "",
+          ...(req.generation?.staticPrefixBlocks || []),
+          req.generation?.postDocumentPrefix || "",
+          req.prompt || "",
+        ].join("\n"),
+      );
+      return {
+        text: "ok",
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-26T00:00:00.000Z",
+      };
+    };
+
+    await executeTemplate(tplA, paper as unknown as Zotero.Item, {
+      pipelineContext: sharedCtx,
+    });
+    await executeTemplate(tplB, paper as unknown as Zotero.Item, {
+      pipelineContext: sharedCtx,
+    });
+
+    expect(seenTexts).to.have.lengthOf(2);
+    expect(seenTexts[0]).to.include("Secret body of A");
+    expect(seenTexts[0]).to.not.include("Secret body of B");
+    expect(seenTexts[0]).to.not.include("ULTRA_PRIVATE_CONTENT");
+    expect(seenTexts[1]).to.include("Secret body of B");
+    expect(seenTexts[1]).to.not.include("Secret body of A");
+    expect(seenTexts[1]).to.not.include("ULTRA_PRIVATE_CONTENT");
+  });
+
+  it("fails over preferred global-route endpoint A(401) -> B(200) and reuses B in subsequent steps (P1-1)", async function () {
+    const globals = globalThis as unknown as Record<string, unknown>;
+    const origSave = LLMEndpointManager.saveEndpoints;
+    const origGeneratePref = LLMService.generateWithPreferredEndpoint;
+    const origHttp = (globals.Zotero as Record<string, unknown>).HTTP;
+    const prevPrefsEnable = Zotero.Prefs.get(
+      `${config.prefsPrefix}.enablePromptCacheOptimization`,
+    );
+    const prevMaxSwitch = Zotero.Prefs.get(
+      `${config.prefsPrefix}.maxApiSwitchCount`,
+    );
+    const calledUrls: string[] = [];
+    try {
+      Zotero.Prefs.set(
+        `${config.prefsPrefix}.enablePromptCacheOptimization`,
+        true,
+      );
+      Zotero.Prefs.set(`${config.prefsPrefix}.maxApiSwitchCount`, "2");
+      LLMEndpointManager.saveEndpoints([
+        {
+          id: "ep-a",
+          name: "EP A",
+          providerType: "openai-compat",
+          apiUrl: "https://ep-a.example/v1/chat/completions",
+          apiKey: "ka",
+          model: "m-a",
+          enabled: true,
+          createdAt: "",
+          updatedAt: "",
+        },
+        {
+          id: "ep-b",
+          name: "EP B",
+          providerType: "openai-compat",
+          apiUrl: "https://ep-b.example/v1/chat/completions",
+          apiKey: "kb",
+          model: "m-b",
+          enabled: true,
+          createdAt: "",
+          updatedAt: "",
+        },
+      ]);
+      LLMService.generateWithPreferredEndpoint = origGeneratePref;
+      (globals.Zotero as Record<string, unknown>).HTTP = {
+        request: async (_method: string, url: string) => {
+          calledUrls.push(url);
+          if (url.includes("ep-a.example")) {
+            throw Object.assign(new Error("HTTP 401: unauthorized"), {
+              status: 401,
+              xmlhttp: { status: 401, response: '{"error":{"message":"bad"}}' },
+            });
+          }
+          return {
+            status: 200,
+            response: `data: ${JSON.stringify({
+              choices: [
+                { delta: { content: "from-b" }, finish_reason: "stop" },
+              ],
+            })}\n\ndata: [DONE]\n\n`,
+          };
+        },
+      };
+
+      const paper = env.createPaperItem({});
+      const sharedCtx: TemplatePipelineSharedContext = {
+        pipelineRunId: "failover-pipe",
+        pinnedEndpointId: "ep-a",
+      };
+      const tpl: ProcessingTemplate = {
+        id: "tpl-failover",
+        name: "Failover",
+        enabled: true,
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          itemTags: false,
+          libraryAllTags: false,
+          libraryAllCollections: false,
+          attachmentFulltext: false,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "s1",
+            name: "S1",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "Step 1 {{title}}",
+          },
+          {
+            id: "s2",
+            name: "S2",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "Step 2 {{previousOutput}}",
+          },
+        ],
+        finalActions: [],
+      };
+
+      const res = await executeTemplate(tpl, paper as unknown as Zotero.Item, {
+        pipelineContext: sharedCtx,
+      });
+      expect(res.status).to.equal("completed");
+      expect(res.lastResponse?.endpointId).to.equal("ep-b");
+      expect(sharedCtx.pinnedEndpointId).to.equal("ep-b");
+      expect(calledUrls).to.deep.equal([
+        "https://ep-a.example/v1/chat/completions",
+        "https://ep-b.example/v1/chat/completions",
+        "https://ep-b.example/v1/chat/completions",
+      ]);
+    } finally {
+      LLMEndpointManager.saveEndpoints = origSave;
+      LLMService.generateWithPreferredEndpoint = origGeneratePref;
+      (globals.Zotero as Record<string, unknown>).HTTP = origHttp;
+      if (prevPrefsEnable === undefined) {
+        Zotero.Prefs.clear(
+          `${config.prefsPrefix}.enablePromptCacheOptimization`,
+        );
+      } else {
+        Zotero.Prefs.set(
+          `${config.prefsPrefix}.enablePromptCacheOptimization`,
+          prevPrefsEnable,
+        );
+      }
+      if (prevMaxSwitch === undefined) {
+        Zotero.Prefs.clear(`${config.prefsPrefix}.maxApiSwitchCount`);
+      } else {
+        Zotero.Prefs.set(
+          `${config.prefsPrefix}.maxApiSwitchCount`,
+          prevMaxSwitch,
+        );
+      }
+    }
+  });
+
+  it("aborts sibling chapters and prevents starting remaining chapters or mutating notes after first failure (P1-2)", async function () {
+    ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+      content: "Full paper text",
+      isBase64: false,
+      kind: "pdf",
+      textSource: "zotero-pdf-text",
+    });
+
+    const startedChapters: string[] = [];
+    let ch3Aborted = false;
+    let callCount = 0;
+
+    LLMService.chat = async (req) => {
+      callCount++;
+      const prompt = req.conversation[0]?.content || "";
+      if (callCount === 1) {
+        return {
+          text: JSON.stringify({
+            chapters: [
+              { id: "c1", chapter_title_zh: "章1", chapter_title_en: "Ch1" },
+              { id: "c2", chapter_title_zh: "章2", chapter_title_en: "Ch2" },
+              { id: "c3", chapter_title_zh: "章3", chapter_title_en: "Ch3" },
+              { id: "c4", chapter_title_zh: "章4", chapter_title_en: "Ch4" },
+            ],
+          }),
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-26T00:00:00.000Z",
+        };
+      }
+      startedChapters.push(prompt);
+      if (prompt.includes("章1")) {
+        return {
+          text: "Ch1 done",
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-26T00:00:00.000Z",
+        };
+      }
+      if (prompt.includes("章2")) {
+        await new Promise((r) => setTimeout(r, 15));
+        throw new Error("chapter-2-boom");
+      }
+      if (prompt.includes("章3")) {
+        return new Promise((_resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error("ch3-late")), 200);
+          req.transport?.abortSignal?.addEventListener("abort", () => {
+            clearTimeout(timer);
+            ch3Aborted = true;
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          });
+        });
+      }
+      return {
+        text: `Unexpected ${prompt}`,
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-26T00:00:00.000Z",
+      };
+    };
+
+    const paper = env.createPaperItem({});
+    let thrown: unknown;
+    try {
+      await executeTemplate(
+        {
+          id: "tpl-abort-siblings",
+          name: "AbortSiblings",
+          enabled: true,
+          inputs: {
+            metadataAndAbstract: true,
+            itemFields: [],
+            extraKeys: [],
+            itemTags: false,
+            libraryAllTags: false,
+            libraryAllCollections: false,
+            attachmentFulltext: true,
+          },
+          skipRules: { enabled: false, logic: "OR", conditions: [] },
+          steps: [
+            {
+              id: "ch",
+              name: "Chapters",
+              mode: "chapter_loop",
+              includeInMergedOutput: true,
+              promptTemplate: "{{chapter_title_zh}}",
+              chapterConfig: {
+                maxChapters: 12,
+                contextPolicy: "none",
+                concurrency: 2,
+              },
+            },
+          ],
+          finalActions: [
+            {
+              type: "writeNote",
+              titleTemplate: "[精读] {{title}}",
+              writeMode: "overwrite",
+              contentSource: "merged",
+              enableSlotResume: true,
+            },
+          ],
+        },
+        paper as unknown as Zotero.Item,
+      );
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(thrown).to.be.instanceOf(Error);
+    expect((thrown as Error).message).to.equal("chapter-2-boom");
+    expect(ch3Aborted).to.equal(true);
+    expect(startedChapters).to.not.include("章4");
+
+    const note = env.createdNotes[env.createdNotes.length - 1];
+    const htmlAtThrow = note.html;
+    expect(htmlAtThrow).to.include("zab:slot:ch_c1:done");
+    expect(htmlAtThrow).to.include("zab:slot:ch_c2:error");
+    expect(htmlAtThrow).to.include("zab:slot:ch_c3:pending");
+    expect(htmlAtThrow).to.not.include(":running");
+
+    await new Promise((r) => setTimeout(r, 80));
+    expect(note.html).to.equal(htmlAtThrow);
+  });
+
+  it("truncates MinerU markdown before heading-tree parsing and records truncation warning (P1-8)", async function () {
+    const prevMaxChars = Zotero.Prefs.get(`${config.prefsPrefix}.maxTextChars`);
+    try {
+      const introBody = "Introduction content. ".repeat(15);
+      const methodBody = "Method content. ".repeat(15);
+      const fullMd = [
+        "# 1 Introduction",
+        introBody,
+        "# 2 Method",
+        methodBody,
+        "# 3 Conclusion",
+        "Final conclusion details that exceed limit.",
+      ].join("\n\n");
+      const cutoff = fullMd.indexOf("# 3 Conclusion") - 5;
+      Zotero.Prefs.set(`${config.prefsPrefix}.maxTextChars`, cutoff);
+
+      ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+        content: fullMd,
+        isBase64: false,
+        kind: "pdf",
+        textSource: "mineru-markdown",
+        assets: [],
+      });
+
+      const chatPrompts: string[] = [];
+      LLMService.chat = async (req) => {
+        const prompt = req.conversation[0]?.content || "";
+        chatPrompts.push(prompt);
+        if (chatPrompts.length === 1) {
+          return {
+            text: JSON.stringify({
+              chapters: [
+                {
+                  id: "c1",
+                  chapter_title_zh: "引言",
+                  chapter_title_en: "Introduction",
+                },
+              ],
+            }),
+            providerId: "openai",
+            providerName: "Mock",
+            model: "m",
+            generatedAt: "2026-12-26T00:00:00.000Z",
+          };
+        }
+        return {
+          text: "Summary of intro",
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-26T00:00:00.000Z",
+        };
+      };
+
+      const paper = env.createPaperItem({});
+      const res = await executeTemplate(
+        {
+          id: "tpl-truncate-tree",
+          name: "TruncateTree",
+          enabled: true,
+          inputs: {
+            metadataAndAbstract: true,
+            itemFields: [],
+            extraKeys: [],
+            itemTags: false,
+            libraryAllTags: false,
+            libraryAllCollections: false,
+            attachmentFulltext: true,
+          },
+          skipRules: { enabled: false, logic: "OR", conditions: [] },
+          steps: [
+            {
+              id: "ch",
+              name: "Chapters",
+              mode: "chapter_loop",
+              includeInMergedOutput: true,
+              promptTemplate: "Read {{chapter_title_en}}",
+              chapterConfig: { maxChapters: 12, contextPolicy: "none" },
+            },
+          ],
+          finalActions: [],
+        },
+        paper as unknown as Zotero.Item,
+      );
+
+      expect(chatPrompts[0]).to.include("Introduction");
+      expect(chatPrompts[0]).to.not.include("Conclusion");
+      expect(res.warnings?.some((w) => w.includes("截断"))).to.equal(true);
+    } finally {
+      if (prevMaxChars === undefined) {
+        Zotero.Prefs.clear(`${config.prefsPrefix}.maxTextChars`);
+      } else {
+        Zotero.Prefs.set(`${config.prefsPrefix}.maxTextChars`, prevMaxChars);
+      }
+    }
+  });
+
+  it("reuses raw MinerU extraction across image-on -> image-off -> image-on templates and counts continuation rounds (P1-10, P2-4)", async function () {
+    const pngBytes = new Uint8Array(24);
+    pngBytes.set([137, 80, 78, 71, 13, 10, 26, 10], 0);
+    pngBytes.set([0, 0, 0, 13, 73, 72, 68, 82], 8);
+    pngBytes.set([0, 0, 0, 100, 0, 0, 0, 100], 16);
+
+    let extractCalls = 0;
+    ContentExtractor.extractAnalyzableContentFromItem = async () => {
+      extractCalls++;
+      return {
+        content: "# Title\n\n![Arch](images/fig1.png)\n\nBody.",
+        isBase64: false,
+        kind: "pdf",
+        textSource: "mineru-markdown",
+        assets: [{ relativePath: "images/fig1.png", data: pngBytes }],
+      };
+    };
+
+    const kinds: string[] = [];
+    LLMService.generate = async (req) => {
+      kinds.push(req.content.kind);
+      return {
+        text: "ok",
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-26T00:00:00.000Z",
+        continuationRounds: kinds.length === 1 ? 2 : 0,
+        usage: { inputTokens: 100, outputTokens: 20 },
+      };
+    };
+
+    const paper = env.createPaperItem({});
+    const sharedCtx: TemplatePipelineSharedContext = {
+      pipelineRunId: "two-layer-cache",
+      hasSharedFulltext: true,
+      sharedPdfMode: "mineru",
+    };
+    const makeTpl = (
+      id: string,
+      sendMineruImages: boolean,
+    ): ProcessingTemplate => ({
+      id,
+      name: id,
+      enabled: true,
+      sendMineruImages,
+      pdfModeOverride: "mineru",
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: true,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "s1",
+          name: "S1",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "Analyze",
+        },
+      ],
+      finalActions: [],
+    });
+
+    const r1 = await executeTemplate(
+      makeTpl("tpl-mm-1", true),
+      paper as unknown as Zotero.Item,
+      { pipelineContext: sharedCtx },
+    );
+    await executeTemplate(
+      makeTpl("tpl-mm-2", false),
+      paper as unknown as Zotero.Item,
+      { pipelineContext: sharedCtx },
+    );
+    await executeTemplate(
+      makeTpl("tpl-mm-3", true),
+      paper as unknown as Zotero.Item,
+      { pipelineContext: sharedCtx },
+    );
+
+    expect(extractCalls).to.equal(1);
+    expect(kinds).to.deep.equal(["multimodal", "inline", "multimodal"]);
+    expect(r1.usageSummary?.calls).to.equal(3);
   });
 });

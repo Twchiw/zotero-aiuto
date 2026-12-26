@@ -21,9 +21,11 @@ import { AiNoteService } from "../aiNoteService";
 import {
   ContentExtractor,
   type AnalyzableTextSource,
+  type ResolvedAnalyzableContent,
 } from "../contentExtractor";
 import {
   buildMineruMultimodalParts,
+  getConfiguredMineruMaxImages,
   type MineruMultimodalBuildResult,
 } from "../mineruImageProcessor";
 import type { MineruMarkdownAsset } from "../mineruMarkdownSaver";
@@ -53,7 +55,7 @@ import LLMService, {
   type LLMContentInput,
   type LLMGenerateRequest,
 } from "../llmService";
-import { PDFExtractor } from "../pdfExtractor";
+import { getConfiguredMaxTextChars, PDFExtractor } from "../pdfExtractor";
 import {
   DEFAULT_EXCLUDED_TAG_PREFIXES,
   getItemTags,
@@ -109,10 +111,12 @@ import {
   buildItemMetadataDeltaBlock,
   buildLibraryContextBlock,
   buildStepSectionTitle,
+  extractDeltaUpdatedLargeVars,
   formatIsoDate,
   formatMergedSection,
   renderTemplateString,
   renderTemplateStringWithDedup,
+  type LargeVarSource,
 } from "./templateRenderer";
 import type {
   ActionContentSource,
@@ -142,6 +146,8 @@ interface LoadedAttachmentPayload {
   missingAssetPaths?: string[];
   pdfMode: LLMPdfProcessMode;
   includeImages: boolean;
+  maxTextChars: number;
+  maxImages: number;
   multimodalResult?: MineruMultimodalBuildResult;
   contentInput: LLMContentInput;
   warnings: string[];
@@ -154,7 +160,7 @@ interface ResolvedPrefixPlan {
   outputLanguagePlacement: "system" | "postDocument";
   promptCacheKey: string;
   dynamicHeader: string;
-  injectedLargeVars: Set<string>;
+  injectedLargeVars: Map<string, LargeVarSource>;
 }
 
 function fnv1aHex(input: string): string {
@@ -186,6 +192,18 @@ function isLoadedAttachmentPayload(
   );
 }
 
+function isResolvedRawAttachment(
+  value: unknown,
+): value is ResolvedAnalyzableContent {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Partial<ResolvedAnalyzableContent>;
+  return (
+    typeof candidate.content === "string" &&
+    typeof candidate.isBase64 === "boolean" &&
+    typeof candidate.kind === "string"
+  );
+}
+
 function resolveLibraryInjectedVarsFromBlock(block: string): Set<string> {
   const vars = new Set<string>();
   if (!block) return vars;
@@ -196,6 +214,14 @@ function resolveLibraryInjectedVarsFromBlock(block: string): Set<string> {
 
 function areTemplateInputsEqual(a: TemplateInputs, b: TemplateInputs): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function templateReferencesExistingNotes(
+  template: ProcessingTemplate,
+): boolean {
+  return template.steps.some((step) =>
+    /\{\{\s*existingNotes\s*\}\}/.test(step.promptTemplate || ""),
+  );
 }
 
 function buildPrefixPlan(params: {
@@ -229,20 +255,38 @@ function buildPrefixPlan(params: {
     const metaInputs = pipelineContext?.sharedInputs || template.inputs;
     const metaBlock = buildItemMetadataBlock(baseSnap, metaInputs);
     const libBlock = buildLibraryContextBlock(contextSnapshot, template.inputs);
+    const notesSharedInMeta = Boolean(metaInputs.existingNotes?.enabled);
+    const deltaInputs: TemplateInputs = notesSharedInMeta
+      ? template.inputs
+      : { ...template.inputs, existingNotes: { enabled: false } };
     const deltaBlock = pipelineContext?.baseItemSnapshot
       ? buildItemMetadataDeltaBlock(
           pipelineContext.baseItemSnapshot,
           contextSnapshot,
-          template.inputs,
+          deltaInputs,
         )
       : "";
-    const injectedLargeVars = new Set<string>([
-      ...metaBlock.injectedVars,
-      ...libBlock.injectedVars,
-    ]);
+    const injectedLargeVars = new Map<string, LargeVarSource>();
+    for (const v of metaBlock.injectedVars) {
+      injectedLargeVars.set(v, "ItemMetadata");
+    }
+    for (const v of libBlock.injectedVars) {
+      injectedLargeVars.set(v, "LibraryContext");
+    }
+    for (const v of extractDeltaUpdatedLargeVars(deltaBlock)) {
+      injectedLargeVars.set(v, "ItemUpdates");
+    }
     const dynamicParts: string[] = [];
     if (libBlock.block) dynamicParts.push(libBlock.block);
     if (deltaBlock) dynamicParts.push(deltaBlock);
+    if (
+      !notesSharedInMeta &&
+      template.inputs.existingNotes?.enabled &&
+      contextSnapshot.existingNotes.trim() &&
+      !templateReferencesExistingNotes(template)
+    ) {
+      dynamicParts.push(`已有笔记：\n${contextSnapshot.existingNotes.trim()}`);
+    }
     const itemKey = String(
       (parentItem as { key?: string }).key || parentItem.id,
     );
@@ -276,17 +320,57 @@ function buildPrefixPlan(params: {
     const libInjectedVars = resolveLibraryInjectedVarsFromBlock(libBlockText);
     const metaBlock = buildItemMetadataBlock(baseSnap, sharedInputs);
     const staticPrefixBlocks = [libBlockText, metaBlock.block].filter(Boolean);
+    const unsharedLibInputs: TemplateInputs = {
+      ...template.inputs,
+      libraryAllTags: Boolean(
+        template.inputs.libraryAllTags && !sharedInputs.libraryAllTags,
+      ),
+      libraryAllCollections: Boolean(
+        template.inputs.libraryAllCollections &&
+        !sharedInputs.libraryAllCollections,
+      ),
+    };
+    const perTemplateLibBlock = buildLibraryContextBlock(
+      contextSnapshot,
+      unsharedLibInputs,
+    );
+    const notesSharedInMeta = Boolean(sharedInputs.existingNotes?.enabled);
+    const deltaInputs: TemplateInputs = notesSharedInMeta
+      ? template.inputs
+      : { ...template.inputs, existingNotes: { enabled: false } };
     const deltaBlock = pipelineContext.baseItemSnapshot
       ? buildItemMetadataDeltaBlock(
           pipelineContext.baseItemSnapshot,
           contextSnapshot,
-          template.inputs,
+          deltaInputs,
         )
       : "";
-    const injectedLargeVars = new Set<string>([
-      ...libInjectedVars,
-      ...metaBlock.injectedVars,
-    ]);
+    const injectedLargeVars = new Map<string, LargeVarSource>();
+    for (const v of libInjectedVars) {
+      injectedLargeVars.set(v, "LibraryContext");
+    }
+    for (const v of metaBlock.injectedVars) {
+      injectedLargeVars.set(v, "ItemMetadata");
+    }
+    for (const v of perTemplateLibBlock.injectedVars) {
+      injectedLargeVars.set(v, "LibraryContext");
+    }
+    for (const v of extractDeltaUpdatedLargeVars(deltaBlock)) {
+      injectedLargeVars.set(v, "ItemUpdates");
+    }
+    const dynamicParts: string[] = [];
+    if (perTemplateLibBlock.block) {
+      dynamicParts.push(perTemplateLibBlock.block);
+    }
+    if (deltaBlock) dynamicParts.push(deltaBlock);
+    if (
+      !notesSharedInMeta &&
+      template.inputs.existingNotes?.enabled &&
+      contextSnapshot.existingNotes.trim() &&
+      !templateReferencesExistingNotes(template)
+    ) {
+      dynamicParts.push(`已有笔记：\n${contextSnapshot.existingNotes.trim()}`);
+    }
     const groupKey = pipelineContext.endpointGroupKey || "default";
     const librarySig = libBlockText ? fnv1aHex(libBlockText) : "nolib";
     return {
@@ -295,7 +379,7 @@ function buildPrefixPlan(params: {
       ...(hasAppend ? { postDocumentPrefix: tplSystem } : {}),
       outputLanguagePlacement: "postDocument",
       promptCacheKey: clampCacheKey(`meta-pipe:${groupKey}:${librarySig}`),
-      dynamicHeader: deltaBlock,
+      dynamicHeader: dynamicParts.join("\n\n"),
       injectedLargeVars,
     };
   }
@@ -309,10 +393,13 @@ function buildPrefixPlan(params: {
   const libBlock = buildLibraryContextBlock(contextSnapshot, template.inputs);
   const metaBlock = buildItemMetadataBlock(contextSnapshot, template.inputs);
   const staticPrefixBlocks = [libBlock.block, metaBlock.block].filter(Boolean);
-  const injectedLargeVars = new Set<string>([
-    ...libBlock.injectedVars,
-    ...metaBlock.injectedVars,
-  ]);
+  const injectedLargeVars = new Map<string, LargeVarSource>();
+  for (const v of libBlock.injectedVars) {
+    injectedLargeVars.set(v, "LibraryContext");
+  }
+  for (const v of metaBlock.injectedVars) {
+    injectedLargeVars.set(v, "ItemMetadata");
+  }
   const librarySig = libBlock.block ? fnv1aHex(libBlock.block) : "nolib";
   return {
     systemPrompt,
@@ -333,17 +420,23 @@ function withDynamicHeader(header: string, prompt: string): string {
 interface SessionEndpointState {
   endpointId?: string;
   fixedByTemplate: boolean;
-  allowFallback: boolean;
+  pipelineContext?: TemplatePipelineSharedContext;
 }
 
-function isTerminalEndpointError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const err = error as { name?: string; suppressTaskRetry?: boolean };
-  return (
-    err.suppressTaskRetry === true ||
-    err.name === "LLMApiCallError" ||
-    err.name === "LLMApiExhaustedError"
-  );
+function syncPreferredEndpoint(
+  session: SessionEndpointState,
+  response: LLMResponse,
+): void {
+  if (
+    !session.fixedByTemplate &&
+    response.endpointId &&
+    response.endpointId !== session.endpointId
+  ) {
+    session.endpointId = response.endpointId;
+    if (session.pipelineContext) {
+      session.pipelineContext.pinnedEndpointId = response.endpointId;
+    }
+  }
 }
 
 function formatCreators(item: Zotero.Item): {
@@ -384,7 +477,9 @@ function extractYear(rawDate: string): string {
   return match ? match[1] : "";
 }
 
-function collectExcludeTagPrefixes(template: ProcessingTemplate): string[] {
+export function collectExcludeTagPrefixes(
+  template: ProcessingTemplate,
+): string[] {
   const allActions: TemplateAction[] = [
     ...template.finalActions,
     ...template.steps.flatMap((step) => step.actions || []),
@@ -417,7 +512,7 @@ function collectExcludeTagPrefixes(template: ProcessingTemplate): string[] {
   return Array.from(prefixes);
 }
 
-function collectCollectionFilter(template: ProcessingTemplate): {
+export function collectCollectionFilter(template: ProcessingTemplate): {
   scopeCollectionIds?: number[];
   excludedCollectionIds?: number[];
 } {
@@ -530,6 +625,82 @@ async function readMatchingExistingNotes(
     : combined;
 }
 
+function normalizeTagPrefixesKey(prefixes: readonly string[]): string {
+  return JSON.stringify(
+    Array.from(new Set(prefixes.map((p) => p.trim()).filter(Boolean))).sort(),
+  );
+}
+
+function normalizeCollectionFilterKey(filter: {
+  scopeCollectionIds?: number[];
+  excludedCollectionIds?: number[];
+}): string {
+  const normalizeIds = (ids?: number[]) => {
+    if (!Array.isArray(ids) || ids.length === 0) return null;
+    const sorted = Array.from(
+      new Set(ids.filter((id) => Number.isFinite(id))),
+    ).sort((a, b) => a - b);
+    return sorted.length > 0 ? sorted : null;
+  };
+  return JSON.stringify({
+    scope: normalizeIds(filter.scopeCollectionIds),
+    excluded: normalizeIds(filter.excludedCollectionIds),
+  });
+}
+
+/**
+ * 判定同组模板的文库标签与合集筛选规则是否完全一致，决定能否纳入共享 `<LibraryContext>`。
+ */
+export function resolveSharedLibraryFilterPolicy(
+  templates: readonly ProcessingTemplate[],
+): {
+  shareAllTags: boolean;
+  shareAllCollections: boolean;
+  sharedExcludeTagPrefixes?: string[];
+  sharedCollectionFilter?: {
+    scopeCollectionIds?: number[];
+    excludedCollectionIds?: number[];
+  };
+} {
+  const tagTemplates = templates.filter((t) => t.inputs.libraryAllTags);
+  let shareAllTags = false;
+  let sharedExcludeTagPrefixes: string[] | undefined;
+  if (tagTemplates.length > 0) {
+    const firstPrefixes = collectExcludeTagPrefixes(tagTemplates[0]);
+    const firstKey = normalizeTagPrefixesKey(firstPrefixes);
+    shareAllTags = tagTemplates.every(
+      (t) => normalizeTagPrefixesKey(collectExcludeTagPrefixes(t)) === firstKey,
+    );
+    if (shareAllTags) {
+      sharedExcludeTagPrefixes = firstPrefixes;
+    }
+  }
+
+  const colTemplates = templates.filter((t) => t.inputs.libraryAllCollections);
+  let shareAllCollections = false;
+  let sharedCollectionFilter:
+    | { scopeCollectionIds?: number[]; excludedCollectionIds?: number[] }
+    | undefined;
+  if (colTemplates.length > 0) {
+    const firstFilter = collectCollectionFilter(colTemplates[0]);
+    const firstKey = normalizeCollectionFilterKey(firstFilter);
+    shareAllCollections = colTemplates.every(
+      (t) =>
+        normalizeCollectionFilterKey(collectCollectionFilter(t)) === firstKey,
+    );
+    if (shareAllCollections) {
+      sharedCollectionFilter = firstFilter;
+    }
+  }
+
+  return {
+    shareAllTags,
+    shareAllCollections,
+    sharedExcludeTagPrefixes,
+    sharedCollectionFilter,
+  };
+}
+
 /**
  * 按模板 `inputs` 声明按需采集上下文快照。
  * 未勾选 `attachmentFulltext` 时绝不触碰附件。
@@ -537,7 +708,15 @@ async function readMatchingExistingNotes(
 export async function buildTemplateContextSnapshot(
   template: ProcessingTemplate,
   item: Zotero.Item,
-  options: { date?: string; inputsOverride?: TemplateInputs } = {},
+  options: {
+    date?: string;
+    inputsOverride?: TemplateInputs;
+    excludeTagPrefixesOverride?: string[];
+    collectionFilterOverride?: {
+      scopeCollectionIds?: number[];
+      excludedCollectionIds?: number[];
+    };
+  } = {},
 ): Promise<TemplateContextSnapshot> {
   const inputs = options.inputsOverride || template.inputs;
   const snapshot = buildEmptyContextSnapshot(
@@ -611,7 +790,8 @@ export async function buildTemplateContextSnapshot(
   }
 
   if (inputs.libraryAllTags) {
-    const excludePrefixes = collectExcludeTagPrefixes(template);
+    const excludePrefixes =
+      options.excludeTagPrefixesOverride ?? collectExcludeTagPrefixes(template);
     const allTags = await listLibraryTags(item.libraryID, {
       excludePrefixes: excludePrefixes.length ? excludePrefixes : undefined,
     });
@@ -619,7 +799,8 @@ export async function buildTemplateContextSnapshot(
   }
 
   if (inputs.libraryAllCollections) {
-    const filter = collectCollectionFilter(template);
+    const filter =
+      options.collectionFilterOverride ?? collectCollectionFilter(template);
     const nodes = listLibraryCollections(item.libraryID, filter);
     snapshot.allCollections = nodes.map((node) => node.path).join("\n");
   }
@@ -638,14 +819,12 @@ export async function buildTemplateContextSnapshot(
   return snapshot;
 }
 
-async function extractAttachmentPayload(
+async function extractRawAttachmentContent(
   item: Zotero.Item,
   abortSignal?: LLMAbortSignal,
-  _endpointId?: string,
   pdfModeOverride?: LLMPdfProcessMode,
-  includeImages: boolean = true,
   onProgress?: import("../pdfExtractor").PdfExtractionProgressCallback,
-): Promise<LoadedAttachmentPayload> {
+): Promise<ResolvedAnalyzableContent> {
   throwIfAborted(abortSignal);
   const enableSizeLimit = getPref("enablePdfSizeLimit");
   if (enableSizeLimit && (await PDFExtractor.hasPDFAttachment(item))) {
@@ -662,23 +841,38 @@ async function extractAttachmentPayload(
 
   const pdfMode: LLMPdfProcessMode = pdfModeOverride || "mineru";
   const preferBase64 = pdfMode === "base64";
-  const extracted = await ContentExtractor.extractAnalyzableContentFromItem(
+  return ContentExtractor.extractAnalyzableContentFromItem(
     item,
     preferBase64,
     pdfMode,
     onProgress,
     { abortSignal },
   );
+}
 
+async function buildLoadedAttachmentPayload(
+  extracted: ResolvedAnalyzableContent,
+  pdfMode: LLMPdfProcessMode,
+  includeImages: boolean,
+  maxTextChars: number,
+  maxImages: number,
+): Promise<LoadedAttachmentPayload> {
   const warnings: string[] = [];
+  let effectiveContent = extracted.content;
   let multimodalResult: MineruMultimodalBuildResult | undefined;
   let contentInput: LLMContentInput;
 
   if (extracted.textSource === "mineru-markdown" && !extracted.isBase64) {
+    const cleanedMarkdown = PDFExtractor.cleanMarkdownText(extracted.content);
+    const truncatedMeta = PDFExtractor.truncateTextWithMeta(
+      cleanedMarkdown,
+      maxTextChars,
+    );
+    effectiveContent = truncatedMeta.text;
     multimodalResult = await buildMineruMultimodalParts(
-      extracted.content,
+      effectiveContent,
       extracted.assets || [],
-      { includeImages },
+      { includeImages, maxTextChars: 0, maxImages },
     );
     const hasImages =
       includeImages &&
@@ -695,8 +889,10 @@ async function extractAttachmentPayload(
           isBase64: false,
           preserveFormatting: true,
         };
-    if (multimodalResult.truncated) {
-      warnings.push("MinerU 文档正文超出字符上限，已在边界处截断。");
+    if (truncatedMeta.truncated) {
+      warnings.push(
+        `MinerU 文档正文超出字符上限，已在边界处截断（${truncatedMeta.originalLength} -> ${truncatedMeta.truncatedLength} 字符）。`,
+      );
     }
   } else {
     contentInput = {
@@ -707,13 +903,15 @@ async function extractAttachmentPayload(
   }
 
   return {
-    content: extracted.content,
+    content: effectiveContent,
     isBase64: extracted.isBase64,
     textSource: extracted.textSource,
     assets: extracted.assets,
     missingAssetPaths: extracted.missingAssetPaths,
     pdfMode,
     includeImages,
+    maxTextChars,
+    maxImages,
     multimodalResult,
     contentInput,
     warnings,
@@ -723,42 +921,45 @@ async function extractAttachmentPayload(
 function createSessionEndpoint(
   template: ProcessingTemplate,
   needsMultiTurnCache: boolean,
-  pinnedEndpointId?: string,
+  pipelineContext?: TemplatePipelineSharedContext,
 ): SessionEndpointState {
   const boundEndpointId = template.endpointId?.trim();
   if (boundEndpointId) {
     return {
       endpointId: boundEndpointId,
       fixedByTemplate: true,
-      allowFallback: false,
+      pipelineContext,
     };
   }
-  const pinned = pinnedEndpointId?.trim();
+  const pinned = pipelineContext?.pinnedEndpointId?.trim();
   if (pinned) {
     return {
       endpointId: pinned,
       fixedByTemplate: false,
-      allowFallback: true,
+      pipelineContext,
     };
   }
   if (needsMultiTurnCache && getPref("enablePromptCacheOptimization")) {
     try {
       const endpoint = LLMService.acquireChatSessionEndpoint();
+      if (pipelineContext) {
+        pipelineContext.pinnedEndpointId = endpoint.id;
+      }
       return {
         endpointId: endpoint.id,
         fixedByTemplate: false,
-        allowFallback: true,
+        pipelineContext,
       };
     } catch {
       return {
         fixedByTemplate: false,
-        allowFallback: false,
+        pipelineContext,
       };
     }
   }
   return {
     fixedByTemplate: false,
-    allowFallback: false,
+    pipelineContext,
   };
 }
 
@@ -767,21 +968,15 @@ async function callModelGenerate(
   request: LLMGenerateRequest,
 ): Promise<LLMResponse> {
   if (session.endpointId) {
-    try {
-      return await LLMService.generateWithEndpoint(session.endpointId, request);
-    } catch (error) {
-      if (
-        !session.fixedByTemplate &&
-        session.allowFallback &&
-        !isAbortError(error, request.transport?.abortSignal) &&
-        !isTerminalEndpointError(error)
-      ) {
-        session.endpointId = undefined;
-        session.allowFallback = false;
-        return LLMService.generate(request);
-      }
-      throw error;
+    if (session.fixedByTemplate) {
+      return LLMService.generateWithEndpoint(session.endpointId, request);
     }
+    const response = await LLMService.generateWithPreferredEndpoint(
+      session.endpointId,
+      request,
+    );
+    syncPreferredEndpoint(session, response);
+    return response;
   }
   return LLMService.generate(request);
 }
@@ -791,21 +986,15 @@ async function callModelChat(
   request: LLMChatRequest,
 ): Promise<LLMResponse> {
   if (session.endpointId) {
-    try {
-      return await LLMService.chatWithEndpoint(session.endpointId, request);
-    } catch (error) {
-      if (
-        !session.fixedByTemplate &&
-        session.allowFallback &&
-        !isAbortError(error, request.transport?.abortSignal) &&
-        !isTerminalEndpointError(error)
-      ) {
-        session.endpointId = undefined;
-        session.allowFallback = false;
-        return LLMService.chat(request);
-      }
-      throw error;
+    if (session.fixedByTemplate) {
+      return LLMService.chatWithEndpoint(session.endpointId, request);
     }
+    const response = await LLMService.chatWithPreferredEndpoint(
+      session.endpointId,
+      request,
+    );
+    syncPreferredEndpoint(session, response);
+    return response;
   }
   return LLMService.chat(request);
 }
@@ -1491,10 +1680,10 @@ export async function executeTemplate(
   const session = createSessionEndpoint(
     template,
     hasChapterLoopStep || template.steps.length > 1,
-    pipelineContext?.pinnedEndpointId,
+    pipelineContext,
   );
 
-  // 5. 在勾选 attachmentFulltext 或共享全文流水线时提取附件（支持内存复用）
+  // 5. 在勾选 attachmentFulltext 或共享全文流水线时提取附件（两层内存缓存：原始文档 + 构建结果）
   const shouldLoadFulltext = Boolean(
     template.inputs.attachmentFulltext || pipelineContext?.hasSharedFulltext,
   );
@@ -1516,7 +1705,7 @@ export async function executeTemplate(
   let accumulatedUsage: LLMUsage | undefined;
   let usageCalls = 0;
   const recordResponse = (response: LLMResponse) => {
-    usageCalls += 1;
+    usageCalls += 1 + (response.continuationRounds || 0);
     accumulatedUsage = mergeLlmUsage(accumulatedUsage, response.usage);
     if (Array.isArray(response.warnings)) {
       for (const w of response.warnings) {
@@ -1527,34 +1716,67 @@ export async function executeTemplate(
 
   let attachmentPayload: LoadedAttachmentPayload | null = null;
   if (shouldLoadFulltext) {
-    const cached = pipelineContext?.cachedAttachment;
-    if (
-      isLoadedAttachmentPayload(cached) &&
-      cached.pdfMode === effectivePdfMode &&
-      cached.includeImages === includeImages
+    const maxTextChars = getConfiguredMaxTextChars();
+    const maxImages = getConfiguredMineruMaxImages();
+    const rawCacheKey = effectivePdfMode;
+    const builtCacheKey = `${effectivePdfMode}::${includeImages}::${maxTextChars}::${maxImages}`;
+
+    if (pipelineContext) {
+      pipelineContext.cachedRawAttachments ??= new Map();
+      pipelineContext.cachedBuiltPayloads ??= new Map();
+    }
+
+    const cachedBuilt =
+      pipelineContext?.cachedBuiltPayloads?.get(builtCacheKey);
+    const legacyCached = pipelineContext?.cachedAttachment;
+
+    if (isLoadedAttachmentPayload(cachedBuilt)) {
+      attachmentPayload = cachedBuilt;
+    } else if (
+      isLoadedAttachmentPayload(legacyCached) &&
+      legacyCached.pdfMode === effectivePdfMode &&
+      legacyCached.includeImages === includeImages &&
+      legacyCached.maxTextChars === maxTextChars &&
+      legacyCached.maxImages === maxImages
     ) {
-      attachmentPayload = cached;
+      attachmentPayload = legacyCached;
     } else {
-      options.onProgress?.({
-        stage: "extracting",
-        progress: 15,
-        message: getString("progress-note-pdf-processing-message"),
-      });
-      attachmentPayload = await extractAttachmentPayload(
-        parentItem,
-        options.abortSignal,
-        session.endpointId,
+      const cachedRaw = pipelineContext?.cachedRawAttachments?.get(rawCacheKey);
+      let rawExtracted: ResolvedAnalyzableContent;
+      if (isResolvedRawAttachment(cachedRaw)) {
+        rawExtracted = cachedRaw;
+      } else {
+        options.onProgress?.({
+          stage: "extracting",
+          progress: 15,
+          message: getString("progress-note-pdf-processing-message"),
+        });
+        rawExtracted = await extractRawAttachmentContent(
+          parentItem,
+          options.abortSignal,
+          effectivePdfMode,
+          (message, progress, meta) =>
+            options.onProgress?.({
+              stage: "extracting",
+              progress,
+              message,
+              extractionFallback: meta?.extractionFallback,
+            }),
+        );
+        pipelineContext?.cachedRawAttachments?.set(rawCacheKey, rawExtracted);
+      }
+      attachmentPayload = await buildLoadedAttachmentPayload(
+        rawExtracted,
         effectivePdfMode,
         includeImages,
-        (message, progress, meta) =>
-          options.onProgress?.({
-            stage: "extracting",
-            progress,
-            message,
-            extractionFallback: meta?.extractionFallback,
-          }),
+        maxTextChars,
+        maxImages,
       );
       if (pipelineContext) {
+        pipelineContext.cachedBuiltPayloads?.set(
+          builtCacheKey,
+          attachmentPayload,
+        );
         pipelineContext.cachedAttachment = attachmentPayload;
       }
     }
@@ -1570,12 +1792,18 @@ export async function executeTemplate(
       (pipelineContext?.sameEndpointTemplateCount ?? 0) >= 2);
   if (pipelineContext && isSharedGroup && !baseItemSnapshot) {
     const sharedInputs = pipelineContext.sharedInputs || template.inputs;
-    baseItemSnapshot = areTemplateInputsEqual(sharedInputs, template.inputs)
-      ? JSON.parse(JSON.stringify(contextSnapshot))
-      : await buildTemplateContextSnapshot(template, parentItem, {
-          date: options.date,
-          inputsOverride: sharedInputs,
-        });
+    baseItemSnapshot =
+      areTemplateInputsEqual(sharedInputs, template.inputs) &&
+      !pipelineContext.sharedExcludeTagPrefixes &&
+      !pipelineContext.sharedCollectionFilter
+        ? JSON.parse(JSON.stringify(contextSnapshot))
+        : await buildTemplateContextSnapshot(template, parentItem, {
+            date: options.date,
+            inputsOverride: sharedInputs,
+            excludeTagPrefixesOverride:
+              pipelineContext.sharedExcludeTagPrefixes,
+            collectionFilterOverride: pipelineContext.sharedCollectionFilter,
+          });
     pipelineContext.baseItemSnapshot = baseItemSnapshot;
   }
 
@@ -2072,7 +2300,15 @@ export async function executeTemplate(
       );
       const history: ConversationMessage[] = [];
 
-      const runSingleChapter = async (idx: number): Promise<void> => {
+      const runSingleChapter = async (
+        idx: number,
+        batchControl?: {
+          signal: LLMAbortSignal;
+          hasError: () => boolean;
+          recordFailure: (error: unknown) => void;
+        },
+      ): Promise<void> => {
+        const effectiveSignal = batchControl?.signal ?? options.abortSignal;
         const chapter = chapters[idx];
         const slot = plannedSlots[idx];
         const chapterIndex = idx + 1;
@@ -2126,7 +2362,7 @@ export async function executeTemplate(
           return;
         }
 
-        throwIfAborted(options.abortSignal);
+        throwIfAborted(effectiveSignal);
         options.onProgress?.({
           stage: "chapter",
           progress:
@@ -2153,6 +2389,7 @@ export async function executeTemplate(
         });
 
         if (chapterManagedBySlot && activeResumeNote) {
+          throwIfAborted(effectiveSignal);
           activeResumeHtml = await updateTemplateSlotNote({
             parentItem,
             templateId: template.id,
@@ -2172,6 +2409,7 @@ export async function executeTemplate(
           : [{ role: "user", content: chapterPrompt }];
 
         try {
+          throwIfAborted(effectiveSignal);
           const response = await callModelChat(session, {
             content: buildContentInput(attachmentPayload),
             conversation,
@@ -2188,9 +2426,10 @@ export async function executeTemplate(
               outputLanguagePlacement: prefixPlan.outputLanguagePlacement,
               promptCacheKey: prefixPlan.promptCacheKey,
             },
-            transport: { abortSignal: options.abortSignal },
+            transport: { abortSignal: effectiveSignal },
             onProgress: (chunk) => options.onStreamChunk?.(chunk, step.id),
           });
+          throwIfAborted(effectiveSignal);
           recordResponse(response);
           lastResponse = response;
           const chapterOutput = response.text.trim();
@@ -2203,6 +2442,7 @@ export async function executeTemplate(
           }
 
           if (chapterManagedBySlot && activeResumeNote) {
+            throwIfAborted(effectiveSignal);
             activeResumeHtml = await updateTemplateSlotNote({
               parentItem,
               templateId: template.id,
@@ -2228,6 +2468,35 @@ export async function executeTemplate(
             status: "completed",
           };
         } catch (error) {
+          if (batchControl) {
+            if (isAbortError(error, effectiveSignal)) {
+              // 并发兄弟章节被连带中止时，交由 Promise.allSettled 收尾阶段统一重置 running 槽位。
+              throw error;
+            }
+            if (!batchControl.hasError()) {
+              batchControl.recordFailure(error);
+            }
+            if (chapterManagedBySlot && activeResumeNote) {
+              const message =
+                error instanceof Error ? error.message : String(error);
+              activeResumeHtml = await updateTemplateSlotNote({
+                parentItem,
+                templateId: template.id,
+                note: activeResumeNote,
+                updater: (html) =>
+                  fillDeepReadSlot(
+                    html,
+                    slot.id,
+                    message,
+                    slot.title,
+                    "error",
+                    chapterHeadingLevel,
+                  ),
+              });
+            }
+            throw error;
+          }
+
           if (chapterManagedBySlot && activeResumeNote) {
             if (isAbortError(error, options.abortSignal)) {
               activeResumeHtml = await updateTemplateSlotNote({
@@ -2285,15 +2554,104 @@ export async function executeTemplate(
           await runSingleChapter(warmupIdx);
         }
         if (pendingIndices.length > 0) {
+          const createLinkedBatchController = () => {
+            const listeners: Array<() => void> = [];
+            let aborted = false;
+            let reason: unknown;
+            const signal: LLMAbortSignal = {
+              get aborted() {
+                return aborted;
+              },
+              get reason() {
+                return reason;
+              },
+              addEventListener(type: "abort", listener: () => void) {
+                if (type !== "abort") return;
+                if (aborted) listener();
+                else listeners.push(listener);
+              },
+              removeEventListener(type: "abort", listener: () => void) {
+                if (type !== "abort") return;
+                const pos = listeners.indexOf(listener);
+                if (pos >= 0) listeners.splice(pos, 1);
+              },
+            };
+            const abort = (nextReason?: unknown) => {
+              if (aborted) return;
+              aborted = true;
+              reason = nextReason;
+              for (const listener of [...listeners]) {
+                try {
+                  listener();
+                } catch {
+                  // Ignore listener errors during cascading abort.
+                }
+              }
+              listeners.length = 0;
+            };
+            const parentSignal = options.abortSignal;
+            const onParentAbort = () =>
+              abort((parentSignal as { reason?: unknown })?.reason);
+            if (parentSignal) {
+              if (parentSignal.aborted) {
+                onParentAbort();
+              } else {
+                parentSignal.addEventListener?.("abort", onParentAbort);
+              }
+            }
+            return {
+              signal,
+              abort,
+              dispose: () => {
+                parentSignal?.removeEventListener?.("abort", onParentAbort);
+              },
+            };
+          };
+
+          const batchAbort = createLinkedBatchController();
+          let hasError = false;
+          let firstError: unknown;
+          const batchControl = {
+            signal: batchAbort.signal,
+            hasError: () => hasError,
+            recordFailure: (error: unknown) => {
+              if (!hasError) {
+                hasError = true;
+                firstError = error;
+                batchAbort.abort(error);
+              }
+            },
+          };
+
           let nextPos = 0;
           const workerCount = Math.min(concurrency, pendingIndices.length);
           const workers = Array.from({ length: workerCount }, async () => {
-            while (nextPos < pendingIndices.length) {
+            while (
+              nextPos < pendingIndices.length &&
+              !hasError &&
+              !batchAbort.signal.aborted
+            ) {
               const targetIdx = pendingIndices[nextPos++];
-              await runSingleChapter(targetIdx);
+              await runSingleChapter(targetIdx, batchControl);
             }
           });
-          await Promise.all(workers);
+          const settled = await Promise.allSettled(workers);
+          batchAbort.dispose();
+
+          const rejected = settled.find(
+            (item): item is PromiseRejectedResult => item.status === "rejected",
+          );
+          if (hasError || rejected) {
+            if (chapterManagedBySlot && activeResumeNote) {
+              activeResumeHtml = await updateTemplateSlotNote({
+                parentItem,
+                templateId: template.id,
+                note: activeResumeNote,
+                updater: (html) => resetRunningDeepReadSlots(html),
+              });
+            }
+            throw hasError ? firstError : rejected!.reason;
+          }
         }
       } else {
         for (let idx = 0; idx < chapters.length; idx++) {
