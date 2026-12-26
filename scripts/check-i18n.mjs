@@ -356,261 +356,6 @@ for (const ftl of FTL_FILES) {
   }
 }
 
-const STATIC_I18N_PAGES = [];
-
-const STATIC_PAGE_FTL_PREFIXES = {};
-
-function lineNumberAt(source, index) {
-  return source.slice(0, index).split(/\r?\n/).length;
-}
-
-function jsPlaceholderSet(value) {
-  return new Set(
-    [...value.matchAll(/\{([A-Za-z_][\w-]*)\}/g)].map((match) => match[1]),
-  );
-}
-
-function extractObjectEntries(source, objectName) {
-  const pattern = "const\\s+" + objectName + "\\s*=\\s*\\{([\\s\\S]*?)\\};";
-  const match = new RegExp(pattern).exec(source);
-  if (!match) return null;
-  const objectBody = match[1];
-  const entries = new Map();
-  const duplicates = [];
-  const entryPattern =
-    /^\s*([A-Za-z][\w-]*)\s*:\s*(["'`])([\s\S]*?)\2\s*,?\s*$/gm;
-  for (const entryMatch of objectBody.matchAll(entryPattern)) {
-    const key = entryMatch[1];
-    const value = entryMatch[3];
-    const line = lineNumberAt(source, match.index + entryMatch.index);
-    if (entries.has(key)) {
-      duplicates.push({
-        key,
-        firstLine: entries.get(key).line,
-        duplicateLine: line,
-      });
-    } else {
-      entries.set(key, { value, line });
-    }
-  }
-  return { entries, duplicates };
-}
-
-function sortedKeys(entries) {
-  return [...entries.keys()].sort();
-}
-
-function camelToKebab(value) {
-  return value.replace(/[A-Z]/g, (match) => "-" + match.toLowerCase());
-}
-
-function ftlValueAsStaticJsValue(value) {
-  return value.replace(/\{\s*\$([A-Za-z_][\w-]*)\s*\}/g, "{$1}");
-}
-
-function collectStaticPageReferences(source) {
-  const references = [];
-  for (const match of source.matchAll(
-    /window\.zoteroAiutoL10n(?:Args)?\(\s*(["'])([^"']+)\1/g,
-  )) {
-    references.push({ key: match[2], line: lineNumberAt(source, match.index) });
-  }
-  for (const match of source.matchAll(
-    /data-i18n-(?:title|text)=(["'])([^"']+)\1/g,
-  )) {
-    references.push({ key: match[2], line: lineNumberAt(source, match.index) });
-  }
-  return references;
-}
-
-function headTitleText(source) {
-  return /<head>[\s\S]*?<title>([\s\S]*?)<\/title>/i.exec(source)?.[1] || "";
-}
-
-function strippedMarkupForTextAudit(source) {
-  return source
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<script\b[\s\S]*?<\/script>/gi, "")
-    .replace(/<style\b[\s\S]*?<\/style>/gi, "");
-}
-
-function visibleTextNodeHits(source) {
-  const stripped = strippedMarkupForTextAudit(source);
-  const hits = [];
-  for (const match of stripped.matchAll(/>([^<>]+)</g)) {
-    const text = match[1].replace(/\s+/g, " ").trim();
-    if (!text) continue;
-    if (!/[A-Za-z\u4e00-\u9fff]/.test(text)) continue;
-    if (/^(?:PNG|OPML)$/.test(text.replace(/[^A-Za-z]/g, ""))) continue;
-    hits.push({ text, line: lineNumberAt(stripped, match.index) });
-  }
-  return hits;
-}
-
-for (const rel of STATIC_I18N_PAGES) {
-  const fullPath = path.join(ROOT, rel);
-  if (!fs.existsSync(fullPath)) continue;
-  const source = fs.readFileSync(fullPath, "utf8");
-  const zhDictionary = extractObjectEntries(source, "zh");
-  const enDictionary = extractObjectEntries(source, "en");
-  if (!zhDictionary || !enDictionary) {
-    failed = true;
-    console.error(`[i18n] Static page is missing zh/en dictionaries: ${rel}`);
-    continue;
-  }
-
-  for (const [locale, dictionary] of [
-    ["zh", zhDictionary],
-    ["en", enDictionary],
-  ]) {
-    for (const duplicate of dictionary.duplicates) {
-      failed = true;
-      console.error(
-        `[i18n] Duplicate static page dictionary key in ${rel} (${locale}): ${duplicate.key} at lines ${duplicate.firstLine} and ${duplicate.duplicateLine}`,
-      );
-    }
-  }
-
-  const zhKeys = sortedKeys(zhDictionary.entries);
-  const enKeys = sortedKeys(enDictionary.entries);
-  const missingInEn = zhKeys.filter((key) => !enKeys.includes(key));
-  const missingInZh = enKeys.filter((key) => !zhKeys.includes(key));
-  if (missingInEn.length || missingInZh.length) {
-    failed = true;
-    console.error(`[i18n] Static page dictionary key mismatch: ${rel}`);
-    if (missingInEn.length)
-      console.error(`  Missing in en: ${missingInEn.join(", ")}`);
-    if (missingInZh.length)
-      console.error(`  Missing in zh: ${missingInZh.join(", ")}`);
-  }
-
-  for (const [key, enEntry] of enDictionary.entries) {
-    if (/[\u4e00-\u9fff]/.test(enEntry.value)) {
-      failed = true;
-      console.error(
-        `[i18n] Static page English dictionary contains Chinese text in ${rel}:${enEntry.line} (${key})`,
-      );
-    }
-
-    const zhEntry = zhDictionary.entries.get(key);
-    if (!zhEntry) continue;
-    const zhPlaceholders = [...jsPlaceholderSet(zhEntry.value)].sort();
-    const enPlaceholders = [...jsPlaceholderSet(enEntry.value)].sort();
-    if (zhPlaceholders.join("\0") !== enPlaceholders.join("\0")) {
-      failed = true;
-      console.error(
-        `[i18n] Static page placeholder mismatch in ${rel}: ${key}
-` +
-          `  zh: ${zhPlaceholders.join(", ") || "(none)"}
-` +
-          `  en: ${enPlaceholders.join(", ") || "(none)"}`,
-      );
-    }
-  }
-
-  const ftlPrefix = STATIC_PAGE_FTL_PREFIXES[rel];
-  if (ftlPrefix) {
-    const zhAddonMessages = readMessages(
-      path.join(ROOT, "addon", "locale", "zh-CN", "addon.ftl"),
-    );
-    const enAddonMessages = readMessages(
-      path.join(ROOT, "addon", "locale", "en-US", "addon.ftl"),
-    );
-    for (const key of zhKeys) {
-      const ftlKey = ftlPrefix + "-" + camelToKebab(key);
-      const zhFtl = zhAddonMessages.get(ftlKey);
-      const enFtl = enAddonMessages.get(ftlKey);
-      const zhStatic = zhDictionary.entries.get(key)?.value;
-      const enStatic = enDictionary.entries.get(key)?.value;
-      if (zhFtl === undefined || enFtl === undefined) {
-        failed = true;
-        console.error(
-          `[i18n] Static page dictionary key ${rel}:${key} is missing formal FTL key ${ftlKey}.`,
-        );
-      } else {
-        if (ftlValueAsStaticJsValue(zhFtl) !== zhStatic) {
-          failed = true;
-          console.error(
-            `[i18n] Static page zh dictionary does not match ${ftlKey}: ${rel}:${key}`,
-          );
-        }
-        if (ftlValueAsStaticJsValue(enFtl) !== enStatic) {
-          failed = true;
-          console.error(
-            `[i18n] Static page en dictionary does not match ${ftlKey}: ${rel}:${key}`,
-          );
-        }
-      }
-    }
-  }
-  for (const { key, line } of collectStaticPageReferences(source)) {
-    if (!zhDictionary.entries.has(key) || !enDictionary.entries.has(key)) {
-      failed = true;
-      console.error(
-        `[i18n] Static page references missing dictionary key in ${rel}:${line}: ${key}`,
-      );
-    }
-  }
-
-  for (const { text, line } of visibleTextNodeHits(source)) {
-    failed = true;
-    console.error(
-      `[i18n] Static page has hard-coded visible text in ${rel}:${line}: ${text}`,
-    );
-  }
-
-  const initialTitle = headTitleText(source).trim();
-  if (initialTitle) {
-    failed = true;
-    console.error(
-      `[i18n] Static page must localize document title at runtime instead of hard-coding <title>${initialTitle}</title>: ${rel}`,
-    );
-  }
-  for (const match of source.matchAll(/<img\b[^>]*\salt=(["'])([^"']+)\1/gi)) {
-    if (match[2].trim()) {
-      failed = true;
-      console.error(
-        `[i18n] Static page image alt must be set through localization instead of hard-coded text in ${rel}:${lineNumberAt(
-          source,
-          match.index,
-        )}`,
-      );
-    }
-  }
-
-  for (const match of source.matchAll(/<title>\s*Mind Map\s*<\/title>/g)) {
-    failed = true;
-    console.error(
-      `[i18n] Static page must not hard-code exported OPML title in ${rel}:${lineNumberAt(
-        source,
-        match.index,
-      )}`,
-    );
-  }
-
-  if (rel === "addon/content/mindmapViewer.html") {
-    const requiredSnippets = [
-      'frameTitle: "思维导图预览"',
-      'frameTitle: "Mind map preview"',
-      'window.zoteroAiutoL10n("frameTitle")',
-    ];
-    for (const snippet of requiredSnippets) {
-      if (!source.includes(snippet)) {
-        failed = true;
-        console.error(
-          `[i18n] Mind map viewer is missing localized iframe title snippet: ${snippet}`,
-        );
-      }
-    }
-    if (source.includes('title="Mindmap"')) {
-      failed = true;
-      console.error(
-        '[i18n] Mind map viewer must not hard-code iframe title="Mindmap".',
-      );
-    }
-  }
-}
-
 const MIGRATED_FORBIDDEN_TEXT = [
   {
     file: "src/modules/views/TaskQueueView.ts",
@@ -837,13 +582,10 @@ const USER_VISIBLE_PATTERNS = [
   new RegExp(String.raw`label\s*[:=]\s*` + quotedTextWithChinese),
   new RegExp(String.raw`message\s*[:=]\s*` + quotedTextWithChinese),
   new RegExp(String.raw`detail\s*[:=]\s*` + quotedTextWithChinese),
-  new RegExp(String.raw`createStyledButton\(\s*` + quotedTextWithChinese),
   new RegExp(String.raw`createFormGroup\(\s*` + quotedTextWithChinese),
-  new RegExp(String.raw`createSectionTitle\(\s*` + quotedTextWithChinese),
   new RegExp(
     String.raw`createLine\(\s*\{[^}]*text\s*:\s*` + quotedTextWithChinese,
   ),
-  new RegExp(String.raw`showLoadingState\(\s*` + quotedTextWithChinese),
   new RegExp(String.raw`notifyProgress\([^\n]*,\s*` + quotedTextWithChinese),
   new RegExp(String.raw`(?:throw\s+)?new Error\(\s*` + quotedTextWithChinese),
 ];
@@ -903,23 +645,16 @@ for (const root of SCAN_ROOTS) {
 
 const AST_UI_CALLS = new Set([
   "createFormGroup",
-  "createStyledButton",
   "createButton",
   "createInput",
   "createLine",
   "setNote",
-  "appendContent",
-  "startItem",
   "createSelect",
   "createNotice",
   "notify",
-  "pickFolder",
   "prompt",
   "confirm",
   "alert",
-  "showLoadingState",
-  "showDeepReadNotice",
-  "notifyDeepReadSlotProgress",
   "notifyProgress",
   "progressCallback",
 ]);
@@ -942,8 +677,7 @@ function nearestUiCall(node) {
     }
     if (ts.isNewExpression(current)) {
       const exprText = current.expression.getText();
-      if (/\b(?:ProgressWindow|ImageGenerationError)$/.test(exprText))
-        return current;
+      if (/\bProgressWindow$/.test(exprText)) return current;
     }
     if (
       ts.isFunctionDeclaration(current) ||
@@ -1077,8 +811,6 @@ function validatePotentialFtlKey(rel, line, key, context) {
 
 const UI_FACTORY_TEXT_ARGUMENT_FUNCTIONS = new Set([
   "createFormGroup",
-  "createStyledButton",
-  "createSectionTitle",
   "createNotice",
 ]);
 const UI_LITERAL_ATTRIBUTES = new Set([
@@ -1405,8 +1137,7 @@ function collectReferencedLocaleKeys(file, rel) {
         node.expression.text === "Error" &&
         firstArg &&
         ts.isStringLiteralLike(firstArg) &&
-        !INTERNAL_ERROR_LITERALS.has(firstArg.text) &&
-        !/^Cannot mount onboarding overlay:/.test(firstArg.text)
+        !INTERNAL_ERROR_LITERALS.has(firstArg.text)
       ) {
         reportHardcodedUiLiteral(rel, lineOf(firstArg), firstArg.text, "Error");
       }
