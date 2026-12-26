@@ -29,7 +29,7 @@ import { LLMIncompleteError } from "./llmproviders/shared/completion";
 import { getString } from "../utils/locale";
 import { getPref, setPref } from "../utils/prefs";
 import { ContentExtractor } from "./contentExtractor";
-import { PDFExtractor, PDFTextExtractionError } from "./pdfExtractor";
+import { PDFTextExtractionError } from "./pdfExtractor";
 import type {
   LLMAbortSignal,
   LLMRequestDiagnostics,
@@ -902,9 +902,24 @@ export class TaskQueueManager {
    *
    * 用于批量删除 zotero-aiuto 笔记时同步移除旧任务，再按需要重新入普通队列。
    */
-  public async clearTasksForItems(itemIds: Iterable<number>): Promise<number> {
+  public async clearTasksForItems(
+    itemIds: Iterable<number>,
+    templateIds?: Iterable<string>,
+  ): Promise<number> {
     const itemIdSet = new Set(itemIds);
     if (itemIdSet.size === 0) {
+      return 0;
+    }
+
+    const templateIdSet =
+      templateIds !== undefined
+        ? new Set(
+            Array.from(templateIds)
+              .map((id) => String(id || "").trim())
+              .filter(Boolean),
+          )
+        : null;
+    if (templateIdSet !== null && templateIdSet.size === 0) {
       return 0;
     }
 
@@ -913,6 +928,12 @@ export class TaskQueueManager {
 
     for (const [taskId, task] of Array.from(this.tasks.entries())) {
       if (!itemIdSet.has(task.itemId)) continue;
+      if (
+        templateIdSet !== null &&
+        (!task.templateId || !templateIdSet.has(task.templateId))
+      ) {
+        continue;
+      }
 
       if (task.status === TaskStatus.PROCESSING) {
         const controller = this.taskAbortControllers.get(taskId);

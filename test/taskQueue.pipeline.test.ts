@@ -597,4 +597,18 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
       "template-error-chapter-confirm-cancelled",
     );
   });
+
+  it("clearTasksForItems filters by templateIds when provided", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+
+    const taskA = await manager.addTemplateTask(paper, "tpl-a");
+    const taskB = await manager.addTemplateTask(paper, "tpl-b");
+    manager.stop();
+
+    const removed = await manager.clearTasksForItems([1], ["tpl-a"]);
+    expect(removed).to.equal(1);
+    expect(manager.getTask(taskA)).to.equal(undefined);
+    expect(manager.getTask(taskB)?.templateId).to.equal("tpl-b");
+  });
 });

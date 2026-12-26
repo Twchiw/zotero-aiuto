@@ -59,7 +59,6 @@ export class ${className} implements ILlmProvider {
     supportsText: true,
     supportsStreaming: true,
     supportsPdfBase64: false,
-    maxPdfFiles: 0,
     supportsSystemPrompt: true,
     supportedParams: ["temperature", "topP", "maxTokens", "stream"],
   };

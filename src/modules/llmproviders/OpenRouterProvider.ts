@@ -42,7 +42,6 @@ export class OpenRouterProvider implements ILlmProvider {
     supportsText: true,
     supportsStreaming: true,
     supportsPdfBase64: true,
-    maxPdfFiles: 20,
     supportsSystemPrompt: true,
     supportedParams: [
       "temperature",

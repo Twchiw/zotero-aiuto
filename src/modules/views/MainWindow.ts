@@ -29,7 +29,6 @@ import {
   createBlankProcessingTemplate,
   getBuiltinProcessingTemplates,
 } from "../templates/builtinTemplates";
-import type { ProcessingTemplate } from "../templates/types";
 import {
   createUnifiedWindowScaffold,
   type SidebarSectionDescriptor,

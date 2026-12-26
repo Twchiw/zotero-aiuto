@@ -19,12 +19,3 @@ export function providerHttpRequestFailed(status: number | string): string {
 export function providerRequestFailed(provider: string): string {
   return getString("provider-error-request-failed", { args: { provider } });
 }
-
-export function providerStreamUnexpectedEnd(
-  provider: string,
-  reason: string,
-): string {
-  return getString("provider-error-stream-unexpected-end", {
-    args: { provider, reason },
-  });
-}

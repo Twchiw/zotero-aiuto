@@ -254,7 +254,6 @@ provider-error-api-key-missing-named = { $provider } API key is not configured
 provider-error-http-request-failed = HTTP { $status }: request failed
 provider-error-ollama-pdf-base64-unsupported = The native Ollama API does not support PDF Base64 input. Switch PDF processing to Text Extraction or MinerU before using Ollama.
 provider-error-request-failed = { $provider } request failed
-provider-error-stream-unexpected-end = { $provider } streaming response ended unexpectedly: { $reason }
 # LLM service runtime errors
 llm-error-unknown-provider-with-list = Unknown provider: { $provider }. Available: { $list }
 llm-error-unknown-provider = Unknown provider: { $provider }

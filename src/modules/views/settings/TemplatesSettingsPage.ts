@@ -62,7 +62,6 @@ import {
   openConfirmSheet,
   openModalSheet,
   type CollapsedAdvancedBarHandle,
-  type CustomSelectElement,
   type PopoverMenuItem,
   type SaveIndicatorHandle,
   type ToggleChipElement,

@@ -15,7 +15,6 @@ import {
   providerMissingApiKey,
   providerMissingApiUrl,
   providerRequestFailed,
-  providerStreamUnexpectedEnd,
 } from "./shared/localizedErrors";
 import {
   deriveGeminiModelsUrl,
@@ -40,7 +39,6 @@ export class GeminiProvider implements ILlmProvider {
     supportsText: true,
     supportsStreaming: true,
     supportsPdfBase64: true,
-    maxPdfFiles: 20,
     supportsSystemPrompt: true,
     supportedParams: [
       "temperature",
@@ -339,134 +337,6 @@ export class GeminiProvider implements ILlmProvider {
       responseHeaders,
       responseBody: rawResponse,
     });
-  }
-
-  private extractGeminiText(json: any): string {
-    try {
-      const cand0 = json?.candidates?.[0];
-      if (!cand0) return "";
-
-      // 提取文本时过滤掉 thought: true 的 parts（Gemini 思考模式的思考过程）
-      const extractTextFromParts = (parts: any[]): string => {
-        if (!Array.isArray(parts)) return "";
-        return parts
-          .filter((p: any) => !p?.thought) // 过滤掉思考内容
-          .map((p: any) => p?.text || "")
-          .join("");
-      };
-
-      const deltaParts = cand0?.delta?.content?.parts || cand0?.delta?.parts;
-      if (Array.isArray(deltaParts)) return extractTextFromParts(deltaParts);
-
-      const parts = cand0?.content?.parts;
-      if (Array.isArray(parts)) return extractTextFromParts(parts);
-
-      // 单个 part 的情况，检查是否是思考内容
-      const singlePart = cand0?.content?.parts?.[0];
-      if (singlePart?.thought) return "";
-      const text = singlePart?.text || cand0?.text;
-      return typeof text === "string" ? text : "";
-    } catch {
-      return "";
-    }
-  }
-
-  /**
-   * 使用 Gemini File API 上传文件
-   *
-   * @param filePath 文件路径
-   * @param displayName 显示名称
-   * @param apiKey API 密钥
-   * @param baseUrl API 基础 URL
-   * @returns 上传后的文件 URI
-   */
-  private async uploadFileToGemini(
-    filePath: string,
-    displayName: string,
-    apiKey: string,
-    baseUrl: string,
-    customHeaders?: Record<string, string>,
-  ): Promise<string> {
-    // 读取文件内容
-    const fileData = await IOUtils.read(filePath);
-    const numBytes = fileData.byteLength;
-    const mimeType = "application/pdf";
-
-    // 步骤 1: 开始可恢复上传
-    const startUploadUrl = `${baseUrl}/upload/v1beta/files`;
-
-    let uploadUrl: string;
-    try {
-      const startResponse = await Zotero.HTTP.request("POST", startUploadUrl, {
-        headers: mergeRequestHeaders(
-          {
-            "Content-Type": "application/json",
-            "x-goog-api-key": apiKey,
-            "X-Goog-Upload-Protocol": "resumable",
-            "X-Goog-Upload-Command": "start",
-            "X-Goog-Upload-Header-Content-Length": String(numBytes),
-            "X-Goog-Upload-Header-Content-Type": mimeType,
-          },
-          customHeaders,
-        ),
-        body: JSON.stringify({
-          file: { display_name: displayName },
-        }),
-        responseType: "text",
-        timeout: 60000,
-        errorDelayMax: 0,
-      });
-
-      // 从响应头获取上传 URL
-      const headers = startResponse.getAllResponseHeaders?.() || "";
-      const urlMatch = headers.match(/x-goog-upload-url:\s*(.+?)(?:\r?\n|$)/i);
-      if (!urlMatch) {
-        throw new Error(providerRequestFailed("Gemini file upload"));
-      }
-      uploadUrl = urlMatch[1].trim();
-    } catch (error: any) {
-      ztoolkit.log("[zotero-aiuto] Gemini 文件上传初始化失败:", error);
-      throw new Error(
-        providerStreamUnexpectedEnd(
-          "Gemini file upload initialization",
-          error.message,
-        ),
-        { cause: error },
-      );
-    }
-
-    // 步骤 2: 上传文件内容
-    try {
-      const uploadResponse = await Zotero.HTTP.request("POST", uploadUrl, {
-        headers: mergeRequestHeaders(
-          {
-            "Content-Length": String(numBytes),
-            "X-Goog-Upload-Offset": "0",
-            "X-Goog-Upload-Command": "upload, finalize",
-          },
-          customHeaders,
-        ),
-        body: new Uint8Array(fileData),
-        responseType: "json",
-        timeout: 120000, // 文件上传可能需要更长时间
-        errorDelayMax: 0,
-      });
-
-      const fileInfo = uploadResponse.response;
-      const fileUri = fileInfo?.file?.uri;
-      if (!fileUri) {
-        throw new Error(providerRequestFailed("Gemini file URI"));
-      }
-
-      ztoolkit.log(`[zotero-aiuto] 文件上传成功: ${displayName} -> ${fileUri}`);
-      return fileUri;
-    } catch (error: any) {
-      ztoolkit.log("[zotero-aiuto] Gemini 文件上传失败:", error);
-      throw new Error(
-        providerStreamUnexpectedEnd("Gemini file upload", error.message),
-        { cause: error },
-      );
-    }
   }
 }
 

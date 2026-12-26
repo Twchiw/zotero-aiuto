@@ -389,7 +389,6 @@ export type FluentMessageId =
   | 'provider-error-model-list-failed'
   | 'provider-error-ollama-pdf-base64-unsupported'
   | 'provider-error-request-failed'
-  | 'provider-error-stream-unexpected-end'
   | 'provider-error-total-timeout'
   | 'provider-test-error-message'
   | 'provider-test-error-name'

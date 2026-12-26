@@ -51,7 +51,6 @@ export class OllamaProvider implements ILlmProvider {
     supportsText: true,
     supportsStreaming: true,
     supportsPdfBase64: false,
-    maxPdfFiles: 1,
     supportsSystemPrompt: true,
     supportedParams: [
       "temperature",
@@ -421,14 +420,6 @@ export class OllamaProvider implements ILlmProvider {
     if (typeof data?.response === "string") return data.response;
     if (typeof data?.content === "string") return data.content;
     return "";
-  }
-
-  private toRequestError(error: any, fallback: string): Error {
-    const responseBody =
-      error?.xmlhttp?.response || error?.xmlhttp?.responseText || "";
-    const parsed = this.parseErrorBody(responseBody);
-    if (parsed.message) return new Error(parsed.message);
-    return new Error(error?.message || fallback);
   }
 
   private parseErrorBody(body: unknown): { name?: string; message?: string } {

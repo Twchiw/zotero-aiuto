@@ -19,7 +19,7 @@ describe("collectionAiNoteCleaner (pure AI-Template mode)", function () {
   let prevZotero: unknown;
   let prevCollections: unknown;
   let notes: Map<number, MockNote>;
-  let clearedCalls: Array<{ itemIds: number[] }>;
+  let clearedCalls: Array<{ itemIds: number[]; templateIds?: string[] }>;
   let queuedCalls: Array<{ itemId: number; templateId: string }>;
   let existingTemplates: Set<string>;
   let originalGetInstance: typeof TaskQueueManager.getInstance;
@@ -71,8 +71,13 @@ describe("collectionAiNoteCleaner (pure AI-Template mode)", function () {
     originalGetInstance = TaskQueueManager.getInstance;
     TaskQueueManager.getInstance = () =>
       ({
-        clearTasksForItems: async (itemIds: number[]) => {
-          clearedCalls.push({ itemIds });
+        clearTasksForItems: async (
+          itemIds: number[],
+          templateIds?: string[],
+        ) => {
+          clearedCalls.push(
+            templateIds !== undefined ? { itemIds, templateIds } : { itemIds },
+          );
           return itemIds.length;
         },
         addTemplateTask: async (item: Zotero.Item, templateId: string) => {
@@ -205,6 +210,9 @@ describe("collectionAiNoteCleaner (pure AI-Template mode)", function () {
       "deleteAndRegenerate",
     );
     expect(result.deletedNotes).to.equal(2);
+    expect(clearedCalls).to.deep.equal([
+      { itemIds: [1], templateIds: ["custom-tpl-1"] },
+    ]);
     expect(result.queuedCount).to.equal(1);
     expect(result.queuedTemplateCounts).to.deep.equal({
       "custom-tpl-1": 1,

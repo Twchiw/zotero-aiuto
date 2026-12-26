@@ -25,7 +25,6 @@ import {
 import { parseOpenAIResponsesText } from "./shared/openaiResponses";
 import { buildChatCompletionTokenLimit } from "./shared/outputTokens";
 import { resolveOpenAIReasoningEffort } from "./shared/reasoning";
-import { throwIfAborted } from "./shared/requestAbort";
 import { mergeRequestHeaders } from "./shared/requestHeaders";
 import { requestLLMText } from "./shared/textTransport";
 import type { LLMProviderResult } from "./types";
@@ -51,7 +50,6 @@ export class OpenAIProvider implements ILlmProvider {
     supportsText: true,
     supportsStreaming: true,
     supportsPdfBase64: true,
-    maxPdfFiles: 20,
     supportsSystemPrompt: true,
     supportedParams: [
       "temperature",

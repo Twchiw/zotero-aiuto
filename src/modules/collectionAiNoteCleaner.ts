@@ -137,11 +137,18 @@ export class CollectionAiNoteCleaner {
     action: CollectionAiNoteCleanAction,
   ): Promise<CollectionAiNoteCleanResult> {
     const manager = TaskQueueManager.getInstance();
-    let clearedTasks = 0;
-    for (const itemPlan of plan.itemPlans) {
-      if (itemPlan.templateIds.length === 0) continue;
-      clearedTasks += await manager.clearTasksForItems([itemPlan.itemId]);
-    }
+    const targetItemIds = plan.itemPlans
+      .filter((itemPlan) => itemPlan.templateIds.length > 0)
+      .map((itemPlan) => itemPlan.itemId);
+    const clearedTasks =
+      targetItemIds.length > 0
+        ? await manager.clearTasksForItems(
+            targetItemIds,
+            plan.scope.mode === "templates"
+              ? plan.scope.templateIds
+              : undefined,
+          )
+        : 0;
 
     let deletedNotes = 0;
     let failedDeletes = 0;

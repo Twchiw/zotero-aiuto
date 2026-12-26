@@ -100,7 +100,6 @@ export type LLMProviderCapabilities = {
   supportsText: boolean;
   supportsStreaming: boolean;
   supportsPdfBase64: boolean;
-  maxPdfFiles: number;
   supportsSystemPrompt: boolean;
   supportedParams: LLMProviderParam[];
 };

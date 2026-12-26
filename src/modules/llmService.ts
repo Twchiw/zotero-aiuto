@@ -271,7 +271,6 @@ export class LLMService {
       supportsText: true,
       supportsStreaming: true,
       supportsPdfBase64: true,
-      maxPdfFiles: 1,
       supportsSystemPrompt: true,
       supportedParams: ["temperature", "topP", "maxTokens", "stream"],
     };
@@ -283,7 +282,6 @@ export class LLMService {
     transport?: LLMTransportOptions,
     extra?: Partial<LLMOptions>,
   ): LLMOptions {
-    const id = endpoint.providerType.toLowerCase();
     const enableTemperature = getPref("enableTemperature") ?? false;
     const enableMaxTokens = getPref("enableMaxTokens") ?? false;
     const enableTopP = getPref("enableTopP") ?? false;

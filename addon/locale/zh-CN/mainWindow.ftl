@@ -254,7 +254,6 @@ provider-error-api-key-missing-named = { $provider } API Key 未配置
 provider-error-http-request-failed = HTTP { $status }: 请求失败
 provider-error-ollama-pdf-base64-unsupported = Ollama 原生接口不支持 PDF Base64 输入。请在 PDF 处理配置中切换为“文本提取”或“MinerU”后再使用 Ollama。
 provider-error-request-failed = { $provider } 请求失败
-provider-error-stream-unexpected-end = { $provider } 流式响应未正常结束: { $reason }
 # LLM service runtime errors
 llm-error-unknown-provider-with-list = 未知的供应商: { $provider }。可用: { $list }
 llm-error-unknown-provider = 未知的供应商: { $provider }

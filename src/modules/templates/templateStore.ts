@@ -13,7 +13,6 @@ import {
   getBuiltinProcessingTemplates,
 } from "./builtinTemplates";
 import {
-  getTemplateNoteTag,
   PROCESSING_TEMPLATE_COLLECTION_EXPORT_SCHEMA,
   PROCESSING_TEMPLATE_EXPORT_SCHEMA,
   PROCESSING_TEMPLATE_EXPORT_VERSION,

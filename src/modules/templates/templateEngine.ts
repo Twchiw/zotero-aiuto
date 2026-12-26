@@ -26,10 +26,7 @@ import {
   isDeepReadSlotDone,
   type DeepReadSlot,
 } from "../deepReadEngine";
-import {
-  LLMEndpointManager,
-  type LLMPdfProcessMode,
-} from "../llmEndpointManager";
+import { type LLMPdfProcessMode } from "../llmEndpointManager";
 import { decodeMathHtmlEntities } from "../noteMarkdown";
 import type {
   ConversationMessage,
