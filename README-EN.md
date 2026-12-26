@@ -1,66 +1,74 @@
-# Zotero Plugin: **zotero-aiuto**
+# zotero-aiuto
 
-An independent, streamlined fork of [Zotero AI Butler by Steven Jianhao Li](https://github.com/steven-jianhao-li/zotero-AI-Butler), rebuilt for **Zotero 11** around **unified multi-template AI literature processing and pipeline orchestration**. The DOI and citation below belong to the upstream project.
+A TypeScript AI literature-processing plugin for **Zotero 11**, refactored as an independent fork of [Zotero AI Butler](https://github.com/steven-jianhao-li/zotero-AI-Butler) around **unified multi-template pipelines and automated orchestration**.
 
-<!-- Badges -->
 <p>
-    <a href="https://github.com/Twchiw/zotero-aiuto/releases/latest"><img src="https://img.shields.io/github/v/release/Twchiw/zotero-aiuto" alt="Latest Release"></a>
-    <a href="https://github.com/Twchiw/zotero-aiuto/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FTwchiw%2Fzotero-aiuto%2Fdownload-stats%2Fdownloads.json" alt="Downloads"></a>
-    <a href="https://img.shields.io/badge/Zotero-11%2B-cc2936?style=flat-square"><img src="https://img.shields.io/badge/Zotero-11%2B-cc2936?style=flat-square" alt="Zotero 11+"></a>
-    <a href="https://github.com/Twchiw/zotero-aiuto/stargazers"><img src="https://img.shields.io/github/stars/Twchiw/zotero-aiuto?style=social" alt="Stars"></a>
-    <a href="https://github.com/Twchiw/zotero-aiuto/network/members"><img src="https://img.shields.io/github/forks/Twchiw/zotero-aiuto?style=social" alt="Forks"></a>
-    <a href="https://doi.org/10.5281/zenodo.20457937"><img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.20457937-blue" alt="DOI"></a>
+  <a href="https://github.com/Twchiw/zotero-aiuto/releases/latest"><img src="https://img.shields.io/github/v/release/Twchiw/zotero-aiuto" alt="Latest Release"></a>
+  <a href="https://github.com/Twchiw/zotero-aiuto/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FTwchiw%2Fzotero-aiuto%2Fdownload-stats%2Fdownloads.json" alt="Downloads"></a>
+  <a href="https://img.shields.io/badge/Zotero-11%2B-cc2936?style=flat-square"><img src="https://img.shields.io/badge/Zotero-11%2B-cc2936?style=flat-square" alt="Zotero 11+"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-blue?style=flat-square" alt="License"></a>
+  <a href="https://github.com/Twchiw/zotero-aiuto/stargazers"><img src="https://img.shields.io/github/stars/Twchiw/zotero-aiuto?style=social" alt="Stars"></a>
+  <a href="https://github.com/Twchiw/zotero-aiuto/network/members"><img src="https://img.shields.io/github/forks/Twchiw/zotero-aiuto?style=social" alt="Forks"></a>
 </p>
 
 **Language / 语言**: [简体中文](./README.md) | English
 
-> Privacy statement: This is a local, open-source third-party Zotero plugin with no proxy service. You configure your own LLM API keys; the plugin never collects, stores, or uploads your personal data, library items, or keys. All requests go directly from your machine to the providers you configure.
-
-## 📖 [Open the Documentation Wiki (Chinese)](./docs/README.md)
-
-- [🚀 Quick Start](./docs/quick-start.md)
-- [🧩 Templates & Automation](./docs/templates.md)
-- [🔑 API & Parsing Setup](./docs/api-configuration.md)
-- [🌐 Output Language](./docs/output-language.md)
-- [❓ FAQ](./docs/faq.md) · [🔧 Troubleshooting](./docs/troubleshooting.md)
-
----
-
-## Core Capabilities
-
-### 1. Unified Multi-Template Processing Pipelines
-
-Single-round summaries, chapter-by-chapter deep reads, field extraction, auto-tagging, and collection assignment all share one customizable **ProcessingTemplate** engine:
-
-- **4 editable built-in templates** (with one-click reset to defaults):
-  - **Single-Round Paper Summary**: Generates a structured Markdown note from the paper attachment and metadata.
-  - **Chapter-by-Chapter Deep Read**: Plans paper sections and analyzes each chapter sequentially, with incremental `zab:slot` checkpoint resume after interruption.
-  - **Auto Tagging & Collection Assignment**: Runs purely on metadata, abstract, existing tags, and library tag/collection trees without requiring a PDF attachment.
-  - **Metadata & Method Extraction**: Runs on metadata and abstract only, mapping JSON output back to standard Zotero fields and `Extra` keys.
-- **Composable context inputs & template variables**: Mix metadata/abstracts, standard Zotero item fields, `Extra` key-value pairs, filtered existing child notes (to consume earlier templates' outputs), item tags, full library tags, full collection hierarchy trees, and attachment full text.
-- **Rich output actions**: Write notes (custom title templates, overwrite / append / create new), write standard fields or `Extra` keys, add structured tags (reuse-first with optional creation), and assign collections (multi-collection, bounded subcollection creation under chosen roots, optional removal from inbox/source collections).
-- **4 skip condition types & force rerun**: Combine field/`Extra` non-empty, note title template/regex match, non-empty tags, and target collection membership with `OR` or `AND` logic. Unfinished `zab:slot` deep-read notes automatically resume instead of being skipped; right-click **Run Custom / Force…** bypasses skip rules on demand.
-- **JSON import/export**: Share or back up single templates or your entire template set.
-
-### 2. Ordered Multi-Template Chains & Automation
-
-- **Event-driven auto-scan & orchestration**: Automatically processes newly added items with collection whitelist/blacklist filtering and an ordered auto-run template chain. Templates for the same item execute strictly sequentially so downstream templates read notes, fields, tags, and collections just written upstream.
-- **Strict predecessor dependencies**: A `SKIPPED` upstream template does not block downstream templates; a `FAILED` upstream template blocks only downstream templates that explicitly depend on it (`BLOCKED`).
-- **Attachment-aware scheduling**: Metadata-only templates start immediately on import; attachment-dependent templates wait with backoff and optionally download missing cloud PDFs.
-- **Three ways to run**: Right-click menu (**Run Auto Template Pipeline**, **Run Custom / Force…**, or single-template shortcuts), **Batch Runner** (scan and backfill by collection tree), and background **Auto-Scan**.
-- **Dynamic library status columns**: One fixed overall status column plus optional per-template dynamic columns registered directly in the Zotero item tree.
-
-### 3. Multimodal Parsing & Multi-Provider Endpoint Routing
-
-- **7 provider integrations**: Native support for **Google Gemini**, **OpenAI Responses**, **Anthropic Claude**, **OpenAI-Compatible**, **OpenRouter**, **Volcano Ark**, and local **Ollama**, with **Priority** / **Round Robin** routing, custom JSON request headers, prompt-cache optimization, and automatic continuation on truncation.
-- **Layered overrides**: Configure defaults globally under **Models & Services** and override per template (endpoint binding, PDF processing mode, output language, reasoning effort, and generation parameters), plus per-endpoint reasoning effort and custom request headers.
-- **3 PDF modes + native EPUB & snapshots**: Choose **PDF Base64**, **Zotero 11 text extraction**, or **MinerU OCR** (official v4 or self-hosted `file-parse` / `v1` / `v4` servers with SHA-256 cached Markdown attachments), alongside native Zotero 11 EPUB and web snapshot extraction.
+> **Privacy statement**: This plugin runs locally without any proxy service and never collects, stores, or uploads your library items, notes, or API keys. All requests go directly from your machine to the model and parsing providers you configure.
 
 ![Generated note in Zotero](./assets/images/Zotero中由AI管家生成的笔记.png)
 
 ---
 
-## 🚀 Installation & Quick Start
+## Core Features
+
+### 1. Unified Multi-Template Processing Engine
+
+Single-round summaries, chapter-by-chapter deep reads, metadata extraction, auto-tagging, and collection assignment all run on one customizable `ProcessingTemplate` engine with 4 editable built-in templates (resettable to defaults):
+
+| Built-in Template                        | Inputs                                                            | Default Output                                            | Highlights                                                                                                                                                       |
+| ---------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Single-Round Paper Summary**           | Metadata, abstract, attachment full text                          | `[总结] {{title}}` Markdown note                          | MinerU image sending and note-title skip rule enabled by default                                                                                                 |
+| **Chapter-by-Chapter Deep Read**         | Metadata, abstract, attachment full text                          | `[精读] {{title}}` Markdown note                          | Plans chapters, reads each section, then runs follow-up prompts on core contribution and limitations; supports chapter confirmation dialog and `zab:slot` resume |
+| **Auto Tagging & Collection Assignment** | Metadata, abstract, existing tags, library tag & collection trees | Reuse-first tags and collection assignments               | No PDF required; parses JSON output into item tags and collections                                                                                               |
+| **Metadata & Method Extraction**         | Metadata, abstract, `shortTitle`                                  | `shortTitle` field plus `Summary` and `Method` in `Extra` | No PDF required; maps JSON output to standard fields and `Extra` keys                                                                                            |
+
+Each template is configured in three stages:
+
+- **Inputs**: Combine metadata and abstract, specific standard fields, `Extra` keys, filtered existing child notes (to consume earlier templates' results), item tags, full library tags, full collection hierarchy trees, and attachment full text.
+- **Steps & Prompts**: Chain **Single** and **Chapter Loop** steps. Chapter loops support planning preferences, chapter title templates, max chapters (1–24), context policies (full history or independent concurrent chapters), and an optional pre-run confirmation dialog (toggle, edit, merge, reorder). Prompts support variable interpolation (e.g., `{{title}}`, `{{abstract}}`, `{{previousOutput}}`, `{{steps.<id>.output}}`, `{{chapter_title_zh}}`) and per-template system prompt modes (inherit / append / override).
+- **Outputs**: Write notes (overwrite / append / create new, optional `zab:slot` resume), write standard fields or `Extra` keys (plain text or JSON mapping), add tags (reuse-first with optional creation), and assign collections (multi-collection, bounded subcollection creation, optional removal from source collections).
+- **Skip Rules & Force Rerun**: Combine 4 condition types (field/`Extra` non-empty, note title template/regex match, non-empty tags, target collection membership) with `OR` / `AND` logic. Unfinished `zab:slot` deep-read notes resume instead of being skipped. Use right-click **Run Custom / Force…** or the **Force Rerun** option in Batch Run to bypass skip rules.
+- **Import / Export**: Back up or share single templates or your entire template collection as JSON.
+
+### 2. Auto-Scan, Pipeline Orchestration & Task Queue
+
+- **Auto-Scan & Scope**: Watches newly added items across the entire library or selected collections, with configurable excluded collections.
+- **Ordered Auto-Run Pipeline**: Executes enabled templates strictly sequentially per item so downstream steps read notes, fields, tags, and collections just written upstream. With **Strict Dependencies** enabled, `SKIPPED` upstream steps do not block downstream ones; `FAILED` steps block only downstream steps that explicitly depend on them (`BLOCKED`).
+- **Scheduling & Queue Controls**: Configure batch size, batch interval, and auto-retry count. Metadata-only templates start immediately; attachment-dependent templates wait until attachments are ready and can auto-download missing cloud PDFs. The Task Queue view supports filtering, searching, aborting active tasks, copying error details, double-clicking to locate items, and **Prompt Cache hit statistics**.
+- **Entry Points & Collection Cleanup**:
+  - **Item context menu**: **Run Auto Template Pipeline**, **Run Custom / Force…**, and shortcuts for each enabled template.
+  - **Collection context menu**: **Scan & Run Templates…** and **Clear zotero-aiuto Notes in Collection** (all templates or selected templates, with optional re-queueing).
+  - **Batch Run view**: Filter and search items by collection tree, switch between the auto-run pipeline and a custom template selection, monitor completion progress, and force rerun.
+  - **Library status columns**: One fixed overall status column plus optional per-template dynamic columns registered in the Zotero item tree.
+
+### 3. Multi-Provider Routing & Three-Mode Document Parsing
+
+- **7 Provider Integrations**: Native support for **OpenAI-Compatible (Chat Completions)**, **OpenAI (Responses)**, **Google Gemini**, **Anthropic Claude**, **OpenRouter**, **Volcano Ark**, and local **Ollama**.
+- **Endpoint Routing & Resilience**: Built-in **DeepSeek Quick Setup wizard**, **Priority / Round Robin** routing across multiple endpoints, failover retries, custom JSON request headers, streaming, prompt-cache optimization, auto-continuation on truncation, model listing, connection testing, and per-endpoint `reasoningEffort`.
+- **Layered Overrides**: Set global defaults under **Models & Services**, then override per template for endpoint binding, output language, PDF parsing mode, MinerU image sending, system prompt, sampling parameters, and reasoning effort.
+- **Document Parsing (3 PDF Modes + Native EPUB & Snapshots)**:
+  - **MinerU** (default for new templates): Supports the official v4 cloud API and self-hosted servers (`file-parse` / `v1` / `v4` / `v4.1.7`). Saves parsed output as a Zotero attachment titled `MinerU Markdown` with source verification for safe reuse, sends extracted images alongside text (default cap: 20 per item), and supports configurable retries with fallback to text extraction or task stop.
+  - **Direct PDF (Base64)**: Sends the raw PDF directly to multimodal models.
+  - **Plain Text Extraction**: Uses Zotero 11's native extractor. When no PDF is attached, falls back to **EPUB → web snapshot** text extraction.
+
+### 4. Main Window & Maintenance
+
+- Single-level sidebar organizing **Task Queue**, **Batch Run**, **Templates**, **Models & Services**, **Automation & Scheduling**, **General**, and **About**.
+- Supports appearance themes (Auto / Light / Dark), Chinese and English UI (`zh-CN` / `en-US`), optional panel opening on enqueue, cleaning empty AI notes, config export/import, and resetting to defaults.
+
+---
+
+## Installation & Quick Start
 
 ### Requirements
 
@@ -74,20 +82,32 @@ Single-round summaries, chapter-by-chapter deep reads, field extraction, auto-ta
 
 ### Setup
 
-1. Click the **zotero-aiuto** toolbar button (or go to **Edit → Settings → zotero-aiuto**) to open the main window.
-2. Go to **Settings → Models & Services**, add an endpoint, and click **Test**.
-3. Right-click items in your library to run a template or open **Run Custom / Force…**, or enable **Automation & Scheduling** for hands-free processing.
+1. Click the **zotero-aiuto** toolbar button (or go to **Edit → Settings → zotero-aiuto → Open zotero-aiuto Main Window**).
+2. Open **Models & Services**, then use **Quick Setup** (DeepSeek wizard) or **Add Service** to configure an endpoint and click **Test**.
+3. To parse PDFs with MinerU, configure an official API key or self-hosted server URL under **Models & Services → Document Parsing**.
+4. Right-click items in your library to run a template or open **Run Custom / Force…**, or enable **Auto-Scan** and edit your pipeline under **Automation & Scheduling**.
 
 ---
 
-## 🛠️ Development & Build
+## Development & Build
 
 ```bash
 npm install
-npm run build        # Runs i18n checks, repo guards, esbuild bundle, and tsc --noEmit -> .scaffold/build/zotero-aiuto.xpi
-npm run test:guards  # Repository architecture and preference parity guards
+npm start                # Start local live-reload debugging
+npm run build            # Run i18n checks, repo guards, esbuild bundle, and tsc --noEmit -> .scaffold/build/zotero-aiuto.xpi
+npm run lint:check       # Prettier and ESLint checks
+npm run test:guards      # Architecture and preference parity guards
 npm run test:templates && npm run test:task-queue && npm run test:notes && npm run test:ui
 ```
+
+Additional module test scripts: `test:llm-completion`, `test:mineru`, `test:pdf`, `test:epub`, `test:headers`, and `test:i18n`.
+
+### Repository Layout
+
+- `src/`: Plugin source code (template engine in `src/modules/templates/`, providers in `src/modules/llmproviders/`, parsing & MinerU integration, task queue & auto-scan, main window & settings views in `src/modules/views/`).
+- `addon/`: Extension manifest (`manifest.json`), default preferences (`prefs.js`), Fluent locales (`locale/`), and styles.
+- `scripts/`: i18n checks, repo guards, and standalone Node test runners.
+- `test/`: Unit tests, guard tests, and Zotero host tests.
 
 ---
 
@@ -96,10 +116,12 @@ npm run test:templates && npm run test:task-queue && npm run test:notes && npm r
 Built upon the upstream [Zotero AI Butler](https://github.com/steven-jianhao-li/zotero-AI-Butler) project and its contributors, as well as [Zotero Plugin Template](https://github.com/zotero/zotero-plugin-template) and [zotero-ainote](https://github.com/BlueBlueKitty/zotero-ainote).
 
 <a href="https://contrib.rocks/image?repo=steven-jianhao-li/zotero-AI-Butler">
-  <img src="https://contrib.rocks/image?repo=steven-jianhao-li/zotero-AI-Butler" />
+  <img src="https://contrib.rocks/image?repo=steven-jianhao-li/zotero-AI-Butler" alt="Upstream Contributors" />
 </a>
 
 ## Citation (Upstream Project)
+
+The citation below belongs to the upstream **Zotero AI Butler** project:
 
 ```bibtex
 @software{li_zotero_ai_butler,
