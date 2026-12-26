@@ -1204,9 +1204,11 @@ export class PDFExtractor {
         truncatedLength: originalLength,
       };
     const limit = Math.floor(maxLength);
-    const minimum = Math.floor(limit * 0.8);
-    const prefix = text.slice(0, limit);
-    let cut = limit;
+    const suffix = limit >= 5 ? "\n\n..." : ".".repeat(Math.min(3, limit));
+    const contentLimit = limit - suffix.length;
+    const minimum = Math.floor(contentLimit * 0.8);
+    const prefix = text.slice(0, contentLimit);
+    let cut = contentLimit;
     for (const pattern of [/\n#{1,6} /g, /\n\n/g, /\n/g, /[.。]/g]) {
       let match: RegExpExecArray | null;
       let last = -1;
@@ -1220,22 +1222,37 @@ export class PDFExtractor {
       }
     }
     // Avoid sending a prefix with an open fenced code or display math block.
-    let fenceStart = -1;
+    let fence: { start: number; marker: string } | undefined;
     let mathStart = -1;
     let offset = 0;
     for (const line of text.slice(0, cut).split("\n")) {
-      if (/^ {0,3}`{3,}/.test(line)) fenceStart = fenceStart < 0 ? offset : -1;
-      else if (fenceStart < 0 && /^\s*\$\$/.test(line)) {
+      const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+      if (fence) {
+        if (
+          marker &&
+          marker[1][0] === fence.marker[0] &&
+          marker[1].length >= fence.marker.length &&
+          /^\s*$/.test(marker[2]) &&
+          (offset + line.length < cut || cut === text.length)
+        )
+          fence = undefined;
+      } else if (
+        mathStart < 0 &&
+        marker &&
+        (marker[1][0] !== "`" || !marker[2].includes("`"))
+      ) {
+        fence = { start: offset, marker: marker[1] };
+      } else if (/^\s*\$\$/.test(line)) {
         const count = (line.match(/\$\$/g) || []).length;
         if (count % 2) mathStart = mathStart < 0 ? offset : -1;
       }
       offset += line.length + 1;
     }
-    const blockStart = [fenceStart, mathStart]
+    const blockStart = [fence?.start ?? -1, mathStart]
       .filter((n) => n >= 0)
       .sort((a, b) => a - b)[0];
     if (blockStart !== undefined) cut = blockStart;
-    const result = text.slice(0, cut).trimEnd() + "\n\n...";
+    const result = text.slice(0, cut).trimEnd() + suffix;
     return {
       text: result,
       truncated: true,

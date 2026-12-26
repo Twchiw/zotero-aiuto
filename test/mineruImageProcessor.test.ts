@@ -7,6 +7,7 @@ import {
   buildMineruMultimodalParts,
   compressImageForLlm,
   inspectImageMetadata,
+  MAX_SINGLE_IMAGE_BYTES,
   stripMineruImagesToText,
 } from "../src/modules/mineruImageProcessor";
 
@@ -105,6 +106,30 @@ describe("MinerU markdown and image processing", function () {
     });
   });
 
+  it("reserves the truncation suffix and preserves tilde and longer backtick fences", function () {
+    expect(
+      PDFExtractor.truncateTextWithMeta("a".repeat(80), 35).text.length,
+    ).to.equal(35);
+    for (const [opening, inner] of [
+      ["~~~", "~~~text"],
+      ["````", "```"],
+      ["```", "```js"],
+    ]) {
+      const input =
+        "start\n" +
+        opening +
+        "\n" +
+        inner +
+        "\n" +
+        "x".repeat(80) +
+        "\n" +
+        opening;
+      const truncated = PDFExtractor.truncateTextWithMeta(input, 35);
+      expect(truncated.text).to.equal("start\n\n...");
+      expect(truncated.text.length).to.be.at.most(35);
+    }
+  });
+
   it("interleaves images, records placeholders, and ignores fenced references", async function () {
     const md =
       "start ![one](images/a%20b.png) middle ![tiny](tiny.png) ![gone](gone.png) end\n```\n![code](none.png)\n```";
@@ -147,7 +172,7 @@ describe("MinerU markdown and image processing", function () {
     const opts = {
       compressImage: async (bytes: Uint8Array, mimeType: string) => {
         calls++;
-        return { bytes, mimeType, resized: true };
+        return { bytes, mimeType, resized: true, withinLimits: true };
       },
     };
     const a = await buildMineruMultimodalParts(md, assets, opts);
@@ -172,5 +197,107 @@ describe("MinerU markdown and image processing", function () {
       },
     });
     expect(resized).to.equal(true);
+  });
+
+  it("skips oversized images if decoding fails or compressed output is still too large", async function () {
+    const large = new Uint8Array(Math.ceil(MAX_SINGLE_IMAGE_BYTES + 300000));
+    large.set(png(2048, 1024));
+    const assets = [{ relativePath: "large.png", data: large }];
+    const unavailable = await buildMineruMultimodalParts(
+      "before ![large](large.png) after",
+      assets,
+      {
+        compressImage: (bytes, mimeType, options) =>
+          compressImageForLlm(bytes, mimeType, {
+            ...options,
+            resizeImage: async () => {
+              throw new Error("no decoder");
+            },
+          }),
+      },
+    );
+    expect(unavailable.stats).to.include({
+      includedImages: 0,
+      skippedOversized: 1,
+    });
+    expect(unavailable.textOnlyFallback).to.equal(
+      "before [图片过大或压缩失败未发送: large] after",
+    );
+    const noDecoder = await compressImageForLlm(large, "image/png");
+    if (typeof globalThis.createImageBitmap === "undefined") {
+      expect(noDecoder.withinLimits).to.equal(false);
+      const noDecoderBuild = await buildMineruMultimodalParts(
+        "before ![large](large.png) after",
+        assets,
+      );
+      expect(noDecoderBuild.stats).to.include({
+        includedImages: 0,
+        skippedOversized: 1,
+      });
+      expect(noDecoderBuild.textOnlyFallback).to.equal(
+        "before [图片过大或压缩失败未发送: large] after",
+      );
+    }
+    for (const output of [large, png(2048, 1024)]) {
+      const result = await buildMineruMultimodalParts(
+        "![large](large.png)",
+        assets,
+        {
+          compressImage: (bytes, mimeType, options) =>
+            compressImageForLlm(bytes, mimeType, {
+              ...options,
+              resizeImage: async () => ({
+                bytes: output,
+                mimeType,
+                resized: true,
+              }),
+            }),
+        },
+      );
+      expect(result.stats).to.include({
+        includedImages: 0,
+        skippedOversized: 1,
+      });
+    }
+    const good = await buildMineruMultimodalParts(
+      "![large](large.png)",
+      assets,
+      {
+        compressImage: (bytes, mimeType, options) =>
+          compressImageForLlm(bytes, mimeType, {
+            ...options,
+            resizeImage: async () => ({
+              bytes: png(1536, 768),
+              mimeType,
+              resized: true,
+            }),
+          }),
+      },
+    );
+    expect(good.stats).to.include({
+      includedImages: 1,
+      resizedImages: 1,
+      skippedOversized: 0,
+    });
+  });
+
+  it("matches decoded asset paths and ignores references inside fences with nonclosing markers", async function () {
+    const md =
+      "![f](images/fig%231.png) x ![g](images/fig%3F1.png?v=2)\n~~~\n~~~text\n![hidden](missing.png)\n~~~\n```\n```js\n![hidden](missing.png)\n```";
+    const result = await buildMineruMultimodalParts(md, [
+      { relativePath: "images/fig#1.png", data: png(100, 100) },
+      { relativePath: "images/fig?1.png", data: png(100, 100) },
+    ]);
+    expect(result.stats).to.include({
+      totalReferenced: 2,
+      includedImages: 2,
+      skippedMissing: 0,
+    });
+    expect(result.parts.map((part) => part.type)).to.deep.equal([
+      "image",
+      "text",
+      "image",
+      "text",
+    ]);
   });
 });

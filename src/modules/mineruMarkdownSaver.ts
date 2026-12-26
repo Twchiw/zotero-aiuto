@@ -166,8 +166,28 @@ export class MineruMarkdownSaver {
               continue;
             }
             try {
-              const assetPath = PathUtils.join(baseDir, ...safe.split("/"));
-              if (!(await IOUtils.exists(assetPath))) {
+              const original = relativePath
+                .replace(/\\/g, "/")
+                .split("/")
+                .filter((part) => part && part !== ".")
+                .join("/");
+              const originalPath = PathUtils.join(
+                baseDir,
+                ...original.split("/"),
+              );
+              const safePath = PathUtils.join(baseDir, ...safe.split("/"));
+              let assetPath = originalPath;
+              let exists = false;
+              try {
+                exists = await IOUtils.exists(assetPath);
+              } catch {
+                /* Try the portable saved name. */
+              }
+              if (!exists && safePath !== originalPath) {
+                assetPath = safePath;
+                exists = await IOUtils.exists(assetPath);
+              }
+              if (!exists) {
                 missingAssetPaths.push(relativePath);
                 continue;
               }
@@ -476,8 +496,9 @@ export class MineruMarkdownSaver {
   }
 
   private static sanitizeRelativeAssetPath(path: string): string | null {
-    const normalized = path.replace(/\\/g, "/").replace(/^\/+/, "");
-    const parts = normalized.split("/").filter(Boolean);
+    if (/^(?:[a-z][a-z0-9+.-]*:|[\\/])/i.test(path)) return null;
+    const normalized = path.replace(/\\/g, "/");
+    const parts = normalized.split("/").filter((part) => part && part !== ".");
     if (parts.length === 0 || parts.some((part) => part === "..")) return null;
     return parts
       .map((part, index) =>

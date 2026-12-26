@@ -117,6 +117,13 @@ export function inspectImageMetadata(
 }
 
 type ImageResult = { bytes: Uint8Array; mimeType: string; resized?: boolean };
+type CompressionResult = {
+  bytes: Uint8Array;
+  mimeType: string;
+  resized: boolean;
+  withinLimits: boolean;
+  reason?: string;
+};
 type ResizeImage = (
   bytes: Uint8Array,
   mimeType: string,
@@ -126,21 +133,42 @@ export async function compressImageForLlm(
   bytes: Uint8Array,
   mimeType: string,
   options: { maxLongEdgePx?: number; resizeImage?: ResizeImage } = {},
-): Promise<ImageResult> {
+): Promise<CompressionResult> {
   const maxLongEdgePx = options.maxLongEdgePx ?? MAX_IMAGE_LONG_EDGE_PX;
   const metadata = inspectImageMetadata(bytes);
   if (
     Math.max(metadata.width || 0, metadata.height || 0) <= maxLongEdgePx &&
     bytes.length <= MAX_SINGLE_IMAGE_BYTES
   )
-    return { bytes, mimeType, resized: false };
+    return { bytes, mimeType, resized: false, withinLimits: true };
+  const failed = (reason: string): CompressionResult => ({
+    bytes,
+    mimeType,
+    resized: false,
+    withinLimits: false,
+    reason,
+  });
+  const validate = (result: ImageResult): CompressionResult => {
+    const actual = inspectImageMetadata(result.bytes);
+    const withinLimits =
+      result.bytes.length <= MAX_SINGLE_IMAGE_BYTES &&
+      Math.max(actual.width || 0, actual.height || 0) <= maxLongEdgePx;
+    return {
+      ...result,
+      resized: result.resized ?? true,
+      withinLimits,
+      ...(withinLimits ? {} : { reason: "compressed image exceeds limits" }),
+    };
+  };
   try {
     if (options.resizeImage)
-      return await options.resizeImage(bytes, mimeType, {
-        maxLongEdgePx,
-        quality: DEFAULT_JPEG_QUALITY,
-        maxBytes: MAX_SINGLE_IMAGE_BYTES,
-      });
+      return validate(
+        await options.resizeImage(bytes, mimeType, {
+          maxLongEdgePx,
+          quality: DEFAULT_JPEG_QUALITY,
+          maxBytes: MAX_SINGLE_IMAGE_BYTES,
+        }),
+      );
     const hostWindow =
       typeof Zotero !== "undefined" ? Zotero.getMainWindow?.() : undefined;
     const bitmapFactory =
@@ -149,7 +177,7 @@ export async function compressImageForLlm(
           createImageBitmap?: (blob: Blob) => Promise<ImageBitmap>;
         }
       ).createImageBitmap || hostWindow?.createImageBitmap?.bind(hostWindow);
-    if (!bitmapFactory) return { bytes, mimeType, resized: false };
+    if (!bitmapFactory) return failed("image decoder unavailable");
     const bitmap = await bitmapFactory(
       new Blob([new Uint8Array(bytes)], { type: mimeType }),
     );
@@ -167,10 +195,10 @@ export async function compressImageForLlm(
         canvas = hostWindow.document.createElement("canvas");
         canvas.width = width;
         canvas.height = height;
-      } else return { bytes, mimeType, resized: false };
+      } else return failed("canvas unavailable");
       const context = canvas.getContext("2d") as
         OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
-      if (!context) return { bytes, mimeType, resized: false };
+      if (!context) return failed("canvas context unavailable");
       context.drawImage(bitmap, 0, 0, width, height);
       let blob: Blob | null = null;
       for (let quality = DEFAULT_JPEG_QUALITY; quality >= 0.2; quality -= 0.1) {
@@ -187,17 +215,17 @@ export async function compressImageForLlm(
               );
         if (blob && blob.size <= MAX_SINGLE_IMAGE_BYTES) break;
       }
-      if (!blob) return { bytes, mimeType, resized: false };
-      return {
+      if (!blob) return failed("image encoding failed");
+      return validate({
         bytes: new Uint8Array(await blob.arrayBuffer()),
         mimeType: "image/jpeg",
         resized: true,
-      };
+      });
     } finally {
       bitmap.close();
     }
   } catch {
-    return { bytes, mimeType, resized: false };
+    return failed("image compression failed");
   }
 }
 
@@ -211,6 +239,7 @@ export type MineruMultimodalBuildResult = {
     skippedTiny: number;
     skippedMissing: number;
     skippedOverLimit: number;
+    skippedOversized: number;
     resizedImages: number;
   };
 };
@@ -224,9 +253,12 @@ type BuildOptions = {
     bytes: Uint8Array,
     mimeType: string,
     options: { maxLongEdgePx?: number },
-  ) => Promise<ImageResult>;
+  ) => Promise<CompressionResult>;
 };
-function normalizePath(value: string): string {
+function normalizeAssetPath(value: string): string {
+  return value.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "");
+}
+function normalizeUrlPath(value: string): string {
   let path = value
     .trim()
     .replace(/^<|>$/g, "")
@@ -237,7 +269,7 @@ function normalizePath(value: string): string {
   } catch {
     /* Keep malformed escapes literal. */
   }
-  return path.replace(/^(?:\.\/|\/)+/, "");
+  return normalizeAssetPath(path);
 }
 function base64(bytes: Uint8Array): string {
   let binary = "";
@@ -272,6 +304,7 @@ export async function buildMineruMultimodalParts(
     skippedTiny: 0,
     skippedMissing: 0,
     skippedOverLimit: 0,
+    skippedOversized: 0,
     resizedImages: 0,
   };
   if (options.includeImages === false)
@@ -282,7 +315,7 @@ export async function buildMineruMultimodalParts(
       stats,
     };
   const assetMap = new Map(
-    assets.map((asset) => [normalizePath(asset.relativePath), asset]),
+    assets.map((asset) => [normalizeAssetPath(asset.relativePath), asset]),
   );
   type Ref = {
     start: number;
@@ -298,7 +331,11 @@ export async function buildMineruMultimodalParts(
     const marker = line.match(/^ {0,3}(`{3,}|~{3,})/);
     if (marker) {
       if (!fence) fence = marker[1];
-      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length)
+      else if (
+        marker[1][0] === fence[0] &&
+        marker[1].length >= fence.length &&
+        /^\s*$/.test(line.slice(marker[0].length))
+      )
         fence = undefined;
       offset += line.length;
       continue;
@@ -307,7 +344,7 @@ export async function buildMineruMultimodalParts(
       for (const match of line.matchAll(/!\[([^\]]*)\]\(([^)]+)\)/g)) {
         const raw = match[2].trim().replace(/^<|>$/g, "");
         if (/^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(raw)) continue;
-        const asset = assetMap.get(normalizePath(raw));
+        const asset = assetMap.get(normalizeUrlPath(raw));
         const meta =
           asset && inspectImageMetadata(asset.data, asset.relativePath);
         const minimum = options.minDimensionPx ?? MIN_IMAGE_DIMENSION_PX;
@@ -368,6 +405,11 @@ export async function buildMineruMultimodalParts(
         mimeType,
         { maxLongEdgePx: options.maxLongEdgePx },
       );
+      if (!result.withinLimits) {
+        stats.skippedOversized++;
+        addText(`[图片过大或压缩失败未发送: ${ref.label}]`);
+        continue;
+      }
       parts.push({
         type: "image",
         mimeType: result.mimeType,

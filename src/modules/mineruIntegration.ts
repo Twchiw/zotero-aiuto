@@ -1050,9 +1050,15 @@ export class MineruClient {
       }
       const withoutQuery = raw.split(/[?#]/)[0];
       try {
-        paths.add(decodeURIComponent(withoutQuery));
+        paths.add(
+          decodeURIComponent(withoutQuery)
+            .replace(/\\/g, "/")
+            .replace(/^(?:\.\/|\/)+/, ""),
+        );
       } catch (_error) {
-        paths.add(withoutQuery);
+        paths.add(
+          withoutQuery.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, ""),
+        );
       }
     }
     return paths;
@@ -1062,7 +1068,9 @@ export class MineruClient {
     zip: JSZip,
     relativePath: string,
   ): JSZip.JSZipObject | null {
-    const normalized = relativePath.replace(/\\/g, "/").replace(/^\/+/, "");
+    const normalized = relativePath
+      .replace(/\\/g, "/")
+      .replace(/^(?:\.\/|\/)+/, "");
     const files = Object.values(zip.files).filter(
       (file) => !file.dir && !file.name.includes("__MACOSX"),
     );

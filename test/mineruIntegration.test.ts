@@ -3,6 +3,7 @@ import JSZip from "jszip";
 import { MineruClient } from "../src/modules/mineruIntegration";
 import { getMineruServiceConfig } from "../src/modules/mineruConfig";
 import { PDFExtractor } from "../src/modules/pdfExtractor";
+import { buildMineruMultimodalParts } from "../src/modules/mineruImageProcessor";
 import {
   MineruMarkdownSaver,
   type MineruMarkdownAsset,
@@ -1582,5 +1583,60 @@ describe("MinerU service selection and extraction", function () {
     expect(requests).to.have.length(0);
     expect(readCalls).to.include("/storage/7/images/present.png");
     expect(readCalls).not.to.include("/storage/7/images/missing.png");
+  });
+
+  it("loads encoded hash and question mark image paths from zip and local cache", async function () {
+    for (const unsafe of [
+      "../x.png",
+      "images/../x.png",
+      "/x.png",
+      "C:\\x.png",
+    ]) {
+      expect(
+        (MineruMarkdownSaver as any).sanitizeRelativeAssetPath(unsafe),
+      ).to.equal(null);
+    }
+    const md = "![f](images/fig%231.png) and ![g](images/fig%3F1.png?v=2)";
+    const names = ["images/fig#1.png", "images/fig?1.png"];
+    const zip = new JSZip();
+    for (const name of names) zip.file(`document/auto/${name}`, imageBytes);
+    const zipped = await (MineruClient as any).extractMarkdownAssets(zip, md);
+    expect(
+      zipped.map((asset: MineruMarkdownAsset) => asset.relativePath),
+    ).to.deep.equal(names);
+    const { files, pdf } = attachmentFixture();
+    MineruMarkdownSaver.readCachedDocument = readCache;
+    const digest = await MineruMarkdownSaver.digestBytes(new Uint8Array([1]));
+    const marked = `<!-- zotero-aiuto:mineru:v3:0:2:${digest} -->\n<!-- zotero-aiuto:assets:%5B%5D -->\n${md}`;
+    files.set("/storage/7/result.md", new TextEncoder().encode(marked));
+    for (const name of names) files.set(`/storage/7/${name}`, imageBytes);
+    (globals.IOUtils as any).read = async (path: string) =>
+      path === "/paper.pdf" ? new Uint8Array([1]) : files.get(path);
+    const attachment = {
+      id: 7,
+      getField: () => "[zotero-aiuto] MinerU Markdown: Paper.md",
+      getTags: () => [{ tag: "AI-MinerU-Markdown" }],
+      getFilePathAsync: async () => "/storage/7/result.md",
+    };
+    (globals.Zotero as any).Items = { getAsync: async () => attachment };
+    const item = {
+      id: 1,
+      getField: () => "Paper",
+      getAttachments: () => [7],
+    } as unknown as Zotero.Item;
+    PDFExtractor.getAllPdfAttachments = async () => [pdf];
+    const cached = await MineruMarkdownSaver.readCachedDocument(item, pdf);
+    expect(cached?.assets.map((asset) => asset.relativePath)).to.deep.equal(
+      names,
+    );
+    for (const assets of [zipped, cached!.assets]) {
+      const result = await buildMineruMultimodalParts(md, assets);
+      expect(result.stats).to.include({ includedImages: 2, skippedMissing: 0 });
+      expect(result.parts.map((part) => part.type)).to.deep.equal([
+        "image",
+        "text",
+        "image",
+      ]);
+    }
   });
 });
