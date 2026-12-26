@@ -566,4 +566,56 @@ describe("AutoScanManager (Phase 4A)", function () {
         prevPrefsGet;
     }
   });
+
+  it("re-reads enabled auto-run templates before enqueueing pending attachment suffix (P1-9)", async function () {
+    const scanner = AutoScanManager.getInstance();
+    scanner.stop();
+    try {
+      // Case 1: enters pendingParents, then user clears autoRunTemplateOrder -> attachment ready -> must NOT enqueue
+      enqueued = [];
+      hasAttachment = false;
+      includeCols = [10];
+      createPaper(50, [10]);
+      await scanner.handleCandidateItem(50);
+      expect(enqueued).to.have.length(1);
+      expect(enqueued[0].entries.map((e) => e.templateId)).to.deep.equal([
+        "tpl-meta",
+      ]);
+      expect(scanner.getPendingParentIds()).to.include(50);
+
+      enqueued = [];
+      TemplateStore.getAutoRunTemplateOrder = () => [];
+      hasAttachment = true;
+      await scanner.handleCandidateItem(50);
+      expect(enqueued).to.have.length(0);
+      expect(scanner.getPendingParentIds()).to.not.include(50);
+
+      // Case 2: enters pendingParents with [tpl-summary, tpl-post], user disables tpl-summary -> only tpl-post enqueues
+      enqueued = [];
+      hasAttachment = false;
+      TemplateStore.getAutoRunTemplateOrder = () => [
+        { templateId: "tpl-meta", enabled: true },
+        { templateId: "tpl-summary", enabled: true },
+        { templateId: "tpl-post", enabled: true },
+      ];
+      createPaper(51, [10]);
+      await scanner.handleCandidateItem(51);
+      expect(scanner.getPendingParentIds()).to.include(51);
+
+      enqueued = [];
+      TemplateStore.getAutoRunTemplateOrder = () => [
+        { templateId: "tpl-meta", enabled: true },
+        { templateId: "tpl-summary", enabled: false },
+        { templateId: "tpl-post", enabled: true },
+      ];
+      hasAttachment = true;
+      await scanner.handleCandidateItem(51);
+      expect(enqueued).to.have.length(1);
+      expect(enqueued[0].entries.map((e) => e.templateId)).to.deep.equal([
+        "tpl-post",
+      ]);
+    } finally {
+      scanner.stop();
+    }
+  });
 });

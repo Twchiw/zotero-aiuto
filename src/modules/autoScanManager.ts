@@ -681,6 +681,15 @@ export class AutoScanManager {
     this.scheduleAttachmentRetry(state, gen);
   }
 
+  private filterCurrentlyEnabledEntries(
+    entries: TemplatePipelineEntry[],
+  ): TemplatePipelineEntry[] {
+    const currentResolved = this.getResolvedAutoRunTemplates();
+    if (currentResolved.length === 0) return [];
+    const enabledIds = new Set(currentResolved.map((r) => r.template.id));
+    return entries.filter((entry) => enabledIds.has(entry.templateId));
+  }
+
   private async tryEnqueueAttachmentSuffix(
     item: Zotero.Item,
     state: PendingParentState,
@@ -697,18 +706,27 @@ export class AutoScanManager {
       this.clearItemState(item.id);
       return;
     }
+    if (this.filterCurrentlyEnabledEntries(state.entries).length === 0) {
+      this.clearItemState(item.id);
+      return;
+    }
 
     const attachmentReady = await this.hasUsableAnalyzableAttachment(item);
     if (!isStillActive()) return;
 
     if (attachmentReady) {
+      const activeEntries = this.filterCurrentlyEnabledEntries(state.entries);
+      if (activeEntries.length === 0) {
+        this.clearItemState(item.id);
+        return;
+      }
       this.pendingParents.delete(item.id);
       this.clearRetryTimer(item.id);
       this.clearPrefixCleanupTimer(item.id);
       this.dispatchedPrefixRuns.delete(item.id);
       const tqm = TaskQueueManager.getInstance();
-      if (!this.hasActiveAutoTasks(item.id, state.entries)) {
-        await tqm.addTemplatePipeline(item, state.entries, {
+      if (!this.hasActiveAutoTasks(item.id, activeEntries)) {
+        await tqm.addTemplatePipeline(item, activeEntries, {
           source: "auto",
           pipelineRunId: state.pipelineRunId,
         });
