@@ -1207,14 +1207,16 @@ export class PDFExtractor {
     const suffix = limit >= 5 ? "\n\n..." : ".".repeat(Math.min(3, limit));
     const contentLimit = limit - suffix.length;
     const minimum = Math.floor(contentLimit * 0.8);
-    const prefix = text.slice(0, contentLimit);
+    // Include the boundary itself so a newline immediately after a complete
+    // block can be selected without cutting the closing line off.
+    const prefix = text.slice(0, contentLimit + 2);
     let cut = contentLimit;
     for (const pattern of [/\n#{1,6} /g, /\n\n/g, /\n/g, /[.。]/g]) {
       let match: RegExpExecArray | null;
       let last = -1;
       while ((match = pattern.exec(prefix))) {
         const position = match.index + (pattern.source === "[.。]" ? 1 : 0);
-        if (position >= minimum) last = position;
+        if (position >= minimum && position <= contentLimit) last = position;
       }
       if (last >= 0) {
         cut = last;
@@ -1233,7 +1235,9 @@ export class PDFExtractor {
           marker[1][0] === fence.marker[0] &&
           marker[1].length >= fence.marker.length &&
           /^\s*$/.test(marker[2]) &&
-          (offset + line.length < cut || cut === text.length)
+          (offset + line.length < cut ||
+            text[cut] === "\n" ||
+            cut === text.length)
         )
           fence = undefined;
       } else if (
@@ -1244,7 +1248,11 @@ export class PDFExtractor {
         fence = { start: offset, marker: marker[1] };
       } else if (/^\s*\$\$/.test(line)) {
         const count = (line.match(/\$\$/g) || []).length;
-        if (count % 2) mathStart = mathStart < 0 ? offset : -1;
+        if (count % 2) {
+          if (mathStart < 0) mathStart = offset;
+          else if (offset + line.length < cut || text[cut] === "\n")
+            mathStart = -1;
+        }
       }
       offset += line.length + 1;
     }

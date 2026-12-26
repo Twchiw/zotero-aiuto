@@ -11,6 +11,12 @@ export const MAX_IMAGE_LONG_EDGE_PX = 1536;
 export const DEFAULT_MAX_MINERU_IMAGES = 20;
 export const MAX_SINGLE_IMAGE_BYTES = 3.5 * 1024 * 1024;
 export const DEFAULT_JPEG_QUALITY = 0.85;
+export const SUPPORTED_LLM_IMAGE_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
 
 export function getConfiguredMineruMaxImages(): number {
   try {
@@ -33,6 +39,8 @@ export function inspectImageMetadata(
   const u24le = (i: number) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
   const u32be = (i: number) =>
     b[i] * 0x1000000 + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3];
+  const i32le = (i: number) =>
+    b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24);
   const str = (i: number, n: number) =>
     String.fromCharCode(...b.slice(i, i + n));
   if (
@@ -44,6 +52,12 @@ export function inspectImageMetadata(
     return { mimeType: "image/png", width: u32be(16), height: u32be(20) };
   if (b.length >= 10 && (str(0, 6) === "GIF87a" || str(0, 6) === "GIF89a"))
     return { mimeType: "image/gif", width: u16le(6), height: u16le(8) };
+  if (b.length >= 26 && b[0] === 0x42 && b[1] === 0x4d)
+    return {
+      mimeType: "image/bmp",
+      width: Math.abs(i32le(18)),
+      height: Math.abs(i32le(22)),
+    };
   if (b.length >= 12 && str(0, 4) === "RIFF" && str(8, 4) === "WEBP") {
     const kind = str(12, 4);
     if (kind === "VP8X" && b.length >= 30)
@@ -111,6 +125,7 @@ export function inspectImageMetadata(
           jpeg: "image/jpeg",
           gif: "image/gif",
           webp: "image/webp",
+          bmp: "image/bmp",
         } as Record<string, string>
       )[extension || ""] || "application/octet-stream",
   };
@@ -137,7 +152,13 @@ export async function compressImageForLlm(
   const maxLongEdgePx = options.maxLongEdgePx ?? MAX_IMAGE_LONG_EDGE_PX;
   const metadata = inspectImageMetadata(bytes);
   if (
-    Math.max(metadata.width || 0, metadata.height || 0) <= maxLongEdgePx &&
+    SUPPORTED_LLM_IMAGE_MIMES.has(mimeType) &&
+    metadata.mimeType === mimeType &&
+    metadata.width !== undefined &&
+    metadata.height !== undefined &&
+    metadata.width > 0 &&
+    metadata.height > 0 &&
+    Math.max(metadata.width, metadata.height) <= maxLongEdgePx &&
     bytes.length <= MAX_SINGLE_IMAGE_BYTES
   )
     return { bytes, mimeType, resized: false, withinLimits: true };
@@ -151,8 +172,14 @@ export async function compressImageForLlm(
   const validate = (result: ImageResult): CompressionResult => {
     const actual = inspectImageMetadata(result.bytes);
     const withinLimits =
+      SUPPORTED_LLM_IMAGE_MIMES.has(result.mimeType) &&
+      actual.mimeType === result.mimeType &&
+      actual.width !== undefined &&
+      actual.height !== undefined &&
+      actual.width > 0 &&
+      actual.height > 0 &&
       result.bytes.length <= MAX_SINGLE_IMAGE_BYTES &&
-      Math.max(actual.width || 0, actual.height || 0) <= maxLongEdgePx;
+      Math.max(actual.width, actual.height) <= maxLongEdgePx;
     return {
       ...result,
       resized: result.resized ?? true,

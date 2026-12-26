@@ -132,6 +132,29 @@ function extractionHost() {
   };
 }
 
+test("truncation keeps a closed fence at the cut and removes open blocks", () => {
+  const { extractor } = extractionHost();
+  const closed = `Intro\n\n~~~\n${"code line ".repeat(9)}\n~~~`;
+  const input = `${closed}\n\nTail paragraph ${"continues ".repeat(20)}`;
+  const limit = closed.length + 5;
+  const result = extractor.truncateTextWithMeta(input, limit);
+  assert.equal(result.text, `${closed}\n\n...`);
+  assert.ok(result.text.length <= limit);
+
+  for (const marker of ["~~~", "$$"]) {
+    const open = `Intro\n\n${marker}\n${"code line ".repeat(20)}`;
+    const truncated = extractor.truncateTextWithMeta(open, 122);
+    assert.equal(truncated.text, "Intro\n\n...");
+    assert.ok(truncated.text.length <= 122);
+  }
+  const partial = `Intro\n\n~~~\n${"x".repeat(90)}\n~~~extra\n${"y".repeat(50)}`;
+  const partialLimit = partial.indexOf("~~~extra") + 3 + 5;
+  assert.equal(
+    extractor.truncateTextWithMeta(partial, partialLimit).text,
+    "Intro\n\n...",
+  );
+});
+
 test("warm text returns without reindexing", async () => {
   const host = extractionHost();
   host.files.set(host.cachePath, "Existing text");

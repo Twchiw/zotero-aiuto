@@ -20,6 +20,15 @@ function png(width: number, height: number): Uint8Array {
   return bytes;
 }
 
+function bmp(width: number, height: number): Uint8Array {
+  const bytes = new Uint8Array(26);
+  bytes.set([0x42, 0x4d]);
+  const view = new DataView(bytes.buffer);
+  view.setInt32(18, width, true);
+  view.setInt32(22, height, true);
+  return bytes;
+}
+
 describe("MinerU markdown and image processing", function () {
   it("preserves line structure and markdown indentation", function () {
     expect(PDFExtractor.cleanText("a  b\r\nc\td\r\n\r\n\r\ne")).to.equal(
@@ -61,6 +70,14 @@ describe("MinerU markdown and image processing", function () {
   });
 
   it("reads PNG, GIF, JPEG and all WebP headers", function () {
+    expect(inspectImageMetadata(bmp(2048, -64))).to.deep.equal({
+      mimeType: "image/bmp",
+      width: 2048,
+      height: 64,
+    });
+    expect(
+      inspectImageMetadata(new Uint8Array(), "image.bmp").mimeType,
+    ).to.equal("image/bmp");
     expect(inspectImageMetadata(png(321, 123))).to.deep.equal({
       mimeType: "image/png",
       width: 321,
@@ -160,6 +177,55 @@ describe("MinerU markdown and image processing", function () {
       (await buildMineruMultimodalParts(md, [], { includeImages: false }))
         .parts,
     ).to.deep.equal([{ type: "text", text: md }]);
+  });
+
+  it("rejects unknown or unsupported images unless transcoding produces a valid image", async function () {
+    for (const [path, data] of [
+      ["large.bmp", bmp(2048, 64)],
+      ["unknown.bin", new Uint8Array([1, 2, 3, 4])],
+    ] as const) {
+      const result = await buildMineruMultimodalParts(
+        `before ![picture](${path}) after`,
+        [{ relativePath: path, data }],
+      );
+      expect(result.stats).to.include({
+        includedImages: 0,
+        skippedOversized: 1,
+      });
+      expect(result.parts).to.deep.equal([
+        {
+          type: "text",
+          text: "before [图片过大或压缩失败未发送: picture] after",
+        },
+      ]);
+    }
+    const jpeg = new Uint8Array([255, 216, 255, 192, 0, 7, 8, 0, 64, 0, 128]);
+    const result = await buildMineruMultimodalParts(
+      "before ![picture](large.bmp) after",
+      [{ relativePath: "large.bmp", data: bmp(2048, 64) }],
+      {
+        compressImage: (bytes, mimeType, options) =>
+          compressImageForLlm(bytes, mimeType, {
+            ...options,
+            resizeImage: async () => ({ bytes: jpeg, mimeType: "image/jpeg" }),
+          }),
+      },
+    );
+    expect(result.stats).to.include({ includedImages: 1, resizedImages: 1 });
+    expect(result.parts[1]).to.include({
+      type: "image",
+      mimeType: "image/jpeg",
+    });
+    for (const invalid of [
+      { bytes: bmp(100, 100), mimeType: "image/bmp" },
+      { bytes: new Uint8Array([255, 216]), mimeType: "image/jpeg" },
+      { bytes: png(100, 100), mimeType: "image/jpeg" },
+    ]) {
+      const compressed = await compressImageForLlm(bmp(2048, 64), "image/bmp", {
+        resizeImage: async () => invalid,
+      });
+      expect(compressed.withinLimits).to.equal(false);
+    }
   });
 
   it("uniformly samples images deterministically and invokes compression", async function () {
