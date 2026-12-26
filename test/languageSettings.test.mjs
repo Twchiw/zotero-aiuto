@@ -141,12 +141,6 @@ function settingsFixture(initialPrefs) {
   const prompts = load("utils/prompts", {
     "./prefs": preferences,
     "./locale": locale,
-    "../defaults/prompts/deep-read.json": JSON.parse(
-      readFileSync(
-        new URL("../src/defaults/prompts/deep-read.json", import.meta.url),
-        "utf8",
-      ),
-    ),
   });
   const queue = {
     tasks: ["pending"],
@@ -180,9 +174,6 @@ function settingsFixture(initialPrefs) {
     "../../../utils/modelDefaults.json": {},
     "../../../utils/outputLanguage": load("utils/outputLanguage", {
       "./prefs": preferences,
-    }),
-    "../../../utils/promptLanguageSelect": load("utils/promptLanguageSelect", {
-      "./prompts": prompts,
     }),
     "../ui/components": components,
     "../ui/icons": icons,

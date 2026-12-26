@@ -52,8 +52,6 @@ jobs:
         run: npm run test:pdf
       - name: Check EPUB extraction and compatibility
         run: npm run test:epub
-      - name: Check renderer-matched KaTeX assets
-        run: npm run test:katex-assets
       - name: Check LLM completion, providers, and request headers
         run: npm run test:llm-completion
       - name: Check MinerU integration

@@ -783,19 +783,6 @@ const MIGRATED_FORBIDDEN_TEXT = [
     ],
   },
   {
-    file: "src/modules/imageClient.ts",
-    texts: [
-      "Downloaded file is not a supported image",
-      "Image download succeeded, but the response could not be identified as PNG, JPEG, WebP, or GIF.",
-      "Empty image URL",
-      'res?.status || "Unknown"',
-    ],
-  },
-  {
-    file: "src/modules/imageNoteGenerator.ts",
-    texts: ["Unsupported generated image content type:"],
-  },
-  {
     file: "src/modules/taskQueue.ts",
     texts: [
       "AI artifact already exists; skipped",
@@ -830,9 +817,6 @@ const ENCODING_SCAN_ROOTS = [
   "doc",
 ];
 const IGNORE_FILES = [
-  /markmap-bundle\.js$/,
-  /katex/i,
-  /mathjax/i,
   /utils[\\/]prompts\.ts$/,
   /utils[\\/]locale\.ts$/,
   /scripts[\\/]check-i18n\.mjs$/,
@@ -1178,16 +1162,7 @@ function collectReferencedLocaleKeys(file, rel) {
   );
   const hasLocalTranslationHelper =
     /function\s+t\s*\(\s*key\s*:\s*(?:FluentMessageId|string)\b/.test(source);
-  const localeFunctions = new Set([
-    "getString",
-    "getLocaleID",
-    "localizeText",
-    "localizeTitle",
-    "localizePlaceholder",
-    "localizeLabel",
-    "localizeTooltip",
-    "localizeAttribute",
-  ]);
+  const localeFunctions = new Set(["getString"]);
 
   function lineOf(node) {
     return sourceFile.getLineAndCharacterOfPosition(node.getStart()).line + 1;
@@ -1248,16 +1223,6 @@ function collectReferencedLocaleKeys(file, rel) {
 
   function localeOptionsArg(name, node) {
     if (name === "getString" || name === "t") return node.arguments[1];
-    if (name === "localizeAttribute") return node.arguments[3];
-    if (
-      name === "localizeText" ||
-      name === "localizeTitle" ||
-      name === "localizePlaceholder" ||
-      name === "localizeLabel" ||
-      name === "localizeTooltip"
-    ) {
-      return node.arguments[2];
-    }
     return undefined;
   }
 
@@ -1377,11 +1342,9 @@ function collectReferencedLocaleKeys(file, rel) {
 
       if (localeFunctions.has(name) || isLocalTranslationHelper) {
         const keyArg =
-          name === "getString" || name === "getLocaleID" || name === "t"
+          name === "getString" || name === "t"
             ? node.arguments[0]
-            : name === "localizeAttribute"
-              ? node.arguments[2]
-              : node.arguments[1];
+            : node.arguments[1];
         if (keyArg && ts.isTemplateExpression(keyArg)) {
           failed = true;
           console.error(

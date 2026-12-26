@@ -1,7 +1,6 @@
 import modelDefaults from "./src/utils/modelDefaults.json";
 import { defineConfig } from "zotero-plugin-scaffold";
 import pkg from "./package.json";
-import { bundleKatexAssets } from "./scripts/bundle-katex-assets.mjs";
 
 export default defineConfig({
   source: ["src", "addon"],
@@ -14,11 +13,6 @@ export default defineConfig({
     "https://github.com/{{owner}}/{{repo}}/releases/download/v{{version}}/{{xpiName}}.xpi",
 
   build: {
-    hooks: {
-      "build:bundle": async (context) => {
-        await bundleKatexAssets(context.dist);
-      },
-    },
     assets: ["addon/**/*.*"],
     define: {
       ...pkg.config,

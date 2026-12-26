@@ -5,17 +5,7 @@
 import { config } from "../../package.json";
 import { FluentMessageId } from "../../typings/i10n";
 
-export {
-  initLocale,
-  getString,
-  getLocaleID,
-  localizeText,
-  localizeTitle,
-  localizePlaceholder,
-  localizeLabel,
-  localizeTooltip,
-  localizeAttribute,
-};
+export { initLocale, getString };
 
 type LocaleArgs = Record<string, unknown>;
 type LocaleOptions = { branch?: string | undefined; args?: LocaleArgs };
@@ -87,59 +77,4 @@ function _getString(
     return rawId;
   }
   return pattern.value || rawId;
-}
-
-function getLocaleID(id: FluentMessageId | string) {
-  return config.addonRef + "-" + id;
-}
-
-function localizeText(
-  element: Element | null | undefined,
-  id: FluentMessageId | string,
-  options?: LocaleOptions,
-) {
-  if (element) element.textContent = getString(id, options || {});
-}
-
-function localizeTitle(
-  element: Element | null | undefined,
-  id: FluentMessageId | string,
-  options?: LocaleOptions,
-) {
-  if (element) element.setAttribute("title", getString(id, options || {}));
-}
-
-function localizePlaceholder(
-  element: Element | null | undefined,
-  id: FluentMessageId | string,
-  options?: LocaleOptions,
-) {
-  if (element) {
-    element.setAttribute("placeholder", getString(id, options || {}));
-  }
-}
-
-function localizeLabel(
-  element: Element | null | undefined,
-  id: FluentMessageId | string,
-  options?: LocaleOptions,
-) {
-  localizeAttribute(element, "label", id, options);
-}
-
-function localizeTooltip(
-  element: Element | null | undefined,
-  id: FluentMessageId | string,
-  options?: LocaleOptions,
-) {
-  localizeAttribute(element, "tooltiptext", id, options);
-}
-
-function localizeAttribute(
-  element: Element | null | undefined,
-  attribute: string,
-  id: FluentMessageId | string,
-  options?: LocaleOptions,
-) {
-  if (element) element.setAttribute(attribute, getString(id, options || {}));
 }

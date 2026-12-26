@@ -76,7 +76,7 @@ describe("output language control", function () {
     expect(again[1].content).to.equal(next[1].content);
   });
 
-  it("respects explicit opt-out and machine-readable tasks", function () {
+  it("respects explicit opt-out", function () {
     const prompt = "return json";
     const context = { language: "简体中文" };
     expect(
@@ -85,15 +85,6 @@ describe("output language control", function () {
         skipOutputLanguage: true,
       }),
     ).to.equal(prompt);
-    expect(
-      applyOutputLanguageToPrompt(prompt, {
-        ...context,
-        task: "image-summary",
-      }),
-    ).to.equal(prompt);
-    expect(
-      applyOutputLanguageToPrompt(prompt, { ...context, task: "table" }),
-    ).to.contain("<output-language>");
     const conversation = [{ role: "user" as const, content: "plan" }];
     expect(
       applyOutputLanguageToConversation(conversation, {
@@ -103,9 +94,9 @@ describe("output language control", function () {
     ).to.equal("plan");
   });
 
-  it("covers summary, table, literature review, mindmap and chat tasks", function () {
+  it("covers task prompts and chat", function () {
     const base = { language: "English" };
-    for (const task of ["summary", "table", "literature-review", "mindmap"]) {
+    for (const task of ["summary", "literature-review", "mindmap"]) {
       expect(
         applyOutputLanguageToPrompt("task prompt", { ...base, task }),
       ).to.contain("<output-language>");

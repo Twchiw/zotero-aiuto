@@ -1,50 +1,7 @@
-/* zotero-aiuto Output Window Base & KaTeX Protection Styles */
+/* zotero-aiuto Output Window Base Styles */
 
 #zotero-aiuto-main-window,
 #zotero-aiuto-window-scaffold,
 #view-container {
   box-sizing: border-box;
-}
-
-/* KaTeX: do not inherit word-break / overflow-wrap (breaks math glyphs) */
-.katex,
-.katex *,
-.katex-display,
-.katex-inline,
-.katex-scroll-container {
-  overflow-wrap: normal !important;
-  word-break: normal !important;
-  color: inherit;
-}
-
-.katex .base {
-  white-space: nowrap !important;
-}
-
-.katex-display {
-  display: block;
-  text-align: center;
-  white-space: normal !important;
-  margin: 0.5em 0;
-  max-width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-.katex-inline {
-  display: inline;
-  white-space: nowrap;
-  max-width: 100%;
-}
-
-.katex-scroll-container {
-  width: 100%;
-  max-width: 100%;
-  overflow-x: auto;
-  overflow-y: visible;
-}
-
-.katex-error {
-  color: var(--ai-danger-fg, #c62828);
-  background: transparent;
 }

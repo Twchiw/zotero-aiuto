@@ -46,22 +46,19 @@
     "test:i18n": "node ./scripts/check-i18n.mjs",
     "test:pdf": "node --test test/pdfExtractionRecovery.test.mjs",
     "test:epub": "node --test test/epubExtraction.test.mjs",
-    "test:katex-assets": "node --test test/katexAssets.test.mjs",
     "test:templates": "node ./scripts/test-templates.mjs"
   },
   "dependencies": {
-    "@fluent/bundle": "^0.19.1",
     "jszip": "^3.10.1",
-    "katex": "^0.18.1",
     "marked": "^18.0.7",
     "zotero-plugin-toolkit": "^5.2.0"
   },
   "devDependencies": {
+    "@fluent/bundle": "^0.19.1",
     "@types/chai": "^5.2.3",
     "@types/mocha": "^10.0.10",
     "@types/node": "^26.1.1",
     "@zotero-plugin/eslint-config": "^0.6.10",
-    "adm-zip": "^0.6.1",
     "chai": "^6.2.2",
     "esbuild": "^0.28.2",
     "eslint": "^10.8.0",

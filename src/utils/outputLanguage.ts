@@ -1,20 +1,18 @@
 /**
  * 输出语言（Output Language）控制
  *
- * 一个用户可见的设置项同时控制所有 AI 输出的语言：AI 总结、AI 精读、
- * 表格填充/综述、文献综述、思维导图与侧边栏对话。
+ * 用户设置的目标语言统一约束 AI 生成内容。
  *
  * 设计要点：
  * 1. 目标语言由用户自由填写（"简体中文" / "English" / "日本語" ...），
  *    留空即完全不做干预，行为与未启用该功能时一致。
  * 2. 指令包含通用学术翻译和语言保真规范。
- * 3. 注入点集中在 LLMService 的两条终点（generate / chat），因此新增任务
- *    自动继承该设置；机器可读任务（如 image-summary）显式跳过。
+ * 3. 注入点集中在 LLMService 的 generate / chat 请求。
  *
  * @module outputLanguage
  */
 
-import { getPref, setPref } from "./prefs";
+import { getPref } from "./prefs";
 
 /** 注入上下文：任务类型、显式跳过标记，以及可选的语言覆盖 */
 export type OutputLanguageContext = {
@@ -41,12 +39,6 @@ export const OUTPUT_LANGUAGE_PREF_KEY = "outputLanguage" as const;
 export const OUTPUT_LANGUAGE_TAG = "output-language";
 /** 目标语言字段长度上限，防止异常输入污染提示词 */
 export const OUTPUT_LANGUAGE_MAX_LENGTH = 48;
-
-/**
- * 输出必须是机器可解析数据的任务，不能注入自然语言改写要求。
- * - image-summary：运行结果需要被下游图像生成器按结构解析
- */
-export const MACHINE_READABLE_TASKS: readonly string[] = ["image-summary"];
 
 const GENERAL_PROFILE: DomainProfile = {
   zhRole: "学术文献",
@@ -88,17 +80,9 @@ export function getOutputLanguage(): string {
   }
 }
 
-/** 写入目标语言偏好，返回规范化后的值 */
-export function setOutputLanguage(value: unknown): string {
-  const normalized = normalizeOutputLanguage(value);
-  setPref(OUTPUT_LANGUAGE_PREF_KEY, normalized);
-  return normalized;
-}
-
 function buildChineseDirective(
   language: string,
   profile: DomainProfile,
-  table: boolean,
 ): string {
   const rules = profile.zhRules
     .map((rule, index) => `${index + 1}. ${rule}`)
@@ -114,9 +98,7 @@ function buildChineseDirective(
     rules,
     "",
     "三、翻译与写作要求",
-    table
-      ? `1. 仅用${language}填写内容单元格。逐字保留模板的表头、列顺序和第一列的条目名称（包括追加条目），按原顺序填写每个条目。`
-      : `1. 最终答案必须全部使用${language}书写，即使论文原文、提示词或上文使用其他语言。`,
+    `1. 最终答案必须全部使用${language}书写，即使论文原文、提示词或上文使用其他语言。`,
     "2. 忠实于原文：不得增删事实、篡改结论或加入原文没有的观点；任务要求的分析、总结与评价除外。",
     `3. 符合${language}的学术表达习惯，避免逐字直译与机器翻译腔；同一术语全文统一。`,
     "4. 结构对齐原文：保留标题层级、列表、表格、图表题注、编号与脚注。",
@@ -130,7 +112,6 @@ function buildChineseDirective(
 function buildEnglishDirective(
   language: string,
   profile: DomainProfile,
-  table: boolean,
 ): string {
   const rules = profile.enRules
     .map((rule, index) => `${index + 1}. ${rule}`)
@@ -146,9 +127,7 @@ function buildEnglishDirective(
     rules,
     "",
     "3. Translation and writing rules",
-    table
-      ? `1. Write only the cell values in ${language}. Copy column headers and first-column row keys (including appended keys) verbatim. Preserve column and row order and fill every requested row.`
-      : `1. Write the entire final answer in ${language}, even if the paper, the prompt or earlier context is in another language.`,
+    `1. Write the entire final answer in ${language}, even if the paper, the prompt or earlier context is in another language.`,
     "2. Stay faithful: never add or drop facts, bend conclusions or introduce claims absent from the source; analysis the task explicitly requests is exempt.",
     `3. Follow ${language} academic style; avoid word-for-word translation and machine-translation phrasing; keep one consistent rendering per term.`,
     "4. Mirror the source structure: heading levels, lists, tables, figure/table captions, numbering and footnotes.",
@@ -162,16 +141,13 @@ function buildEnglishDirective(
 /**
  * 生成注入用的输出语言指令块；目标语言为空时返回空字符串。
  */
-export function buildOutputLanguageDirective(
-  language?: string,
-  task?: string,
-): string {
+export function buildOutputLanguageDirective(language?: string): string {
   const target = normalizeOutputLanguage(language ?? getOutputLanguage());
   if (!target) return "";
   const profile = GENERAL_PROFILE;
   const body = ZH_LANGUAGE_PATTERN.test(target)
-    ? buildChineseDirective(target, profile, task === "table")
-    : buildEnglishDirective(target, profile, task === "table");
+    ? buildChineseDirective(target, profile)
+    : buildEnglishDirective(target, profile);
   return `<${OUTPUT_LANGUAGE_TAG}>\n${body}\n</${OUTPUT_LANGUAGE_TAG}>`;
 }
 
@@ -188,10 +164,6 @@ export function shouldApplyOutputLanguage(
   context?: OutputLanguageContext,
 ): boolean {
   if (context?.skipOutputLanguage) return false;
-  const task = String(context?.task || "")
-    .trim()
-    .toLowerCase();
-  if (task && MACHINE_READABLE_TASKS.includes(task)) return false;
   return Boolean(resolveOutputLanguage(context));
 }
 
@@ -205,7 +177,6 @@ export function applyOutputLanguageToPrompt(
   if (prompt.includes(`<${OUTPUT_LANGUAGE_TAG}>`)) return prompt;
   const directive = buildOutputLanguageDirective(
     resolveOutputLanguage(context),
-    context?.task,
   );
   return directive ? `${prompt}\n\n${directive}` : prompt;
 }
@@ -222,7 +193,6 @@ export function applyOutputLanguageToConversation<T extends ChatMessage>(
   if (!shouldApplyOutputLanguage(context)) return conversation;
   const directive = buildOutputLanguageDirective(
     resolveOutputLanguage(context),
-    context?.task,
   );
   if (!directive) return conversation;
   let injected = false;

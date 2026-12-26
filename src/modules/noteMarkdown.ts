@@ -1,5 +1,4 @@
 import { marked } from "marked";
-import katex from "katex";
 
 type ProtectedFormula = {
   content: string;
@@ -86,12 +85,6 @@ export function stripMathDelimiters(content: string): string {
     trimmed = trimmed.slice(1, -1).trim();
   }
   return trimmed;
-}
-
-export function normalizeLatexForKatex(content: string): string {
-  return decodeMathHtmlEntities(stripMathDelimiters(content))
-    .replace(/</g, "\\langle ")
-    .replace(/>/g, " \\rangle");
 }
 
 export function zoteroNoteMathHtml(content: string, isBlock: boolean): string {
@@ -209,144 +202,4 @@ function normalizeMarkdownBlockBoundaries(markdown: string): string {
   return markdown
     .replace(/^(#{1,6}\s+[^\n]+)\n(?=\S)/gm, "$1\n\n")
     .replace(/\n{3,}/g, "\n\n");
-}
-
-const DISPLAY_MATH_ENVIRONMENTS =
-  "equation\\*?|align\\*?|gather\\*?|multline\\*?|eqnarray\\*?";
-
-function protectDisplayCode(markdown: string): {
-  text: string;
-  codeBlocks: string[];
-} {
-  const codeBlocks: string[] = [];
-  const protect = (match: string): string => {
-    const placeholder = `ZOTEROAIUTOCODEBLOCK${codeBlocks.length}END`;
-    codeBlocks.push(match);
-    return placeholder;
-  };
-  const text = markdown
-    .replace(/```[\s\S]*?```/g, protect)
-    .replace(/`[^`\n]+`/g, protect);
-  return { text, codeBlocks };
-}
-
-function prepareDisplayMathContent(raw: string): string {
-  const withBreaks = String(raw ?? "")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/?p>/gi, "\n");
-  return normalizeLatexForKatex(withBreaks).replace(
-    /^\s*\\displaystyle\s+/,
-    "",
-  );
-}
-
-function renderKatexHtml(content: string, isBlock: boolean): string {
-  const options = {
-    throwOnError: false,
-    displayMode: isBlock,
-    output: "html" as const,
-    trust: true,
-    strict: false as const,
-  };
-  let rendered = katex.renderToString(content, options);
-  // Models sometimes double-escape commands (\\frac). Retry once unescaped.
-  if (rendered.includes("katex-error") && /\\\\[a-zA-Z]+/.test(content)) {
-    const retry = katex.renderToString(content.replace(/\\\\/g, "\\"), options);
-    if (!retry.includes("katex-error")) rendered = retry;
-  }
-  return rendered;
-}
-
-/**
- * Convert Markdown into display HTML for plugin UI surfaces, including KaTeX
- * rendering for LaTeX formulas.
- */
-export function markdownToDisplayHtml(markdown: string): string {
-  const formulas: ProtectedFormula[] = [];
-  const protectedCode = protectDisplayCode(
-    stripInvalidXmlChars(String(markdown ?? "")).replace(/\r\n?/g, "\n"),
-  );
-  let html = protectedCode.text;
-
-  html = html.replace(/\$\$\$([\s\S]*?)\$\$\$/g, (_match, formula: string) => {
-    return `$$${formula.trim()}$$`;
-  });
-  html = html.replace(/\\\\([()[\]])/g, "\\$1");
-
-  const pushFormula = (content: string, isBlock: boolean): string => {
-    const placeholder = `ZOTERO_AIUTO_FORMULA_${isBlock ? "BLOCK" : "INLINE"}_${formulas.length}_END`;
-    formulas.push({ content: String(content || "").trim(), isBlock });
-    return placeholder;
-  };
-
-  html = html.replace(/\\\[([\s\S]*?)\\\]/g, (_match, formula: string) =>
-    pushFormula(formula, true),
-  );
-  html = html.replace(/\$\$([\s\S]*?)\$\$/g, (_match, formula: string) =>
-    pushFormula(formula, true),
-  );
-  html = html.replace(
-    new RegExp(
-      `\\\\begin\\{(${DISPLAY_MATH_ENVIRONMENTS})\\}([\\s\\S]*?)\\\\end\\{\\1\\}`,
-      "g",
-    ),
-    (match) => pushFormula(match, true),
-  );
-  html = html.replace(/\\\(([\s\S]*?)\\\)/g, (_match, formula: string) =>
-    pushFormula(formula, false),
-  );
-  html = html.replace(
-    /(^|[^$])\$(?!\$)((?:\\\$|[^$\n])+?)\$(?!\$)/g,
-    (_match, prefix: string, formula: string) =>
-      `${prefix}${pushFormula(formula, false)}`,
-  );
-
-  html = html.replace(
-    /ZOTEROAIUTOCODEBLOCK(\d+)END/g,
-    (_match, index: string) =>
-      protectedCode.codeBlocks[parseInt(index, 10)] ?? _match,
-  );
-
-  marked.setOptions({
-    breaks: true,
-    gfm: true,
-  });
-
-  try {
-    html = marked.parse(html) as string;
-  } catch {
-    html = `<p>${escapeHtml(html)}</p>`;
-  }
-
-  const renderFormula = (_match: string, _type: string, index: string) => {
-    const formulaData = formulas[parseInt(index, 10)];
-    if (!formulaData) return _match;
-
-    const content = prepareDisplayMathContent(formulaData.content);
-    if (!content) return "";
-    const isBlock = formulaData.isBlock || requiresDisplayMath(content);
-    try {
-      const rendered = renderKatexHtml(content, isBlock);
-      if (isBlock) {
-        return `<div class="katex-scroll-container">${rendered}</div>`;
-      }
-      return `<span class="katex-inline">${rendered}</span>`;
-    } catch {
-      const escapedContent = escapeHtml(content);
-      if (isBlock) {
-        return `<pre class="math-fallback">$$${escapedContent}$$</pre>`;
-      }
-      return `<code class="math-fallback">$${escapedContent}$</code>`;
-    }
-  };
-
-  html = html.replace(
-    /<p>\s*ZOTERO_AIUTO_FORMULA_BLOCK_(\d+)_END\s*<\/p>/g,
-    (match, index) => renderFormula(match, "BLOCK", index),
-  );
-
-  return html.replace(
-    /ZOTERO_AIUTO_FORMULA_(BLOCK|INLINE)_(\d+)_END/g,
-    renderFormula,
-  );
 }
