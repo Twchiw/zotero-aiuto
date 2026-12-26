@@ -1,9 +1,12 @@
 ﻿import { expect } from "chai";
 import {
   DEFAULT_DEEP_READ_CHAPTER_LIMIT,
+  DEFAULT_SYSTEM_ROLE_PROMPT,
   MAX_DEEP_READ_CHAPTER_LIMIT,
+  SYSTEM_ROLE_PROMPT,
   buildUserMessage,
   clampDeepReadChapterLimit,
+  getGlobalSystemPrompt,
   parseChapterStructureResult,
 } from "../src/utils/prompts";
 import {
@@ -260,6 +263,17 @@ describe("chapter structure parsing and deep-read slot helpers", function () {
       expect(buildUserMessage("Plan chapters.", "   \n\t  ")).to.equal(
         "Plan chapters.",
       );
+    });
+
+    it("places <Paper> before prompt and resolves global system prompt safely", function () {
+      expect(buildUserMessage("Summarize.", "Paper body")).to.equal(
+        "<Paper>\nPaper body\n</Paper>\n\nSummarize.",
+      );
+      expect(buildUserMessage("", "Paper body")).to.equal(
+        "<Paper>\nPaper body\n</Paper>",
+      );
+      expect(SYSTEM_ROLE_PROMPT).to.equal(DEFAULT_SYSTEM_ROLE_PROMPT);
+      expect(getGlobalSystemPrompt()).to.equal(DEFAULT_SYSTEM_ROLE_PROMPT);
     });
   });
 });

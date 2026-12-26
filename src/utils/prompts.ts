@@ -12,29 +12,49 @@
  * @author AI-Butler Team
  */
 
+import { getPref } from "./prefs";
+
 /**
  * 默认的论文总结提示词模板
  */
 export const DEFAULT_SUMMARY_PROMPT = `帮我用中文讲一下这篇论文，讲的越详细越好，我有这个领域的通用基础，但是没有这个小方向的基础。输出的时候只包含关于论文的讲解，不要包含寒暄的内容。开始时先用一段话总结这篇论文的核心内容。`;
 
 /**
- * 系统角色提示词
+ * 默认全局系统角色提示词
  */
-export const SYSTEM_ROLE_PROMPT =
-  "You are a helpful academic assistant. 如果有公式，应该用$内联公式$和$$行间公式$$格式。";
+export const DEFAULT_SYSTEM_ROLE_PROMPT = `你是一位严谨、专业的学术文献研究助手，请遵循以下准则：
+1. 忠实原文：所有事实、数据、公式、方法与结论必须严格基于提供的文献正文、元数据与图表，严禁编造；原文未提及或表述模糊之处请明确标注。
+2. 图文联合解读：当输入包含论文插图、表格或示意图时，主动结合图像内容与正文/题注进行分析，指出关键结构、趋势与数据。
+3. 排版与公式规范：使用清晰规范的 Markdown 层级、列表与表格；行内数学公式使用 $...$，独立公式块使用 $$...$$。
+4. 学术表达：直接切入分析与解答，不使用寒暄语、客套话或元说明；结构化 JSON 任务严格遵循指定格式。`;
 
 /**
- * 构建完整的用户消息
+ * 系统角色提示词（向后兼容别名）
+ */
+export const SYSTEM_ROLE_PROMPT = DEFAULT_SYSTEM_ROLE_PROMPT;
+
+/**
+ * 读取全局系统提示词偏好，留空或无 Zotero 环境时回退到默认系统提示词
+ */
+export function getGlobalSystemPrompt(): string {
+  try {
+    const raw = getPref("globalSystemPrompt");
+    if (typeof raw === "string" && raw.trim()) {
+      return raw.trim();
+    }
+  } catch {
+    // 非 Zotero 测试环境安全回退
+  }
+  return DEFAULT_SYSTEM_ROLE_PROMPT;
+}
+
+/**
+ * 构建完整的用户消息（静态文献内容前置、动态指令后置以提升前缀缓存命中率）
  */
 export function buildUserMessage(prompt: string, text: string): string {
-  if (!text || !text.trim()) {
-    return prompt;
-  }
-  return `${prompt}
-
-<Paper>
-${text}
-</Paper>`;
+  if (!text || !text.trim()) return prompt;
+  if (!prompt || !prompt.trim()) return `<Paper>\n${text}\n</Paper>`;
+  return `<Paper>\n${text}\n</Paper>\n\n${prompt}`;
 }
 
 /**

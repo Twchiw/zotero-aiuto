@@ -4,7 +4,9 @@ import {
   applyOutputLanguageToConversation,
   applyOutputLanguageToPrompt,
   buildOutputLanguageDirective,
+  mergeSystemPromptWithOutputLanguage,
   normalizeOutputLanguage,
+  resolveOutputLanguageDirective,
 } from "../src/utils/outputLanguage";
 
 // 刻意不替换全局 Zotero：套件运行在真实 Zotero 进程内，在模块作用域改写
@@ -119,5 +121,25 @@ describe("output language control", function () {
         { language: "" },
       )[0].content,
     ).to.equal("keep");
+  });
+
+  it("exposes resolveOutputLanguageDirective and idempotent mergeSystemPromptWithOutputLanguage", function () {
+    expect(resolveOutputLanguageDirective({ language: "" })).to.equal("");
+    expect(
+      resolveOutputLanguageDirective({
+        language: "English",
+        skipOutputLanguage: true,
+      }),
+    ).to.equal("");
+    const directive = resolveOutputLanguageDirective({ language: "English" });
+    expect(directive).to.contain("<output-language>");
+    const merged = mergeSystemPromptWithOutputLanguage("System base", {
+      language: "English",
+    });
+    expect(merged).to.contain("System base");
+    expect(merged).to.contain("<output-language>");
+    expect(
+      mergeSystemPromptWithOutputLanguage(merged, { language: "English" }),
+    ).to.equal(merged);
   });
 });

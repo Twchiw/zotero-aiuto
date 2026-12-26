@@ -167,6 +167,27 @@ export function shouldApplyOutputLanguage(
   return Boolean(resolveOutputLanguage(context));
 }
 
+/** 解析本次请求应注入的输出语言指令；不需要注入时返回空字符串 */
+export function resolveOutputLanguageDirective(
+  context?: OutputLanguageContext,
+): string {
+  if (!shouldApplyOutputLanguage(context)) return "";
+  return buildOutputLanguageDirective(resolveOutputLanguage(context));
+}
+
+/** 将输出语言指令幂等地追加到系统提示词末尾 */
+export function mergeSystemPromptWithOutputLanguage(
+  systemPrompt: string,
+  context?: OutputLanguageContext,
+): string {
+  const base = typeof systemPrompt === "string" ? systemPrompt.trim() : "";
+  if (!shouldApplyOutputLanguage(context)) return base;
+  if (base.includes(`<${OUTPUT_LANGUAGE_TAG}>`)) return base;
+  const directive = resolveOutputLanguageDirective(context);
+  if (!directive) return base;
+  return base ? `${base}\n\n${directive}` : directive;
+}
+
 /** 给单轮提示词追加输出语言规则（幂等） */
 export function applyOutputLanguageToPrompt(
   prompt: string,
