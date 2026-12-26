@@ -1356,13 +1356,26 @@ export class LLMService {
       };
     }
 
+    if (input.isBase64) {
+      return {
+        content: input.content,
+        isBase64: true,
+        warnings,
+      };
+    }
+
+    const cleaned = input.preserveFormatting
+      ? PDFExtractor.cleanMarkdownText(input.content)
+      : PDFExtractor.cleanText(input.content);
+    const truncated = PDFExtractor.truncateTextWithMeta(cleaned);
+    if (truncated.truncated) {
+      warnings.push(
+        `Document text truncated at boundary (${truncated.originalLength} -> ${truncated.truncatedLength} chars).`,
+      );
+    }
     return {
-      content: input.isBase64
-        ? input.content
-        : input.preserveFormatting
-          ? PDFExtractor.truncateText(input.content)
-          : this.normalizeText(input.content),
-      isBase64: input.isBase64,
+      content: truncated.text,
+      isBase64: false,
       warnings,
     };
   }

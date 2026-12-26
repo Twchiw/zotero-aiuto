@@ -237,7 +237,7 @@ function normalizePath(value: string): string {
   } catch {
     /* Keep malformed escapes literal. */
   }
-  return path.replace(/^(\.\/)+/, "");
+  return path.replace(/^(?:\.\/|\/)+/, "");
 }
 function base64(bytes: Uint8Array): string {
   let binary = "";
@@ -306,7 +306,7 @@ export async function buildMineruMultimodalParts(
     if (!fence)
       for (const match of line.matchAll(/!\[([^\]]*)\]\(([^)]+)\)/g)) {
         const raw = match[2].trim().replace(/^<|>$/g, "");
-        if (/^(?:[a-z][a-z0-9+.-]*:|#|\/)/i.test(raw)) continue;
+        if (/^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(raw)) continue;
         const asset = assetMap.get(normalizePath(raw));
         const meta =
           asset && inspectImageMetadata(asset.data, asset.relativePath);
