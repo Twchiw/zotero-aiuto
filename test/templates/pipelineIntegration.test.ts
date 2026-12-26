@@ -9,7 +9,10 @@ import {
   TaskStatus,
   type TaskItem,
 } from "../../src/modules/taskQueue";
-import { executeTemplate } from "../../src/modules/templates/templateEngine";
+import {
+  executeTemplate,
+  isTemplateCompatibleWithExistingGroup,
+} from "../../src/modules/templates/templateEngine";
 import { TemplateStore } from "../../src/modules/templates/templateStore";
 import {
   getTemplateNoteTag,
@@ -2176,6 +2179,495 @@ describe("end-to-end cross-template pipeline integration", function () {
                 expect(req.body).to.not.include("SAFE_PUBLIC_NOTE_TEXT");
               }
             }
+          }
+
+          // Wave 10 P2-1: direct comparison of pdfMode and sendMineruImages when rejoining an existing fulltext group
+          const fulltextGroup = {
+            endpointGroupKey: "ep-b",
+            hasExplicitBoundPeers: true,
+            hasSharedFulltext: true,
+            sharedPdfMode: "mineru" as const,
+            sharedSendMineruImages: true,
+            sharedInputs: {
+              metadataAndAbstract: true,
+              itemFields: [],
+              extraKeys: [],
+              itemTags: false,
+              libraryAllTags: false,
+              libraryAllCollections: false,
+              attachmentFulltext: true,
+            },
+          };
+          const makeFulltextTpl = (
+            pdfModeOverride: "mineru" | "text",
+            sendMineruImages: boolean,
+          ): ProcessingTemplate => ({
+            id: `tpl-compat-${pdfModeOverride}-${sendMineruImages}`,
+            name: "Compat",
+            enabled: true,
+            pdfModeOverride,
+            sendMineruImages,
+            inputs: { ...fulltextGroup.sharedInputs },
+            skipRules: { enabled: false, logic: "OR", conditions: [] },
+            steps: [],
+            finalActions: [],
+          });
+          expect(
+            isTemplateCompatibleWithExistingGroup(
+              makeFulltextTpl("text", true),
+              fulltextGroup,
+            ),
+          ).to.equal(false);
+          expect(
+            isTemplateCompatibleWithExistingGroup(
+              makeFulltextTpl("mineru", false),
+              fulltextGroup,
+            ),
+          ).to.equal(false);
+          expect(
+            isTemplateCompatibleWithExistingGroup(
+              makeFulltextTpl("mineru", true),
+              fulltextGroup,
+            ),
+          ).to.equal(true);
+        }
+
+        // Case G (Wave 10 P0-1): roundRobin retry picking B group must detach from B's private inputs when slot note locks back to A
+        {
+          setPref("taskQueue", "[]");
+          setPref("maxRetries", "1");
+          setPref("maxApiSwitchCount", "2");
+          setPref("llmRoutingStrategy", "roundRobin");
+          setPref("llmRoundRobinCursor", "ep-a");
+          createdSlotNotes.length = 0;
+
+          const bOnlyNote = {
+            id: 813,
+            deleted: false,
+            getNote: () => "<h1>B-ONLY</h1><p>PRIVATE_B_NOTE</p>",
+            getTags: () => [],
+          };
+          const itemRR = {
+            ...item,
+            id: 222,
+            key: "ITEM222",
+            getField: (f: string) => (f === "title" ? "RR Retry Paper" : ""),
+            getTags: () => [{ tag: "SECRET_TAG_FOR_B_ONLY", type: 0 }],
+            getNotes: () => [811, 813, ...createdSlotNotes.map((n) => n.id)],
+          } as unknown as Zotero.Item;
+          zot.Items = {
+            get: (id: number) =>
+              id === 222
+                ? itemRR
+                : id === 811
+                  ? privateNote
+                  : id === 813
+                    ? bOnlyNote
+                    : createdSlotNotes.find((n) => n.id === id),
+            getAsync: async (id: number) =>
+              id === 222
+                ? itemRR
+                : id === 811
+                  ? privateNote
+                  : id === 813
+                    ? bOnlyNote
+                    : createdSlotNotes.find((n) => n.id === id) || null,
+          };
+
+          const recorded: Array<{ url: string; body: string }> = [];
+          let epACalls = 0;
+          zot.HTTP = {
+            request: async (
+              _method: string,
+              url: string,
+              opts: { body?: string },
+            ) => {
+              recorded.push({ url, body: String(opts?.body || "") });
+              if (url.includes("ep-a.example")) {
+                epACalls += 1;
+                if (epACalls === 1) {
+                  return {
+                    status: 200,
+                    response: JSON.stringify({
+                      choices: [
+                        {
+                          message: {
+                            content: JSON.stringify({
+                              chapters: [
+                                {
+                                  id: "c1",
+                                  chapter_title_zh: "章1",
+                                  chapter_title_en: "Ch 1",
+                                },
+                                {
+                                  id: "c2",
+                                  chapter_title_zh: "章2",
+                                  chapter_title_en: "Ch 2",
+                                },
+                              ],
+                            }),
+                          },
+                          finish_reason: "stop",
+                        },
+                      ],
+                    }),
+                  };
+                }
+                if (epACalls === 2) {
+                  return {
+                    status: 200,
+                    response: JSON.stringify({
+                      choices: [
+                        {
+                          message: {
+                            content:
+                              "Ch1 summary mentioning SECRET_FULLTEXT_BODY_FOR_EP_A",
+                          },
+                          finish_reason: "stop",
+                        },
+                      ],
+                    }),
+                  };
+                }
+                throw Object.assign(new Error("HTTP 401: A down"), {
+                  status: 401,
+                  xmlhttp: { status: 401, responseText: "unauthorized" },
+                });
+              }
+              return {
+                status: 200,
+                response: JSON.stringify({
+                  choices: [
+                    { message: { content: "from-b" }, finish_reason: "stop" },
+                  ],
+                }),
+              };
+            },
+          };
+
+          const tplGlobalRR: ProcessingTemplate = {
+            id: "tpl-p01-rr-global",
+            name: "Global RR Deep",
+            enabled: true,
+            inputs: {
+              metadataAndAbstract: true,
+              itemFields: [],
+              extraKeys: [],
+              itemTags: false,
+              libraryAllTags: false,
+              libraryAllCollections: false,
+              attachmentFulltext: false,
+            },
+            skipRules: { enabled: false, logic: "OR", conditions: [] },
+            steps: [
+              {
+                id: "ch",
+                name: "Chapters",
+                mode: "chapter_loop",
+                includeInMergedOutput: true,
+                promptTemplate: "Read {{chapter_title_zh}}",
+                chapterConfig: {
+                  maxChapters: 6,
+                  contextPolicy: "full_history",
+                },
+              },
+            ],
+            finalActions: [
+              {
+                type: "writeNote",
+                titleTemplate: "[精读-RR] {{title}}",
+                writeMode: "overwrite",
+                contentSource: "merged",
+                enableSlotResume: true,
+              },
+            ],
+          };
+          const tplExplicitBRR: ProcessingTemplate = {
+            id: "tpl-p01-rr-explicit-b",
+            name: "Explicit B RR",
+            enabled: true,
+            endpointId: "ep-b",
+            inputs: {
+              metadataAndAbstract: true,
+              itemFields: [],
+              extraKeys: [],
+              existingNotes: {
+                enabled: true,
+                titlePattern: "^B-ONLY$",
+                matchMode: "regex",
+              },
+              itemTags: true,
+              libraryAllTags: false,
+              libraryAllCollections: false,
+              attachmentFulltext: false,
+            },
+            skipRules: { enabled: false, logic: "OR", conditions: [] },
+            steps: [
+              {
+                id: "s1",
+                name: "S1",
+                mode: "single",
+                includeInMergedOutput: true,
+                promptTemplate: "B only {{existingNotes}} {{itemTags}}",
+              },
+            ],
+            finalActions: [],
+          };
+          TemplateStore.saveTemplate(tplGlobalRR);
+          TemplateStore.saveTemplate(tplExplicitA);
+          TemplateStore.saveTemplate(tplExplicitBRR);
+
+          const QueueCtor =
+            TaskQueueManager as unknown as new () => TaskQueueManager & {
+              isRunning: boolean;
+              pipelineGroupContexts: Map<string, unknown>;
+              executeNextBatch(): Promise<void>;
+            };
+          const manager = new QueueCtor();
+          manager.start = () => {
+            manager.isRunning = true;
+          };
+
+          const [rrTaskId] = await manager.addTemplatePipeline(
+            itemRR,
+            [
+              { templateId: tplGlobalRR.id },
+              {
+                templateId: tplExplicitA.id,
+                dependsOnTemplateIds: [tplGlobalRR.id],
+              },
+              {
+                templateId: tplExplicitBRR.id,
+                dependsOnTemplateIds: [tplGlobalRR.id],
+              },
+            ],
+            { pipelineRunId: "p01-rr-retry-run" },
+          );
+          manager.stop();
+          await manager.executeNextBatch();
+
+          expect(manager.getTask(rrTaskId)?.status).to.equal(TaskStatus.FAILED);
+          expect(manager.pipelineGroupContexts.size).to.equal(0);
+
+          const beforeRetryCount = recorded.length;
+          await manager.retryTask(rrTaskId);
+          manager.stop();
+          await manager.executeNextBatch();
+
+          const retryRequests = recorded.slice(beforeRetryCount);
+          expect(retryRequests.length).to.be.greaterThan(0);
+          for (const req of retryRequests) {
+            // Retry stays strictly on A and must NEVER carry B-group private notes or tags
+            expect(req.url).to.include("ep-a.example");
+            expect(req.body).to.not.include("PRIVATE_B_NOTE");
+            expect(req.body).to.not.include("SECRET_TAG_FOR_B_ONLY");
+          }
+        }
+
+        // Case H (Wave 10 P0-2): Re-binding template from A to B must NOT read restricted A skeleton via existingNotes
+        {
+          setPref("taskQueue", "[]");
+          setPref("maxRetries", "1");
+          setPref("maxApiSwitchCount", "2");
+          setPref("llmRoutingStrategy", "priority");
+          createdSlotNotes.length = 0;
+
+          const itemRebind = {
+            ...item,
+            id: 223,
+            key: "ITEM223",
+            getField: (f: string) => (f === "title" ? "Rebind Paper" : ""),
+            getNotes: () => [811, ...createdSlotNotes.map((n) => n.id)],
+          } as unknown as Zotero.Item;
+          zot.Items = {
+            get: (id: number) =>
+              id === 223
+                ? itemRebind
+                : id === 811
+                  ? privateNote
+                  : createdSlotNotes.find((n) => n.id === id),
+            getAsync: async (id: number) =>
+              id === 223
+                ? itemRebind
+                : id === 811
+                  ? privateNote
+                  : createdSlotNotes.find((n) => n.id === id) || null,
+          };
+
+          const recorded: Array<{ url: string; body: string }> = [];
+          let epACalls = 0;
+          zot.HTTP = {
+            request: async (
+              _method: string,
+              url: string,
+              opts: { body?: string },
+            ) => {
+              const body = String(opts?.body || "");
+              recorded.push({ url, body });
+              if (url.includes("ep-a.example")) {
+                epACalls += 1;
+                if (epACalls === 1) {
+                  return {
+                    status: 200,
+                    response: JSON.stringify({
+                      choices: [
+                        {
+                          message: {
+                            content: JSON.stringify({
+                              chapters: [
+                                {
+                                  id: "c1",
+                                  chapter_title_zh: "章1",
+                                  chapter_title_en: "Ch 1",
+                                },
+                                {
+                                  id: "c2",
+                                  chapter_title_zh: "章2",
+                                  chapter_title_en: "Ch 2",
+                                },
+                              ],
+                            }),
+                          },
+                          finish_reason: "stop",
+                        },
+                      ],
+                    }),
+                  };
+                }
+                if (epACalls === 2) {
+                  return {
+                    status: 200,
+                    response: JSON.stringify({
+                      choices: [
+                        {
+                          message: {
+                            content:
+                              "Ch1 summary mentioning ULTRA_PRIVATE_NOTE_TEXT",
+                          },
+                          finish_reason: "stop",
+                        },
+                      ],
+                    }),
+                  };
+                }
+                throw Object.assign(new Error("HTTP 401: A down"), {
+                  status: 401,
+                  xmlhttp: { status: 401, responseText: "unauthorized" },
+                });
+              }
+              const text =
+                body.includes("JSON") || body.includes("chapters")
+                  ? JSON.stringify({
+                      chapters: [
+                        {
+                          id: "c1",
+                          chapter_title_zh: "安全重建章1",
+                          chapter_title_en: "Safe Ch 1",
+                        },
+                      ],
+                    })
+                  : "safe B chapter output";
+              return {
+                status: 200,
+                response: JSON.stringify({
+                  choices: [
+                    { message: { content: text }, finish_reason: "stop" },
+                  ],
+                }),
+              };
+            },
+          };
+
+          const tplRebind: ProcessingTemplate = {
+            id: "tpl-p02-rebind-notes",
+            name: "Rebind Notes Deep",
+            enabled: true,
+            inputs: {
+              metadataAndAbstract: true,
+              itemFields: [],
+              extraKeys: [],
+              existingNotes: {
+                enabled: true,
+                titlePattern: "精读-Rebind",
+                matchMode: "template",
+              },
+              itemTags: false,
+              libraryAllTags: false,
+              libraryAllCollections: false,
+              attachmentFulltext: false,
+            },
+            skipRules: { enabled: false, logic: "OR", conditions: [] },
+            steps: [
+              {
+                id: "ch",
+                name: "Chapters",
+                mode: "chapter_loop",
+                includeInMergedOutput: true,
+                promptTemplate: "Read {{chapter_title_zh}} {{existingNotes}}",
+                chapterConfig: {
+                  maxChapters: 6,
+                  contextPolicy: "full_history",
+                },
+              },
+            ],
+            finalActions: [
+              {
+                type: "writeNote",
+                titleTemplate: "[精读-Rebind] {{title}}",
+                writeMode: "overwrite",
+                contentSource: "merged",
+                enableSlotResume: true,
+              },
+            ],
+          };
+          TemplateStore.saveTemplate(tplRebind);
+          TemplateStore.saveTemplate(tplExplicitA);
+
+          const QueueCtor =
+            TaskQueueManager as unknown as new () => TaskQueueManager & {
+              isRunning: boolean;
+              executeNextBatch(): Promise<void>;
+            };
+          const manager = new QueueCtor();
+          manager.start = () => {
+            manager.isRunning = true;
+          };
+
+          const [rebindTaskId] = await manager.addTemplatePipeline(
+            itemRebind,
+            [
+              { templateId: tplRebind.id },
+              {
+                templateId: tplExplicitA.id,
+                dependsOnTemplateIds: [tplRebind.id],
+              },
+            ],
+            { pipelineRunId: "p02-rebind-run" },
+          );
+          manager.stop();
+          await manager.executeNextBatch();
+          expect(manager.getTask(rebindTaskId)?.status).to.equal(
+            TaskStatus.FAILED,
+          );
+          expect(createdSlotNotes).to.have.lengthOf(1);
+          expect(createdSlotNotes[0].html).to.include("restrictedEndpointId");
+
+          // Re-bind template explicitly to ep-b and retry -> B must NEVER receive A's restricted skeleton via existingNotes
+          TemplateStore.saveTemplate({ ...tplRebind, endpointId: "ep-b" });
+          const beforeRebindRetry = recorded.length;
+          await manager.retryTask(rebindTaskId);
+          manager.stop();
+          await manager.executeNextBatch();
+
+          expect(manager.getTask(rebindTaskId)?.status).to.equal(
+            TaskStatus.COMPLETED,
+          );
+          const toB = recorded
+            .slice(beforeRebindRetry)
+            .filter((r) => r.url.includes("ep-b.example"));
+          expect(toB.length).to.be.greaterThan(0);
+          for (const req of toB) {
+            expect(req.body).to.not.include("ULTRA_PRIVATE_NOTE_TEXT");
           }
         }
       } finally {

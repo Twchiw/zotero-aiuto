@@ -568,6 +568,21 @@ export function isTemplateCompatibleWithExistingGroup(
       return false;
     }
   }
+  if (groupCtx.hasSharedFulltext) {
+    const ownPdfMode: LLMPdfProcessMode = template.pdfModeOverride || "mineru";
+    const ownIncludeImages = template.sendMineruImages !== false;
+    const groupPdfMode: LLMPdfProcessMode = groupCtx.sharedPdfMode || "mineru";
+    const groupIncludeImages = groupCtx.sharedSendMineruImages !== false;
+    if (!template.inputs.attachmentFulltext && groupCtx.hasExplicitBoundPeers) {
+      return false;
+    }
+    if (
+      template.inputs.attachmentFulltext &&
+      (groupPdfMode !== ownPdfMode || groupIncludeImages !== ownIncludeImages)
+    ) {
+      return false;
+    }
+  }
   if (groupCtx.hasExplicitBoundPeers && !template.endpointId?.trim()) {
     const effectivePdfMode: LLMPdfProcessMode = template.inputs
       .attachmentFulltext
@@ -737,6 +752,7 @@ async function readMatchingExistingNotes(
   item: Zotero.Item,
   template: ProcessingTemplate,
   context: TemplateContextSnapshot,
+  allowedRestrictedEndpointId?: string,
 ): Promise<string> {
   const cfg = template.inputs.existingNotes;
   if (!cfg?.enabled) return "";
@@ -768,11 +784,21 @@ async function readMatchingExistingNotes(
     }
   }
 
+  const normalizedAllowedEndpoint = (allowedRestrictedEndpointId || "").trim();
   const blocks: string[] = [];
   for (const nid of noteIDs) {
     const note = await Zotero.Items.getAsync(nid);
     if (!note || note.deleted) continue;
     const html = String((note as Zotero.Item).getNote?.() || "");
+    const noteRestrictedEndpointId =
+      extractTemplatePlanMetadata(html)?.restrictedEndpointId?.trim() || "";
+    if (
+      noteRestrictedEndpointId &&
+      noteRestrictedEndpointId !== normalizedAllowedEndpoint
+    ) {
+      // 带有受限来源端点的骨架笔记只允许发往原锁定端点，阻止改绑或跨端点模板借道 existingNotes 读取
+      continue;
+    }
     const title = extractNoteTitle(html);
     if (rawPattern) {
       if (regex && !regex.test(title)) continue;
@@ -894,6 +920,7 @@ export async function buildTemplateContextSnapshot(
       scopeCollectionIds?: number[];
       excludedCollectionIds?: number[];
     };
+    allowedRestrictedEndpointId?: string;
   } = {},
 ): Promise<TemplateContextSnapshot> {
   const inputs = options.inputsOverride || template.inputs;
@@ -987,10 +1014,15 @@ export async function buildTemplateContextSnapshot(
     const effectiveTemplate = options.inputsOverride
       ? { ...template, inputs }
       : template;
+    const allowedRestrictedEndpointId =
+      options.allowedRestrictedEndpointId !== undefined
+        ? options.allowedRestrictedEndpointId
+        : template.endpointId?.trim() || "";
     snapshot.existingNotes = await readMatchingExistingNotes(
       item,
       effectiveTemplate,
       snapshot,
+      allowedRestrictedEndpointId,
     );
   }
 
@@ -1843,6 +1875,19 @@ export async function executeTemplate(
     });
   }
 
+  const resumablePlanMeta = resumableNote?.html
+    ? extractTemplatePlanMetadata(resumableNote.html)
+    : null;
+  const persistedRestrictedEndpointId =
+    resumablePlanMeta?.restrictedEndpointId?.trim() || "";
+  if (persistedRestrictedEndpointId) {
+    const boundEndpointId = template.endpointId?.trim();
+    if (boundEndpointId && boundEndpointId !== persistedRestrictedEndpointId) {
+      // 模板已被显式改绑至其他端点时，放弃恢复原受限端点的槽位历史，从头安全重算
+      resumableNote = null;
+    }
+  }
+
   // 3. 跳过规则判定（未命中续跑且非 forceOverwrite）
   if (!options.forceOverwrite && !resumableNote) {
     const skipResult = await evaluateSkipRules(
@@ -1882,21 +1927,20 @@ export async function executeTemplate(
     });
   }
 
-  const resumablePlanMeta = resumableNote?.html
-    ? extractTemplatePlanMetadata(resumableNote.html)
-    : null;
-  const persistedRestrictedEndpointId =
-    resumablePlanMeta?.restrictedEndpointId?.trim() || "";
-  if (persistedRestrictedEndpointId) {
-    const boundEndpointId = template.endpointId?.trim();
-    if (boundEndpointId && boundEndpointId !== persistedRestrictedEndpointId) {
-      // 模板已被显式改绑至其他端点时，放弃恢复原受限端点的槽位历史，从头安全重算
-      resumableNote = null;
+  // 4. 创建会话端点，PDF 处理模式与多模态开关按模板/共享上下文确定
+  let pipelineContext = options.pipelineContext;
+  if (persistedRestrictedEndpointId && resumableNote && pipelineContext) {
+    const groupKey = pipelineContext.endpointGroupKey?.trim() || "";
+    const pinnedId = pipelineContext.pinnedEndpointId?.trim() || "";
+    const matchesRestrictedEndpoint =
+      groupKey === persistedRestrictedEndpointId &&
+      (!pinnedId || pinnedId === persistedRestrictedEndpointId);
+    if (!matchesRestrictedEndpoint) {
+      // 重试时队列若按轮询为其他端点（如 B 组）构建了共享上下文，而受限槽位锁定回 A：
+      // 必须彻底脱离该异端点共享组，防止把 B 组私有输入发往 A。
+      pipelineContext = undefined;
     }
   }
-
-  // 4. 创建会话端点，PDF 处理模式与多模态开关按模板/共享上下文确定
-  const pipelineContext = options.pipelineContext;
   const session = createSessionEndpoint(
     template,
     hasChapterLoopStep || template.steps.length > 1,
@@ -2047,6 +2091,9 @@ export async function executeTemplate(
             excludeTagPrefixesOverride:
               pipelineContext.sharedExcludeTagPrefixes,
             collectionFilterOverride: pipelineContext.sharedCollectionFilter,
+            allowedRestrictedEndpointId: session.fixedByTemplate
+              ? session.endpointId || ""
+              : "",
           });
     pipelineContext.baseItemSnapshot = baseItemSnapshot;
   }
