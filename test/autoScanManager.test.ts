@@ -450,4 +450,120 @@ describe("AutoScanManager (Phase 4A)", function () {
         prevPrefsGet;
     }
   });
+
+  it("matches global-route prefix with explicit endpoint suffix via previewDefaultEndpointId without advancing roundRobin cursor (P1-4)", async function () {
+    const prefsMap = new Map<string, unknown>([
+      ["extensions.zotero.zotero-aiuto.enablePromptCacheOptimization", true],
+      ["extensions.zotero.zotero-aiuto.llmRoutingStrategy", "roundRobin"],
+      ["extensions.zotero.zotero-aiuto.llmRoundRobinCursor", "ep-a"],
+      [
+        "extensions.zotero.zotero-aiuto.llmEndpoints",
+        JSON.stringify([
+          {
+            id: "ep-a",
+            name: "EP A",
+            providerType: "openai-compat",
+            apiUrl: "https://a.example/v1/chat/completions",
+            apiKey: "ka",
+            model: "ma",
+            enabled: true,
+          },
+          {
+            id: "ep-b",
+            name: "EP B",
+            providerType: "openai-compat",
+            apiUrl: "https://b.example/v1/chat/completions",
+            apiKey: "kb",
+            model: "mb",
+            enabled: true,
+          },
+        ]),
+      ],
+    ]);
+    const prevPrefs = (globals.Zotero as { Prefs: unknown }).Prefs;
+    (globals.Zotero as { Prefs: unknown }).Prefs = {
+      get: (k: string) => prefsMap.get(k),
+      set: (k: string, v: unknown) => prefsMap.set(k, v),
+      clear: (k: string) => prefsMap.delete(k),
+    };
+    const scanner = AutoScanManager.getInstance();
+    const scannerInternals = scanner as unknown as { pdfGraceDelayMs: number };
+    const prevGrace = scannerInternals.pdfGraceDelayMs;
+    scannerInternals.pdfGraceDelayMs = 200;
+    scanner.stop();
+    try {
+      templates.set("tpl-meta", makeTemplate("tpl-meta", false));
+      templates.set("tpl-summary", {
+        ...makeTemplate("tpl-summary", true),
+        endpointId: "ep-a",
+      });
+      createPaper(30, [10]);
+      includeCols = [10];
+      await scanner.handleCandidateItem(30);
+      // Should wait for PDF grace period because global route previews ep-a matching tpl-summary
+      expect(enqueued).to.have.length(0);
+      // Must NOT advance roundRobin cursor
+      expect(
+        prefsMap.get("extensions.zotero.zotero-aiuto.llmRoundRobinCursor"),
+      ).to.equal("ep-a");
+    } finally {
+      scanner.stop();
+      scannerInternals.pdfGraceDelayMs = prevGrace;
+      (globals.Zotero as { Prefs: unknown }).Prefs = prevPrefs;
+    }
+  });
+
+  it("does not enqueue when stop() is called during in-flight async attachment check and clears state on empty template list (P1-9)", async function () {
+    const prevPrefsGet = (
+      globals.Zotero as { Prefs: { get: (k: string) => unknown } }
+    ).Prefs.get;
+    (globals.Zotero as { Prefs: { get: (k: string) => unknown } }).Prefs.get = (
+      key: string,
+    ) => (key.endsWith(".enablePromptCacheOptimization") ? true : undefined);
+
+    const scanner = AutoScanManager.getInstance();
+    const scannerInternals = scanner as unknown as {
+      pdfGraceDelayMs: number;
+      pdfGraceTimers: Map<number, number>;
+      graceExpiredItems: Set<number>;
+    };
+    const prevGrace = scannerInternals.pdfGraceDelayMs;
+    scannerInternals.pdfGraceDelayMs = 20;
+    scanner.stop();
+    try {
+      // Case 1: stop() during in-flight async hasUsableAnalyzableAttachment must prevent enqueue
+      let resolveCheck!: (val: boolean) => void;
+      ContentExtractor.hasUsableAnalyzableAttachment = () =>
+        new Promise<boolean>((resolve) => {
+          resolveCheck = resolve;
+        });
+
+      createPaper(40, [10]);
+      includeCols = [10];
+      const pending = scanner.handleCandidateItem(40);
+      await new Promise((r) => setTimeout(r, 5));
+      scanner.stop();
+      resolveCheck(true);
+      await pending;
+      expect(enqueued).to.have.length(0);
+      expect(scanner.getPendingParentIds()).to.deep.equal([]);
+
+      // Case 2: empty resolved template list clears graceExpiredItems and pdfGraceTimers
+      scannerInternals.graceExpiredItems.add(41);
+      scannerInternals.pdfGraceTimers.set(
+        41,
+        globalThis.setTimeout(() => {}, 1000) as unknown as number,
+      );
+      TemplateStore.getAutoRunTemplateOrder = () => [];
+      createPaper(41, [10]);
+      await scanner.handleCandidateItem(41);
+      expect(scannerInternals.graceExpiredItems.has(41)).to.equal(false);
+      expect(scannerInternals.pdfGraceTimers.has(41)).to.equal(false);
+    } finally {
+      scanner.stop();
+      scannerInternals.pdfGraceDelayMs = prevGrace;
+      (globals.Zotero as { Prefs: { get: (k: string) => unknown } }).Prefs.get =
+        prevPrefsGet;
+    }
+  });
 });

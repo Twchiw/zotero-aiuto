@@ -754,4 +754,209 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
       LLMService.acquireChatSessionEndpoint = origAcquire;
     }
   });
+
+  it("aggregates pure-metadata pipelines enqueued via addTemplatePipeline across 4 papers and reuses sticky endpoint (P1-3)", async function () {
+    prefs.set(`${config.prefsPrefix}.enablePromptCacheOptimization`, true);
+    prefs.set(`${config.prefsPrefix}.batchSize`, "1");
+    prefs.set(`${config.prefsPrefix}.batchInterval`, "60");
+    const origAcquire = LLMService.acquireChatSessionEndpoint;
+    let acquireCalls = 0;
+    LLMService.acquireChatSessionEndpoint = () => {
+      acquireCalls++;
+      return { id: `ep-sticky-${acquireCalls}` } as ReturnType<
+        typeof LLMService.acquireChatSessionEndpoint
+      >;
+    };
+
+    try {
+      const manager = createQueue(true);
+      manager.batchSize = 1;
+      manager.maxConcurrency = 1;
+      const p1 = addPaper(101);
+      const p2 = addPaper(102);
+      const p3 = addPaper(103);
+      const p4 = addPaper(104);
+
+      const executionOrder: string[] = [];
+      const pinnedIds: Array<string | undefined> = [];
+      manager.runTemplate = async (tpl, item, opts) => {
+        executionOrder.push(`${item.id}:${tpl.id}`);
+        pinnedIds.push(opts.pipelineContext?.pinnedEndpointId);
+        return makeCompletedResult(tpl);
+      };
+
+      const ids1 = await manager.addTemplatePipeline(p1, [
+        { templateId: "tpl-a" },
+        { templateId: "tpl-b" },
+      ]);
+      const ids2 = await manager.addTemplatePipeline(p2, [
+        { templateId: "tpl-a" },
+        { templateId: "tpl-b" },
+      ]);
+      const ids3 = await manager.addTemplatePipeline(p3, [
+        { templateId: "tpl-a" },
+      ]);
+      const ids4 = await manager.addTemplatePipeline(p4, [
+        { templateId: "tpl-a" },
+      ]);
+      const allIds = [...ids1, ...ids2, ...ids3, ...ids4];
+
+      const deadline = Date.now() + 2000;
+      while (
+        Date.now() < deadline &&
+        allIds.some(
+          (id) => manager.getTask(id)?.status !== TaskStatus.COMPLETED,
+        )
+      ) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      manager.stop();
+
+      expect(executionOrder).to.deep.equal([
+        "101:tpl-a",
+        "102:tpl-a",
+        "103:tpl-a",
+        "104:tpl-a",
+        "101:tpl-b",
+        "102:tpl-b",
+      ]);
+      expect(acquireCalls).to.equal(1);
+      expect(pinnedIds).to.deep.equal([
+        "ep-sticky-1",
+        "ep-sticky-1",
+        "ep-sticky-1",
+        "ep-sticky-1",
+        "ep-sticky-1",
+        "ep-sticky-1",
+      ]);
+    } finally {
+      LLMService.acquireChatSessionEndpoint = origAcquire;
+    }
+  });
+
+  it("groups global-route templates resolving to A with explicit endpointId=A, and disables cross-template sharing when cache opt is off (P1-4)", async function () {
+    const origHasUsable = ContentExtractor.hasUsableAnalyzableAttachment;
+    const origHasAnalyzable = ContentExtractor.hasAnalyzableAttachment;
+    const origAcquire = LLMService.acquireChatSessionEndpoint;
+    ContentExtractor.hasUsableAnalyzableAttachment = async () => true;
+    ContentExtractor.hasAnalyzableAttachment = async () => true;
+    LLMService.acquireChatSessionEndpoint = () =>
+      ({ id: "ep-a" }) as ReturnType<
+        typeof LLMService.acquireChatSessionEndpoint
+      >;
+
+    try {
+      templates.set(
+        "tpl-tag-global",
+        makeTemplate("tpl-tag-global", "Tag", false),
+      );
+      templates.set("tpl-sum-ep-a", {
+        ...makeTemplate("tpl-sum-ep-a", "Sum", true),
+        endpointId: "ep-a",
+      });
+
+      // Case 1: cache optimization enabled -> shared group
+      prefs.set(`${config.prefsPrefix}.enablePromptCacheOptimization`, true);
+      const managerOn = createQueue();
+      const paper1 = addPaper(201);
+      const seenOn = new Map<
+        string,
+        TemplateExecutionOptions["pipelineContext"]
+      >();
+      managerOn.runTemplate = async (tpl, _item, opts) => {
+        seenOn.set(tpl.id, opts.pipelineContext);
+        return makeCompletedResult(tpl);
+      };
+      await managerOn.addTemplatePipeline(
+        paper1,
+        [{ templateId: "tpl-tag-global" }, { templateId: "tpl-sum-ep-a" }],
+        { pipelineRunId: "p14-on" },
+      );
+      managerOn.stop();
+      await managerOn.executeNextBatch();
+      await managerOn.executeNextBatch();
+
+      expect(seenOn.get("tpl-tag-global")?.endpointGroupKey).to.equal("ep-a");
+      expect(seenOn.get("tpl-sum-ep-a")?.endpointGroupKey).to.equal("ep-a");
+      expect(seenOn.get("tpl-tag-global")?.hasSharedFulltext).to.equal(true);
+      expect(seenOn.get("tpl-sum-ep-a")?.hasSharedFulltext).to.equal(true);
+
+      // Case 2: cache optimization disabled -> no auto fulltext sharing / no pinned endpoint
+      prefs.set(`${config.prefsPrefix}.enablePromptCacheOptimization`, false);
+      const managerOff = createQueue();
+      const paper2 = addPaper(202);
+      const seenOff = new Map<
+        string,
+        TemplateExecutionOptions["pipelineContext"]
+      >();
+      managerOff.runTemplate = async (tpl, _item, opts) => {
+        seenOff.set(tpl.id, opts.pipelineContext);
+        return makeCompletedResult(tpl);
+      };
+      await managerOff.addTemplatePipeline(
+        paper2,
+        [{ templateId: "tpl-tag-global" }, { templateId: "tpl-sum-ep-a" }],
+        { pipelineRunId: "p14-off" },
+      );
+      managerOff.stop();
+      await managerOff.executeNextBatch();
+      await managerOff.executeNextBatch();
+
+      expect(seenOff.get("tpl-tag-global")?.hasSharedFulltext).to.equal(
+        undefined,
+      );
+      expect(seenOff.get("tpl-tag-global")?.pinnedEndpointId).to.equal(
+        undefined,
+      );
+      expect(seenOff.get("tpl-tag-global")?.sharedInputs).to.equal(undefined);
+    } finally {
+      ContentExtractor.hasUsableAnalyzableAttachment = origHasUsable;
+      ContentExtractor.hasAnalyzableAttachment = origHasAnalyzable;
+      LLMService.acquireChatSessionEndpoint = origAcquire;
+    }
+  });
+
+  it("clears stale usageSummary on retryTask, re-enqueue, and SKIPPED completion (P2-4)", async function () {
+    const manager = createQueue();
+    const paper = addPaper(301);
+    let mode: "complete" | "fail" | "skip" = "complete";
+    manager.runTemplate = async (tpl) => {
+      if (mode === "fail") {
+        throw Object.assign(new Error("boom"), { suppressTaskRetry: true });
+      }
+      if (mode === "skip") {
+        return makeSkippedResult(tpl, "already done");
+      }
+      return {
+        ...makeCompletedResult(tpl),
+        usageSummary: { inputTokens: 100, outputTokens: 20, calls: 1 },
+      };
+    };
+
+    const taskId = await manager.addTemplateTask(paper, "tpl-a");
+    manager.stop();
+    await manager.executeNextBatch();
+    expect(manager.getTask(taskId)?.usageSummary?.inputTokens).to.equal(100);
+
+    // Re-enqueue clears stale usageSummary immediately
+    await manager.addTemplateTask(paper, "tpl-a");
+    manager.stop();
+    expect(manager.getTask(taskId)?.usageSummary).to.equal(undefined);
+
+    // Complete again, then force skip via re-enqueue
+    await manager.executeNextBatch();
+    expect(manager.getTask(taskId)?.usageSummary?.inputTokens).to.equal(100);
+    const t = manager.getTask(taskId)!;
+    t.status = TaskStatus.FAILED;
+    await manager.retryTask(taskId);
+    manager.stop();
+    expect(t.usageSummary).to.equal(undefined);
+
+    // SKIPPED branch clears usageSummary even if present beforehand
+    t.usageSummary = { inputTokens: 999, outputTokens: 10, calls: 1 };
+    mode = "skip";
+    await manager.executeNextBatch();
+    expect(manager.getTask(taskId)?.status).to.equal(TaskStatus.SKIPPED);
+    expect(manager.getTask(taskId)?.usageSummary).to.equal(undefined);
+  });
 });

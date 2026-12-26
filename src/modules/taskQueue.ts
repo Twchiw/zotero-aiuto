@@ -36,8 +36,14 @@ import type {
 } from "./llmproviders/types";
 import { computeCacheHitRate } from "./llmproviders/shared/multimodal";
 import { isAbortError } from "./llmproviders/shared/requestAbort";
-import LLMService, { type LLMApiAttemptDiagnostic } from "./llmService";
-import { executeTemplate } from "./templates/templateEngine";
+import LLMService, {
+  resolveEndpointGroupKey,
+  type LLMApiAttemptDiagnostic,
+} from "./llmService";
+import {
+  executeTemplate,
+  resolveSharedLibraryFilterPolicy,
+} from "./templates/templateEngine";
 import { mergeTemplateInputsUnion } from "./templates/templateRenderer";
 import { TemplateStore } from "./templates/templateStore";
 import type {
@@ -439,6 +445,7 @@ export class TaskQueueManager {
     task.startedAt = undefined;
     task.completedAt = undefined;
     task.duration = undefined;
+    task.usageSummary = undefined;
     task.createdAt = new Date();
     if (workflowStage !== undefined) {
       task.workflowStage = workflowStage;
@@ -528,8 +535,37 @@ export class TaskQueueManager {
     });
   }
 
-  private getEndpointGroupKey(template: ProcessingTemplate): string {
-    return template.endpointId?.trim() || "__global__";
+  private getEndpointGroupKey(
+    template: ProcessingTemplate,
+    globalEndpointId?: string,
+  ): string {
+    return resolveEndpointGroupKey(template.endpointId, globalEndpointId);
+  }
+
+  /**
+   * 判断任务是否为可参与纯元数据跨论文聚合与粘性端点复用的独立纯元数据任务。
+   * - 无 pipelineRunId 且本身不含 attachmentFulltext，或
+   * - 所属流水线内所有模板均不含 attachmentFulltext，且当前任务未被同条流水线前置任务阻塞。
+   */
+  private isStandalonePureMetadataTask(task: TaskItem): boolean {
+    if (task.taskType !== "template" || !task.templateId) return false;
+    const template = TemplateStore.getTemplate(task.templateId);
+    if (!template || template.inputs.attachmentFulltext) return false;
+    if (!task.pipelineRunId) return true;
+
+    const siblings = Array.from(this.tasks.values()).filter(
+      (sibling) =>
+        sibling.itemId === task.itemId &&
+        sibling.pipelineRunId === task.pipelineRunId,
+    );
+    for (const sibling of siblings) {
+      if (!sibling.templateId) return false;
+      const siblingTpl = TemplateStore.getTemplate(sibling.templateId);
+      if (!siblingTpl || siblingTpl.inputs.attachmentFulltext) {
+        return false;
+      }
+    }
+    return this.isTaskPipelineEligible(task);
   }
 
   private cleanupPipelineContext(itemId: number, pipelineRunId?: string): void {
@@ -583,38 +619,64 @@ export class TaskQueueManager {
     task: TaskItem,
     template: ProcessingTemplate,
     item: Zotero.Item,
-  ): Promise<TemplatePipelineSharedContext | undefined> {
+    isStandaloneMeta: boolean,
+  ): Promise<{
+    pipelineContext?: TemplatePipelineSharedContext;
+    runContext?: TemplatePipelineSharedContext;
+  }> {
     const cacheOptEnabled = getPref("enablePromptCacheOptimization") === true;
-    const endpointGroupKey = this.getEndpointGroupKey(template);
 
-    // 独立纯元数据任务：复用同模板粘性端点
+    // 无 pipelineRunId 的独立任务
     if (!task.pipelineRunId) {
-      if (cacheOptEnabled && !template.inputs.attachmentFulltext) {
-        if (!template.endpointId?.trim()) {
-          if (
-            this.lastCompletedStandaloneMeta?.templateId === template.id &&
-            this.lastCompletedStandaloneMeta.endpointId
-          ) {
-            return {
+      if (
+        cacheOptEnabled &&
+        !template.inputs.attachmentFulltext &&
+        !template.endpointId?.trim()
+      ) {
+        if (this.lastCompletedStandaloneMeta?.endpointId) {
+          return {
+            pipelineContext: {
               pinnedEndpointId: this.lastCompletedStandaloneMeta.endpointId,
-            };
-          }
-          try {
-            const endpoint = LLMService.acquireChatSessionEndpoint();
-            return { pinnedEndpointId: endpoint.id };
-          } catch {
-            return undefined;
-          }
+            },
+          };
+        }
+        try {
+          const endpoint = LLMService.acquireChatSessionEndpoint();
+          return {
+            pipelineContext: { pinnedEndpointId: endpoint.id },
+          };
+        } catch {
+          return {};
         }
       }
-      return undefined;
+      return {};
     }
 
     const runKey = `${task.itemId}::${task.pipelineRunId}`;
     let runCtx = this.pipelineContexts.get(runKey);
     if (!runCtx) {
-      runCtx = { pipelineRunId: task.pipelineRunId };
+      runCtx = {
+        pipelineRunId: task.pipelineRunId,
+        cachedRawAttachments: new Map(),
+        cachedBuiltPayloads: new Map(),
+      };
       this.pipelineContexts.set(runKey, runCtx);
+    } else {
+      runCtx.cachedRawAttachments ??= new Map();
+      runCtx.cachedBuiltPayloads ??= new Map();
+    }
+
+    // 关闭缓存优化时，不启用跨模板自动共享全文/三层纯元数据合并与全局端点粘性，
+    // 但仍保留同流水线按 pdfMode 复用已提取的原始文档以避免重复调用 MinerU。
+    if (!cacheOptEnabled) {
+      return {
+        pipelineContext: {
+          pipelineRunId: task.pipelineRunId,
+          cachedRawAttachments: runCtx.cachedRawAttachments,
+          cachedBuiltPayloads: runCtx.cachedBuiltPayloads,
+        },
+        runContext: runCtx,
+      };
     }
 
     const currentOrder = task.pipelineOrder ?? 0;
@@ -645,14 +707,26 @@ export class TaskQueueManager {
     const anyUsesGlobalRoute = remainingResolved.some(
       (tpl) => !tpl.endpointId?.trim(),
     );
-    if (cacheOptEnabled && anyUsesGlobalRoute && !runCtx.pinnedEndpointId) {
-      try {
-        const endpoint = LLMService.acquireChatSessionEndpoint();
-        runCtx.pinnedEndpointId = endpoint.id;
-      } catch {
-        // 无可用端点时保持未固定，由执行层报错或回退
+    if (anyUsesGlobalRoute && !runCtx.pinnedEndpointId) {
+      if (isStandaloneMeta && this.lastCompletedStandaloneMeta?.endpointId) {
+        runCtx.pinnedEndpointId = this.lastCompletedStandaloneMeta.endpointId;
+      } else {
+        try {
+          const endpoint = LLMService.acquireChatSessionEndpoint();
+          runCtx.pinnedEndpointId = endpoint.id;
+        } catch {
+          // 无可用端点时保持未固定，由执行层报错或回退
+        }
       }
     }
+
+    // 使用固定后的全局端点作为默认分组键，使「全局路由解析为 A」和「显式绑定 A」归入同一共享组。
+    const globalGroupEndpointId =
+      runCtx.pinnedEndpointId || LLMService.previewDefaultEndpointId();
+    const endpointGroupKey = this.getEndpointGroupKey(
+      template,
+      globalGroupEndpointId,
+    );
 
     const groupKey = `${runKey}::${endpointGroupKey}`;
     let groupCtx = this.pipelineGroupContexts.get(groupKey);
@@ -660,20 +734,37 @@ export class TaskQueueManager {
       groupCtx = {
         pipelineRunId: task.pipelineRunId,
         endpointGroupKey,
+        cachedRawAttachments: runCtx.cachedRawAttachments,
+        cachedBuiltPayloads: runCtx.cachedBuiltPayloads,
       };
       this.pipelineGroupContexts.set(groupKey, groupCtx);
+    } else {
+      groupCtx.cachedRawAttachments ??= runCtx.cachedRawAttachments;
+      groupCtx.cachedBuiltPayloads ??= runCtx.cachedBuiltPayloads;
     }
     if (usesGlobalRoute && runCtx.pinnedEndpointId) {
       groupCtx.pinnedEndpointId = runCtx.pinnedEndpointId;
     }
 
     const sameGroupTemplates = remainingResolved.filter(
-      (tpl) => this.getEndpointGroupKey(tpl) === endpointGroupKey,
+      (tpl) =>
+        this.getEndpointGroupKey(tpl, globalGroupEndpointId) ===
+        endpointGroupKey,
     );
     if (!groupCtx.sharedInputs) {
-      groupCtx.sharedInputs = mergeTemplateInputsUnion(
+      const mergedInputs = mergeTemplateInputsUnion(
         sameGroupTemplates.map((tpl) => tpl.inputs),
       );
+      const libPolicy = resolveSharedLibraryFilterPolicy(sameGroupTemplates);
+      if (!libPolicy.shareAllTags) {
+        mergedInputs.libraryAllTags = false;
+      }
+      if (!libPolicy.shareAllCollections) {
+        mergedInputs.libraryAllCollections = false;
+      }
+      groupCtx.sharedInputs = mergedInputs;
+      groupCtx.sharedExcludeTagPrefixes = libPolicy.sharedExcludeTagPrefixes;
+      groupCtx.sharedCollectionFilter = libPolicy.sharedCollectionFilter;
     }
     groupCtx.sameEndpointTemplateCount = Math.max(
       groupCtx.sameEndpointTemplateCount ?? 0,
@@ -697,7 +788,7 @@ export class TaskQueueManager {
       }
     }
 
-    return groupCtx;
+    return { pipelineContext: groupCtx, runContext: runCtx };
   }
 
   private buildTemplateOutputSummary(result: TemplateExecutionResult): string {
@@ -1288,6 +1379,7 @@ export class TaskQueueManager {
     task.startedAt = undefined;
     task.completedAt = undefined;
     task.duration = undefined;
+    task.usageSummary = undefined;
     task.createdAt = new Date();
     task.stage = undefined;
     task.stageLabel = undefined;
@@ -1594,9 +1686,11 @@ export class TaskQueueManager {
           }
           if (preferredMetaTemplateId) {
             const aMatch =
-              !a.pipelineRunId && a.templateId === preferredMetaTemplateId;
+              a.templateId === preferredMetaTemplateId &&
+              this.isStandalonePureMetadataTask(a);
             const bMatch =
-              !b.pipelineRunId && b.templateId === preferredMetaTemplateId;
+              b.templateId === preferredMetaTemplateId &&
+              this.isStandalonePureMetadataTask(b);
             if (aMatch !== bMatch) return aMatch ? -1 : 1;
           }
           return a.createdAt.getTime() - b.createdAt.getTime();
@@ -1807,11 +1901,14 @@ export class TaskQueueManager {
           }
         }
 
-        const pipelineContext = await this.prepareTemplatePipelineContext(
-          task,
-          template,
-          item,
-        );
+        const isStandaloneMeta = this.isStandalonePureMetadataTask(task);
+        const { pipelineContext, runContext } =
+          await this.prepareTemplatePipelineContext(
+            task,
+            template,
+            item,
+            isStandaloneMeta,
+          );
 
         let extractionFallbackDetail = "";
         const result = await this.runTemplate(template, item, {
@@ -1862,6 +1959,7 @@ export class TaskQueueManager {
 
         if (result.status === "skipped") {
           task.status = TaskStatus.SKIPPED;
+          task.usageSummary = undefined;
           task.skipReason =
             result.skipResult?.reason ||
             getString("template-progress-skipped", {
@@ -1881,6 +1979,15 @@ export class TaskQueueManager {
           return true;
         }
 
+        if (runContext && !template.endpointId?.trim()) {
+          const effectiveEndpointId =
+            pipelineContext?.pinnedEndpointId ||
+            result.lastResponse?.endpointId;
+          if (effectiveEndpointId) {
+            runContext.pinnedEndpointId = effectiveEndpointId;
+          }
+        }
+
         task.status = TaskStatus.COMPLETED;
         task.usageSummary = result.usageSummary;
         const cacheSummary = this.formatUsageCacheSummary(result.usageSummary);
@@ -1893,7 +2000,7 @@ export class TaskQueueManager {
         ]
           .filter(Boolean)
           .join("\n");
-        if (!task.pipelineRunId && !template.inputs.attachmentFulltext) {
+        if (isStandaloneMeta) {
           this.lastCompletedStandaloneMeta = {
             templateId: template.id,
             endpointId:

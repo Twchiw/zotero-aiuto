@@ -16,6 +16,7 @@
 
 import { getPref } from "../utils/prefs";
 import { ContentExtractor } from "./contentExtractor";
+import LLMService, { resolveEndpointGroupKey } from "./llmService";
 import {
   generatePipelineRunId,
   TaskQueueManager,
@@ -196,6 +197,8 @@ export class AutoScanManager {
 
   private notifierID: string | null = null;
   private running: boolean = false;
+  private lifecycleGeneration: number = 0;
+  private itemCheckGenerations: Map<number, number> = new Map();
 
   /** 等待附件就绪的剩余模板片段 */
   private pendingParents: Map<number, PendingParentState> = new Map();
@@ -237,6 +240,7 @@ export class AutoScanManager {
       return;
     }
 
+    this.lifecycleGeneration += 1;
     this.notifierID = Zotero.Notifier.registerObserver(
       {
         notify: async (
@@ -257,6 +261,8 @@ export class AutoScanManager {
   }
 
   public stop(): void {
+    this.lifecycleGeneration += 1;
+    this.itemCheckGenerations.clear();
     for (const timer of this.retryTimers.values()) clearTimeout(timer);
     this.retryTimers.clear();
     for (const timer of this.debounceTimers.values()) clearTimeout(timer);
@@ -409,8 +415,10 @@ export class AutoScanManager {
     if (existing !== undefined) {
       clearTimeout(existing);
     }
+    const gen = this.lifecycleGeneration;
     const timer = globalThis.setTimeout(() => {
       this.debounceTimers.delete(itemId);
+      if (gen !== this.lifecycleGeneration) return;
       void this.handleCandidateItem(itemId);
     }, this.debounceMs) as unknown as number;
     this.debounceTimers.set(itemId, timer);
@@ -432,12 +440,35 @@ export class AutoScanManager {
     }
   }
 
+  private clearItemState(itemId: number): void {
+    this.pendingParents.delete(itemId);
+    this.clearRetryTimer(itemId);
+    this.clearPdfGraceTimer(itemId);
+    this.graceExpiredItems.delete(itemId);
+    this.clearPrefixCleanupTimer(itemId);
+    this.dispatchedPrefixRuns.delete(itemId);
+    const debounce = this.debounceTimers.get(itemId);
+    if (debounce !== undefined) {
+      clearTimeout(debounce);
+      this.debounceTimers.delete(itemId);
+    }
+  }
+
+  private isCheckActive(gen: number, itemId: number, itemGen: number): boolean {
+    return (
+      gen === this.lifecycleGeneration &&
+      this.itemCheckGenerations.get(itemId) === itemGen
+    );
+  }
+
   private hasSameEndpointSharedGroup(
     prefix: ResolvedAutoRunTemplate[],
     suffix: ResolvedAutoRunTemplate[],
   ): boolean {
+    // 仅预览当前默认全局端点，绝不推进 roundRobin 游标。
+    const defaultEndpointId = LLMService.previewDefaultEndpointId();
     const groupKey = (tpl: ProcessingTemplate) =>
-      tpl.endpointId?.trim() || "__global__";
+      resolveEndpointGroupKey(tpl.endpointId, defaultEndpointId);
     const fulltextGroups = new Set<string>();
     for (const { template } of suffix) {
       if (template.inputs.attachmentFulltext) {
@@ -465,6 +496,7 @@ export class AutoScanManager {
       return;
     }
 
+    const gen = this.lifecycleGeneration;
     try {
       if (type === "collection-item") {
         for (const rawId of ids) {
@@ -477,9 +509,11 @@ export class AutoScanManager {
       }
 
       for (const rawId of ids) {
+        if (gen !== this.lifecycleGeneration) return;
         const id = Number(rawId);
         if (!Number.isInteger(id) || id <= 0) continue;
         const item = await Zotero.Items.getAsync(id);
+        if (gen !== this.lifecycleGeneration) return;
         if (!item) continue;
 
         if (item.isAttachment?.()) {
@@ -507,35 +541,32 @@ export class AutoScanManager {
    * 评估并按需入队单个条目（供防抖回调与单元测试调用）。
    */
   public async handleCandidateItem(itemId: number): Promise<void> {
+    const gen = this.lifecycleGeneration;
+    const itemGen = (this.itemCheckGenerations.get(itemId) ?? 0) + 1;
+    this.itemCheckGenerations.set(itemId, itemGen);
+
     const item = await Zotero.Items.getAsync(itemId);
+    if (!this.isCheckActive(gen, itemId, itemGen)) return;
+
     if (!item || !this.shouldProcess(item)) {
-      this.pendingParents.delete(itemId);
-      this.clearRetryTimer(itemId);
-      this.clearPdfGraceTimer(itemId);
-      this.graceExpiredItems.delete(itemId);
-      this.clearPrefixCleanupTimer(itemId);
-      this.dispatchedPrefixRuns.delete(itemId);
+      this.clearItemState(itemId);
       return;
     }
 
     if (!this.matchesCollectionFilters(item)) {
-      this.pendingParents.delete(itemId);
-      this.clearRetryTimer(itemId);
-      this.clearPdfGraceTimer(itemId);
-      this.graceExpiredItems.delete(itemId);
-      this.clearPrefixCleanupTimer(itemId);
-      this.dispatchedPrefixRuns.delete(itemId);
+      this.clearItemState(itemId);
       return;
     }
 
     const resolved = this.getResolvedAutoRunTemplates();
     if (resolved.length === 0) {
+      this.clearItemState(itemId);
       return;
     }
 
     const pendingState = this.pendingParents.get(itemId);
     if (pendingState) {
-      await this.tryEnqueueAttachmentSuffix(item, pendingState);
+      await this.tryEnqueueAttachmentSuffix(item, pendingState, gen, itemGen);
       return;
     }
 
@@ -544,6 +575,7 @@ export class AutoScanManager {
 
     // 情况 1：全部启用模板均不依赖附件全文 -> 立即整链入队
     if (plan.attachmentSuffix.length === 0) {
+      if (!this.isCheckActive(gen, itemId, itemGen)) return;
       const entries = toPipelineEntries(plan.immediatePrefix);
       if (
         !this.dispatchedPrefixRuns.has(itemId) &&
@@ -564,7 +596,10 @@ export class AutoScanManager {
     }
 
     // 情况 2：附件已就绪 -> 整链同 pipelineRunId 串联入队
-    if (await this.hasUsableAnalyzableAttachment(item)) {
+    const attachmentReady = await this.hasUsableAnalyzableAttachment(item);
+    if (!this.isCheckActive(gen, itemId, itemGen)) return;
+
+    if (attachmentReady) {
       this.clearPdfGraceTimer(itemId);
       this.graceExpiredItems.delete(itemId);
       const allEntries = toPipelineEntries(resolved);
@@ -599,6 +634,7 @@ export class AutoScanManager {
       if (!this.pdfGraceTimers.has(itemId)) {
         const timer = globalThis.setTimeout(() => {
           this.pdfGraceTimers.delete(itemId);
+          if (gen !== this.lifecycleGeneration) return;
           this.graceExpiredItems.add(itemId);
           void this.handleCandidateItem(itemId);
         }, this.pdfGraceDelayMs) as unknown as number;
@@ -620,6 +656,7 @@ export class AutoScanManager {
       plan.immediatePrefix.length > 0 &&
       !this.dispatchedPrefixRuns.has(itemId)
     ) {
+      if (!this.isCheckActive(gen, itemId, itemGen)) return;
       const prefixEntries = toPipelineEntries(plan.immediatePrefix);
       if (!this.hasActiveAutoTasks(itemId, prefixEntries)) {
         this.dispatchedPrefixRuns.set(itemId, runId);
@@ -633,6 +670,7 @@ export class AutoScanManager {
       }
     }
 
+    if (!this.isCheckActive(gen, itemId, itemGen)) return;
     const state: PendingParentState = {
       itemId,
       pipelineRunId: runId,
@@ -640,20 +678,30 @@ export class AutoScanManager {
       attempts: 0,
     };
     this.pendingParents.set(itemId, state);
-    this.scheduleAttachmentRetry(state);
+    this.scheduleAttachmentRetry(state, gen);
   }
 
   private async tryEnqueueAttachmentSuffix(
     item: Zotero.Item,
     state: PendingParentState,
+    gen: number = this.lifecycleGeneration,
+    itemGen?: number,
   ): Promise<void> {
+    const isStillActive = () =>
+      gen === this.lifecycleGeneration &&
+      (itemGen === undefined ||
+        this.itemCheckGenerations.get(item.id) === itemGen);
+
+    if (!isStillActive()) return;
     if (!this.matchesCollectionFilters(item)) {
-      this.pendingParents.delete(item.id);
-      this.clearRetryTimer(item.id);
+      this.clearItemState(item.id);
       return;
     }
 
-    if (await this.hasUsableAnalyzableAttachment(item)) {
+    const attachmentReady = await this.hasUsableAnalyzableAttachment(item);
+    if (!isStillActive()) return;
+
+    if (attachmentReady) {
       this.pendingParents.delete(item.id);
       this.clearRetryTimer(item.id);
       this.clearPrefixCleanupTimer(item.id);
@@ -671,11 +719,15 @@ export class AutoScanManager {
       return;
     }
 
-    this.scheduleAttachmentRetry(state);
+    this.scheduleAttachmentRetry(state, gen);
   }
 
-  private scheduleAttachmentRetry(state: PendingParentState): void {
+  private scheduleAttachmentRetry(
+    state: PendingParentState,
+    gen: number = this.lifecycleGeneration,
+  ): void {
     this.clearRetryTimer(state.itemId);
+    if (gen !== this.lifecycleGeneration) return;
 
     if (state.attempts >= MAX_RETRY_ATTEMPTS) {
       this.pendingParents.delete(state.itemId);
@@ -695,15 +747,17 @@ export class AutoScanManager {
 
     const timer = globalThis.setTimeout(async () => {
       this.retryTimers.delete(state.itemId);
+      if (gen !== this.lifecycleGeneration) return;
       try {
         const latest = await Zotero.Items.getAsync(state.itemId);
+        if (gen !== this.lifecycleGeneration) return;
         if (!latest || !this.shouldProcess(latest)) {
-          this.pendingParents.delete(state.itemId);
+          this.clearItemState(state.itemId);
           return;
         }
         const currentState = this.pendingParents.get(state.itemId);
         if (!currentState) return;
-        await this.tryEnqueueAttachmentSuffix(latest, currentState);
+        await this.tryEnqueueAttachmentSuffix(latest, currentState, gen);
       } catch (error) {
         logAutoScan("[AutoScan] enqueue retry error:", error);
       }

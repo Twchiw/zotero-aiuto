@@ -241,6 +241,7 @@ describe("end-to-end cross-template pipeline integration", function () {
     };
 
     setPref("processingTemplates", "[]");
+    setPref("enablePromptCacheOptimization", true);
 
     const templateA: ProcessingTemplate = {
       id: "tpl-a-extract",
@@ -424,5 +425,191 @@ describe("end-to-end cross-template pipeline integration", function () {
       "Transformer",
     ]);
     expect(itemCollectionIds).to.deep.equal([12]);
+  });
+
+  it("excludes diverged collection/tag filters from shared LibraryContext so Template B never sees excluded collections (P1-5)", async function () {
+    const libraryID = 1;
+    const collections = [
+      {
+        id: 1,
+        key: "C1",
+        name: "AI",
+        parentID: null,
+        libraryID,
+        deleted: false,
+      },
+      { id: 2, key: "C2", name: "NLP", parentID: 1, libraryID, deleted: false },
+      { id: 3, key: "C3", name: "CV", parentID: 1, libraryID, deleted: false },
+    ];
+    const item = {
+      id: 99,
+      key: "ITEM99",
+      libraryID,
+      library: { editable: true },
+      itemType: "journalArticle",
+      deleted: false,
+      isRegularItem: () => true,
+      isNote: () => false,
+      isAttachment: () => false,
+      getField: (name: string) => (name === "title" ? "Paper 99" : ""),
+      getCreators: () => [],
+      getNotes: () => [],
+      getTags: () => [],
+      getCollections: () => [],
+      saveTx: async () => undefined,
+    } as unknown as Zotero.Item;
+
+    globals.Zotero = {
+      Prefs: {
+        get: (key: string) => prefs.get(key),
+        set: (key: string, value: unknown) => prefs.set(key, value),
+        clear: (key: string) => prefs.delete(key),
+      },
+      Items: {
+        get: (id: number) => (id === 99 ? item : undefined),
+        getAsync: async (id: number) => (id === 99 ? item : null),
+      },
+      Libraries: {
+        userLibraryID: libraryID,
+        get: (id: number) => ({ libraryID: id, editable: true }),
+        isEditable: () => true,
+      },
+      Tags: {
+        getAll: () => [{ tag: "DeepLearning" }, { tag: "Internal-Draft" }],
+      },
+      Collections: {
+        getByLibrary: () => collections,
+        get: (id: number) => collections.find((c) => c.id === id) || null,
+        getAsync: async (id: number) =>
+          collections.find((c) => c.id === id) || null,
+      },
+    };
+
+    setPref("processingTemplates", "[]");
+    setPref("enablePromptCacheOptimization", true);
+
+    const tplA: ProcessingTemplate = {
+      id: "tpl-p15-a",
+      name: "No Exclusion",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: true,
+        libraryAllCollections: true,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "s1",
+          name: "S1",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "ColsA={{allCollections}} TagsA={{allTags}}",
+        },
+      ],
+      finalActions: [
+        {
+          type: "addTags",
+          sourceStepId: "s1",
+          allowCreateNew: false,
+          preserveExisting: true,
+          excludeTagPrefixes: [],
+        },
+      ],
+    };
+
+    const tplB: ProcessingTemplate = {
+      id: "tpl-p15-b",
+      name: "Exclude AI / NLP",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: true,
+        libraryAllCollections: true,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "s1",
+          name: "S1",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "ColsB={{allCollections}} TagsB={{allTags}}",
+        },
+      ],
+      finalActions: [
+        {
+          type: "addTags",
+          sourceStepId: "s1",
+          allowCreateNew: false,
+          preserveExisting: true,
+          excludeTagPrefixes: ["Internal-"],
+        },
+        {
+          type: "assignCollections",
+          sourceStepId: "s1",
+          allowMultiple: true,
+          excludedCollectionIds: [2],
+          allowCreateSubcollection: false,
+        },
+      ],
+    };
+
+    TemplateStore.saveTemplate(tplA);
+    TemplateStore.saveTemplate(tplB);
+
+    const captured: Array<{ allText: string; staticBlocks: string[] }> = [];
+    LLMService.generate = async (req) => {
+      const staticBlocks = req.generation?.staticPrefixBlocks || [];
+      const allText = [
+        req.generation?.systemPrompt || "",
+        ...staticBlocks,
+        req.generation?.postDocumentPrefix || "",
+        req.prompt || "",
+      ].join("\n");
+      captured.push({ allText, staticBlocks });
+      return {
+        text: JSON.stringify({ tags: [], collections: [] }),
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-26T00:00:00.000Z",
+      };
+    };
+
+    type PipelineQueue = TaskQueueManager & {
+      isRunning: boolean;
+      executeNextBatch(): Promise<void>;
+    };
+    const QueueCtor = TaskQueueManager as unknown as new () => PipelineQueue;
+    const manager = new QueueCtor();
+    manager.start = () => {
+      manager.isRunning = true;
+    };
+
+    await manager.addTemplatePipeline(
+      item,
+      [{ templateId: tplA.id }, { templateId: tplB.id }],
+      { pipelineRunId: "p15-run" },
+    );
+    manager.stop();
+    await manager.executeNextBatch();
+    await manager.executeNextBatch();
+
+    expect(captured).to.have.lengthOf(2);
+    expect(captured[0].allText).to.include("AI / NLP");
+    expect(captured[0].allText).to.include("Internal-Draft");
+    expect(captured[1].staticBlocks.join("\n")).to.not.include("AI / NLP");
+    expect(captured[1].allText).to.not.include("AI / NLP");
+    expect(captured[1].allText).to.include("AI / CV");
+    expect(captured[1].allText).to.not.include("Internal-Draft");
   });
 });
