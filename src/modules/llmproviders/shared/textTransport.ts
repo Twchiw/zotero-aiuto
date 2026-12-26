@@ -55,6 +55,9 @@ export class TextResponseParser {
   private text = "";
   private requestId: string | undefined;
   private usage: LLMUsage = {};
+  private anthropicRawInput?: number;
+  private anthropicCacheRead?: number;
+  private anthropicCacheCreation?: number;
 
   constructor(
     private readonly protocol: TextProtocol,
@@ -81,15 +84,9 @@ export class TextResponseParser {
     }
   }
 
-  private readUsage(value: unknown, preserveInputOnZero = false): void {
+  private readUsage(value: unknown, isMessageDelta = false): void {
     const usage = object(value);
     if (!Object.keys(usage).length) return;
-    const rawInput = number(
-      usage.input_tokens ??
-        usage.prompt_tokens ??
-        usage.promptTokenCount ??
-        usage.prompt_eval_count,
-    );
     const output = number(
       usage.output_tokens ??
         usage.completion_tokens ??
@@ -97,46 +94,87 @@ export class TextResponseParser {
         usage.eval_count,
     );
     const total = number(usage.total_tokens ?? usage.totalTokenCount);
+
+    if (this.protocol === "anthropic") {
+      const rawIn = number(usage.input_tokens);
+      const cacheRead = number(usage.cache_read_input_tokens);
+      const cacheCreate = number(usage.cache_creation_input_tokens);
+
+      if (rawIn !== undefined) {
+        if (
+          !isMessageDelta ||
+          this.anthropicRawInput === undefined ||
+          (rawIn > 0 && rawIn >= this.anthropicRawInput)
+        ) {
+          this.anthropicRawInput = rawIn;
+        }
+      }
+      if (cacheRead !== undefined) {
+        if (
+          !isMessageDelta ||
+          this.anthropicCacheRead === undefined ||
+          (cacheRead > 0 && cacheRead >= this.anthropicCacheRead)
+        ) {
+          this.anthropicCacheRead = cacheRead;
+        }
+      }
+      if (cacheCreate !== undefined) {
+        if (
+          !isMessageDelta ||
+          this.anthropicCacheCreation === undefined ||
+          (cacheCreate > 0 && cacheCreate >= this.anthropicCacheCreation)
+        ) {
+          this.anthropicCacheCreation = cacheCreate;
+        }
+      }
+
+      if (this.anthropicCacheRead !== undefined) {
+        this.usage.cachedInputTokens = this.anthropicCacheRead;
+      }
+      if (this.anthropicCacheCreation !== undefined) {
+        this.usage.cacheCreationInputTokens = this.anthropicCacheCreation;
+      }
+      if (
+        this.anthropicRawInput !== undefined ||
+        this.anthropicCacheRead !== undefined ||
+        this.anthropicCacheCreation !== undefined
+      ) {
+        this.usage.inputTokens =
+          (this.anthropicRawInput ?? 0) +
+          (this.anthropicCacheRead ?? 0) +
+          (this.anthropicCacheCreation ?? 0);
+      }
+      if (output !== undefined) this.usage.outputTokens = output;
+      if (total !== undefined) this.usage.totalTokens = total;
+      return;
+    }
+
+    const rawInput = number(
+      usage.input_tokens ??
+        usage.prompt_tokens ??
+        usage.promptTokenCount ??
+        usage.prompt_eval_count,
+    );
     const promptDetails = object(usage.prompt_tokens_details);
     const inputDetails = object(usage.input_tokens_details);
-    const cacheReadAnthropic = number(usage.cache_read_input_tokens);
-    const cacheCreationAnthropic = number(usage.cache_creation_input_tokens);
     const cachedTokens = number(
       promptDetails.cached_tokens ??
         inputDetails.cached_tokens ??
         usage.prompt_cache_hit_tokens ??
-        usage.cachedContentTokenCount ??
-        cacheReadAnthropic,
+        usage.cachedContentTokenCount,
+    );
+    const cacheWriteTokens = number(
+      promptDetails.cache_write_tokens ?? inputDetails.cache_write_tokens,
     );
 
     if (cachedTokens !== undefined) {
       this.usage.cachedInputTokens = cachedTokens;
     }
-    if (cacheCreationAnthropic !== undefined) {
-      this.usage.cacheCreationInputTokens = cacheCreationAnthropic;
+    if (cacheWriteTokens !== undefined) {
+      this.usage.cacheCreationInputTokens = cacheWriteTokens;
     }
     if (rawInput !== undefined) {
-      const shouldPreserve =
-        preserveInputOnZero &&
-        rawInput === 0 &&
-        this.usage.inputTokens !== undefined &&
-        this.usage.inputTokens > 0 &&
-        cacheReadAnthropic === undefined &&
-        cacheCreationAnthropic === undefined;
-      if (!shouldPreserve) {
-        if (
-          this.protocol === "anthropic" &&
-          (cacheReadAnthropic !== undefined ||
-            cacheCreationAnthropic !== undefined)
-        ) {
-          this.usage.inputTokens =
-            rawInput +
-            (cacheReadAnthropic ?? 0) +
-            (cacheCreationAnthropic ?? 0);
-        } else {
-          this.usage.inputTokens = rawInput;
-        }
-      }
+      this.usage.inputTokens = rawInput;
     }
     if (output !== undefined) this.usage.outputTokens = output;
     if (total !== undefined) this.usage.totalTokens = total;

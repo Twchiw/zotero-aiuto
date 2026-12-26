@@ -327,6 +327,32 @@ describe("Prompt caching, system prompts, output language prefix, and multimodal
           new Error("HTTP 400: image_url exceeds maximum context length"),
         ),
       ).to.equal(false);
+      // P1-6: tightened classification for payload errors and 404 image-input errors
+      expect(
+        isVisionUnsupportedError(
+          new Error("HTTP 400: invalid base64 image_url"),
+        ),
+      ).to.equal(false);
+      expect(
+        isVisionUnsupportedError(
+          new Error(
+            "HTTP 400: image_url image too large (exceeds 5MB size limit)",
+          ),
+        ),
+      ).to.equal(false);
+      expect(
+        isVisionUnsupportedError(
+          new Error("HTTP 400: corrupt input_image data, failed to decode"),
+        ),
+      ).to.equal(false);
+      expect(
+        isVisionUnsupportedError(
+          new Error("HTTP 404: No endpoints found that support image input"),
+        ),
+      ).to.equal(true);
+      expect(
+        isVisionUnsupportedError(new Error("HTTP 404: model not found")),
+      ).to.equal(false);
     });
 
     it("computes cache hit rate and merges usage safely", function () {
@@ -782,6 +808,128 @@ describe("Prompt caching, system prompts, output language prefix, and multimodal
         cachedInputTokens: 800,
         cacheCreationInputTokens: 200,
       });
+
+      // P2-3: message_delta repeats tiny input_tokens: 2
+      const parserSmallInput = new TextResponseParser("anthropic");
+      parserSmallInput.feed(
+        [
+          `data: ${JSON.stringify({
+            type: "message_start",
+            message: {
+              id: "msg_2",
+              usage: {
+                input_tokens: 100,
+                cache_read_input_tokens: 800,
+                cache_creation_input_tokens: 200,
+                output_tokens: 1,
+              },
+            },
+          })}`,
+          `data: ${JSON.stringify({
+            type: "content_block_delta",
+            delta: { type: "text_delta", text: "hi" },
+          })}`,
+          `data: ${JSON.stringify({
+            type: "message_delta",
+            delta: { stop_reason: "end_turn" },
+            usage: { input_tokens: 2, output_tokens: 55 },
+          })}`,
+          `data: ${JSON.stringify({ type: "message_stop" })}`,
+          "",
+        ].join("\n\n"),
+      );
+      expect(parserSmallInput.finish().usage).to.deep.equal({
+        inputTokens: 1100,
+        outputTokens: 55,
+        cachedInputTokens: 800,
+        cacheCreationInputTokens: 200,
+      });
+
+      // P2-3: message_delta reports all zeros
+      const parserZeros = new TextResponseParser("anthropic");
+      parserZeros.feed(
+        [
+          `data: ${JSON.stringify({
+            type: "message_start",
+            message: {
+              id: "msg_3",
+              usage: {
+                input_tokens: 100,
+                cache_read_input_tokens: 800,
+                cache_creation_input_tokens: 200,
+                output_tokens: 1,
+              },
+            },
+          })}`,
+          `data: ${JSON.stringify({
+            type: "content_block_delta",
+            delta: { type: "text_delta", text: "hi" },
+          })}`,
+          `data: ${JSON.stringify({
+            type: "message_delta",
+            delta: { stop_reason: "end_turn" },
+            usage: {
+              input_tokens: 0,
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 0,
+              output_tokens: 77,
+            },
+          })}`,
+          `data: ${JSON.stringify({ type: "message_stop" })}`,
+          "",
+        ].join("\n\n"),
+      );
+      expect(parserZeros.finish().usage).to.deep.equal({
+        inputTokens: 1100,
+        outputTokens: 77,
+        cachedInputTokens: 800,
+        cacheCreationInputTokens: 200,
+      });
+
+      // P2-4: parses cache_write_tokens from OpenAI details
+      const parserChat = new TextResponseParser("chat");
+      parserChat.feed(
+        `data: ${JSON.stringify({
+          choices: [{ delta: { content: "ok" }, finish_reason: "stop" }],
+          usage: {
+            prompt_tokens: 500,
+            completion_tokens: 20,
+            prompt_tokens_details: {
+              cached_tokens: 300,
+              cache_write_tokens: 150,
+            },
+          },
+        })}\n\ndata: [DONE]\n\n`,
+      );
+      expect(parserChat.finish().usage).to.deep.equal({
+        inputTokens: 500,
+        outputTokens: 20,
+        cachedInputTokens: 300,
+        cacheCreationInputTokens: 150,
+      });
+    });
+
+    it("OpenAIProvider sets stream_options.include_usage only for streaming Chat Completions (P2-4)", async function () {
+      const provider = new OpenAIProvider();
+      const baseOpts: LLMOptions = {
+        apiUrl: "https://api.openai.com/v1/chat/completions",
+        apiKey: "k",
+        model: "gpt-4o",
+      };
+
+      await provider.generateSummary("", false, "hi", {
+        ...baseOpts,
+        stream: true,
+      });
+      expect(requests.at(-1)!.payload.stream_options).to.deep.equal({
+        include_usage: true,
+      });
+
+      await provider.generateSummary("", false, "hi", {
+        ...baseOpts,
+        stream: false,
+      });
+      expect(requests.at(-1)!.payload.stream_options).to.equal(undefined);
     });
   });
 
@@ -959,6 +1107,125 @@ describe("Prompt caching, system prompts, output language prefix, and multimodal
       expect(
         (requests[0].payload.messages as Array<{ content: string }>)[1].content,
       ).to.include("line1\nline2");
+    });
+
+    it("does not pollute vision fallback cache when text retry fails and invalidates cache when endpoint URL changes (P1-6)", async function () {
+      let attempt = 0;
+      mockHandler = async (_url, payload) => {
+        attempt++;
+        const userContent = (payload.messages as Array<{ content: unknown }>)[1]
+          .content;
+        if (attempt === 1 && Array.isArray(userContent)) {
+          throw Object.assign(
+            new Error("HTTP 400: image_url is not supported"),
+            {
+              xmlhttp: {
+                status: 400,
+                response: JSON.stringify({
+                  error: { message: "image_url is not supported" },
+                }),
+              },
+            },
+          );
+        }
+        if (attempt === 2) {
+          throw Object.assign(new Error("HTTP 500: server down"), {
+            xmlhttp: {
+              status: 500,
+              response: JSON.stringify({ error: { message: "server down" } }),
+            },
+          });
+        }
+        return {
+          status: 200,
+          response: JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: Array.isArray(userContent) ? "vision-ok" : "text-ok",
+                },
+                finish_reason: "stop",
+              },
+            ],
+          }),
+        };
+      };
+
+      // First call fails on both vision and text retry -> must NOT remember text-only
+      let failed = false;
+      try {
+        await LLMService.generateWithEndpoint(endpoint.id, {
+          task: "summary",
+          prompt: "FAIL_RETRY",
+          content: { kind: "multimodal", parts: sampleParts },
+          transport: { stream: false, retry: false },
+        });
+      } catch {
+        failed = true;
+      }
+      expect(failed).to.equal(true);
+
+      // Next call should still attempt vision first (not cached!)
+      const recovered = await LLMService.generateWithEndpoint(endpoint.id, {
+        task: "summary",
+        prompt: "TRY_VISION_AGAIN",
+        content: { kind: "multimodal", parts: sampleParts },
+        transport: { stream: false, retry: false },
+      });
+      expect(recovered.text).to.equal("vision-ok");
+
+      // Now simulate successful fallback on old URL, then change URL -> cache must miss
+      mockHandler = async (_url, payload) => {
+        const userContent = (payload.messages as Array<{ content: unknown }>)[1]
+          .content;
+        if (Array.isArray(userContent) && _url.includes("compat.example")) {
+          throw Object.assign(
+            new Error("HTTP 400: image_url is not supported"),
+            {
+              xmlhttp: {
+                status: 400,
+                response: JSON.stringify({
+                  error: { message: "image_url is not supported" },
+                }),
+              },
+            },
+          );
+        }
+        return {
+          status: 200,
+          response: JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: Array.isArray(userContent)
+                    ? "new-url-vision"
+                    : "old-url-text",
+                },
+                finish_reason: "stop",
+              },
+            ],
+          }),
+        };
+      };
+
+      const oldRes = await LLMService.generateWithEndpoint(endpoint.id, {
+        task: "summary",
+        prompt: "OLD_URL",
+        content: { kind: "multimodal", parts: sampleParts },
+        transport: { stream: false, retry: false },
+      });
+      expect(oldRes.text).to.equal("old-url-text");
+
+      LLMEndpointManager.saveEndpoints([
+        { ...endpoint, apiUrl: "https://upgraded.example/v1/chat/completions" },
+      ]);
+      const newRes = await LLMService.generateWithEndpoint(endpoint.id, {
+        task: "summary",
+        prompt: "NEW_URL",
+        content: { kind: "multimodal", parts: sampleParts },
+        transport: { stream: false, retry: false },
+      });
+      expect(newRes.text).to.equal("new-url-vision");
     });
   });
 });

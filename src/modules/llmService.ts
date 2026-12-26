@@ -251,6 +251,19 @@ export class LLMApiExhaustedError extends Error {
   }
 }
 
+/**
+ * 根据模板显式绑定端点和全局路由默认端点计算统一的缓存共享分组键。
+ */
+export function resolveEndpointGroupKey(
+  explicitEndpointId?: string,
+  globalEndpointId?: string,
+): string {
+  const explicit = explicitEndpointId?.trim();
+  if (explicit) return explicit;
+  const fallback = globalEndpointId?.trim();
+  return fallback || "__global__";
+}
+
 export class LLMService {
   private static readonly DEFAULT_AUTO_CONTINUATION_ROUNDS = 2;
   private static readonly MAX_AUTO_CONTINUATION_ROUNDS = 10;
@@ -264,7 +277,7 @@ export class LLMService {
   }
 
   private static visionCacheKey(endpoint: LLMEndpoint, model?: string): string {
-    return `${endpoint.id}::${(model || endpoint.model || "").trim()}`;
+    return `${endpoint.id}::${endpoint.providerType}::${endpoint.apiUrl.trim()}::${(model || endpoint.model || "").trim()}`;
   }
 
   static getRequestTimeout(): number {
@@ -413,6 +426,37 @@ export class LLMService {
     return this.runGenerateWithEndpointRouting(request, prompt);
   }
 
+  /**
+   * 预览当前全局路由首选端点 ID，不推进轮询游标。
+   */
+  static previewDefaultEndpointId(): string | undefined {
+    try {
+      return LLMEndpointManager.prepareRoute().endpoints[0]?.id;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private static buildPreferredRoute(preferredEndpointId: string) {
+    const route = LLMEndpointManager.prepareRoute();
+    const targetId = preferredEndpointId.trim();
+    const preferredIndex = route.endpoints.findIndex(
+      (endpoint) => endpoint.id === targetId,
+    );
+    if (preferredIndex > 0) {
+      const preferred = route.endpoints[preferredIndex];
+      return {
+        ...route,
+        endpoints: [
+          preferred,
+          ...route.endpoints.slice(0, preferredIndex),
+          ...route.endpoints.slice(preferredIndex + 1),
+        ],
+      };
+    }
+    return route;
+  }
+
   static async generateWithEndpoint(
     endpointId: string,
     request: LLMGenerateRequest,
@@ -420,6 +464,24 @@ export class LLMService {
     const endpoint = this.getRunnableEndpoint(endpointId);
     const prompt = request.prompt ?? "";
     return this.runGenerateWithFixedEndpoint(endpoint, request, prompt);
+  }
+
+  /**
+   * 优先尝试缓存偏好的全局路由端点，失败时仍按全局路由候选列表执行故障切换。
+   */
+  static async generateWithPreferredEndpoint(
+    preferredEndpointId: string,
+    request: LLMGenerateRequest,
+  ): Promise<LLMResponse> {
+    const route = this.buildPreferredRoute(preferredEndpointId);
+    const prompt = request.prompt ?? "";
+    return this.runEndpointAttempts(
+      route.endpoints,
+      request.transport?.retry === false ? 1 : route.maxAttempts,
+      request.transport,
+      false,
+      (endpoint) => this.generateOnceWithEndpoint(endpoint, request, prompt),
+    );
   }
 
   static async chat(request: LLMChatRequest): Promise<LLMResponse> {
@@ -433,7 +495,7 @@ export class LLMService {
    * `chat()` 每次调用都会重新执行端点路由。轮询策略下，游标随每个真实请求推进，
    * 会让同一篇论文的多轮精读被分发到不同端点，导致服务端上下文缓存按账号失效。
    * 本方法在会话开始时按当前路由策略选出端点，并仅推进一次游标；会话内后续轮次
-   * 通过 `chatWithEndpoint()` 复用该端点。
+   * 通过 `chatWithPreferredEndpoint()` 复用该端点并在故障时切换备选端点。
    */
   static acquireChatSessionEndpoint(): LLMEndpoint {
     const route = LLMEndpointManager.prepareRoute();
@@ -448,6 +510,23 @@ export class LLMService {
   ): Promise<LLMResponse> {
     const endpoint = this.getRunnableEndpoint(endpointId);
     return this.runChatWithFixedEndpoint(endpoint, request);
+  }
+
+  /**
+   * 优先尝试缓存偏好的全局路由端点，失败时仍按全局路由候选列表执行故障切换。
+   */
+  static async chatWithPreferredEndpoint(
+    preferredEndpointId: string,
+    request: LLMChatRequest,
+  ): Promise<LLMResponse> {
+    const route = this.buildPreferredRoute(preferredEndpointId);
+    return this.runEndpointAttempts(
+      route.endpoints,
+      request.transport?.retry === false ? 1 : route.maxAttempts,
+      request.transport,
+      false,
+      (endpoint) => this.chatOnceWithEndpoint(endpoint, request),
+    );
   }
 
   static async testConnection(): Promise<string> {
@@ -916,7 +995,6 @@ export class LLMService {
         !isAbortError(error, options.abortSignal) &&
         isVisionUnsupportedError(error)
       ) {
-        this.textOnlyEndpointModels.add(cacheKey);
         const fallback = buildFallback(false);
         activeContent = fallback.content;
         activeIsBase64 = false;
@@ -926,6 +1004,8 @@ export class LLMService {
           activeIsBase64,
           activeOptions,
         );
+        // 仅在纯文本降级重试成功后才写入运行期记忆，避免失败重试污染缓存。
+        this.textOnlyEndpointModels.add(cacheKey);
       } else {
         throw error;
       }

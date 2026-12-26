@@ -128,6 +128,9 @@ export class OpenAIProvider implements ILlmProvider {
     const payload: Record<string, unknown> = responses
       ? { model, input: messages }
       : { model, messages };
+    if (!responses && options.stream !== false) {
+      payload.stream_options = { include_usage: true };
+    }
     if (options.enablePromptCache && options.promptCacheKey?.trim()) {
       payload.prompt_cache_key = options.promptCacheKey.trim();
     }

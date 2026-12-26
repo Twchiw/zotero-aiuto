@@ -665,5 +665,83 @@ describe("LLM completion", function () {
         .to.include("429")
         .and.include("rate limit exceeded");
     });
+
+    it("fails over generateWithPreferredEndpoint and chatWithPreferredEndpoint A(401) -> B(200) while keeping generateWithEndpoint fixed (P1-1)", async function () {
+      const epA: LLMEndpoint = {
+        id: "ep-a",
+        name: "A",
+        providerType: "openai-compat",
+        enabled: true,
+        createdAt: "",
+        updatedAt: "",
+        apiUrl: "https://a.invalid/v1/chat/completions",
+        apiKey: "ka",
+        model: "ma",
+      };
+      const epB: LLMEndpoint = {
+        id: "ep-b",
+        name: "B",
+        providerType: "openai-compat",
+        enabled: true,
+        createdAt: "",
+        updatedAt: "",
+        apiUrl: "https://b.invalid/v1/chat/completions",
+        apiKey: "kb",
+        model: "mb",
+      };
+      LLMEndpointManager.saveEndpoints([epA, epB]);
+      LLMEndpointManager.setRoutingStrategy("priority");
+      Zotero.Prefs.set("extensions.zotero.zotero-aiuto.maxApiSwitchCount", "2");
+
+      const called: string[] = [];
+      Zotero.HTTP.request = async (_method, url) => {
+        called.push(url);
+        if (url.includes("a.invalid")) {
+          throw Object.assign(new Error("HTTP 401: bad key"), {
+            status: 401,
+            xmlhttp: {
+              status: 401,
+              response: JSON.stringify({ error: { message: "bad key" } }),
+            },
+          });
+        }
+        return {
+          status: 200,
+          response: events("chat", "from-b", "complete").join(""),
+        };
+      };
+
+      const genRes = await LLMService.generateWithPreferredEndpoint(epA.id, {
+        task: "summary",
+        prompt: "hi",
+        content: { kind: "text", text: "doc" },
+      });
+      expect(genRes.endpointId).to.equal(epB.id);
+      expect(genRes.text).to.equal("from-b");
+      expect(called).to.deep.equal([epA.apiUrl, epB.apiUrl]);
+
+      called.length = 0;
+      const chatRes = await LLMService.chatWithPreferredEndpoint(epA.id, {
+        content: { kind: "text", text: "doc" },
+        conversation: [{ role: "user", content: "hi" }],
+      });
+      expect(chatRes.endpointId).to.equal(epB.id);
+      expect(called).to.deep.equal([epA.apiUrl, epB.apiUrl]);
+
+      // Template-bound endpoint must NOT fail over to epB
+      called.length = 0;
+      let fixedFailed = false;
+      try {
+        await LLMService.generateWithEndpoint(epA.id, {
+          task: "summary",
+          prompt: "hi",
+          content: { kind: "text", text: "doc" },
+        });
+      } catch {
+        fixedFailed = true;
+      }
+      expect(fixedFailed).to.equal(true);
+      expect(called).to.deep.equal([epA.apiUrl, epA.apiUrl]);
+    });
   });
 });

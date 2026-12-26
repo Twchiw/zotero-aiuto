@@ -281,27 +281,23 @@ function readErrorText(error: unknown): string {
 const CONTEXT_LENGTH_ERROR_RE =
   /context[\s_-]?length|maximum\s+context|too\s+many\s+tokens|exceeds?\s+(?:the\s+)?(?:available\s+)?context|context[\s_-]?window/i;
 
+const IMAGE_PAYLOAD_ERROR_RE =
+  /\b(?:invalid\s+base64|base64\s+decode|corrupt(?:ed)?|malformed|cannot\s+decode|failed\s+to\s+decode|decode\s+(?:error|failed)|too\s+large|size\s+limit|file\s+size|payload\s+too\s+large|exceeds?\s+(?:the\s+)?(?:max(?:imum)?\s+)?(?:image|file|size|limit|pixel|dimension|resolution)|dimensions?\s+too\s+large)\b/i;
+
 const VISION_UNSUPPORTED_PATTERNS: RegExp[] = [
-  /\bimage_url\b/i,
-  /\binput_image\b/i,
-  /\bdoes\s+not\s+support\s+(?:images?|vision|multimodal)\b/i,
-  /\b(?:image|images|vision|multimodal)\s+(?:is|are)\s+not\s+supported\b/i,
-  /\bnot\s+(?:a\s+)?multimodal\b/i,
+  /\b(?:image_url|input_image|image|images|vision|multimodal)\b[^\n.]{0,60}\b(?:not\s+supported|unsupported|does\s+not\s+support|is\s+not\s+allowed|not\s+accepted|disabled|unavailable)\b/i,
+  /\b(?:not\s+supported|unsupported|does\s+not\s+support|cannot\s+(?:read|process|accept|handle)|unrecognized|invalid\s+(?:content\s+)?type|unknown\s+variant)\b[^\n.]{0,60}\b(?:image_url|input_image|image|images|vision|multimodal)\b/i,
+  /\b(?:not\s+(?:a\s+)?multimodal|text[\s-]*only\s+model)\b/i,
   /\bcontent\s+must\s+be\s+a\s+string\b/i,
-  /\bunknown\s+variant\s+[`'" ]*(?:image|image_url|input_image)\b/i,
-  /\bunsupported\s+(?:content\s+)?type\s*[:=]?\s*[`'" ]*(?:image|image_url|input_image)\b/i,
-  /\b(?:image|vision)\s+input\s+(?:is\s+)?not\s+supported\b/i,
-  /\bno\s+endpoints?\s+found\s+that\s+support\s+image/i,
-  /\bcannot\s+(?:read|process|accept)\s+images?\b/i,
   /\bexpected\s+(?:a\s+)?string\b.*\bcontent\b/i,
   /\bcontent\b.*\bexpected\s+(?:a\s+)?string\b/i,
-  /\b(?:vision|multimodal)\b.*\b(?:not\s+supported|unsupported|disabled|unavailable)\b/i,
+  /\bno\s+endpoints?\s+found\s+that\s+support\s+image/i,
   /不支持\s*(?:图片|图像|视觉|多模态)/,
 ];
 
 /**
  * 识别模型/网关返回的不支持图片/多模态输入错误。
- * AbortError、鉴权(401/403)、限流(429)、上下文超限错误一律返回 false。
+ * AbortError、鉴权(401/403)、限流(429)、上下文超限、图片损坏或体积超限错误一律返回 false。
  */
 export function isVisionUnsupportedError(error: unknown): boolean {
   if (!error) return false;
@@ -320,13 +316,20 @@ export function isVisionUnsupportedError(error: unknown): boolean {
   }
 
   const status = readErrorHttpStatus(error);
-  if (status !== undefined && status !== 400 && status !== 422) {
+  if (
+    status !== undefined &&
+    status !== 400 &&
+    status !== 404 &&
+    status !== 422
+  ) {
     return false;
   }
 
   const text = readErrorText(error);
   if (!text) return false;
-  if (CONTEXT_LENGTH_ERROR_RE.test(text)) return false;
+  if (CONTEXT_LENGTH_ERROR_RE.test(text) || IMAGE_PAYLOAD_ERROR_RE.test(text)) {
+    return false;
+  }
 
   return VISION_UNSUPPORTED_PATTERNS.some((pattern) => pattern.test(text));
 }
