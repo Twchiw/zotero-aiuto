@@ -39,8 +39,6 @@ export const TEMPLATE_STATUS_COLUMN_PREFIX = "zoteroAiutoTemplate_";
 const STATUS_COLUMN_DEFAULTS = {
   pluginID: config.addonID,
   enabledTreeIDs: ["main"],
-  // Zotero 11 主列表默认隐藏没有可见性声明的自定义列。用户保存的列偏好优先。
-  hidden: false,
   fixedWidth: false,
   staticWidth: false,
   showInColumnPicker: true,
@@ -420,7 +418,7 @@ export function registerLibraryStatusColumn(): void {
       }
     }
 
-    syncTemplateStatusColumns({ revealNew: false });
+    syncTemplateStatusColumns();
 
     if (!unsubscribeProgress && !unsubscribeComplete && !unsubscribeRemoved) {
       bindQueueRefreshCallbacks();
@@ -450,7 +448,7 @@ export function registerLibraryStatusColumn(): void {
  * 对比当前已注册动态列与 templateStore 中 enabled && registerStatusColumn 的模板集合，
  * 通过 Zotero.ItemTreeManager.registerColumn / unregisterColumn 动态增删列。
  */
-export function syncTemplateStatusColumns({ revealNew = true } = {}): {
+export function syncTemplateStatusColumns(): {
   registered: string[];
   unregistered: string[];
 } {
@@ -510,10 +508,6 @@ export function syncTemplateStatusColumns({ revealNew = true } = {}): {
           label: tpl.name,
         });
         registered.push(result);
-        // 改名会在同一次同步中注销并重新注册原列，保留其手动隐藏状态。
-        if (revealNew && !unregistered.includes(result)) {
-          revealTemplateColumn(result);
-        }
       }
     } catch (error) {
       logLibraryStatusColumn(
@@ -530,35 +524,6 @@ export function syncTemplateStatusColumns({ revealNew = true } = {}): {
   }
 
   return { registered, unregistered };
-}
-
-type ColumnPrefs = Record<string, { hidden?: boolean }>;
-
-function revealTemplateColumn(dataKey: string): void {
-  // registerColumn 异步通知各窗口重建表头，在此之前更新已有的隐藏偏好。
-  for (const pane of Zotero.getZoteroPanes()) {
-    try {
-      const view = pane.itemsView as
-        | false
-        | {
-            _getColumnPrefs(): ColumnPrefs;
-            _storeColumnPrefs(prefs: ColumnPrefs): void;
-          };
-      if (!view) continue;
-      const prefs = view._getColumnPrefs();
-      if (prefs[dataKey]?.hidden !== true) continue;
-      view._storeColumnPrefs({
-        ...prefs,
-        [dataKey]: { ...prefs[dataKey], hidden: false },
-      });
-    } catch (error) {
-      logLibraryStatusColumn(
-        "[zotero-aiuto] 显示模板状态列失败",
-        dataKey,
-        error,
-      );
-    }
-  }
 }
 
 export function getRegisteredTemplateStatusColumnKeys(): string[] {

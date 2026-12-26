@@ -85,7 +85,12 @@ describe("library status column (Phase 4A)", function () {
   let prevAddon: unknown;
   let registeredCols: Map<
     string,
-    { dataKey: string; label: string; hidden?: boolean }
+    {
+      dataKey: string;
+      label: string;
+      hidden?: boolean;
+      showInColumnPicker?: boolean;
+    }
   >;
   let unregisteredLog: string[];
   let registeredLog: string[];
@@ -352,7 +357,7 @@ describe("library status column (Phase 4A)", function () {
     ).to.equal(false);
   });
 
-  it("registers overall column and dynamically diffs per-template columns", function () {
+  it("registers columns without setting their visibility and dynamically diffs template columns", function () {
     let templates: ProcessingTemplate[] = [
       makeTemplate("tpl-a", "Alpha", { registerStatusColumn: true }),
       makeTemplate("tpl-b", "Beta", { registerStatusColumn: false }),
@@ -364,12 +369,14 @@ describe("library status column (Phase 4A)", function () {
     TemplateStore.listTemplates = () => templates;
 
     registerLibraryStatusColumn();
-    expect(registeredCols.get(OVERALL_STATUS_COLUMN_DATA_KEY)?.hidden).to.equal(
-      false,
+    const overallColumn = registeredCols.get(OVERALL_STATUS_COLUMN_DATA_KEY);
+    const templateColumn = registeredCols.get(
+      getTemplateStatusColumnDataKey("tpl-a"),
     );
-    expect(
-      registeredCols.get(getTemplateStatusColumnDataKey("tpl-a"))?.hidden,
-    ).to.equal(false);
+    expect(overallColumn?.showInColumnPicker).to.equal(true);
+    expect(templateColumn?.showInColumnPicker).to.equal(true);
+    expect(Object.hasOwn(overallColumn || {}, "hidden")).to.equal(false);
+    expect(Object.hasOwn(templateColumn || {}, "hidden")).to.equal(false);
     expect(getRegisteredTemplateStatusColumnKeys()).to.deep.equal([
       getTemplateStatusColumnDataKey("tpl-a"),
     ]);
@@ -417,7 +424,7 @@ describe("library status column (Phase 4A)", function () {
     expect(unregisteredLog).to.include(OVERALL_STATUS_COLUMN_DATA_KEY);
   });
 
-  it("respects saved visibility on startup and rename, but reveals a re-enabled column", function () {
+  it("never rewrites saved column visibility on startup, rename, or re-enable", function () {
     const key = getTemplateStatusColumnDataKey("tpl-a");
     const template = makeTemplate("tpl-a", "Alpha");
     TemplateStore.listTemplates = () => [template];
@@ -441,6 +448,9 @@ describe("library status column (Phase 4A)", function () {
     });
 
     registerLibraryStatusColumn();
+    expect(prefs[key].hidden).to.equal(true);
+    expect(writes).to.equal(0);
+
     template.name = "Renamed";
     syncTemplateStatusColumns();
     expect(prefs[key].hidden).to.equal(true);
@@ -451,8 +461,8 @@ describe("library status column (Phase 4A)", function () {
     template.registerStatusColumn = true;
     syncTemplateStatusColumns();
     syncTemplateStatusColumns();
-    expect(writes).to.equal(1);
-    expect(prefs[key]).to.deep.equal({ hidden: false, width: 98, ordinal: 4 });
+    expect(writes).to.equal(0);
+    expect(prefs[key]).to.deep.equal({ hidden: true, width: 98, ordinal: 4 });
     expect(prefs.title).to.deep.equal({
       hidden: false,
       width: 230,
