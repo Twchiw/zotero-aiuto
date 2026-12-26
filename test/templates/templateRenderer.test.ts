@@ -3,9 +3,14 @@ import {
   assembleMergedOutput,
   buildChapterSectionTitle,
   buildEmptyContextSnapshot,
+  buildItemMetadataBlock,
+  buildItemMetadataDeltaBlock,
+  buildLibraryContextBlock,
   buildStepSectionTitle,
   formatMergedSection,
+  mergeTemplateInputsUnion,
   renderTemplateString,
+  renderTemplateStringWithDedup,
 } from "../../src/modules/templates/templateRenderer";
 import type { TemplateStep } from "../../src/modules/templates/types";
 
@@ -109,7 +114,7 @@ describe("templateRenderer", function () {
         chapterTitleTemplate:
           "### {{chapter_index}}. {{chapter_title_zh}} ({{chapter_title_en}})",
         maxChapters: 12,
-        contextPolicy: "last_round",
+        contextPolicy: "full_history",
       },
     };
     const stepWithSectionHeading: TemplateStep = {
@@ -122,7 +127,7 @@ describe("templateRenderer", function () {
       chapterConfig: {
         chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
         maxChapters: 12,
-        contextPolicy: "last_round",
+        contextPolicy: "full_history",
       },
     };
     const chapter = {
@@ -174,7 +179,7 @@ describe("templateRenderer", function () {
         chapterTitleTemplate:
           "## {{chapter_index}}. {{chapter_title_zh}} ({{chapter_title_en}})",
         maxChapters: 12,
-        contextPolicy: "last_round",
+        contextPolicy: "full_history",
       },
     };
     const stepHidden: TemplateStep = {
@@ -211,5 +216,173 @@ describe("templateRenderer", function () {
     expect(merged).to.equal(
       "## 1. 引言 (Introduction)\n\nChapter body.\n\n## 总评\n\nAlready has heading.",
     );
+  });
+
+  it("merges TemplateInputs deterministically with union booleans, sorted keys, and max existingNotes chars", function () {
+    const merged = mergeTemplateInputsUnion([
+      {
+        metadataAndAbstract: true,
+        itemFields: ["shortTitle", "archive", "shortTitle"],
+        extraKeys: ["Method", "AI-Score"],
+        existingNotes: {
+          enabled: true,
+          titlePattern: "[总结]",
+          matchMode: "template",
+          maxChars: 5000,
+        },
+        itemTags: false,
+        libraryAllTags: true,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      {
+        metadataAndAbstract: false,
+        itemFields: ["publicationTitle", "archive"],
+        extraKeys: ["Summary", "AI-Score"],
+        existingNotes: {
+          enabled: true,
+          titlePattern: "[精读]",
+          matchMode: "template",
+          maxChars: 12000,
+        },
+        itemTags: true,
+        libraryAllTags: false,
+        libraryAllCollections: true,
+        attachmentFulltext: true,
+      },
+    ]);
+
+    expect(merged).to.deep.equal({
+      metadataAndAbstract: true,
+      itemFields: ["archive", "publicationTitle", "shortTitle"],
+      extraKeys: ["AI-Score", "Method", "Summary"],
+      existingNotes: {
+        enabled: true,
+        titlePattern: "",
+        matchMode: "template",
+        maxChars: 12000,
+      },
+      itemTags: true,
+      libraryAllTags: true,
+      libraryAllCollections: true,
+      attachmentFulltext: true,
+    });
+  });
+
+  it("builds deterministic LibraryContext, ItemMetadata, and ItemUpdates delta blocks", function () {
+    const inputs = {
+      metadataAndAbstract: true,
+      itemFields: ["shortTitle", "archive"],
+      extraKeys: ["AI-Topic", "Citation Key"],
+      existingNotes: { enabled: true },
+      itemTags: true,
+      libraryAllTags: true,
+      libraryAllCollections: true,
+      attachmentFulltext: false,
+    };
+    const baseSnapshot = {
+      ...buildEmptyContextSnapshot("tpl-a", "A", "2026-12-26"),
+      title: "Paper Title",
+      authors: "Alice, Bob",
+      year: "2026",
+      abstract: "Long abstract content",
+      itemFields: { archive: "arXiv:2601.0001", shortTitle: "" },
+      extraValues: { "Citation Key": "alice2026", "AI-Topic": "" },
+      itemTags: "classic",
+      allTags: "NLP, Vision",
+      allCollections: "AI\nAI / NLP",
+      existingNotes: "Prior reading note",
+    };
+
+    const lib = buildLibraryContextBlock(baseSnapshot, inputs);
+    expect(lib.block).to.equal(
+      "<LibraryContext>\n文库现有标签：NLP, Vision\n文库现有合集路径：\nAI\nAI / NLP\n</LibraryContext>",
+    );
+    expect(Array.from(lib.injectedVars)).to.have.members([
+      "allTags",
+      "allCollections",
+    ]);
+
+    const meta = buildItemMetadataBlock(baseSnapshot, inputs);
+    expect(meta.block).to.include("<ItemMetadata>");
+    expect(meta.block).to.include("标题：Paper Title");
+    expect(meta.block).to.include("摘要：Long abstract content");
+    expect(meta.block).to.include("字段[archive]：arXiv:2601.0001");
+    expect(meta.block).to.not.include("字段[shortTitle]");
+    expect(meta.block).to.include("Extra[Citation Key]：alice2026");
+    expect(meta.block).to.not.include("Extra[AI-Topic]");
+    expect(meta.block).to.include("条目标签：classic");
+    expect(meta.block).to.include("已有笔记：\nPrior reading note");
+    expect(Array.from(meta.injectedVars)).to.have.members([
+      "abstract",
+      "existingNotes",
+    ]);
+
+    expect(
+      buildItemMetadataDeltaBlock(baseSnapshot, baseSnapshot, inputs),
+    ).to.equal("");
+
+    const updatedSnapshot = {
+      ...baseSnapshot,
+      itemFields: { ...baseSnapshot.itemFields, shortTitle: "Short" },
+      extraValues: { ...baseSnapshot.extraValues, "AI-Topic": "Transformers" },
+      itemTags: "classic, NLP",
+    };
+    const delta = buildItemMetadataDeltaBlock(
+      baseSnapshot,
+      updatedSnapshot,
+      inputs,
+    );
+    expect(delta).to.equal(
+      "<ItemUpdates>\n字段[shortTitle]：Short\nExtra[AI-Topic]：Transformers\n条目标签：classic, NLP\n</ItemUpdates>",
+    );
+  });
+
+  it("deduplicates only injected large variables while preserving short variables inline", function () {
+    const context = {
+      ...buildEmptyContextSnapshot("tpl-1", "Tpl", "2026-12-26"),
+      title: "My Paper",
+      authors: "Alice",
+      year: "2026",
+      shortTitle: "Short",
+      doi: "10.1000/xyz",
+      abstract: "Very long abstract...",
+      itemTags: "t1, t2",
+      allTags: "tag-a, tag-b",
+      allCollections: "ColA\nColB",
+      existingNotes: "Very long note...",
+      itemFields: { archive: "arXiv:1" },
+      extraValues: { Method: "Transformer" },
+      stepOutputs: { s1: "Step1Res" },
+      previousOutput: "PrevRes",
+    };
+    const template =
+      "Title={{title}} Author={{authors}} Year={{year}} Short={{shortTitle}} DOI={{doi}} Tags={{itemTags}} Field={{field.archive}} Extra={{extra.Method}} Prev={{previousOutput}} S1={{steps.s1.output}} | Abs={{abstract}} LibTags={{allTags}} LibCols={{allCollections}} Notes={{existingNotes}}";
+    const injected = new Set([
+      "abstract",
+      "allTags",
+      "allCollections",
+      "existingNotes",
+    ]);
+    const rendered = renderTemplateStringWithDedup(
+      template,
+      context,
+      undefined,
+      injected,
+    );
+    expect(rendered).to.include(
+      "Title=My Paper Author=Alice Year=2026 Short=Short DOI=10.1000/xyz Tags=t1, t2 Field=arXiv:1 Extra=Transformer Prev=PrevRes S1=Step1Res",
+    );
+    expect(rendered).to.include("Abs=[见上文 <ItemMetadata> 中的摘要]");
+    expect(rendered).to.include(
+      "LibTags=[见上文 <LibraryContext> 中的文库现有标签]",
+    );
+    expect(rendered).to.include(
+      "LibCols=[见上文 <LibraryContext> 中的文库现有合集]",
+    );
+    expect(rendered).to.include("Notes=[见上文 <ItemMetadata> 中的已有笔记]");
+    expect(rendered).to.not.include("Very long abstract...");
+    expect(rendered).to.not.include("tag-a, tag-b");
+    expect(rendered).to.not.include("Very long note...");
   });
 });

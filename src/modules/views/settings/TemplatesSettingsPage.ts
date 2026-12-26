@@ -477,7 +477,7 @@ function createDefaultChapterConfig(): TemplateChapterConfig {
     planningPreference: "",
     chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
     maxChapters: 12,
-    contextPolicy: "last_round",
+    contextPolicy: "full_history",
     concurrency: 1,
     confirmChaptersBeforeRun: false,
   };
@@ -3000,7 +3000,7 @@ export class TemplatesSettingsPage {
         concHintEl.hidden = allowParallel;
         chapterBar.classList.toggle("is-sequential", !allowParallel);
       };
-      syncConcState(cfg?.contextPolicy || "last_round");
+      syncConcState(cfg?.contextPolicy || "full_history");
       concInput.addEventListener("input", () => {
         const n = parseInt(concInput.value, 10);
         ensureCfg().concurrency =
@@ -3032,18 +3032,13 @@ export class TemplatesSettingsPage {
             label: getString("settings-templates-v2-ctx-none"),
           },
           {
-            value: "last_round",
-            label: getString("settings-templates-v2-ctx-last-round"),
-          },
-          {
             value: "full_history",
             label: getString("settings-templates-v2-ctx-full-history"),
           },
         ],
-        cfg?.contextPolicy || "last_round",
+        cfg?.contextPolicy || "full_history",
         (val) => {
-          const next =
-            val === "none" || val === "full_history" ? val : "last_round";
+          const next = val === "none" ? "none" : "full_history";
           ensureCfg().contextPolicy = next;
           if (next !== "none") {
             ensureCfg().concurrency = 1;

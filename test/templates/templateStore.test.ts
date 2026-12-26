@@ -240,11 +240,12 @@ describe("templateStore & builtinTemplates", function () {
     expect(deepRead.steps[0].promptTemplate).to.include("{{chapter_title_zh}}");
     expect(deepRead.steps[0].promptTemplate).to.include("{{chapter_title_en}}");
     expect(deepRead.steps[0].promptTemplate).to.not.include("全文全文");
+    expect(deepRead.sendMineruImages).to.equal(true);
     expect(deepRead.steps[0].chapterConfig).to.deep.equal({
       planningPreference: "",
       chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
       maxChapters: 12,
-      contextPolicy: "last_round",
+      contextPolicy: "full_history",
       concurrency: 1,
       confirmChaptersBeforeRun: false,
     });
@@ -257,12 +258,22 @@ describe("templateStore & builtinTemplates", function () {
       enableSlotResume: true,
     });
 
+    const summary = builtins.find((t) => t.id === BUILTIN_SUMMARY_TEMPLATE_ID)!;
+    expect(summary.sendMineruImages).to.equal(true);
+
     const taxonomy = builtins.find(
       (t) => t.id === BUILTIN_AUTO_TAXONOMY_TEMPLATE_ID,
     )!;
     expect(taxonomy.inputs.attachmentFulltext).to.equal(false);
     expect(taxonomy.inputs.libraryAllTags).to.equal(true);
     expect(taxonomy.inputs.libraryAllCollections).to.equal(true);
+    expect(taxonomy.steps[0].promptTemplate).to.include("<ItemMetadata>");
+    expect(taxonomy.steps[0].promptTemplate).to.include("<LibraryContext>");
+    expect(taxonomy.steps[0].promptTemplate).to.not.include("{{allTags}}");
+    expect(taxonomy.steps[0].promptTemplate).to.not.include(
+      "{{allCollections}}",
+    );
+    expect(taxonomy.steps[0].promptTemplate).to.not.include("{{abstract}}");
     expect(taxonomy.finalActions.map((a) => a.type)).to.deep.equal([
       "addTags",
       "assignCollections",
@@ -288,16 +299,15 @@ describe("templateStore & builtinTemplates", function () {
     expect(metadata.steps).to.have.lengthOf(1);
     expect(metadata.steps[0].id).to.equal("extract_metadata");
     for (const token of [
-      "{{title}}",
-      "{{authors}}",
-      "{{year}}",
-      "{{publicationTitle}}",
-      "{{abstract}}",
+      "<ItemMetadata>",
       '"shortTitle"',
       '"Summary"',
       '"Method"',
     ]) {
       expect(metadata.steps[0].promptTemplate).to.include(token);
+    }
+    for (const duplicated of ["{{title}}", "{{abstract}}"]) {
+      expect(metadata.steps[0].promptTemplate).to.not.include(duplicated);
     }
     expect(metadata.finalActions).to.have.lengthOf(1);
     const writeAction = metadata.finalActions[0];
@@ -894,5 +904,62 @@ describe("templateStore & builtinTemplates", function () {
     expect(reimported.steps[0].chapterConfig).to.deep.equal(
       imported.steps[0].chapterConfig,
     );
+  });
+
+  it("normalizes systemPromptMode, systemPrompt, sendMineruImages, and maps legacy last_round to full_history with concurrency 1", function () {
+    const imported = importTemplatesFromJson(
+      JSON.stringify({
+        id: "tpl-wave2-norm",
+        name: "Wave 2 Normalize",
+        enabled: true,
+        systemPromptMode: "append",
+        systemPrompt: "  补充领域术语规范  ",
+        sendMineruImages: false,
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          itemTags: false,
+          libraryAllTags: false,
+          libraryAllCollections: false,
+          attachmentFulltext: true,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "chapters",
+            name: "逐章",
+            mode: "chapter_loop",
+            includeInMergedOutput: true,
+            promptTemplate: "Read {{chapter_title_zh}}",
+            chapterConfig: {
+              maxChapters: 10,
+              contextPolicy: "last_round",
+              concurrency: 4,
+            },
+          },
+        ],
+        finalActions: [],
+      }),
+    )[0];
+
+    expect(imported.systemPromptMode).to.equal("append");
+    expect(imported.systemPrompt).to.equal("补充领域术语规范");
+    expect(imported.sendMineruImages).to.equal(false);
+    expect(imported.steps[0].chapterConfig?.contextPolicy).to.equal(
+      "full_history",
+    );
+    expect(imported.steps[0].chapterConfig?.concurrency).to.equal(1);
+
+    const invalidMode = importTemplatesFromJson(
+      JSON.stringify({
+        ...imported,
+        id: "tpl-invalid-sys-mode",
+        systemPromptMode: "unknown_mode",
+        systemPrompt: "   ",
+      }),
+    )[0];
+    expect(invalidMode.systemPromptMode).to.equal(undefined);
+    expect(invalidMode.systemPrompt).to.equal(undefined);
   });
 });

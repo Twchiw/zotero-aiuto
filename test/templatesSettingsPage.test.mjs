@@ -2477,7 +2477,7 @@ test("Switching to chapter_loop initializes new defaults without planningPrompt 
     planningPreference: "",
     chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
     maxChapters: 12,
-    contextPolicy: "last_round",
+    contextPolicy: "full_history",
     concurrency: 1,
     confirmChaptersBeforeRun: false,
   });
@@ -2497,7 +2497,7 @@ test("Switching to chapter_loop initializes new defaults without planningPrompt 
   const ctxOptions = container.querySelectorAll(
     "#setting-step-ctx-0 .ai-select__option",
   );
-  assert.equal(ctxOptions.length, 3);
+  assert.equal(ctxOptions.length, 2);
   ctxOptions[0].click();
   assert.equal(concField.hidden, false);
   assert.equal(concHint.hidden, true);

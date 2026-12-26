@@ -17,7 +17,8 @@ export type FieldWriteMode = "overwrite" | "append";
 export type WriteFieldActionMode = "text" | "json";
 export type NoteWriteMode = "overwrite" | "append" | "createNew";
 export type ActionContentSource = "merged" | "step";
-export type ChapterContextPolicy = "none" | "last_round" | "full_history";
+export type ChapterContextPolicy = "full_history" | "none";
+export type TemplateSystemPromptMode = "inherit" | "append" | "override";
 export type SkipRuleLogic = "OR" | "AND";
 
 export interface TemplateExistingNotesInput {
@@ -183,6 +184,12 @@ export interface ProcessingTemplate {
   >;
   /** 模板级 PDF 读取方式，省略时跟随端点 */
   pdfModeOverride?: LLMPdfProcessMode;
+  /** 模板级系统提示词策略（默认 inherit） */
+  systemPromptMode?: TemplateSystemPromptMode;
+  /** 模板级系统提示词内容（append/override 模式使用） */
+  systemPrompt?: string;
+  /** MinerU 模式下是否随正文发送提取的图片（省略时默认 true） */
+  sendMineruImages?: boolean;
   /** 上下文输入源声明 */
   inputs: TemplateInputs;
   /** 跳过规则 */
@@ -329,6 +336,30 @@ export interface TemplateExecutionProgress {
   chapterTitle?: string;
 }
 
+export interface TemplateUsageSummary {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  cachedInputTokens?: number;
+  cacheCreationInputTokens?: number;
+  cacheHitRate?: number;
+  calls: number;
+}
+
+export interface TemplatePipelineSharedContext {
+  pipelineRunId?: string;
+  pinnedEndpointId?: string;
+  endpointGroupKey?: string;
+  sameEndpointTemplateCount?: number;
+  sharedInputs?: TemplateInputs;
+  hasSharedFulltext?: boolean;
+  sharedPdfMode?: LLMPdfProcessMode;
+  sharedSendMineruImages?: boolean;
+  cachedAttachment?: unknown;
+  baseItemSnapshot?: TemplateContextSnapshot;
+  cachedLibraryContextBlock?: string;
+}
+
 export interface TemplateExecutionOptions {
   /** 强制重跑，忽略跳过规则 */
   forceOverwrite?: boolean;
@@ -342,6 +373,8 @@ export interface TemplateExecutionOptions {
   actionHandlers?: TemplateActionHandlers;
   /** 跳过规则评估时的当前日期覆写（便于测试确定性） */
   date?: string;
+  /** 同篇流水线或纯元数据批量执行的共享缓存上下文 */
+  pipelineContext?: TemplatePipelineSharedContext;
   /** 章节清单确认回调（未注入且存在 Zotero 主窗口时回退到确认弹窗） */
   confirmChapters?: (request: {
     itemTitle: string;
@@ -364,6 +397,8 @@ export interface TemplateExecutionResult {
   actionResults: TemplateActionResult[];
   contextSnapshot: TemplateContextSnapshot;
   lastResponse?: LLMResponse;
+  usageSummary?: TemplateUsageSummary;
+  warnings?: string[];
 }
 
 export interface ProcessingTemplateExport {

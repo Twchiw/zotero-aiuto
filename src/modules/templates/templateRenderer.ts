@@ -4,7 +4,11 @@
 
 import type { ChapterInfo } from "../../utils/prompts";
 import { shiftMarkdownHeadingLevels } from "../deepReadEngine";
-import type { TemplateContextSnapshot, TemplateStep } from "./types";
+import type {
+  TemplateContextSnapshot,
+  TemplateInputs,
+  TemplateStep,
+} from "./types";
 
 const TEMPLATE_VARIABLE_RE =
   /\{\{\s*([\p{L}\p{N}_.-]+(?:[ \t]+[\p{L}\p{N}_.-]+)*)\s*\}\}/gu;
@@ -147,6 +151,285 @@ function resolveVariableValue(
   }
 
   return undefined;
+}
+
+const LARGE_VAR_DEDUP_HINTS: Record<string, string> = {
+  abstract: "[见上文 <ItemMetadata> 中的摘要]",
+  allTags: "[见上文 <LibraryContext> 中的文库现有标签]",
+  allCollections: "[见上文 <LibraryContext> 中的文库现有合集]",
+  existingNotes: "[见上文 <ItemMetadata> 中的已有笔记]",
+};
+
+function compareStable(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function dedupeAndSortStrings(values: Iterable<string>): string[] {
+  const seen = new Set<string>();
+  for (const raw of values) {
+    const trimmed = String(raw ?? "").trim();
+    if (trimmed) seen.add(trimmed);
+  }
+  return Array.from(seen).sort(compareStable);
+}
+
+/**
+ * 合并多个模板的上下文输入声明，生成稳定的并集配置（供同端点共享前缀使用）。
+ */
+export function mergeTemplateInputsUnion(
+  inputsList: readonly TemplateInputs[],
+): TemplateInputs {
+  let metadataAndAbstract = false;
+  let itemTags = false;
+  let libraryAllTags = false;
+  let libraryAllCollections = false;
+  let attachmentFulltext = false;
+  const itemFields: string[] = [];
+  const extraKeys: string[] = [];
+  let hasEnabledExistingNotes = false;
+  let maxExistingNotesChars: number | undefined;
+  let unifiedPattern: string | undefined;
+  let unifiedMatchMode: "template" | "regex" | undefined;
+  let patternDiverged = false;
+
+  for (const inputs of inputsList) {
+    if (inputs.metadataAndAbstract) metadataAndAbstract = true;
+    if (inputs.itemTags) itemTags = true;
+    if (inputs.libraryAllTags) libraryAllTags = true;
+    if (inputs.libraryAllCollections) libraryAllCollections = true;
+    if (inputs.attachmentFulltext) attachmentFulltext = true;
+    itemFields.push(...(inputs.itemFields || []));
+    extraKeys.push(...(inputs.extraKeys || []));
+    if (inputs.existingNotes?.enabled) {
+      hasEnabledExistingNotes = true;
+      const mc = inputs.existingNotes.maxChars;
+      if (typeof mc === "number" && Number.isFinite(mc) && mc > 0) {
+        const rounded = Math.round(mc);
+        maxExistingNotesChars =
+          maxExistingNotesChars === undefined
+            ? rounded
+            : Math.max(maxExistingNotesChars, rounded);
+      }
+      const pat = (inputs.existingNotes.titlePattern || "").trim();
+      const mode: "template" | "regex" =
+        inputs.existingNotes.matchMode === "regex" ? "regex" : "template";
+      if (!patternDiverged) {
+        if (unifiedPattern === undefined) {
+          unifiedPattern = pat;
+          unifiedMatchMode = mode;
+        } else if (unifiedPattern !== pat || unifiedMatchMode !== mode) {
+          patternDiverged = true;
+        }
+      }
+    }
+  }
+
+  return {
+    metadataAndAbstract,
+    itemFields: dedupeAndSortStrings(itemFields),
+    extraKeys: dedupeAndSortStrings(extraKeys),
+    ...(hasEnabledExistingNotes
+      ? {
+          existingNotes: {
+            enabled: true,
+            titlePattern: patternDiverged ? "" : unifiedPattern || "",
+            matchMode: patternDiverged
+              ? "template"
+              : unifiedMatchMode || "template",
+            ...(maxExistingNotesChars !== undefined
+              ? { maxChars: maxExistingNotesChars }
+              : {}),
+          },
+        }
+      : {}),
+    itemTags,
+    libraryAllTags,
+    libraryAllCollections,
+    attachmentFulltext,
+  };
+}
+
+/**
+ * 构建确定性格式的 `<LibraryContext>` 文库级共享前缀块（第 1 层）。
+ */
+export function buildLibraryContextBlock(
+  snapshot: TemplateContextSnapshot,
+  inputs: TemplateInputs,
+): { block: string; injectedVars: Set<string> } {
+  const lines: string[] = [];
+  const injectedVars = new Set<string>();
+
+  if (inputs.libraryAllTags && snapshot.allTags.trim()) {
+    lines.push(`文库现有标签：${snapshot.allTags.trim()}`);
+    injectedVars.add("allTags");
+  }
+  if (inputs.libraryAllCollections && snapshot.allCollections.trim()) {
+    lines.push(`文库现有合集路径：\n${snapshot.allCollections.trim()}`);
+    injectedVars.add("allCollections");
+  }
+
+  if (lines.length === 0) {
+    return { block: "", injectedVars };
+  }
+  return {
+    block: `<LibraryContext>\n${lines.join("\n")}\n</LibraryContext>`,
+    injectedVars,
+  };
+}
+
+/**
+ * 构建确定性格式的 `<ItemMetadata>` 条目级共享前缀块（第 2 层）。
+ */
+export function buildItemMetadataBlock(
+  snapshot: TemplateContextSnapshot,
+  inputs: TemplateInputs,
+): { block: string; injectedVars: Set<string> } {
+  const lines: string[] = [];
+  const injectedVars = new Set<string>();
+
+  if (inputs.metadataAndAbstract) {
+    if (snapshot.title.trim()) lines.push(`标题：${snapshot.title.trim()}`);
+    if (snapshot.authors.trim()) lines.push(`作者：${snapshot.authors.trim()}`);
+    if (snapshot.year.trim()) lines.push(`年份：${snapshot.year.trim()}`);
+    if (snapshot.publicationTitle.trim()) {
+      lines.push(`期刊/会议：${snapshot.publicationTitle.trim()}`);
+    }
+    if (snapshot.doi.trim()) lines.push(`DOI：${snapshot.doi.trim()}`);
+    if (snapshot.itemType.trim()) {
+      lines.push(`条目类型：${snapshot.itemType.trim()}`);
+    }
+    if (snapshot.abstract.trim()) {
+      lines.push(`摘要：${snapshot.abstract.trim()}`);
+      injectedVars.add("abstract");
+    }
+  }
+
+  for (const fieldName of dedupeAndSortStrings(inputs.itemFields || [])) {
+    const val = (snapshot.itemFields[fieldName] ?? "").trim();
+    if (val) {
+      lines.push(`字段[${fieldName}]：${val}`);
+    }
+  }
+
+  for (const keyName of dedupeAndSortStrings(inputs.extraKeys || [])) {
+    const val = (lookupExtraValue(snapshot.extraValues, keyName) ?? "").trim();
+    if (val) {
+      lines.push(`Extra[${keyName}]：${val}`);
+    }
+  }
+
+  if (inputs.itemTags && snapshot.itemTags.trim()) {
+    lines.push(`条目标签：${snapshot.itemTags.trim()}`);
+  }
+
+  if (inputs.existingNotes?.enabled && snapshot.existingNotes.trim()) {
+    lines.push(`已有笔记：\n${snapshot.existingNotes.trim()}`);
+    injectedVars.add("existingNotes");
+  }
+
+  if (lines.length === 0) {
+    return { block: "", injectedVars };
+  }
+  return {
+    block: `<ItemMetadata>\n${lines.join("\n")}\n</ItemMetadata>`,
+    injectedVars,
+  };
+}
+
+/**
+ * 对比基准快照与当前快照，仅输出被前序模板新增或修改的字段增量块 `<ItemUpdates>`（第 3 层动态区）。
+ */
+export function buildItemMetadataDeltaBlock(
+  baseSnapshot: TemplateContextSnapshot,
+  currentSnapshot: TemplateContextSnapshot,
+  inputs: TemplateInputs,
+): string {
+  const lines: string[] = [];
+  const pushIfChanged = (label: string, baseVal: string, currVal: string) => {
+    const cleanCurr = (currVal ?? "").trim();
+    const cleanBase = (baseVal ?? "").trim();
+    if (cleanCurr && cleanCurr !== cleanBase) {
+      lines.push(`${label}：${cleanCurr}`);
+    }
+  };
+
+  if (inputs.metadataAndAbstract) {
+    pushIfChanged("标题", baseSnapshot.title, currentSnapshot.title);
+    pushIfChanged("作者", baseSnapshot.authors, currentSnapshot.authors);
+    pushIfChanged("年份", baseSnapshot.year, currentSnapshot.year);
+    pushIfChanged(
+      "期刊/会议",
+      baseSnapshot.publicationTitle,
+      currentSnapshot.publicationTitle,
+    );
+    pushIfChanged("DOI", baseSnapshot.doi, currentSnapshot.doi);
+    pushIfChanged("条目类型", baseSnapshot.itemType, currentSnapshot.itemType);
+    pushIfChanged("摘要", baseSnapshot.abstract, currentSnapshot.abstract);
+  }
+
+  for (const fieldName of dedupeAndSortStrings(inputs.itemFields || [])) {
+    pushIfChanged(
+      `字段[${fieldName}]`,
+      baseSnapshot.itemFields[fieldName] ?? "",
+      currentSnapshot.itemFields[fieldName] ?? "",
+    );
+  }
+
+  for (const keyName of dedupeAndSortStrings(inputs.extraKeys || [])) {
+    pushIfChanged(
+      `Extra[${keyName}]`,
+      lookupExtraValue(baseSnapshot.extraValues, keyName) ?? "",
+      lookupExtraValue(currentSnapshot.extraValues, keyName) ?? "",
+    );
+  }
+
+  if (inputs.itemTags) {
+    pushIfChanged("条目标签", baseSnapshot.itemTags, currentSnapshot.itemTags);
+  }
+
+  if (inputs.existingNotes?.enabled) {
+    const cleanCurr = (currentSnapshot.existingNotes ?? "").trim();
+    const cleanBase = (baseSnapshot.existingNotes ?? "").trim();
+    if (cleanCurr && cleanCurr !== cleanBase) {
+      lines.push(`已有笔记：\n${cleanCurr}`);
+    }
+  }
+
+  if (lines.length === 0) {
+    return "";
+  }
+  return `<ItemUpdates>\n${lines.join("\n")}\n</ItemUpdates>`;
+}
+
+/**
+ * 渲染模板字符串并对已在共享前缀区注入的大字段自动去重为简短引用提示。
+ * 短字段（title、authors、year、shortTitle、doi、itemTags、field.*、extra.*、steps.*.output 等）一律保持原位渲染。
+ */
+export function renderTemplateStringWithDedup(
+  template: string,
+  context: TemplateContextSnapshot,
+  extras?: Record<string, string>,
+  injectedLargeVars?: ReadonlySet<string>,
+  options: RenderTemplateOptions = {},
+): string {
+  const source = String(template ?? "");
+  if (!source) return "";
+  const keepUnknown = options.keepUnknown ?? false;
+
+  return source.replace(TEMPLATE_VARIABLE_RE, (match, rawToken: string) => {
+    const token = rawToken.trim();
+    if (
+      injectedLargeVars?.has(token) &&
+      Object.prototype.hasOwnProperty.call(LARGE_VAR_DEDUP_HINTS, token)
+    ) {
+      return LARGE_VAR_DEDUP_HINTS[token];
+    }
+    const resolved = resolveVariableValue(token, context, extras);
+    if (resolved === undefined) {
+      return keepUnknown ? match : "";
+    }
+    return String(resolved ?? "");
+  });
 }
 
 /**

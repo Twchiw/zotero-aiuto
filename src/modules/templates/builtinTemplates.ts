@@ -16,13 +16,7 @@ export const BUILTIN_AUTO_TAXONOMY_TEMPLATE_ID = "builtin-auto-taxonomy";
 export const BUILTIN_METADATA_EXTRACT_TEMPLATE_ID = "builtin-metadata-extract";
 
 const DEFAULT_METADATA_EXTRACT_PROMPT = [
-  "请根据以下论文元数据与摘要，提取简短标题、核心总结与研究方法，并严格只返回 JSON 对象。",
-  "",
-  "论文标题：{{title}}",
-  "作者：{{authors}}",
-  "年份：{{year}}",
-  "期刊/会议：{{publicationTitle}}",
-  "摘要：{{abstract}}",
+  "请根据上文 <ItemMetadata> 中的论文元数据与摘要，提取简短标题、核心总结与研究方法，并严格只返回 JSON 对象。",
   "",
   "请严格只返回 JSON 对象，不要包含解释文字或多余说明：",
   "{",
@@ -33,20 +27,7 @@ const DEFAULT_METADATA_EXTRACT_PROMPT = [
 ].join("\n");
 
 const DEFAULT_AUTO_TAXONOMY_PROMPT = [
-  "请根据以下论文元数据、摘要、原有标签以及文库现有标签和合集树，为该条目推荐最合适的标签与归属合集。",
-  "",
-  "论文标题：{{title}}",
-  "作者：{{authors}}",
-  "年份：{{year}}",
-  "期刊/会议：{{publicationTitle}}",
-  "摘要：{{abstract}}",
-  "条目原有标签：{{itemTags}}",
-  "",
-  "文库现有标签列表（优先复用）：",
-  "{{allTags}}",
-  "",
-  "文库现有合集路径树（优先匹配）：",
-  "{{allCollections}}",
+  "请根据上文 <ItemMetadata> 中的论文元数据、摘要与原有标签，以及 <LibraryContext> 中的文库现有标签和合集路径树，为该条目推荐最合适的标签（优先复用文库现有标签）与归属合集（优先匹配文库现有合集路径）。",
   "",
   "请严格只返回 JSON 对象，不要包含解释文字或多余说明：",
   "{",
@@ -113,6 +94,7 @@ export function buildBuiltinSummaryTemplate(): ProcessingTemplate {
     description: getString("template-builtin-summary-desc"),
     enabled: true,
     builtin: true,
+    sendMineruImages: true,
     inputs: {
       metadataAndAbstract: true,
       itemFields: [],
@@ -192,7 +174,7 @@ export function buildBuiltinDeepReadTemplate(): ProcessingTemplate {
         planningPreference: "",
         chapterTitleTemplate: "## {{chapter_index}}. {{chapter_title_zh}}",
         maxChapters: 12,
-        contextPolicy: "last_round",
+        contextPolicy: "full_history",
         concurrency: 1,
         confirmChaptersBeforeRun: false,
       },
@@ -221,6 +203,7 @@ export function buildBuiltinDeepReadTemplate(): ProcessingTemplate {
     description: getString("template-builtin-deep-read-desc"),
     enabled: true,
     builtin: true,
+    sendMineruImages: true,
     inputs: {
       metadataAndAbstract: true,
       itemFields: [],

@@ -304,17 +304,21 @@ function normalizeStep(raw: unknown, index: number): TemplateStep {
   if (mode === "chapter_loop" || isRecord(raw.chapterConfig)) {
     const cfg = isRecord(raw.chapterConfig) ? raw.chapterConfig : {};
     const contextPolicy =
-      cfg.contextPolicy === "none" || cfg.contextPolicy === "full_history"
-        ? cfg.contextPolicy
-        : "last_round";
+      cfg.contextPolicy === "none" ? "none" : "full_history";
     const maxChapters =
       typeof cfg.maxChapters === "number" && Number.isFinite(cfg.maxChapters)
         ? Math.max(1, Math.min(24, Math.round(cfg.maxChapters)))
         : 12;
-    const concurrency =
+    const rawConcurrency =
       typeof cfg.concurrency === "number" && Number.isFinite(cfg.concurrency)
         ? Math.max(1, Math.min(8, Math.round(cfg.concurrency)))
         : undefined;
+    const concurrency =
+      contextPolicy === "full_history"
+        ? rawConcurrency !== undefined
+          ? 1
+          : undefined
+        : rawConcurrency;
     chapterConfig = {
       ...(typeof cfg.planningPreference === "string"
         ? { planningPreference: cfg.planningPreference }
@@ -483,6 +487,17 @@ export function normalizeProcessingTemplate(raw: unknown): ProcessingTemplate {
     raw.pdfModeOverride === "text" ||
     raw.pdfModeOverride === "mineru"
       ? { pdfModeOverride: raw.pdfModeOverride }
+      : {}),
+    ...(raw.systemPromptMode === "inherit" ||
+    raw.systemPromptMode === "append" ||
+    raw.systemPromptMode === "override"
+      ? { systemPromptMode: raw.systemPromptMode }
+      : {}),
+    ...(typeof raw.systemPrompt === "string" && raw.systemPrompt.trim()
+      ? { systemPrompt: raw.systemPrompt.trim() }
+      : {}),
+    ...(typeof raw.sendMineruImages === "boolean"
+      ? { sendMineruImages: raw.sendMineruImages }
       : {}),
     inputs: normalizeInputs(raw.inputs),
     skipRules: normalizeSkipRules(raw.skipRules),
