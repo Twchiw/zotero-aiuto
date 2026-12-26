@@ -109,12 +109,13 @@ export class LibraryScannerView extends BaseView {
   private activeScanId: number = 0;
   private runMode: ScannerRunMode = "auto";
   private customTemplateDrafts: ScannerTemplateDraft[] = [];
-  private activeStatusTemplates: ProcessingTemplate[] = [];
   private completedTaskTemplateIdsByItem = new Map<number, Set<string>>();
   private forceOverwrite = false;
   private preselectedCollectionId: number | null = null;
   private isEnqueuing = false;
   private isScanning = false;
+  private hasScanResult = false;
+  private scanResultIsFresh = false;
   private readonly scannerInfoId = "scanner-info";
   private readonly scannerConfirmButtonId = "scanner-confirm-btn";
 
@@ -320,7 +321,7 @@ export class LibraryScannerView extends BaseView {
       doc,
       onInput: (value) => {
         this.searchQuery = value.trim();
-        if (this.isScanning) return;
+        if (!this.hasScanResult) return;
         this.renderTreeView();
       },
     });
@@ -646,6 +647,18 @@ export class LibraryScannerView extends BaseView {
    */
   public async show(): Promise<void> {
     super.show();
+    if (this.preselectedCollectionId) {
+      this.searchQuery = "";
+      this.searchInputHandle?.setValue("");
+      if (this.hasScanResult) {
+        for (const node of this.treeRoot)
+          this.updateCheckedStateRecursive(node, false);
+        const { ids, target } = this.getPreselection(this.treeRoot);
+        this.expandCollectionPath(target);
+        this.applyItemCheckedState(ids, true);
+        this.updateUI();
+      }
+    }
     await this.runScan();
   }
 
@@ -664,6 +677,9 @@ export class LibraryScannerView extends BaseView {
     this.isScanning = false;
     this.isEnqueuing = false;
     this.treeRoot = [];
+    this.hasScanResult = false;
+    this.scanResultIsFresh = false;
+    this.preselectedCollectionId = null;
     this.completedTaskTemplateIdsByItem.clear();
     this.totalUnprocessed = 0;
     this.selectedCount = 0;
@@ -687,11 +703,11 @@ export class LibraryScannerView extends BaseView {
   private async runScan(): Promise<void> {
     const scanId = ++this.activeScanId;
     if (this.runMode === "custom") this.ensureCustomTemplateDrafts();
-    this.activeStatusTemplates = this.getActiveWorkflowTemplates();
     this.completedTaskTemplateIdsByItem = getCompletedTemplateTaskMap(
       this.taskQueueManager.getAllTasks() as TemplateCompletionTask[],
     );
     this.isScanning = true;
+    this.scanResultIsFresh = false;
     this.prepareScanUI();
 
     try {
@@ -700,23 +716,29 @@ export class LibraryScannerView extends BaseView {
         `[LibraryScanner] Start scanning papers missing ${this.getScanTargetLabel()} scanId=${scanId}`,
       );
 
-      await this.scanLibrary(scanId);
+      const result = await this.scanLibrary(scanId);
       if (!this.isCurrentScan(scanId)) return;
 
-      if (this.preselectedCollectionId) {
-        this.applyPreselectedCollection(this.preselectedCollectionId);
-        this.preselectedCollectionId = null;
-      }
+      this.restoreTreeState(result.tree);
+      this.treeRoot = result.tree;
+      this.totalUnprocessed = result.total;
+      this.hasScanResult = true;
+      this.scanResultIsFresh = true;
+      this.refreshItemStatusPills();
+      this.preselectedCollectionId = null;
 
       this.log(
         `[LibraryScanner] 扫描完成 scanId=${scanId}, unprocessed=${this.totalUnprocessed}, elapsedMs=${Date.now() - startedAt}`,
       );
       this.isScanning = false;
       this.syncConfigPanel();
+      const scrollTop = this.treeContainer?.scrollTop || 0;
       this.updateUI();
+      if (this.treeContainer) this.treeContainer.scrollTop = scrollTop;
     } catch (error) {
       if (!this.isCurrentScan(scanId)) return;
       this.isScanning = false;
+      this.scanResultIsFresh = false;
       this.log(`[LibraryScanner] 扫描失败 scanId=${scanId}`, error);
       this.showScanError(error);
     } finally {
@@ -726,37 +748,81 @@ export class LibraryScannerView extends BaseView {
     }
   }
 
-  private applyPreselectedCollection(collectionId: number): boolean {
-    const visit = (nodes: TreeNode[]): boolean => {
+  private restoreTreeState(tree: TreeNode[]): void {
+    if (!this.hasScanResult && !this.preselectedCollectionId) return;
+    // 合集入口以最新成员为准，保留刷新期间用户对预选结果的增减。
+    const { ids: previous } = this.getPreselection(this.treeRoot);
+    const { ids: checkedItems, target } = this.getPreselection(tree);
+    const expanded = new Map<string, boolean>();
+    const collect = (nodes: TreeNode[]) => {
       for (const node of nodes) {
-        if (
-          node.type === "collection" &&
-          node.collection?.id === collectionId
-        ) {
-          this.toggleNodeSelection(node, true);
-          node.expanded = true;
-          let parent = node.parentNode;
-          while (parent) {
-            parent.expanded = true;
-            parent = parent.parentNode;
-          }
-          return true;
+        if (node.type === "item" && node.item) {
+          if (node.checked && !previous.has(node.item.id))
+            checkedItems.add(node.item.id);
+          if (!node.checked && previous.has(node.item.id))
+            checkedItems.delete(node.item.id);
         }
-        if (visit(node.children)) {
-          return true;
+        if (node.type === "collection") expanded.set(node.id, node.expanded);
+        collect(node.children);
+      }
+    };
+    collect(this.treeRoot);
+    const restore = (nodes: TreeNode[]) => {
+      for (const node of nodes) {
+        if (node.type === "item" && node.item)
+          node.checked = checkedItems.has(node.item.id);
+        if (node.type === "collection" && expanded.has(node.id))
+          node.expanded = expanded.get(node.id)!;
+        restore(node.children);
+        if (node.children.length) {
+          node.checked = node.children.every(
+            (child) => child.checked && !child.indeterminate,
+          );
+          node.indeterminate =
+            !node.checked &&
+            node.children.some((child) => child.checked || child.indeterminate);
         }
       }
-      return false;
     };
-    return visit(this.treeRoot);
+    restore(tree);
+    this.expandCollectionPath(target);
+  }
+
+  private getPreselection(tree: TreeNode[]): {
+    ids: Set<number>;
+    target?: TreeNode;
+  } {
+    const ids = new Set<number>();
+    const collectionId = this.preselectedCollectionId;
+    if (!collectionId) return { ids };
+    const find = (nodes: TreeNode[]): TreeNode | undefined => {
+      for (const node of nodes) {
+        if (node.collection?.id === collectionId) return node;
+        const match = find(node.children);
+        if (match) return match;
+      }
+      return undefined;
+    };
+    const target = find(tree);
+    if (target) this.collectSubtreeItemIds(target, null, ids);
+    return { ids, target };
+  }
+
+  private expandCollectionPath(node?: TreeNode): void {
+    while (node) {
+      node.expanded = true;
+      node = node.parentNode;
+    }
   }
 
   /**
    * 扫描整个库
    */
-  private async scanLibrary(scanId: number): Promise<void> {
-    this.treeRoot = [];
-    this.totalUnprocessed = 0;
+  private async scanLibrary(
+    scanId: number,
+  ): Promise<{ tree: TreeNode[]; total: number }> {
+    const tree: TreeNode[] = [];
+    let total = 0;
 
     const libraries = Zotero.Libraries.getAll().filter(
       (library) => library.libraryType !== "feed",
@@ -764,7 +830,7 @@ export class LibraryScannerView extends BaseView {
     this.log(`[LibraryScanner] 待扫描库数量: ${libraries.length}`);
 
     for (const library of libraries) {
-      if (!this.isCurrentScan(scanId)) return;
+      if (!this.isCurrentScan(scanId)) return { tree, total };
 
       try {
         const libraryStartedAt = Date.now();
@@ -773,11 +839,12 @@ export class LibraryScannerView extends BaseView {
           library.name,
           `Library ${libraryID}`,
         );
-        this.setInfo(
-          getString("library-scanner-scanning-library", {
-            args: { library: libraryLabel },
-          }),
-        );
+        if (!this.hasScanResult)
+          this.setInfo(
+            getString("library-scanner-scanning-library", {
+              args: { library: libraryLabel },
+            }),
+          );
         await this.yieldToUI();
 
         const libraryNode: TreeNode = {
@@ -801,9 +868,9 @@ export class LibraryScannerView extends BaseView {
           libraryLabel,
           scanId,
         );
-        if (!this.isCurrentScan(scanId)) return;
+        if (!this.isCurrentScan(scanId)) return { tree, total };
 
-        this.totalUnprocessed += unprocessedItems.size;
+        total += unprocessedItems.size;
 
         for (const collection of collections) {
           if (!collection.parentID) {
@@ -842,7 +909,7 @@ export class LibraryScannerView extends BaseView {
         }
 
         if (libraryNode.children.length > 0) {
-          this.treeRoot.push(libraryNode);
+          tree.push(libraryNode);
         }
 
         this.log(
@@ -850,11 +917,13 @@ export class LibraryScannerView extends BaseView {
         );
       } catch (error) {
         this.log(
-          `[LibraryScanner] 扫描库失败，已跳过: id=${library.libraryID}, name="${library.name}"`,
+          `[LibraryScanner] 扫描库失败: id=${library.libraryID}, name="${library.name}"`,
           error,
         );
+        throw error;
       }
     }
+    return { tree, total };
   }
 
   /**
@@ -1020,11 +1089,6 @@ export class LibraryScannerView extends BaseView {
       expanded: false,
       completedTemplateIds,
       completedTaskTemplateIds,
-      statusPill: this.computeItemStatusPill(
-        completedTemplateIds,
-        completedTaskTemplateIds,
-        this.activeStatusTemplates,
-      ),
     };
   }
 
@@ -1043,9 +1107,10 @@ export class LibraryScannerView extends BaseView {
         }
       } catch (error) {
         this.log(
-          `[LibraryScanner] 读取条目分类失败，跳过未分类分组: item=${this.getItemDebugID(item)}`,
+          `[LibraryScanner] 读取条目分类失败: item=${this.getItemDebugID(item)}`,
           error,
         );
+        throw error;
       }
     }
 
@@ -1066,15 +1131,16 @@ export class LibraryScannerView extends BaseView {
 
       checkedCount++;
       if (checkedCount === 1 || checkedCount % 100 === 0) {
-        this.setInfo(
-          getString("library-scanner-scanning-library-progress", {
-            args: {
-              library: libraryLabel,
-              current: checkedCount,
-              total: itemIDs.length,
-            },
-          }),
-        );
+        if (!this.hasScanResult)
+          this.setInfo(
+            getString("library-scanner-scanning-library-progress", {
+              args: {
+                library: libraryLabel,
+                current: checkedCount,
+                total: itemIDs.length,
+              },
+            }),
+          );
         await this.yieldToUI();
       }
 
@@ -1105,10 +1171,10 @@ export class LibraryScannerView extends BaseView {
       );
     } catch (error) {
       this.log(
-        `[LibraryScanner] 条目基础信息不可用，跳过: item=${this.getItemDebugID(item)}`,
+        `[LibraryScanner] 条目基础信息不可用: item=${this.getItemDebugID(item)}`,
         error,
       );
-      return false;
+      throw error;
     }
   }
 
@@ -1119,10 +1185,10 @@ export class LibraryScannerView extends BaseView {
       return await Zotero.Items.getAll(libraryID, true, false, true);
     } catch (error) {
       this.log(
-        `[LibraryScanner] 获取库条目 ID 失败，跳过该库条目扫描: libraryID=${libraryID}`,
+        `[LibraryScanner] 获取库条目 ID 失败: libraryID=${libraryID}`,
         error,
       );
-      return [];
+      throw error;
     }
   }
 
@@ -1132,8 +1198,8 @@ export class LibraryScannerView extends BaseView {
     try {
       item = (await Zotero.Items.getAsync(itemID)) || null;
     } catch (error) {
-      this.log(`[LibraryScanner] 获取条目失败，跳过: itemID=${itemID}`, error);
-      return null;
+      this.log(`[LibraryScanner] 获取条目失败: itemID=${itemID}`, error);
+      throw error;
     }
 
     if (!item) {
@@ -1149,10 +1215,10 @@ export class LibraryScannerView extends BaseView {
       await item.loadAllData();
     } catch (error) {
       this.log(
-        `[LibraryScanner] 条目完整数据加载失败，跳过: itemID=${itemID}, item=${this.getItemDebugID(item)}`,
+        `[LibraryScanner] 条目完整数据加载失败: itemID=${itemID}, item=${this.getItemDebugID(item)}`,
         error,
       );
-      return null;
+      throw error;
     }
 
     if (!this.shouldScanItem(item)) {
@@ -1169,10 +1235,10 @@ export class LibraryScannerView extends BaseView {
       return Zotero.Collections.getByParent(collection.id) || [];
     } catch (error) {
       this.log(
-        `[LibraryScanner] 读取子分类失败，跳过: collectionID=${collection.id}, name="${collection.name}"`,
+        `[LibraryScanner] 读取子分类失败: collectionID=${collection.id}, name="${collection.name}"`,
         error,
       );
-      return [];
+      throw error;
     }
   }
 
@@ -1181,10 +1247,10 @@ export class LibraryScannerView extends BaseView {
       return collection.getChildItems(true);
     } catch (error) {
       this.log(
-        `[LibraryScanner] 读取分类条目 ID 失败，跳过分类条目: collectionID=${collection.id}, name="${collection.name}"`,
+        `[LibraryScanner] 读取分类条目 ID 失败: collectionID=${collection.id}, name="${collection.name}"`,
         error,
       );
-      return [];
+      throw error;
     }
   }
 
@@ -1292,7 +1358,7 @@ export class LibraryScannerView extends BaseView {
       this.headingElement.textContent = getString("batch-run-heading");
     }
     this.renderSelectedCountText(this.selectedCount);
-    if (!this.isScanning) {
+    if (this.scanResultIsFresh) {
       this.updateHeaderInfo();
     }
   }
@@ -1313,20 +1379,19 @@ export class LibraryScannerView extends BaseView {
   }
 
   private prepareScanUI(): void {
-    this.treeRoot = [];
-    this.totalUnprocessed = 0;
-    this.selectedCount = 0;
     if (this.rescanButton) {
       this.rescanButton.disabled = true;
     }
     this.updateHeadingAndSummary();
     this.setInfo(
-      getString("library-scanner-scanning-target", {
-        args: { target: this.getScanTargetLabel() },
-      }),
+      this.hasScanResult
+        ? getString("library-scanner-refreshing")
+        : getString("library-scanner-scanning-target", {
+            args: { target: this.getScanTargetLabel() },
+          }),
     );
 
-    if (this.treeContainer) {
+    if (!this.hasScanResult && this.treeContainer) {
       const loading = this.createElement("div", {
         className: "ai-scanner-loading",
       });
@@ -1342,7 +1407,7 @@ export class LibraryScannerView extends BaseView {
       this.treeContainer.replaceChildren(loading);
     }
 
-    if (this.searchMetaElement) {
+    if (!this.hasScanResult && this.searchMetaElement) {
       this.searchMetaElement.hidden = true;
     }
     this.updateSelectedCount();
@@ -1353,10 +1418,15 @@ export class LibraryScannerView extends BaseView {
     const message = error instanceof Error ? error.message : String(error);
     const errorDetails = this.formatErrorDetails(error);
     this.setInfo(
-      getString("library-scanner-scan-failed", { args: { error: message } }),
+      getString(
+        this.hasScanResult
+          ? "library-scanner-refresh-failed"
+          : "library-scanner-scan-failed",
+        { args: { error: message } },
+      ),
     );
 
-    if (this.treeContainer) {
+    if (!this.hasScanResult && this.treeContainer) {
       const card = this.createElement("div", {
         className: "ai-scanner-error",
         attributes: { role: "alert" },
@@ -1960,7 +2030,6 @@ export class LibraryScannerView extends BaseView {
     drafts?: ScannerTemplateDraft[],
   ): void {
     const activeTemplates = this.getActiveWorkflowTemplates(mode, drafts);
-    this.activeStatusTemplates = activeTemplates;
     const updateNode = (node: TreeNode) => {
       if (node.type === "item") {
         node.statusPill = this.computeItemStatusPill(
@@ -2316,7 +2385,8 @@ export class LibraryScannerView extends BaseView {
     // 更新确认按钮状态
     const confirmButton = this.getConfirmButton();
     if (confirmButton) {
-      confirmButton.disabled = this.isEnqueuing || this.selectedCount === 0;
+      confirmButton.disabled =
+        this.isEnqueuing || !this.scanResultIsFresh || this.selectedCount === 0;
     }
   }
 
@@ -2374,7 +2444,7 @@ export class LibraryScannerView extends BaseView {
    * 处理确认操作
    */
   private async handleConfirm(): Promise<void> {
-    if (this.isEnqueuing) return;
+    if (this.isEnqueuing || !this.scanResultIsFresh) return;
     const selectedItems = this.collectSelectedItems(this.treeRoot);
 
     if (selectedItems.length === 0) {

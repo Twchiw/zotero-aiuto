@@ -163,6 +163,8 @@ export type FluentMessageId =
   | 'library-scanner-move-down'
   | 'library-scanner-move-up'
   | 'library-scanner-queue-failed-clean'
+  | 'library-scanner-refresh-failed'
+  | 'library-scanner-refreshing'
   | 'library-scanner-rescan'
   | 'library-scanner-retry-scan'
   | 'library-scanner-scan-failed'

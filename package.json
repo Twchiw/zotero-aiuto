@@ -32,7 +32,7 @@
     "test": "zotero-plugin test --exit-on-finish",
     "test:guards": "node --test test/repoGuards.test.mjs",
     "test:notes": "node ./scripts/test-notes.mjs",
-    "test:ui": "node --test test/languageSettings.test.mjs test/modelPlatformSettingsLayout.test.mjs test/providerOptIn.test.mjs test/templatesSettingsPage.test.mjs",
+    "test:ui": "node --test test/languageSettings.test.mjs test/modelPlatformSettingsLayout.test.mjs test/providerOptIn.test.mjs test/templatesSettingsPage.test.mjs test/libraryScannerCache.test.mjs",
     "test:task-queue": "node ./scripts/test-task-queue.mjs",
     "test:headers": "node ./scripts/test-request-headers.mjs",
     "test:llm-completion": "node ./scripts/test-llm-completion.mjs",

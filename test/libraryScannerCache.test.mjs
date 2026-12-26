@@ -1,0 +1,326 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import console from "node:console";
+import { URL } from "node:url";
+import { test } from "node:test";
+import vm from "node:vm";
+import { transformSync } from "esbuild";
+
+const source = readFileSync(
+  new URL("../src/modules/views/LibraryScannerView.ts", import.meta.url),
+  "utf8",
+);
+const compiled = transformSync(source, { loader: "ts", format: "cjs" }).code;
+const deferred = () => {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+};
+const item = (id, checked = false) => ({
+  id: `item-${id}`,
+  type: "item",
+  name: `item ${id}`,
+  item: { id },
+  children: [],
+  checked,
+  expanded: false,
+});
+const collection = (id, children, expanded = false) => {
+  const node = {
+    id: `col-${id}`,
+    type: "collection",
+    name: `collection ${id}`,
+    collection: { id },
+    children,
+    checked: false,
+    expanded,
+  };
+  for (const child of children) child.parentNode = node;
+  return node;
+};
+function setup() {
+  class BaseView {
+    constructor() {
+      this.isVisible = true;
+    }
+    show() {
+      this.isVisible = true;
+    }
+    onDestroy() {}
+  }
+  const taskQueue = { getAllTasks: () => [] };
+  const Zotero = {
+    Libraries: { getAll: () => [] },
+    Promise: { delay: async () => {} },
+  };
+  const imports = {
+    "./BaseView": { BaseView },
+    "../taskQueue": { TaskQueueManager: { getInstance: () => taskQueue } },
+    "../templates/templateCompletion": {
+      getCompletedTemplateTaskMap: () => new Map(),
+    },
+    "../../utils/locale": { getString: (key) => key },
+  };
+  const module = { exports: {} };
+  vm.runInNewContext(
+    compiled,
+    {
+      module,
+      exports: module.exports,
+      require: (name) => imports[name] || {},
+      Zotero,
+      console,
+      Error,
+      Map,
+      Set,
+    },
+    { filename: "LibraryScannerView.ts" },
+  );
+  const view = new module.exports.LibraryScannerView();
+  view.getActiveWorkflowTemplates = () => [];
+  view.getScanTargetLabel = () => "test";
+  view.syncConfigPanel = () => {};
+  view.refreshItemStatusPills = () => {};
+  view.prepareScanUI = () => {};
+  view.updateUI = () => {};
+  view.updateSelectedCount = () => {};
+  view.showScanError = (error) => {
+    view.lastError = error;
+  };
+  view.log = () => {};
+  view.treeContainer = { scrollTop: 27 };
+  return { view, Zotero };
+}
+
+test("opening a cached view and reporting refresh failure leave the DOM in place", async () => {
+  const { view } = setup();
+  const messages = [];
+  view.hasScanResult = true;
+  view.treeRoot = [collection(1, [item(1, true)])];
+  view.totalUnprocessed = 1;
+  view.rescanButton = { disabled: false };
+  view.treeContainer.replaceChildren = () =>
+    assert.fail("replaced cached tree");
+  view.getDoc = () => ({});
+  view.setInfo = (message) => messages.push(message);
+  view.updateHeaderInfo = () => messages.push("reset-header");
+  view.prepareScanUI = Object.getPrototypeOf(view).prepareScanUI;
+  view.showScanError = Object.getPrototypeOf(view).showScanError;
+  const pending = deferred();
+  view.scanLibrary = () => pending.promise;
+  const run = view.show();
+  assert.equal(view.rescanButton.disabled, true);
+  assert.equal(view.totalUnprocessed, 1);
+  assert.equal(view.treeRoot.length, 1);
+  pending.reject(new Error("offline"));
+  await run;
+  assert.equal(view.rescanButton.disabled, false);
+  view.updateHeadingAndSummary(); // Applying template settings after a failed refresh
+  assert.deepEqual(messages, [
+    "library-scanner-refreshing",
+    "library-scanner-refresh-failed",
+  ]);
+  assert.equal(view.treeRoot[0].children[0].checked, true);
+});
+
+test("refresh keeps the previous tree and merges interactions at publication", async () => {
+  const { view } = setup();
+  const old = collection(1, [item(1), item(2)]);
+  view.treeRoot = [old];
+  view.totalUnprocessed = 2;
+  view.hasScanResult = true;
+  const pending = deferred();
+  view.scanLibrary = () => pending.promise;
+  const run = view.runScan();
+  assert.equal(view.treeRoot[0], old);
+  assert.equal(view.scanResultIsFresh, false);
+  old.children[1].checked = true;
+  old.expanded = true;
+  const next = collection(1, [item(2), item(3)]);
+  pending.resolve({ tree: [next], total: 2 });
+  await run;
+  assert.equal(view.treeRoot[0], next);
+  assert.equal(next.children[0].checked, true);
+  assert.equal(next.children[1].checked, false);
+  assert.equal(next.expanded, true);
+  assert.equal(view.treeContainer.scrollTop, 27);
+  assert.equal(view.scanResultIsFresh, true);
+});
+
+test("empty results are cached and failed or superseded scans cannot publish", async () => {
+  const { view } = setup();
+  view.scanLibrary = async () => ({ tree: [], total: 0 });
+  await view.runScan();
+  assert.equal(view.hasScanResult, true);
+  const first = deferred(),
+    second = deferred();
+  let count = 0;
+  view.scanLibrary = () => (++count === 1 ? first.promise : second.promise);
+  const a = view.runScan(),
+    b = view.runScan();
+  second.reject(new Error("offline"));
+  await b;
+  first.resolve({ tree: [collection(1, [item(1)])], total: 1 });
+  await a;
+  assert.equal(view.treeRoot.length, 0);
+  assert.equal(view.hasScanResult, true);
+  assert.equal(view.scanResultIsFresh, false);
+  assert.equal(view.lastError.message, "offline");
+  view.scanLibrary = async () => ({
+    tree: [collection(2, [item(2)])],
+    total: 1,
+  });
+  await view.runScan();
+  assert.equal(view.scanResultIsFresh, true);
+});
+
+test("hide and destroy invalidate pending scans", async () => {
+  for (const action of ["onHide", "onDestroy"]) {
+    const { view } = setup();
+    const pending = deferred();
+    view.scanLibrary = () => pending.promise;
+    const run = view.runScan();
+    view[action]();
+    pending.resolve({ tree: [collection(1, [item(1)])], total: 1 });
+    await run;
+    assert.equal(view.treeRoot.length, 0);
+    assert.equal(view.hasScanResult, false);
+  }
+});
+
+test("collection invocation clears unrelated selection even with a search active", async () => {
+  const { view } = setup();
+  const a = collection(1, [item(1, true)]),
+    b = collection(2, [item(2)]);
+  view.treeRoot = [a, b];
+  view.hasScanResult = true;
+  view.searchQuery = "other";
+  view.currentVisibleIds = new Set([a.id, a.children[0].id]);
+  view.setPreselectedCollectionId(2);
+  const pending = deferred();
+  view.scanLibrary = () => pending.promise;
+  const run = view.show();
+  assert.equal(a.children[0].checked, false);
+  assert.equal(b.children[0].checked, true);
+  pending.resolve({
+    tree: [collection(1, [item(1)]), collection(2, [item(2)])],
+    total: 2,
+  });
+  await run;
+  assert.equal(view.treeRoot[0].children[0].checked, false);
+  assert.equal(view.treeRoot[1].children[0].checked, true);
+});
+
+test("collection refresh reconciles moved papers and edits made while scanning", async () => {
+  const { view } = setup();
+  const target = collection(1, [item(1), item(2)]);
+  const other = collection(2, [item(3)]);
+  view.treeRoot = [target, other];
+  view.hasScanResult = true;
+  view.setPreselectedCollectionId(1);
+  const pending = deferred();
+  view.scanLibrary = () => pending.promise;
+  const run = view.show();
+  view.toggleNodeSelection(target.children[1], false);
+  view.toggleNodeSelection(other.children[0], true);
+  const freshTarget = collection(1, [item(2), item(4)]);
+  const freshOther = collection(2, [item(1), item(3)]);
+  pending.resolve({ tree: [freshTarget, freshOther], total: 4 });
+  await run;
+  assert.deepEqual(
+    freshTarget.children.map((n) => n.checked),
+    [false, true],
+  );
+  assert.deepEqual(
+    freshOther.children.map((n) => n.checked),
+    [false, true],
+  );
+  assert.equal(freshTarget.indeterminate, true);
+});
+
+test("a newly preselected collection reveals its path under a collapsed parent", async () => {
+  const { view } = setup();
+  view.hasScanResult = true;
+  view.treeRoot = [collection(1, [item(1)])];
+  const target = collection(2, [item(2)]);
+  const parent = collection(1, [item(1), target]);
+  view.setPreselectedCollectionId(2);
+  view.scanLibrary = async () => ({ tree: [parent], total: 2 });
+  await view.show();
+  assert.equal(parent.expanded, true);
+  assert.equal(target.expanded, true);
+  assert.equal(target.children[0].checked, true);
+  assert.equal(parent.children[0].checked, false);
+});
+
+for (const method of [
+  "getAsync",
+  "loadAllData",
+  "getCollections",
+  "isRegularItem",
+]) {
+  test(`a failed ${method} read keeps cached selections until a successful refresh`, async () => {
+    const { view, Zotero } = setup();
+    const previous = collection(1, [item(1, true)]);
+    view.hasScanResult = true;
+    view.treeRoot = [previous];
+    view.totalUnprocessed = 1;
+    view.scanResultIsFresh = true;
+    const paper = {
+      id: 1,
+      isRegularItem: () => true,
+      loadAllData: async () => {},
+      getCollections: () => [],
+    };
+    Zotero.Libraries.getAll = () => [
+      { libraryType: "user", libraryID: 1, name: "test" },
+    ];
+    Zotero.Collections = { getByLibrary: () => [] };
+    Zotero.Items = { getAll: async () => [1], getAsync: async () => paper };
+    const target = method === "getAsync" ? Zotero.Items : paper;
+    target[method] = () => {
+      throw new Error("read failed");
+    };
+    await view.runScan();
+    assert.equal(view.treeRoot[0], previous);
+    assert.equal(view.treeRoot[0].children[0].checked, true);
+    assert.equal(view.scanResultIsFresh, false);
+    assert.equal(view.lastError.message, "read failed");
+    Zotero.Items.getAsync = async () => null;
+    await view.runScan();
+    assert.equal(view.treeRoot.length, 0);
+    assert.equal(view.totalUnprocessed, 0);
+    assert.equal(view.scanResultIsFresh, true);
+  });
+}
+
+test("a library read failure rejects the whole scan", async () => {
+  const { view, Zotero } = setup();
+  Zotero.Libraries.getAll = () => [
+    { libraryType: "user", libraryID: 1, name: "test" },
+  ];
+  Zotero.Collections = { getByLibrary: () => [] };
+  Zotero.Items = {
+    getAll: async () => {
+      throw new Error("library unavailable");
+    },
+  };
+  view.setInfo = () => {};
+  await assert.rejects(
+    view.scanLibrary(view.activeScanId),
+    /library unavailable/,
+  );
+});
+
+test("stale selections cannot be enqueued while refreshing or after failure", async () => {
+  const { view } = setup();
+  view.treeRoot = [collection(1, [item(1, true)])];
+  view.scanResultIsFresh = false;
+  view.collectSelectedItems = () => {
+    throw new Error("stale selection was read");
+  };
+  await view.handleConfirm();
+});
