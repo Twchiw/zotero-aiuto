@@ -17,9 +17,7 @@
  */
 
 import { BaseView } from "./BaseView";
-import { AiNoteService, type AiNoteKind } from "../aiNoteService";
 import type { NoteTag } from "../aiNoteClassifier";
-import { ContentExtractor } from "../contentExtractor";
 import { LLMEndpointManager } from "../llmEndpointManager";
 import { TaskQueueManager } from "../taskQueue";
 import { TemplateStore } from "../templates/templateStore";
@@ -46,20 +44,6 @@ import {
 } from "./ui/components";
 import { createIcon } from "./ui/icons";
 import { getString } from "../../utils/locale";
-
-export function getLibraryScannerTargetLabel(target: AiNoteKind): string {
-  return getString(
-    target === "summary"
-      ? "library-scanner-target-summary"
-      : "library-scanner-target-deep-read",
-  );
-}
-
-export function getLibraryScannerTaskType(
-  target: AiNoteKind,
-): "summary" | "deepRead" {
-  return target === "summary" ? "summary" : "deepRead";
-}
 
 /**
  * 树节点接口
@@ -123,7 +107,6 @@ export class LibraryScannerView extends BaseView {
   private currentMatchItemIds: Set<number> = new Set();
   private taskQueueManager: TaskQueueManager;
   private activeScanId: number = 0;
-  private scanTarget: AiNoteKind = "summary";
   private runMode: ScannerRunMode = "auto";
   private customTemplateDrafts: ScannerTemplateDraft[] = [];
   private activeStatusTemplates: ProcessingTemplate[] = [];
@@ -141,12 +124,6 @@ export class LibraryScannerView extends BaseView {
   constructor() {
     super("library-scanner-view");
     this.taskQueueManager = TaskQueueManager.getInstance();
-  }
-
-  public setScanTarget(target: AiNoteKind): void {
-    if (this.scanTarget === target) return;
-    this.scanTarget = target;
-    this.activeScanId++;
   }
 
   public setPreselectedCollectionId(collectionId: number | null): void {
@@ -212,7 +189,7 @@ export class LibraryScannerView extends BaseView {
         args: { count: selectedCount },
       });
     }
-    return getLibraryScannerTargetLabel(this.scanTarget);
+    return getString("batch-run-adjust-mode-custom");
   }
 
   /**
@@ -1075,25 +1052,6 @@ export class LibraryScannerView extends BaseView {
     return items;
   }
 
-  /**
-   * 检查条目是否已有当前目标 AI 笔记
-   * 新模板扫描模式下始终返回 false，交由各模板自身的跳过规则与强制重跑开关控制。
-   */
-  private async hasExistingAINote(item: Zotero.Item): Promise<boolean> {
-    if (this.runMode === "auto" || this.runMode === "custom") {
-      return false;
-    }
-    try {
-      return await AiNoteService.hasNote(item, this.scanTarget);
-    } catch (error) {
-      this.log(
-        `[LibraryScanner] 检查 ${this.getScanTargetLabel()} 失败: item=${this.getItemDebugID(item)}, title="${this.getItemTitle(item)}"`,
-        error,
-      );
-      return false;
-    }
-  }
-
   private async collectUnprocessedItems(
     itemIDs: number[],
     libraryLabel: string,
@@ -1101,7 +1059,6 @@ export class LibraryScannerView extends BaseView {
   ): Promise<Map<number, Zotero.Item>> {
     const result = new Map<number, Zotero.Item>();
     let checkedCount = 0;
-    let withAINoteCount = 0;
     let skippedCount = 0;
 
     for (const itemID of itemIDs) {
@@ -1127,32 +1084,11 @@ export class LibraryScannerView extends BaseView {
         continue;
       }
 
-      if (this.runMode !== "auto" && this.runMode !== "custom") {
-        try {
-          if (!(await ContentExtractor.hasUsableAnalyzableAttachment(item))) {
-            skippedCount++;
-            continue;
-          }
-        } catch (error) {
-          this.log(
-            `[LibraryScanner] 检查可分析附件失败，已跳过: item=${this.getItemDebugID(item)}`,
-            error,
-          );
-          skippedCount++;
-          continue;
-        }
-      }
-
-      const hasNote = await this.hasExistingAINote(item);
-      if (hasNote) {
-        withAINoteCount++;
-      } else {
-        result.set(itemID, item);
-      }
+      result.set(itemID, item);
     }
 
     this.log(
-      `[LibraryScanner] 条目检查完成: library="${libraryLabel}", checked=${checkedCount}, skipped=${skippedCount}, withAINote=${withAINoteCount}, withoutAINote=${result.size}`,
+      `[LibraryScanner] 条目检查完成: library="${libraryLabel}", checked=${checkedCount}, skipped=${skippedCount}, candidates=${result.size}`,
     );
     return result;
   }
@@ -2453,7 +2389,6 @@ export class LibraryScannerView extends BaseView {
 
     this.isEnqueuing = true;
     this.updateSelectedCount();
-    const targetLabel = this.getScanTargetLabel();
     try {
       // 新模板扫描模式：自动模板链 / 自定义有序模板组合
       if (this.runMode === "auto") {

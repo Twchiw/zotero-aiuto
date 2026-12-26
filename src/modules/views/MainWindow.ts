@@ -17,7 +17,6 @@ import { SettingsView, type SettingCategory } from "./SettingsView";
 import { LibraryScannerView } from "./LibraryScannerView";
 import { AboutPage } from "./settings/AboutPage";
 import { BaseView } from "./BaseView";
-import type { AiNoteKind } from "../aiNoteService";
 import { syncTemplateStatusColumns } from "../libraryStatusColumn";
 import { TaskQueueManager } from "../taskQueue";
 import { getString } from "../../utils/locale";
@@ -116,8 +115,6 @@ export class MainWindow {
   private templatesCollapsed: boolean = false;
   private isNavigating: boolean = false;
 
-  private navigationListeners = new Set<() => void>();
-
   private viewContainer: HTMLElement | null = null;
   private scaffold: UnifiedWindowScaffoldRefs<NavRoute> | null = null;
 
@@ -145,21 +142,6 @@ export class MainWindow {
       MainWindow._instance = new MainWindow();
     }
     return MainWindow._instance;
-  }
-
-  public onNavigationChange(listener: () => void): () => void {
-    this.navigationListeners.add(listener);
-    return () => this.navigationListeners.delete(listener);
-  }
-
-  private notifyNavigationChange(): void {
-    for (const listener of Array.from(this.navigationListeners)) {
-      try {
-        listener();
-      } catch (error) {
-        ztoolkit.log("[zotero-aiuto] Navigation subscriber failed:", error);
-      }
-    }
   }
 
   public getCurrentRoute(): NavRoute {
@@ -410,7 +392,6 @@ export class MainWindow {
     this.dialog = null;
     this.isOpen = false;
     this.resetUIState();
-    this.notifyNavigationChange();
 
     if (this.isDialogHandleActive(dialog)) {
       try {
@@ -959,7 +940,6 @@ export class MainWindow {
 
       this.uiInitialized = true;
       this.uiInitializing = false;
-      this.notifyNavigationChange();
     };
 
     this.initAttempts = 0;
@@ -1111,10 +1091,6 @@ export class MainWindow {
     if (nextView) {
       nextView.show();
     }
-
-    if (this.uiInitialized) {
-      this.notifyNavigationChange();
-    }
   }
 
   /**
@@ -1152,24 +1128,6 @@ export class MainWindow {
     await this.navigateToRoute(`settings:${category}`, force);
   }
 
-  /**
-   * 打开主窗口并直达指定设置分类
-   */
-  public async openSettingsCategory(category: SettingCategory): Promise<void> {
-    await this.open("settings", { settingsCategory: category });
-  }
-
-  public openLibraryScanner(target: AiNoteKind): void {
-    this.libraryScannerView.setScanTarget(target);
-    this.switchTab("scanner", true);
-  }
-
-  public async openLibraryScannerForCollection(
-    collectionId: number,
-  ): Promise<void> {
-    await this.open("scanner", { collectionId });
-  }
-
   public close(): void {
     if (this.dialog) {
       this.dialog.window?.close?.();
@@ -1185,28 +1143,11 @@ export class MainWindow {
     this.isOpening = false;
     this.dialog = null;
     this.resetUIState();
-    this.notifyNavigationChange();
 
     ztoolkit.log("[zotero-aiuto] 主窗口已关闭");
   }
 
-  public getTaskQueueView(): TaskQueueView {
-    return this.taskQueueView;
-  }
-
   public getSettingsView(): SettingsView {
     return this.settingsView;
-  }
-
-  public getLibraryScannerView(): LibraryScannerView {
-    return this.libraryScannerView;
-  }
-
-  public isWindowOpen(): boolean {
-    return this.isOpen && this.isDialogActive();
-  }
-
-  public getDialogWindow(): Window | null {
-    return this.isDialogActive() ? (this.dialog.window as Window) : null;
   }
 }

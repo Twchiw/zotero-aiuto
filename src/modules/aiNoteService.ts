@@ -1,38 +1,5 @@
-import {
-  DEEP_READ_NOTE_TAG,
-  SUMMARY_NOTE_TAG,
-  hasNoteTag,
-  type NoteTag,
-} from "./aiNoteClassifier";
-import { getString } from "../utils/locale";
-
-export type AiNoteKind = "summary" | "deepRead";
-
-export interface AiNoteRecord {
-  note: Zotero.Item;
-  rawHtml: string;
-}
-
-const NOTE_KIND_TAG: Record<AiNoteKind, string> = {
-  summary: SUMMARY_NOTE_TAG,
-  deepRead: DEEP_READ_NOTE_TAG,
-};
-
-const NOTE_KIND_TITLE_KEY: Record<AiNoteKind, string> = {
-  summary: "note-kind-summary",
-  deepRead: "note-kind-deep-read",
-};
-
 export class AiNoteService {
   private static noteWriteLocks = new Map<string, Promise<void>>();
-
-  public static getTitle(kind: AiNoteKind): string {
-    return getString(NOTE_KIND_TITLE_KEY[kind]);
-  }
-
-  public static getTag(kind: AiNoteKind): string {
-    return NOTE_KIND_TAG[kind];
-  }
 
   public static async resolveParentItem(
     item: Zotero.Item,
@@ -45,102 +12,6 @@ export class AiNoteService {
         : null;
     }
     return item;
-  }
-
-  public static async findNote(
-    item: Zotero.Item,
-    kind: AiNoteKind,
-  ): Promise<Zotero.Item | null> {
-    const record = await this.findNoteRecord(item, kind);
-    return record?.note || null;
-  }
-
-  public static async findNoteRecord(
-    item: Zotero.Item,
-    kind: AiNoteKind,
-  ): Promise<AiNoteRecord | null> {
-    try {
-      const parentItem = await this.resolveParentItem(item);
-      if (!parentItem) return null;
-      const noteIDs = (parentItem as any).getNotes?.() || [];
-      let target: Zotero.Item | null = null;
-      let rawHtml = "";
-
-      for (const nid of noteIDs) {
-        const note = await Zotero.Items.getAsync(nid);
-        if (!note) continue;
-        const tags: NoteTag[] = (note as any).getTags?.() || [];
-        const noteHtml: string = (note as any).getNote?.() || "";
-        const matches = hasNoteTag(tags, NOTE_KIND_TAG[kind]);
-        if (!matches) continue;
-
-        const shouldSelect = !target || compareModified(note, target) > 0;
-        if (shouldSelect) {
-          target = note as Zotero.Item;
-          rawHtml = noteHtml;
-        }
-      }
-
-      return target ? { note: target, rawHtml } : null;
-    } catch (error) {
-      ztoolkit.log(`[zotero-aiuto] find ${kind} note failed:`, error);
-      return null;
-    }
-  }
-
-  public static async hasNote(
-    item: Zotero.Item,
-    kind: AiNoteKind,
-  ): Promise<boolean> {
-    return !!(await this.findNote(item, kind));
-  }
-
-  public static async saveGeneratedNote(options: {
-    item: Zotero.Item;
-    kind: AiNoteKind;
-    html: string;
-    existing?: Zotero.Item | null;
-    policy?: string;
-  }): Promise<Zotero.Item> {
-    const parentItem =
-      (await this.resolveParentItem(options.item)) || options.item;
-    return this.withNoteWriteLock(parentItem, options.kind, async () => {
-      const tag = NOTE_KIND_TAG[options.kind];
-      const liveExisting = await this.findNote(parentItem, options.kind);
-      const existing = liveExisting || options.existing || null;
-
-      if (existing) {
-        if (options.policy === "skip") {
-          this.ensureTag(existing, tag);
-          if (options.kind === "summary") {
-            this.ensureTag(existing, SUMMARY_NOTE_TAG);
-          }
-          await (existing as any).saveTx?.();
-          return existing;
-        }
-
-        const oldHtml = (existing as any).getNote?.() || "";
-        const finalHtml =
-          options.policy === "append"
-            ? `${oldHtml}\n<hr/>\n${options.html}`
-            : options.html;
-        (existing as any).setNote?.(finalHtml);
-        this.ensureTag(existing, tag);
-        if (options.kind === "summary") {
-          this.ensureTag(existing, SUMMARY_NOTE_TAG);
-        }
-        await (existing as any).saveTx?.();
-        return existing;
-      }
-
-      const note = new Zotero.Item("note");
-      note.libraryID = parentItem.libraryID;
-      note.parentID = parentItem.id;
-      note.setNote(options.html);
-      note.addTag(tag);
-      await note.saveTx();
-      return note;
-    });
   }
 
   public static async withNoteWriteLock<T>(
@@ -167,18 +38,6 @@ export class AiNoteService {
       }
     }
   }
-  private static ensureTag(note: Zotero.Item, tag: string): void {
-    const tags: NoteTag[] = (note as any).getTags?.() || [];
-    if (!tags.some((entry) => entry.tag === tag)) {
-      note.addTag(tag);
-    }
-  }
-}
-
-function compareModified(a: Zotero.Item, b: Zotero.Item): number {
-  const aModified = Date.parse(String((a as any).dateModified || "")) || 0;
-  const bModified = Date.parse(String((b as any).dateModified || "")) || 0;
-  return aModified - bModified;
 }
 
 export default AiNoteService;

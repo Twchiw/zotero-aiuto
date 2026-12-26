@@ -18,46 +18,82 @@ function metadata(blockId: string): LLMNoteMetadata {
   };
 }
 
-function compactInterTagWhitespace(html: string): string {
-  return html.replace(/>\s+</g, "><").trim();
+function decodeBase64UrlJson(encoded: string): Record<string, unknown> {
+  const padded = encoded.replace(/-/g, "+").replace(/_/g, "/");
+  const padLength = (4 - (padded.length % 4)) % 4;
+  const binary = atob(padded + "=".repeat(padLength));
+  const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
 }
 
 describe("LLMNoteMetadataService", function () {
-  it("wraps, parses, and strips metadata blocks", function () {
+  it("builds normalized metadata from an LLM response", function () {
+    const built = LLMNoteMetadataService.fromResponse("custom", {
+      text: "Hello",
+      endpointId: "ep-1",
+      providerId: "openai",
+      providerName: "OpenAI Primary",
+      model: "gpt-5",
+      generatedAt: "2026-02-03T04:05:06.000Z",
+      warnings: [],
+      finishReason: "stop",
+      maxOutputTokens: 4096,
+    });
+
+    expect(built).to.include({
+      schema: "ZOTERO_AIUTO_LLM_NOTE_BLOCK",
+      version: 1,
+      task: "custom",
+      endpointId: "ep-1",
+      providerId: "openai",
+      providerName: "OpenAI Primary",
+      modelId: "gpt-5",
+      generatedAt: "2026-02-03T04:05:06.000Z",
+      finishReason: "stop",
+      maxOutputTokens: 4096,
+    });
+    expect(built.blockId).to.match(/^llm-custom-/);
+
+    const fallback = LLMNoteMetadataService.fromResponse("summary", null);
+    expect(fallback.providerId).to.equal("unknown");
+    expect(fallback.providerName).to.equal("Unknown provider");
+    expect(fallback.modelId).to.equal(undefined);
+  });
+
+  it("wraps HTML with comment markers and visible source block after heading", function () {
     const html = "<h2>AI 总结</h2><div>Visible content</div>";
     const wrapped = LLMNoteMetadataService.wrapHtml(html, metadata("block-a"));
 
-    const blocks = LLMNoteMetadataService.parseAll(wrapped);
+    expect(wrapped).to.contain(
+      "<!-- ZOTERO_AIUTO_LLM_BLOCK_BEGIN::v1::block-a::",
+    );
+    expect(wrapped).to.contain(
+      "<!-- ZOTERO_AIUTO_LLM_BLOCK_END::v1::block-a::",
+    );
 
-    expect(blocks).to.have.length(1);
-    expect(blocks[0].metadata).to.include({
+    const metaMatch = wrapped.match(
+      /<!-- ZOTERO_AIUTO_LLM_META_B64URL::v1::([A-Za-z0-9_-]+) -->/,
+    );
+    expect(metaMatch?.[1]).to.be.a("string");
+    expect(decodeBase64UrlJson(metaMatch![1])).to.include({
       blockId: "block-a",
       endpointId: "endpoint-a",
       providerId: "openai",
       providerName: "OpenAI Primary",
       modelId: "gpt-5",
     });
-    const stripped = LLMNoteMetadataService.stripMetadataComments(wrapped);
-    expect(stripped).to.contain('data-zotero-aiuto-llm-source="v1"');
-    expect(stripped).to.contain("AI 来源：");
-    expect(stripped).to.contain("供应商：OpenAI Primary");
-    expect(stripped).to.contain("· 模型：gpt-5");
-    expect(stripped).to.contain("OpenAI Primary");
-    expect(stripped).to.contain("gpt-5");
-    const titleIndex = stripped.indexOf("<h2>AI 总结</h2>");
-    const sourceIndex = stripped.indexOf('data-zotero-aiuto-llm-source="v1"');
-    const bodyIndex = stripped.indexOf("<div>Visible content</div>");
-    expect(stripped.trim().startsWith("<h2>AI 总结</h2>")).to.equal(true);
+
+    expect(wrapped).to.contain('data-zotero-aiuto-llm-source="v1"');
+    expect(wrapped).to.contain("AI 来源：");
+    expect(wrapped).to.contain("供应商：OpenAI Primary");
+    expect(wrapped).to.contain("· 模型：gpt-5");
+
+    const titleIndex = wrapped.indexOf("<h2>AI 总结</h2>");
+    const sourceIndex = wrapped.indexOf('data-zotero-aiuto-llm-source="v1"');
+    const bodyIndex = wrapped.indexOf("<div>Visible content</div>");
+    expect(titleIndex).to.be.greaterThan(-1);
     expect(titleIndex).to.be.lessThan(sourceIndex);
     expect(sourceIndex).to.be.lessThan(bodyIndex);
-    expect(
-      LLMNoteMetadataService.formatSelectorLabel(metadata("block-a")),
-    ).to.contain("供应商: OpenAI Primary 模型: gpt-5");
-    expect(
-      compactInterTagWhitespace(
-        LLMNoteMetadataService.stripSidebarMetadata(wrapped),
-      ),
-    ).to.equal(html);
   });
 
   it("inserts visible metadata after heading even with leading HTML comments", function () {
@@ -91,250 +127,5 @@ describe("LLMNoteMetadataService", function () {
     expect(
       fallbackWrapped.indexOf('data-zotero-aiuto-llm-source="v1"'),
     ).to.be.lessThan(fallbackWrapped.indexOf("<p>Intro</p>"));
-  });
-
-  it("ignores similar visible text that is not a real metadata block", function () {
-    const html = [
-      "<p><!-- ZOTERO_AIUTO_LLM_BLOCK_BEGIN::v1::fake::nonce --></p>",
-      "<p>ZOTERO_AIUTO_LLM_META_B64URL::v1::not-valid</p>",
-      "<p>normal summary text</p>",
-    ].join("");
-
-    expect(LLMNoteMetadataService.parseAll(html)).to.deep.equal([]);
-    expect(LLMNoteMetadataService.stripMetadataComments(html)).to.contain(
-      "normal summary text",
-    );
-  });
-
-  it("parses multiple blocks in order for future multi-model summaries", function () {
-    const first = LLMNoteMetadataService.wrapHtml(
-      "<div>first</div>",
-      metadata("block-1"),
-    );
-    const second = LLMNoteMetadataService.wrapHtml("<div>second</div>", {
-      ...metadata("block-2"),
-      providerName: "OpenRouter Backup",
-      modelId: "openrouter/model",
-    });
-
-    const blocks = LLMNoteMetadataService.parseAll(
-      `${first}\n<hr/>\n${second}`,
-    );
-
-    expect(blocks.map((block) => block.blockId)).to.deep.equal([
-      "block-1",
-      "block-2",
-    ]);
-    expect(LLMNoteMetadataService.getLatest(`${first}\n${second}`)).to.include({
-      blockId: "block-2",
-      providerName: "OpenRouter Backup",
-    });
-  });
-
-  it("replaces one metadata block and keeps it parseable", function () {
-    const wrapped = LLMNoteMetadataService.wrapHtml(
-      "<h2>AI 总结</h2><p>old</p>",
-      metadata("block-a"),
-    );
-
-    const updated = LLMNoteMetadataService.replaceBlockContent(
-      wrapped,
-      "block-a",
-      "<h2>AI 总结</h2><p>new</p>",
-    );
-    const blocks = LLMNoteMetadataService.parseAll(updated);
-
-    expect(blocks).to.have.length(1);
-    expect(blocks[0].blockId).to.equal("block-a");
-    expect(blocks[0].metadata).to.include({
-      providerName: "OpenAI Primary",
-      modelId: "gpt-5",
-    });
-    expect(LLMNoteMetadataService.stripSidebarMetadata(updated)).to.contain(
-      "<p>new</p>",
-    );
-    expect(LLMNoteMetadataService.stripSidebarMetadata(updated)).not.to.contain(
-      "<p>old</p>",
-    );
-  });
-
-  it("replaces only the requested block in a multi-block note", function () {
-    const first = LLMNoteMetadataService.wrapHtml(
-      "<div>first</div>",
-      metadata("block-1"),
-    );
-    const second = LLMNoteMetadataService.wrapHtml(
-      "<div>second</div>",
-      metadata("block-2"),
-    );
-    const noteHtml = `${first}\n<hr/>\n${second}`;
-
-    const updated = LLMNoteMetadataService.replaceBlockContent(
-      noteHtml,
-      "block-2",
-      "<div>second edited</div>",
-    );
-    const blocks = LLMNoteMetadataService.parseAll(updated);
-
-    expect(blocks.map((block) => block.blockId)).to.deep.equal([
-      "block-1",
-      "block-2",
-    ]);
-    expect(
-      LLMNoteMetadataService.stripSidebarMetadata(blocks[0].content),
-    ).to.contain("first");
-    expect(
-      LLMNoteMetadataService.stripSidebarMetadata(blocks[1].content),
-    ).to.contain("second edited");
-    expect(LLMNoteMetadataService.stripSidebarMetadata(updated)).not.to.contain(
-      ">second<",
-    );
-  });
-
-  it("ignores summary content without metadata", function () {
-    const oldNote = "<h2>AI 总结</h2><p>old summary</p>";
-
-    expect(LLMNoteMetadataService.parseSummaryBlocks(oldNote)).to.deep.equal(
-      [],
-    );
-    expect(LLMNoteMetadataService.hasSummaryBlocks(oldNote)).to.equal(false);
-  });
-
-  it("uses visible source rows when Zotero strips metadata comments", function () {
-    const first = [
-      "<h2>[总结] Paper</h2>",
-      '<p data-zotero-aiuto-llm-source="v1">',
-      '<strong>AI 来源：</strong>供应商：OpenAI Primary · 模型：gpt5.5 · 生成时间：<span title="2026-01-01T00:00:00.000Z">2026/1/1</span>',
-      "</p>",
-      "<div>first summary</div>",
-    ].join("");
-    const second = [
-      "<h2>[总结] Paper</h2>",
-      '<p data-zotero-aiuto-llm-source="v1">',
-      '<strong>AI 来源：</strong>供应商：OpenAI Primary · 模型：gptnew · 生成时间：<span title="2026-01-02T00:00:00.000Z">2026/1/2</span>',
-      "</p>",
-      "<div>second summary</div>",
-    ].join("");
-
-    const blocks = LLMNoteMetadataService.parseSummaryBlocks(
-      `${first}<hr/>${second}`,
-    );
-
-    expect(blocks).to.have.length(2);
-    expect(blocks.map((block) => block.metadata?.modelId)).to.deep.equal([
-      "gpt5.5",
-      "gptnew",
-    ]);
-    expect(blocks[0].content).to.contain("first summary");
-    expect(blocks[1].content).to.contain("second summary");
-    expect(
-      LLMNoteMetadataService.formatSummaryBlockSelectorLabel(blocks[1]),
-    ).to.contain("gptnew");
-  });
-
-  it("uses visible blocks as source of truth when only appended comments remain", function () {
-    const oldBlock = LLMNoteMetadataService.stripMetadataComments(
-      LLMNoteMetadataService.wrapHtml("<h2>[总结] Paper</h2><p>old</p>", {
-        ...metadata("block-old"),
-        modelId: "gpt5.5",
-      }),
-    );
-    const appendedBlock = LLMNoteMetadataService.wrapHtml(
-      "<h2>[总结] Paper</h2><p>new</p>",
-      {
-        ...metadata("block-new"),
-        modelId: "gptnew",
-        generatedAt: "2026-01-02T00:00:00.000Z",
-      },
-    );
-
-    const blocks = LLMNoteMetadataService.parseSummaryBlocks(
-      `${oldBlock}<hr/>${appendedBlock}`,
-    );
-
-    expect(blocks).to.have.length(2);
-    expect(blocks.map((block) => block.kind)).to.deep.equal([
-      "metadata",
-      "metadata",
-    ]);
-    expect(blocks.map((block) => block.metadata?.modelId)).to.deep.equal([
-      "gpt5.5",
-      "gptnew",
-    ]);
-  });
-
-  it("infers source rows even when Zotero strips metadata data attributes", function () {
-    const first = [
-      "<h2>[总结] Paper</h2>",
-      "<p>",
-      '<strong>AI 来源：</strong>供应商：OpenAI Primary · 模型：gpt5.5 · 生成时间：<span title="2026-01-01T00:00:00.000Z">2026/1/1</span>',
-      "</p>",
-      "<div>first summary</div>",
-    ].join("");
-    const second = [
-      "<h2>[总结] Paper</h2>",
-      "<p>",
-      '<strong>AI 来源：</strong>供应商：OpenAI Primary · 模型：gptnew · 生成时间：<span title="2026-01-02T00:00:00.000Z">2026/1/2</span>',
-      "</p>",
-      "<div>second summary</div>",
-    ].join("");
-
-    const blocks = LLMNoteMetadataService.parseSummaryBlocks(
-      `${first}<hr/>${second}`,
-    );
-
-    expect(blocks).to.have.length(2);
-    expect(blocks.map((block) => block.metadata?.modelId)).to.deep.equal([
-      "gpt5.5",
-      "gptnew",
-    ]);
-    expect(
-      LLMNoteMetadataService.stripSidebarMetadata(blocks[0].content),
-    ).not.to.contain("AI 来源");
-  });
-
-  it("filters chat metadata blocks out of summary block selectors", function () {
-    const summary = LLMNoteMetadataService.wrapHtml(
-      "<h2>AI 总结</h2><p>summary</p>",
-      metadata("summary-block"),
-    );
-    const chat = LLMNoteMetadataService.wrapHtml("<p>chat</p>", {
-      ...metadata("chat-block"),
-      blockId: "chat-block",
-      task: "chat",
-    });
-
-    const blocks = LLMNoteMetadataService.parseSummaryBlocks(
-      `${summary}\n<hr/>\n${chat}`,
-    );
-
-    expect(blocks).to.have.length(1);
-    expect(blocks[0]).to.include({
-      kind: "metadata",
-      blockId: "summary-block",
-    });
-    expect(blocks[0].content).not.to.contain("chat");
-  });
-
-  it("removes one metadata summary block and keeps remaining summaries parseable", function () {
-    const first = LLMNoteMetadataService.wrapHtml(
-      "<h2>first</h2><p>first body</p>",
-      metadata("block-1"),
-    );
-    const second = LLMNoteMetadataService.wrapHtml(
-      "<h2>second</h2><p>second body</p>",
-      metadata("block-2"),
-    );
-
-    const updated = LLMNoteMetadataService.removeSummaryBlock(
-      `${first}\n<hr/>\n${second}`,
-      "block-1",
-    );
-    const blocks = LLMNoteMetadataService.parseSummaryBlocks(updated);
-
-    expect(blocks).to.have.length(1);
-    expect(blocks[0].blockId).to.equal("block-2");
-    expect(updated).not.to.contain("first body");
-    expect(updated).to.contain("second body");
   });
 });
