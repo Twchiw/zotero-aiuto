@@ -1326,6 +1326,9 @@ describe("Prompt caching, system prompts, output language prefix, and multimodal
         "image format is not supported",
         "Unsupported content type: image/webp",
         "不支持图片格式 GIF",
+        "The image type is not supported",
+        "Unsupported content type: image/x-png",
+        "Unsupported image file extension: .gif",
       ];
       for (const msg of mimeErrors) {
         expect(

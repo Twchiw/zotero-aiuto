@@ -172,6 +172,15 @@ test("truncation keeps a closed fence at the cut and removes open blocks", () =>
     closedMath.length + 5,
   );
   assert.equal(mathResult.text, `${closedMath}\n\n...`);
+
+  // Dense closed fences near 500k limit stay fast (O(N log K), not quadratic)
+  const denseFences = "```\nx\n```\n".repeat(50001);
+  const started = Date.now();
+  const denseResult = extractor.truncateTextWithMeta(denseFences, 500000);
+  const elapsedMs = Date.now() - started;
+  assert.equal(denseResult.truncated, true);
+  assert.ok(denseResult.truncatedLength <= 500000);
+  assert.ok(elapsedMs < 1000, `expected < 1000ms, got ${elapsedMs}ms`);
 });
 
 test("warm text returns without reindexing", async () => {

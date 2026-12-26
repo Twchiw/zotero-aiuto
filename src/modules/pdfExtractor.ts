@@ -1262,8 +1262,22 @@ export class PDFExtractor {
         protectedRanges.push({ start: scanMathStart, end: contentLimit + 2 });
       }
     }
-    const isInsideProtectedBlock = (pos: number): boolean =>
-      protectedRanges.some((range) => pos > range.start && pos < range.end);
+    const isInsideProtectedBlock = (pos: number): boolean => {
+      let lo = 0;
+      let hi = protectedRanges.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const range = protectedRanges[mid];
+        if (pos <= range.start) {
+          hi = mid - 1;
+        } else if (pos >= range.end) {
+          lo = mid + 1;
+        } else {
+          return true;
+        }
+      }
+      return false;
+    };
 
     let cut = contentLimit;
     for (const pattern of [/\n#{1,6} /g, /\n\n/g, /\n/g, /[.。]/g]) {
