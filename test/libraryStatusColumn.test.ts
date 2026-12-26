@@ -83,7 +83,10 @@ describe("library status column (Phase 4A)", function () {
   const globals = globalThis as unknown as Record<string, unknown>;
   let prevZotero: unknown;
   let prevAddon: unknown;
-  let registeredCols: Map<string, { dataKey: string; label: string }>;
+  let registeredCols: Map<
+    string,
+    { dataKey: string; label: string; hidden?: boolean }
+  >;
   let unregisteredLog: string[];
   let registeredLog: string[];
   let originalListTemplates: typeof TemplateStore.listTemplates;
@@ -115,10 +118,7 @@ describe("library status column (Phase 4A)", function () {
       Prefs: { get: () => undefined, set() {}, clear() {} },
       ItemTreeManager: {
         registerColumn(col: { dataKey: string; label: string }) {
-          registeredCols.set(col.dataKey, {
-            dataKey: col.dataKey,
-            label: col.label,
-          });
+          registeredCols.set(col.dataKey, col);
           registeredLog.push(col.dataKey);
           return col.dataKey;
         },
@@ -364,7 +364,12 @@ describe("library status column (Phase 4A)", function () {
     TemplateStore.listTemplates = () => templates;
 
     registerLibraryStatusColumn();
-    expect(registeredCols.has(OVERALL_STATUS_COLUMN_DATA_KEY)).to.equal(true);
+    expect(registeredCols.get(OVERALL_STATUS_COLUMN_DATA_KEY)?.hidden).to.equal(
+      false,
+    );
+    expect(
+      registeredCols.get(getTemplateStatusColumnDataKey("tpl-a"))?.hidden,
+    ).to.equal(false);
     expect(getRegisteredTemplateStatusColumnKeys()).to.deep.equal([
       getTemplateStatusColumnDataKey("tpl-a"),
     ]);
@@ -410,6 +415,49 @@ describe("library status column (Phase 4A)", function () {
     unregisterLibraryStatusColumn();
     expect(registeredCols.size).to.equal(0);
     expect(unregisteredLog).to.include(OVERALL_STATUS_COLUMN_DATA_KEY);
+  });
+
+  it("respects saved visibility on startup and rename, but reveals a re-enabled column", function () {
+    const key = getTemplateStatusColumnDataKey("tpl-a");
+    const template = makeTemplate("tpl-a", "Alpha");
+    TemplateStore.listTemplates = () => [template];
+    let prefs = {
+      [key]: { hidden: true, width: 98, ordinal: 4 },
+      title: { hidden: false, width: 230, ordinal: 0 },
+    };
+    let writes = 0;
+    Object.assign(globals.Zotero as object, {
+      getZoteroPanes: () => [
+        {
+          itemsView: {
+            _getColumnPrefs: () => prefs,
+            _storeColumnPrefs: (next: typeof prefs) => {
+              prefs = next;
+              writes++;
+            },
+          },
+        },
+      ],
+    });
+
+    registerLibraryStatusColumn();
+    template.name = "Renamed";
+    syncTemplateStatusColumns();
+    expect(prefs[key].hidden).to.equal(true);
+    expect(writes).to.equal(0);
+
+    template.registerStatusColumn = false;
+    syncTemplateStatusColumns();
+    template.registerStatusColumn = true;
+    syncTemplateStatusColumns();
+    syncTemplateStatusColumns();
+    expect(writes).to.equal(1);
+    expect(prefs[key]).to.deep.equal({ hidden: false, width: 98, ordinal: 4 });
+    expect(prefs.title).to.deep.equal({
+      hidden: false,
+      width: 230,
+      ordinal: 0,
+    });
   });
 
   it("handles pluginID-prefixed registerColumn return values without unregister/re-register churn", function () {
