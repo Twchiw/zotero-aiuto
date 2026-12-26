@@ -198,6 +198,7 @@ export class AutoScanManager {
   private notifierID: string | null = null;
   private running: boolean = false;
   private lifecycleGeneration: number = 0;
+  private nextItemCheckToken: number = 0;
   private itemCheckGenerations: Map<number, number> = new Map();
 
   /** 等待附件就绪的剩余模板片段 */
@@ -542,9 +543,23 @@ export class AutoScanManager {
    */
   public async handleCandidateItem(itemId: number): Promise<void> {
     const gen = this.lifecycleGeneration;
-    const itemGen = (this.itemCheckGenerations.get(itemId) ?? 0) + 1;
+    const itemGen = ++this.nextItemCheckToken;
     this.itemCheckGenerations.set(itemId, itemGen);
 
+    try {
+      await this.runCandidateItemCheck(itemId, gen, itemGen);
+    } finally {
+      if (this.itemCheckGenerations.get(itemId) === itemGen) {
+        this.itemCheckGenerations.delete(itemId);
+      }
+    }
+  }
+
+  private async runCandidateItemCheck(
+    itemId: number,
+    gen: number,
+    itemGen: number,
+  ): Promise<void> {
     const item = await Zotero.Items.getAsync(itemId);
     if (!this.isCheckActive(gen, itemId, itemGen)) return;
 

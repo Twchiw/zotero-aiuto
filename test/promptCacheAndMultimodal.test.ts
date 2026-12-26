@@ -1420,6 +1420,49 @@ describe("Prompt caching, system prompts, output language prefix, and multimodal
         // Both calls carried multimodal arrays (no fallback retry on call 1, no cached text-only on call 2)
         expect(sawArray, formatErr).to.deep.equal([true, true]);
       }
+
+      // Wave 11 P1-1: genuine vision-unsupported error echoing data:image/png URI must still fall back to text
+      const dataUriErr =
+        "HTTP 400: model does not support image_url input: data:image/png;base64,AAAA";
+      expect(
+        isVisionUnsupportedError({ status: 400, message: dataUriErr }),
+      ).to.equal(true);
+      LLMService.clearVisionFallbackCache();
+      let dataUriCalls = 0;
+      const dataUriSawArray: boolean[] = [];
+      mockHandler = async (_url, payload) => {
+        dataUriCalls += 1;
+        const userContent = (payload.messages as Array<{ content: unknown }>)[1]
+          .content;
+        dataUriSawArray.push(Array.isArray(userContent));
+        if (dataUriCalls === 1) {
+          throw Object.assign(new Error(dataUriErr), {
+            xmlhttp: {
+              status: 400,
+              response: JSON.stringify({ error: { message: dataUriErr } }),
+            },
+          });
+        }
+        return {
+          status: 200,
+          response: JSON.stringify({
+            choices: [
+              {
+                message: { content: "fallback-text-ok" },
+                finish_reason: "stop",
+              },
+            ],
+          }),
+        };
+      };
+      const downgraded = await LLMService.generateWithEndpoint(endpoint.id, {
+        task: "summary",
+        prompt: "DATA_URI_ECHO",
+        content: { kind: "multimodal", parts: sampleParts },
+        transport: { stream: false, retry: false },
+      });
+      expect(downgraded.text).to.equal("fallback-text-ok");
+      expect(dataUriSawArray).to.deep.equal([true, false]);
     });
   });
 });

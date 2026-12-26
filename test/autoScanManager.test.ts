@@ -636,6 +636,17 @@ describe("AutoScanManager (Phase 4A)", function () {
       await pendingInitial;
       expect(enqueued).to.have.length(0);
       expect(scanner.getPendingParentIds()).to.not.include(52);
+
+      // Case 4 (Wave 11 P2-1): itemCheckGenerations releases completed check tokens instead of growing unboundedly
+      const scannerInternals = scanner as unknown as {
+        itemCheckGenerations: Map<number, number>;
+      };
+      TemplateStore.getAutoRunTemplateOrder = () => [];
+      for (let i = 1000; i < 1200; i++) {
+        createPaper(i, [10]);
+        await scanner.handleCandidateItem(i);
+      }
+      expect(scannerInternals.itemCheckGenerations.size).to.equal(0);
     } finally {
       scanner.stop();
     }

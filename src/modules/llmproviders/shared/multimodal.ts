@@ -278,6 +278,8 @@ function readErrorText(error: unknown): string {
     .join(" ");
 }
 
+const DATA_URI_RE = /\bdata:image\/[a-z0-9.+-]+(?:;[^,\s"'`)]+)*,[^\s"'`)]*/gi;
+
 const CONTEXT_LENGTH_ERROR_RE =
   /context[\s_-]?length|maximum\s+context|too\s+many\s+tokens|exceeds?\s+(?:the\s+)?(?:available\s+)?context|context[\s_-]?window/i;
 
@@ -330,10 +332,11 @@ export function isVisionUnsupportedError(error: unknown): boolean {
 
   const text = readErrorText(error);
   if (!text) return false;
+  const textWithoutDataUris = text.replace(DATA_URI_RE, " [data-uri] ");
   if (
     CONTEXT_LENGTH_ERROR_RE.test(text) ||
     IMAGE_PAYLOAD_ERROR_RE.test(text) ||
-    IMAGE_FORMAT_ERROR_RE.test(text)
+    IMAGE_FORMAT_ERROR_RE.test(textWithoutDataUris)
   ) {
     return false;
   }
