@@ -242,3 +242,19 @@ test("editing global defaults keeps scope, testing preserves open editors, and t
   );
   assert.match(themeTs, /existingTheme\.getAttribute\("href"\) !== themeHref/);
 });
+
+test("global prompt, text limit, and MinerU image limit use shared settings controls", () => {
+  assert.match(endpointPanel, /createTextarea\(\s*"globalSystemPrompt"/);
+  assert.match(
+    endpointPanel,
+    /commitGlobalPref\("globalSystemPrompt", systemPrompt\.value\)/,
+  );
+  assert.match(endpointPanel, /systemPrompt\.value = ""/);
+  assert.match(endpointPanel, /createInput\(\s*"maxTextChars"/);
+  assert.match(endpointPanel, /commitGlobalPref\("maxTextChars", normalized\)/);
+  assert.match(settingsPage, /createInput\(\s*"mineruMaxImages"/);
+  assert.match(
+    settingsPage,
+    /setPref\("mineruMaxImages", Math\.floor\(parsedMaxImages\)\)/,
+  );
+});

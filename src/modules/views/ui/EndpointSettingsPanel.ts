@@ -145,7 +145,7 @@ function formatTestTime(date: Date): string {
 }
 
 function buildAdvancedSummary(
-  pendingPrefs?: Map<string, string | boolean>,
+  pendingPrefs?: Map<string, string | boolean | number>,
 ): string {
   const parts: string[] = [t("settings-services-v2-adv-global-scope")];
   const streamVal = pendingPrefs?.has("stream")
@@ -203,7 +203,7 @@ export class EndpointSettingsPanel {
   private options: EndpointPanelOptions;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private prefTimer: ReturnType<typeof setTimeout> | null = null;
-  private pendingPrefs = new Map<string, string | boolean>();
+  private pendingPrefs = new Map<string, string | boolean | number>();
 
   constructor(options: EndpointPanelOptions = {}) {
     this.options = options;
@@ -289,7 +289,10 @@ export class EndpointSettingsPanel {
     }, delayMs);
   }
 
-  private commitGlobalPref(key: string, value: string | boolean): void {
+  private commitGlobalPref(
+    key: string,
+    value: string | boolean | number,
+  ): void {
     this.pendingPrefs.delete(key);
     setPref(key as any, value as any);
     this.refreshAdvancedSummaries();
@@ -298,7 +301,7 @@ export class EndpointSettingsPanel {
 
   private scheduleGlobalPref(
     key: string,
-    value: string | boolean,
+    value: string | boolean | number,
     delayMs: number = 450,
   ): void {
     this.pendingPrefs.set(key, value);
@@ -1145,6 +1148,70 @@ export class EndpointSettingsPanel {
       className: "ai-v2-adv-group",
     });
     this.appendOutputLanguageRows(doc, languageGroup);
+    const systemPrompt = createTextarea(
+      "globalSystemPrompt",
+      String(getPref("globalSystemPrompt") || ""),
+      4,
+      t("settings-global-system-prompt-placeholder"),
+      doc,
+    );
+    systemPrompt.addEventListener("input", () =>
+      this.scheduleGlobalPref("globalSystemPrompt", systemPrompt.value),
+    );
+    const commitSystemPrompt = () =>
+      this.commitGlobalPref("globalSystemPrompt", systemPrompt.value);
+    systemPrompt.addEventListener("change", commitSystemPrompt);
+    systemPrompt.addEventListener("blur", commitSystemPrompt);
+    languageGroup.appendChild(
+      createSettingRow({
+        label: t("settings-global-system-prompt"),
+        stacked: true,
+        doc,
+        control: createHtmlElement(doc, "div", {
+          children: [
+            systemPrompt,
+            createButton({
+              label: t("settings-global-system-prompt-reset"),
+              size: "sm",
+              doc,
+              onClick: () => {
+                systemPrompt.value = "";
+                commitSystemPrompt();
+              },
+            }),
+          ],
+        }),
+      }),
+    );
+    const maxText = createInput(
+      "maxTextChars",
+      "number",
+      String(getPref("maxTextChars") ?? 500000),
+      "500000",
+      doc,
+    );
+    maxText.min = "0";
+    maxText.step = "1";
+    const commitMaxText = () => {
+      const n = Number(maxText.value);
+      if (maxText.value.trim() === "" || !Number.isFinite(n) || n < 0) {
+        this.pendingPrefs.delete("maxTextChars");
+        maxText.value = String(getPref("maxTextChars") ?? 500000);
+        return;
+      }
+      const normalized = Math.floor(n);
+      maxText.value = String(normalized);
+      this.commitGlobalPref("maxTextChars", normalized);
+    };
+    maxText.addEventListener("change", commitMaxText);
+    maxText.addEventListener("blur", commitMaxText);
+    languageGroup.appendChild(
+      createSettingRow({
+        label: t("settings-max-text-chars"),
+        control: maxText,
+        doc,
+      }),
+    );
     root.appendChild(languageGroup);
 
     // --- 组 1：全局传输与容错（卡片底部唯一共享实例，无重复 DOM ID） ---

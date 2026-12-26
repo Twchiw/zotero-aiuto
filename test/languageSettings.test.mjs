@@ -7,7 +7,7 @@ import { transformSync } from "esbuild";
 
 const { Event, EventTarget } = globalThis;
 
-function settingsFixture(initialPrefs) {
+function settingsFixture(initialPrefs, globalAdvanced = false) {
   const prefs = new Map(Object.entries(initialPrefs));
   const preferences = {
     getPref: (key) => prefs.get(key),
@@ -199,10 +199,12 @@ function settingsFixture(initialPrefs) {
   const panel = Object.create(EndpointSettingsPanel.prototype);
   panel.pendingPrefs = new Map();
   panel.options = {};
-  panel.appendOutputLanguageRows(document, document.body);
+  if (globalAdvanced) panel.buildGlobalAdvancedContent(document);
+  else panel.appendOutputLanguageRows(document, document.body);
   return {
     queue,
     prefs,
+    elements,
     prompts,
     dataPage,
     panel,
@@ -262,4 +264,29 @@ test("global output language presets and pending custom input save correctly", (
   assert.equal(fixture.prefs.get("outputLanguage"), "Français");
   fixture.change("outputLanguagePreset", "");
   assert.equal(fixture.prefs.get("outputLanguage"), "");
+});
+
+test("global prompt reset and text limit persist valid values", () => {
+  const fixture = settingsFixture(
+    { globalSystemPrompt: "custom", maxTextChars: 500000 },
+    true,
+  );
+  fixture.change("globalSystemPrompt", "updated", "input");
+  fixture.panel.flushPendingPersist();
+  assert.equal(fixture.prefs.get("globalSystemPrompt"), "updated");
+  const reset = fixture.elements.find(
+    (el) =>
+      el.tag === "button" &&
+      el.childNodes.some(
+        (node) => node.textContent === "settings-global-system-prompt-reset",
+      ),
+  );
+  reset.click();
+  assert.equal(fixture.prefs.get("globalSystemPrompt"), "");
+  fixture.change("maxTextChars", "0");
+  assert.equal(fixture.prefs.get("maxTextChars"), 0);
+  fixture.change("maxTextChars", "123.9");
+  assert.equal(fixture.prefs.get("maxTextChars"), 123);
+  fixture.change("maxTextChars", "-5");
+  assert.equal(fixture.prefs.get("maxTextChars"), 123);
 });

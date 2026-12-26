@@ -747,7 +747,7 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
       const task1 = manager.getTask(id1)!;
       expect(task1.usageSummary?.cacheHitRate).to.equal(84.2);
       expect(task1.outputSummary).to.include(
-        "缓存命中 84.2% (42100/50000 tokens)",
+        'task-queue-cache-summary:{"rate":"84.2","cached":42100,"input":50000}',
       );
       expect(String(prefs.get(queuePref))).to.include("42100");
     } finally {

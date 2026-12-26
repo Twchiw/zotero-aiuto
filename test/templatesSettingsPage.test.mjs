@@ -2553,14 +2553,8 @@ test("Non-empty planningPreference expands disclosure by default and locale stri
     new URL("../addon/locale/zh-CN/preferences.ftl", import.meta.url),
     "utf8",
   );
-  assert.match(
-    zhMain,
-    /settings-templates-v2-ctx-last-round = 携带上一章全文（顺序执行）/,
-  );
-  assert.match(
-    enMain,
-    /settings-templates-v2-ctx-last-round = Carry previous chapter \(sequential\)/,
-  );
+  assert.doesNotMatch(zhMain, /settings-templates-v2-ctx-last-round/);
+  assert.doesNotMatch(enMain, /settings-templates-v2-ctx-last-round/);
   assert.doesNotMatch(zhPref, /全文全文/);
 });
 
@@ -2616,4 +2610,44 @@ test("Switching templates and deleting a step clear planningPreference expansion
   targetDelete.click();
   assert.equal(page.touchedPlanPrefStepIds.has(stepId), false);
   assert.equal(page.expandedPlanPrefStepIds.has(stepId), false);
+});
+
+test("template system prompt modes and MinerU images persist and track visibility", async () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  const modes = container.querySelectorAll(
+    "#setting-tpl-system-prompt-mode .ai-select__option",
+  );
+  const prompt = container.querySelector("#setting-tpl-system-prompt");
+  assert.equal(prompt.hidden, true);
+  modes[1].click();
+  assert.equal(prompt.hidden, false);
+  prompt.value = "追加的系统指令";
+  prompt.dispatchEvent(new Event("input"));
+  prompt.dispatchEvent(new Event("blur"));
+  assert.equal(templatesStore[0].systemPromptMode, "append");
+  assert.equal(templatesStore[0].systemPrompt, "追加的系统指令");
+  modes[2].click();
+  assert.equal(templatesStore[0].systemPromptMode, "override");
+  modes[0].click();
+  assert.equal(prompt.hidden, true);
+  assert.equal(templatesStore[0].systemPromptMode, "inherit");
+  const toggle = container.querySelector("#setting-tpl-send-mineru-images");
+  assert.equal(toggle.checked, true);
+  toggle.checked = false;
+  toggle.dispatchEvent(new Event("change"));
+  assert.equal(templatesStore[0].sendMineruImages, false);
+  const pdfOptions = container.querySelectorAll(
+    "#setting-tpl-pdf-mode .ai-select__option",
+  );
+  pdfOptions[1].click();
+  assert.equal(toggle.parentNode.parentNode.hidden, true);
+  pdfOptions[2].click();
+  assert.equal(toggle.parentNode.parentNode.hidden, true);
+  pdfOptions[0].click();
+  assert.equal(toggle.parentNode.parentNode.hidden, false);
 });

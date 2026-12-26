@@ -93,6 +93,7 @@ interface TaskCardRefs {
   errorWrap: HTMLElement;
   errorTextEl: HTMLElement;
   metaEl: HTMLElement;
+  cacheBadge: HTMLElement;
   prioritizeBtn: HTMLButtonElement;
   retryBtn: HTMLButtonElement;
   abortBtn: HTMLButtonElement;
@@ -973,9 +974,7 @@ export class TaskQueueView extends BaseView {
       onClick: (event) => {
         event.stopPropagation();
         const cur = refs.task;
-        void this.copyTextToClipboard(
-          cur.errorDetails || this.buildTaskErrorCopyText(cur),
-        );
+        void this.copyTextToClipboard(this.buildTaskErrorCopyText(cur));
       },
     });
     errorWrap.appendChild(errorTextEl);
@@ -989,6 +988,13 @@ export class TaskQueueView extends BaseView {
     const metaEl = this.createElement("div", {
       className: "ai-task-card__meta",
     });
+
+    const metaText = this.createElement("span", {});
+    const cacheBadge = this.createElement("span", {
+      className: "ai-pill ai-pill--info",
+    });
+    metaEl.append(metaText, cacheBadge);
+    cacheBadge.hidden = true;
 
     const actions = this.createElement("div", {
       className: "ai-task-card__actions",
@@ -1092,7 +1098,8 @@ export class TaskQueueView extends BaseView {
       detailLine,
       errorWrap,
       errorTextEl,
-      metaEl,
+      metaEl: metaText,
+      cacheBadge,
       prioritizeBtn,
       retryBtn,
       abortBtn,
@@ -1329,6 +1336,27 @@ export class TaskQueueView extends BaseView {
       refs.metaEl.textContent = metaKey;
     }
 
+    const usage = task.usageSummary;
+    const inputTokens = usage?.inputTokens ?? 0;
+    const cachedTokens = usage?.cachedInputTokens;
+    refs.cacheBadge.hidden = !(inputTokens > 0 && cachedTokens !== undefined);
+    if (!refs.cacheBadge.hidden && usage && cachedTokens !== undefined) {
+      const rate =
+        usage.cacheHitRate ??
+        (Math.min(Math.max(0, cachedTokens), inputTokens) / inputTokens) * 100;
+      refs.cacheBadge.textContent = getString("task-queue-cache-badge", {
+        args: { rate: rate.toFixed(1) },
+      });
+      refs.cacheBadge.title = getString("task-queue-cache-details", {
+        args: {
+          input: inputTokens,
+          cached: cachedTokens,
+          written: usage.cacheCreationInputTokens ?? 0,
+          calls: usage.calls,
+        },
+      });
+    }
+
     // 操作按钮显隐与状态
     const canAbort =
       task.taskType === "template" && task.status === TaskStatus.PROCESSING;
@@ -1531,6 +1559,10 @@ export class TaskQueueView extends BaseView {
       `maxRetries: ${task.maxRetries}`,
       `workflowStage: ${task.workflowStage || noneValue}`,
       `errorMessage: ${task.error || unknownValue}`,
+      ...(task.errorDetails ? [`errorDetails: ${task.errorDetails}`] : []),
+      ...(task.usageSummary
+        ? [`usageSummary: ${JSON.stringify(task.usageSummary)}`]
+        : []),
     ].join("\n");
   }
 

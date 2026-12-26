@@ -521,6 +521,31 @@ export class ModelPlatformSettingsPage {
         doc,
       }),
     );
+    const maxImagesInput = createInput(
+      "mineruMaxImages",
+      "number",
+      String(getPref("mineruMaxImages") ?? 20),
+      "20",
+      doc,
+    );
+    maxImagesInput.min = "0";
+    maxImagesInput.step = "1";
+    maxImagesInput.addEventListener("change", () => {
+      const value = Number(maxImagesInput.value);
+      maxImagesInput.value = String(
+        maxImagesInput.value.trim() && Number.isFinite(value) && value >= 0
+          ? Math.floor(value)
+          : (getPref("mineruMaxImages") ?? 20),
+      );
+      saveMineru();
+    });
+    form.appendChild(
+      createSettingRow({
+        label: getString("settings-mineru-max-images"),
+        control: maxImagesInput,
+        doc,
+      }),
+    );
     const fallbackSelect = createSelect(
       "mineruFailureFallback",
       [
@@ -740,6 +765,11 @@ export class ModelPlatformSettingsPage {
       "mineruModelVersion",
       selected("mineruModelVersion", "vlm") === "pipeline" ? "pipeline" : "vlm",
     );
+    const maxImages = value("mineruMaxImages");
+    const parsedMaxImages = Number(maxImages);
+    if (maxImages && Number.isFinite(parsedMaxImages) && parsedMaxImages >= 0) {
+      setPref("mineruMaxImages", Math.floor(parsedMaxImages));
+    }
     setPref("mineruSaveMarkdown", toggles.markdownToggle.getChecked());
     setPref("mineruSaveAsAttachment", toggles.attachmentToggle.getChecked());
     setPref(

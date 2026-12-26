@@ -523,7 +523,9 @@ export class TaskQueueManager {
     if (cached === undefined || input <= 0) return "";
     const rate = usage.cacheHitRate ?? computeCacheHitRate(usage);
     if (rate === undefined) return "";
-    return `缓存命中 ${rate.toFixed(1)}% (${cached}/${input} tokens)`;
+    return getString("task-queue-cache-summary", {
+      args: { rate: rate.toFixed(1), cached, input },
+    });
   }
 
   private getEndpointGroupKey(template: ProcessingTemplate): string {

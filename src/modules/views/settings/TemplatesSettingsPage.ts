@@ -57,6 +57,7 @@ import {
   createSearchInput,
   createSegmentedControl,
   createSelect,
+  createTextarea,
   createToggleChip,
   createToggleSwitch,
   openConfirmSheet,
@@ -1496,6 +1497,21 @@ export class TemplatesSettingsPage {
     this.customFieldsChipEl = customFieldsChip;
     this.customFieldsSubRowEl = customFieldsSubRow;
 
+    const imagesRow = createHtmlElement(this.doc, "div", {
+      children: [
+        createToggleSwitch({
+          id: "setting-tpl-send-mineru-images",
+          label: getString("settings-template-send-mineru-images"),
+          checked: draft.sendMineruImages !== false,
+          doc: this.doc,
+          onChange: (checked) => {
+            draft.sendMineruImages = checked;
+            this.saveImmediately();
+          },
+        }),
+      ],
+    });
+    imagesRow.hidden = (draft.pdfModeOverride || "mineru") !== "mineru";
     const pdfSelect = createSelect(
       "tpl-pdf-mode",
       [
@@ -1507,6 +1523,7 @@ export class TemplatesSettingsPage {
       (val) => {
         if (val === "base64" || val === "text" || val === "mineru") {
           draft.pdfModeOverride = val;
+          imagesRow.hidden = val !== "mineru";
           this.saveImmediately();
         }
       },
@@ -1524,6 +1541,7 @@ export class TemplatesSettingsPage {
         }),
       ],
     });
+    pdfRow.appendChild(imagesRow);
     pdfRow.hidden = !draft.inputs.attachmentFulltext;
 
     const metadataChip = createToggleChip({
@@ -2490,7 +2508,67 @@ export class TemplatesSettingsPage {
       ],
     });
 
-    grid.append(modelField, langField, reasoningField);
+    const promptInput = createTextarea(
+      "tpl-system-prompt",
+      draft.systemPrompt || "",
+      4,
+      "",
+      this.doc,
+    );
+    const promptHelp = createHtmlElement(this.doc, "p", {
+      textContent: getString("settings-template-system-prompt-cache-help"),
+    });
+    const syncPromptVisibility = (mode: string) => {
+      promptInput.hidden = mode === "inherit";
+      promptHelp.hidden = mode === "inherit";
+    };
+    const promptMode = createSelect(
+      "tpl-system-prompt-mode",
+      [
+        {
+          value: "inherit",
+          label: getString("settings-template-system-prompt-inherit"),
+        },
+        {
+          value: "append",
+          label: getString("settings-template-system-prompt-append"),
+        },
+        {
+          value: "override",
+          label: getString("settings-template-system-prompt-override"),
+        },
+      ],
+      draft.systemPromptMode || "inherit",
+      (value) => {
+        draft.systemPromptMode =
+          value === "append" || value === "override" ? value : "inherit";
+        syncPromptVisibility(draft.systemPromptMode);
+        this.saveImmediately();
+      },
+      this.doc,
+    );
+    promptInput.addEventListener("input", () => {
+      draft.systemPrompt = promptInput.value;
+      this.scheduleDebouncedSave();
+    });
+    promptInput.addEventListener("blur", () => {
+      draft.systemPrompt = promptInput.value;
+      this.saveImmediately();
+    });
+    syncPromptVisibility(draft.systemPromptMode || "inherit");
+    const promptField = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-field",
+      children: [
+        createHtmlElement(this.doc, "label", {
+          className: "ai-tpl-v2-field__label",
+          textContent: getString("settings-template-system-prompt"),
+        }),
+        promptMode,
+        promptInput,
+        promptHelp,
+      ],
+    });
+    grid.append(modelField, langField, promptField, reasoningField);
     return grid;
   }
 
