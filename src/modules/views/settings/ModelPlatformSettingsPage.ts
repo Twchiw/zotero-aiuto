@@ -447,37 +447,6 @@ export class ModelPlatformSettingsPage {
       }),
     );
 
-    const pdfAttachmentModeValue =
-      String(getPref("pdfAttachmentMode") || "") || "default";
-    const attachSelect = createSelect(
-      "pdfAttachmentMode",
-      [
-        {
-          value: "default",
-          label: getString("settings-api-pdf-attachment-default"),
-        },
-        {
-          value: "all",
-          label: getString("settings-api-pdf-attachment-all"),
-        },
-      ],
-      pdfAttachmentModeValue,
-      (val) => {
-        setPref("pdfAttachmentMode", val);
-        refreshSummary();
-      },
-      doc,
-    );
-    attachSelect.classList.add("ai-v2-control-w-md");
-
-    inner.appendChild(
-      createSettingRow({
-        label: getString("settings-services-v2-parser-adv-attach-label"),
-        control: attachSelect,
-        doc,
-      }),
-    );
-
     return inner;
   }
 

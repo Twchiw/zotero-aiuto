@@ -4,10 +4,7 @@
  * - 全部偏好设置读写统一通过 src/utils/prefs.ts（零 as any）。
  */
 
-import {
-  LLMEndpointManager,
-  type LLMPdfProcessMode,
-} from "../llmEndpointManager";
+import type { LLMPdfProcessMode } from "../llmEndpointManager";
 import { getString } from "../../utils/locale";
 import { getPref, setPref } from "../../utils/prefs";
 import {
@@ -687,20 +684,6 @@ function writeStoredTemplates(templates: ProcessingTemplate[]): void {
   setPref("processingTemplates", JSON.stringify(templates));
 }
 
-function legacyPdfMode(template: ProcessingTemplate): LLMPdfProcessMode {
-  let endpoint = template.endpointId
-    ? LLMEndpointManager.getEndpoint(template.endpointId)
-    : undefined;
-  if (!endpoint) {
-    try {
-      endpoint = LLMEndpointManager.prepareRoute().endpoints[0];
-    } catch {
-      // A configuration without a runnable endpoint used the global mode.
-    }
-  }
-  return LLMEndpointManager.getEffectivePdfProcessMode(endpoint);
-}
-
 function newTemplatePdfMode(): LLMPdfProcessMode {
   const mode = getPref("newTemplatePdfProcessMode");
   return mode === "text" || mode === "base64" ? mode : "mineru";
@@ -711,13 +694,11 @@ export class TemplateStore {
    * 高频只读快照（用于 Zotero 列表状态列滚动渲染），按偏好字符串缓存，避免重复 JSON.parse 与深拷贝。
    * 调用方不得修改返回对象。
    */
-  public static listTemplatesSnapshot(
-    freshInstall = false,
-  ): readonly ProcessingTemplate[] {
+  public static listTemplatesSnapshot(): readonly ProcessingTemplate[] {
     const raw = getPref("processingTemplates") || "";
-    const modesRaw = getPref("builtinTemplatePdfModes") || "";
     const deletedRaw = getPref("deletedBuiltinTemplateIds") || "[]";
-    const cacheKey = JSON.stringify([raw, modesRaw, deletedRaw]);
+    const defaultPdfMode = newTemplatePdfMode();
+    const cacheKey = JSON.stringify([raw, deletedRaw, defaultPdfMode]);
     if (cachedMergedRaw === cacheKey) {
       return cachedMergedTemplates;
     }
@@ -726,64 +707,12 @@ export class TemplateStore {
     const merged = mergeStoredWithBuiltinTemplates(stored).filter(
       (template) => !deleted.includes(template.id),
     );
-    let modes: Record<string, LLMPdfProcessMode>;
-    if (modesRaw) {
-      try {
-        const parsed: unknown = JSON.parse(modesRaw);
-        if (
-          !isRecord(parsed) ||
-          Object.values(parsed).some(
-            (mode) => mode !== "text" && mode !== "base64" && mode !== "mineru",
-          )
-        )
-          throw new Error(getString("template-error-stored-data"));
-        modes = parsed as Record<string, LLMPdfProcessMode>;
-      } catch (error) {
-        throw new Error(getString("template-error-stored-data"), {
-          cause: error,
-        });
-      }
-    } else {
-      modes = {};
-      for (const builtin of getBuiltinProcessingTemplates()) {
-        const current =
-          merged.find((template) => template.id === builtin.id) || builtin;
-        modes[builtin.id] =
-          current.pdfModeOverride ||
-          (freshInstall && !stored.some((item) => item.id === current.id)
-            ? newTemplatePdfMode()
-            : legacyPdfMode(current));
-      }
-      // Write this separately from full templates: built-in definitions remain live.
-      setPref("builtinTemplatePdfModes", JSON.stringify(modes));
-    }
     for (const template of merged) {
       if (!template.pdfModeOverride) {
-        template.pdfModeOverride = getBuiltinProcessingTemplateById(template.id)
-          ? modes[template.id] || newTemplatePdfMode()
-          : legacyPdfMode(template);
+        template.pdfModeOverride = defaultPdfMode;
       }
     }
-    if (stored.some((template) => !template.pdfModeOverride)) {
-      // Preserve unknown user fields and the original entries while adding the mode.
-      const entries: unknown = raw.trim() ? JSON.parse(raw) : [];
-      const migrated = (entries as Record<string, unknown>[]).map(
-        (entry, index) => ({
-          ...entry,
-          pdfModeOverride:
-            stored[index].pdfModeOverride ||
-            merged.find((template) => template.id === stored[index].id)!
-              .pdfModeOverride,
-        }),
-      );
-      setPref("processingTemplates", JSON.stringify(migrated));
-      invalidateTemplateCaches();
-    }
-    cachedMergedRaw = JSON.stringify([
-      getPref("processingTemplates") || "",
-      getPref("builtinTemplatePdfModes") || "",
-      getPref("deletedBuiltinTemplateIds") || "[]",
-    ]);
+    cachedMergedRaw = cacheKey;
     cachedMergedTemplates = merged;
     return merged;
   }
@@ -887,7 +816,6 @@ export class TemplateStore {
         getString("template-error-builtin-not-found", { args: { id } }),
       );
     }
-    const previous = this.getTemplate(builtin.id);
     const deleted: string[] = JSON.parse(
       getPref("deletedBuiltinTemplateIds") || "[]",
     );
@@ -896,15 +824,7 @@ export class TemplateStore {
       JSON.stringify(deleted.filter((entry) => entry !== builtin.id)),
     );
     const restored = cloneProcessingTemplate(builtin);
-    restored.pdfModeOverride =
-      previous?.pdfModeOverride || legacyPdfMode(restored);
-    // Preserve the selected mode independently, then remove only this override.
-    // If the second write fails, the existing override still takes precedence.
-    const modes = JSON.parse(
-      getPref("builtinTemplatePdfModes") || "{}",
-    ) as Record<string, LLMPdfProcessMode>;
-    modes[builtin.id] = restored.pdfModeOverride;
-    setPref("builtinTemplatePdfModes", JSON.stringify(modes));
+    restored.pdfModeOverride = newTemplatePdfMode();
     const raw = getPref("processingTemplates") || "";
     const entries = raw.trim() ? (JSON.parse(raw) as unknown[]) : [];
     const stored = readStoredTemplates();
@@ -925,10 +845,6 @@ export class TemplateStore {
     const custom = entries.filter(
       (_entry, index) => !ids.has(stored[index].id),
     );
-    const modes = Object.fromEntries(
-      builtins.map((item) => [item.id, newTemplatePdfMode()]),
-    );
-    setPref("builtinTemplatePdfModes", JSON.stringify(modes));
     setPref("processingTemplates", JSON.stringify(custom));
     setPref("deletedBuiltinTemplateIds", "[]");
     invalidateTemplateCaches();
@@ -938,7 +854,7 @@ export class TemplateStore {
     const imported = importTemplatesFromJson(jsonStr);
     const saved: ProcessingTemplate[] = [];
     for (const template of imported) {
-      template.pdfModeOverride ||= legacyPdfMode(template);
+      template.pdfModeOverride ||= newTemplatePdfMode();
       saved.push(this.saveTemplate(template));
     }
     return saved;

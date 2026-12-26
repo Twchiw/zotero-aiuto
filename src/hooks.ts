@@ -45,7 +45,7 @@ import { getPref, setPref } from "./utils/prefs";
 import { LLMEndpointManager } from "./modules/llmEndpointManager";
 import { getDefaultSummaryPrompt } from "./utils/prompts";
 
-async function onStartup(isAppStartup = false, freshInstall = false) {
+async function onStartup(isAppStartup = false) {
   await Promise.all([
     Zotero.initializationPromise,
     Zotero.unlockPromise,
@@ -55,7 +55,7 @@ async function onStartup(isAppStartup = false, freshInstall = false) {
   initLocale();
   initializeDefaultPrefsOnStartup();
   try {
-    TemplateStore.listTemplatesSnapshot(freshInstall);
+    TemplateStore.listTemplatesSnapshot();
   } catch (error) {
     Services.prompt.alert(
       Zotero.getMainWindow() as any,

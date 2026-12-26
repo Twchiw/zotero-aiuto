@@ -14,13 +14,11 @@ import {
   importTemplatesFromJson,
   TemplateStore,
 } from "../../src/modules/templates/templateStore";
-import { LLMEndpointManager } from "../../src/modules/llmEndpointManager";
 import { getPref, setPref } from "../../src/utils/prefs";
 
 describe("templateStore & builtinTemplates", function () {
   beforeEach(function () {
     setPref("processingTemplates", "[]");
-    setPref("builtinTemplatePdfModes", "");
     setPref("deletedBuiltinTemplateIds", "[]");
     setPref("autoRunTemplateOrder", "[]");
     setPref("autoScanIncludeCollections", "[]");
@@ -43,50 +41,28 @@ describe("templateStore & builtinTemplates", function () {
     }
   });
 
-  it("freezes legacy endpoint modes while applying the new default only to new templates", function () {
-    const oldGet = LLMEndpointManager.getEndpoint;
-    const oldRoute = LLMEndpointManager.prepareRoute;
-    const endpoint = { id: "bound", pdfProcessMode: "text" } as ReturnType<
-      typeof LLMEndpointManager.getEndpoint
-    >;
-    try {
-      LLMEndpointManager.getEndpoint = () => endpoint;
-      LLMEndpointManager.prepareRoute = () =>
-        ({ endpoints: [endpoint] }) as ReturnType<
-          typeof LLMEndpointManager.prepareRoute
-        >;
-      const legacy = {
-        ...getBuiltinProcessingTemplates()[0],
-        id: "legacy",
-        builtin: false,
-        endpointId: "bound",
-      };
-      setPref("processingTemplates", JSON.stringify([legacy]));
-      setPref("newTemplatePdfProcessMode", "mineru");
-      expect(TemplateStore.getTemplate("legacy")?.pdfModeOverride).to.equal(
-        "text",
-      );
-      endpoint!.pdfProcessMode = "base64";
-      expect(TemplateStore.getTemplate("legacy")?.pdfModeOverride).to.equal(
-        "text",
-      );
-      const fresh = TemplateStore.saveTemplate({ ...legacy, id: "fresh" });
-      expect(fresh.pdfModeOverride).to.equal("mineru");
-      const copy = TemplateStore.saveTemplate({ ...fresh, id: "copy" });
-      expect(copy.pdfModeOverride).to.equal("mineru");
-      const imported = TemplateStore.importTemplates(
-        JSON.stringify({ ...legacy, id: "imported" }),
-      );
-      expect(imported[0].pdfModeOverride).to.equal("base64");
-      const builtin = TemplateStore.getTemplate(BUILTIN_SUMMARY_TEMPLATE_ID)!;
-      TemplateStore.saveTemplate({ ...builtin, pdfModeOverride: "text" });
-      expect(
-        TemplateStore.resetBuiltinTemplate(builtin.id).pdfModeOverride,
-      ).to.equal("text");
-    } finally {
-      LLMEndpointManager.getEndpoint = oldGet;
-      LLMEndpointManager.prepareRoute = oldRoute;
-    }
+  it("applies newTemplatePdfProcessMode to templates without an explicit override", function () {
+    setPref("newTemplatePdfProcessMode", "mineru");
+    const legacy = {
+      ...getBuiltinProcessingTemplates()[0],
+      id: "no-override",
+      builtin: false,
+    };
+    delete legacy.pdfModeOverride;
+    setPref("processingTemplates", JSON.stringify([legacy]));
+    expect(TemplateStore.getTemplate("no-override")?.pdfModeOverride).to.equal(
+      "mineru",
+    );
+    const fresh = TemplateStore.saveTemplate({ ...legacy, id: "fresh" });
+    expect(fresh.pdfModeOverride).to.equal("mineru");
+    const imported = TemplateStore.importTemplates(
+      JSON.stringify({ ...legacy, id: "imported" }),
+    );
+    expect(imported[0].pdfModeOverride).to.equal("mineru");
+    setPref("newTemplatePdfProcessMode", "text");
+    expect(TemplateStore.getTemplate("no-override")?.pdfModeOverride).to.equal(
+      "text",
+    );
   });
 
   it("preserves invalid template preferences and retries after repair", function () {
@@ -100,7 +76,6 @@ describe("templateStore & builtinTemplates", function () {
       JSON.stringify([valid, { name: "invalid" }]),
     ]) {
       setPref("processingTemplates", raw);
-      setPref("builtinTemplatePdfModes", "");
       expect(() => TemplateStore.listTemplates()).to.throw(
         "template-error-stored-data",
       );
@@ -108,7 +83,6 @@ describe("templateStore & builtinTemplates", function () {
         "template-error-stored-data",
       );
       expect(getPref("processingTemplates")).to.equal(raw);
-      expect(getPref("builtinTemplatePdfModes")).to.equal("");
     }
     setPref("processingTemplates", JSON.stringify([valid]));
     expect(TemplateStore.getTemplate("saved")).not.to.equal(null);
@@ -117,73 +91,7 @@ describe("templateStore & builtinTemplates", function () {
     ).to.deep.equal({ value: 42 });
   });
 
-  it("stores only existing overrides and preserves legacy builtin PDF modes", function () {
-    const oldRoute = LLMEndpointManager.prepareRoute;
-    const endpoint = { id: "old", pdfProcessMode: "text" } as ReturnType<
-      typeof LLMEndpointManager.getEndpoint
-    >;
-    try {
-      LLMEndpointManager.prepareRoute = () =>
-        ({ endpoints: [endpoint] }) as ReturnType<
-          typeof LLMEndpointManager.prepareRoute
-        >;
-      const edited = {
-        ...getBuiltinProcessingTemplates()[1],
-        name: "User edit",
-      };
-      setPref("processingTemplates", JSON.stringify([edited]));
-      const first = TemplateStore.listTemplates();
-      expect(
-        first.find((t) => t.id === BUILTIN_SUMMARY_TEMPLATE_ID)
-          ?.pdfModeOverride,
-      ).to.equal("text");
-      expect(
-        JSON.parse(getPref("processingTemplates")).map(
-          (t: { id: string }) => t.id,
-        ),
-      ).to.deep.equal([edited.id]);
-      endpoint!.pdfProcessMode = "base64";
-      setPref("processingTemplates", getPref("processingTemplates") + " ");
-      const second = TemplateStore.listTemplates();
-      expect(
-        second.find((t) => t.id === BUILTIN_SUMMARY_TEMPLATE_ID)
-          ?.pdfModeOverride,
-      ).to.equal("text");
-      expect(second.find((t) => t.id === edited.id)?.name).to.equal(
-        "User edit",
-      );
-      expect(
-        second.find((t) => t.id === BUILTIN_SUMMARY_TEMPLATE_ID)?.steps,
-      ).to.deep.equal(getBuiltinProcessingTemplates()[0].steps);
-    } finally {
-      LLMEndpointManager.prepareRoute = oldRoute;
-    }
-  });
-
-  it("retries a failed preference write without losing the original template", function () {
-    const template = { ...getBuiltinProcessingTemplates()[0], id: "retry" };
-    const raw = JSON.stringify([template]);
-    setPref("processingTemplates", raw);
-    const prefs = Zotero.Prefs;
-    const originalSet = prefs.set;
-    try {
-      prefs.set = ((key: string, value: unknown, ...rest: unknown[]) => {
-        if (key.endsWith(".processingTemplates"))
-          throw new Error("disk unavailable");
-        return (originalSet as (...args: any[]) => any)(key, value, ...rest);
-      }) as typeof prefs.set;
-      expect(() => TemplateStore.listTemplates()).to.throw("disk unavailable");
-      expect(getPref("processingTemplates")).to.equal(raw);
-    } finally {
-      prefs.set = originalSet;
-    }
-    expect(TemplateStore.getTemplate("retry")?.pdfModeOverride).to.be.a(
-      "string",
-    );
-    expect(JSON.parse(getPref("processingTemplates"))[0].id).to.equal("retry");
-  });
-
-  it("uses updated builtin definitions after migration", function () {
+  it("uses updated builtin definitions live without copying them into processingTemplates", function () {
     const data = addon.data as any;
     const originalLocale = data.locale;
     let name = "Original builtin";
@@ -208,16 +116,15 @@ describe("templateStore & builtinTemplates", function () {
     for (const value of [null, "", "invalid", 42, false]) {
       const raw = JSON.stringify([{ ...template, pdfModeOverride: value }]);
       setPref("processingTemplates", raw);
-      setPref("builtinTemplatePdfModes", "");
       expect(() => TemplateStore.listTemplates()).to.throw(
         "template-error-stored-data",
       );
       expect(getPref("processingTemplates")).to.equal(raw);
-      expect(getPref("builtinTemplatePdfModes")).to.equal("");
     }
   });
 
-  it("reset removes only the builtin override and keeps its mode and live definition", function () {
+  it("reset removes only the builtin override and falls back to newTemplatePdfProcessMode", function () {
+    setPref("newTemplatePdfProcessMode", "mineru");
     const builtin = TemplateStore.getTemplate(BUILTIN_SUMMARY_TEMPLATE_ID)!;
     TemplateStore.saveTemplate({
       ...builtin,
@@ -235,11 +142,8 @@ describe("templateStore & builtinTemplates", function () {
     setPref("processingTemplates", JSON.stringify(entries));
     expect(
       TemplateStore.resetBuiltinTemplate(builtin.id).pdfModeOverride,
-    ).to.equal("text");
+    ).to.equal("mineru");
     expect(JSON.parse(getPref("processingTemplates"))).to.deep.equal([other]);
-    expect(JSON.parse(getPref("builtinTemplatePdfModes"))[builtin.id]).to.equal(
-      "text",
-    );
     const data = addon.data as any;
     const originalLocale = data.locale;
     data.locale = {
@@ -249,7 +153,7 @@ describe("templateStore & builtinTemplates", function () {
       setPref("processingTemplates", getPref("processingTemplates") + " ");
       const updated = TemplateStore.getTemplate(builtin.id)!;
       expect(updated.name).to.equal("Updated definition");
-      expect(updated.pdfModeOverride).to.equal("text");
+      expect(updated.pdfModeOverride).to.equal("mineru");
     } finally {
       data.locale = originalLocale;
     }
@@ -310,9 +214,9 @@ describe("templateStore & builtinTemplates", function () {
     ]);
   });
 
-  it("initializes untouched builtins with the new default on a fresh install", function () {
+  it("initializes untouched builtins with newTemplatePdfProcessMode", function () {
     setPref("newTemplatePdfProcessMode", "mineru");
-    const templates = TemplateStore.listTemplatesSnapshot(true);
+    const templates = TemplateStore.listTemplatesSnapshot();
     expect(
       templates.every((template) => template.pdfModeOverride === "mineru"),
     ).to.equal(true);

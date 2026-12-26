@@ -457,7 +457,6 @@ function loadPageModule(options = {}) {
       model: "deepseek-chat",
       reasoningEffort: "minimal",
       enabled: true,
-      pdfProcessMode: "text",
     },
     {
       id: "ep-openai",
@@ -466,7 +465,6 @@ function loadPageModule(options = {}) {
       model: "gpt-4.1",
       reasoningEffort: "high",
       enabled: true,
-      pdfProcessMode: "base64",
     },
   ];
 
@@ -550,7 +548,6 @@ function loadPageModule(options = {}) {
         return {
           LLMEndpointManager: {
             getEndpoints: () => clone(endpoints),
-            getEffectivePdfProcessMode: (ep) => ep?.pdfProcessMode || "base64",
           },
         };
       }

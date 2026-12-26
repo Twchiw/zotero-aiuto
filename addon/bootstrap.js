@@ -109,10 +109,7 @@ async function startup(data, reason) {
     pluginScope.Localization = Localization;
 
     loadPluginScript(scriptRoot + "__addonRef__.js");
-    await Zotero.__addonInstance__.hooks.onStartup(
-      reason === APP_STARTUP,
-      reason === ADDON_INSTALL,
-    );
+    await Zotero.__addonInstance__.hooks.onStartup(reason === APP_STARTUP);
   } catch (error) {
     try {
       await shutdown(data, reason);

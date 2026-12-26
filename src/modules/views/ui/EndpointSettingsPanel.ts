@@ -700,7 +700,6 @@ export class EndpointSettingsPanel {
     copy.model = source.model;
     copy.customHeaders = source.customHeaders;
     copy.reasoningEffort = source.reasoningEffort;
-    copy.pdfProcessMode = source.pdfProcessMode;
     copy.enabled = source.enabled;
     this.endpoints.push(copy);
     this.expandedEndpointIds.add(copy.id);
@@ -1218,7 +1217,7 @@ export class EndpointSettingsPanel {
     };
 
     const getCurrentValidMinutes = (
-      prefKey: "requestTimeout" | "failedKeyCooldown",
+      prefKey: "requestTimeout",
       fallbackMinutes: number,
     ): number => {
       const raw = this.pendingPrefs.has(prefKey)
@@ -1229,7 +1228,7 @@ export class EndpointSettingsPanel {
 
     const makeMinutePrefControl = (
       id: string,
-      prefKey: "requestTimeout" | "failedKeyCooldown",
+      prefKey: "requestTimeout",
       fallbackMinutes: number,
     ) => {
       const restoreCurrent = (input: HTMLInputElement) => {
@@ -1320,18 +1319,6 @@ export class EndpointSettingsPanel {
             input.value = normalized;
             this.commitGlobalPref("maxApiSwitchCount", normalized);
           },
-        ),
-        doc,
-      }),
-    );
-
-    globalGroup.appendChild(
-      createSettingRow({
-        label: t("settings-services-v2-adv-cooldown-label"),
-        control: makeMinutePrefControl(
-          "failedKeyCooldownMinutes",
-          "failedKeyCooldown",
-          5,
         ),
         doc,
       }),

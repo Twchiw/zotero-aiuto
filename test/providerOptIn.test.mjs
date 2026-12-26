@@ -122,14 +122,14 @@ test("provider setup requires a process opt-in, writes canonical llmEndpoints, a
     assert.equal(endpoints[0].apiKey, "standard-openai-fixture");
     assert.equal(endpoints[0].apiUrl, "https://api.openai.com/v1/responses");
     assert.equal(endpoints[0].enabled, true);
-    assert.equal(endpoints[0].pdfProcessMode, "global");
+    assert.equal("pdfProcessMode" in endpoints[0], false);
     assert.equal(endpoints[1].apiKey, "standard-gemini-fixture");
     assert.equal(
       endpoints[1].apiUrl,
       "https://generativelanguage.googleapis.com",
     );
     assert.equal(endpoints[1].enabled, true);
-    assert.equal(endpoints[1].pdfProcessMode, "global");
+    assert.equal("pdfProcessMode" in endpoints[1], false);
 
     assert.equal(prefs.get(prefix + "stream"), false);
     assert.equal(prefs.get(prefix + "temperature"), "0.3");

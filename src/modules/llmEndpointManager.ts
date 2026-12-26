@@ -15,7 +15,6 @@ export type LLMEndpointProviderType =
   | "ollama";
 export type LLMRoutingStrategy = "priority" | "roundRobin";
 export type LLMPdfProcessMode = "base64" | "text" | "mineru";
-export type LLMEndpointPdfProcessMode = "global" | LLMPdfProcessMode;
 
 export interface LLMEndpoint {
   id: string;
@@ -26,7 +25,6 @@ export interface LLMEndpoint {
   model: string;
   customHeaders?: string;
   reasoningEffort?: LLMReasoningEffortSetting;
-  pdfProcessMode?: LLMEndpointPdfProcessMode;
   enabled: boolean;
   createdAt: string;
   updatedAt: string;
@@ -112,33 +110,10 @@ function makeEndpointId(): string {
 
 function safeProviderType(raw: unknown): LLMEndpointProviderType {
   const value = String(raw || "").toLowerCase();
-  if (value.includes("gemini")) return "google";
-  if (value.includes("claude")) return "anthropic";
-  if (value.includes("ollama")) return "ollama";
   if (PROVIDER_TYPES.includes(value as LLMEndpointProviderType)) {
     return value as LLMEndpointProviderType;
   }
   return "openai";
-}
-
-function normalizeGlobalPdfProcessMode(raw: unknown): LLMPdfProcessMode {
-  const value = String(raw || "")
-    .trim()
-    .toLowerCase();
-  if (value === "text" || value === "mineru") return value;
-  return "base64";
-}
-
-function normalizeEndpointPdfProcessMode(
-  raw: unknown,
-): LLMEndpointPdfProcessMode {
-  const value = String(raw || "")
-    .trim()
-    .toLowerCase();
-  if (value === "base64" || value === "text" || value === "mineru") {
-    return value;
-  }
-  return "global";
 }
 
 function parseJsonArray(raw: unknown): unknown[] {
@@ -182,7 +157,6 @@ function normalizeEndpoint(
       typeof raw.customHeaders === "string" ? raw.customHeaders.trim() : "",
     reasoningEffort:
       supportsReasoning && effort === "default" ? "none" : effort,
-    pdfProcessMode: normalizeEndpointPdfProcessMode(raw.pdfProcessMode),
     enabled: raw.enabled !== false,
     createdAt,
     updatedAt: raw.updatedAt || createdAt,
@@ -230,38 +204,6 @@ export class LLMEndpointManager {
     );
   }
 
-  static normalizePdfProcessMode(raw: unknown): LLMEndpointPdfProcessMode {
-    return normalizeEndpointPdfProcessMode(raw);
-  }
-
-  static getGlobalPdfProcessMode(): LLMPdfProcessMode {
-    return normalizeGlobalPdfProcessMode(getPref("pdfProcessMode"));
-  }
-
-  static getEffectivePdfProcessMode(
-    endpoint?: Pick<LLMEndpoint, "pdfProcessMode"> | null,
-  ): LLMPdfProcessMode {
-    const endpointMode = normalizeEndpointPdfProcessMode(
-      endpoint?.pdfProcessMode,
-    );
-    return endpointMode === "global"
-      ? this.getGlobalPdfProcessMode()
-      : endpointMode;
-  }
-
-  static pdfProcessModeLabel(mode: LLMEndpointPdfProcessMode): string {
-    switch (normalizeEndpointPdfProcessMode(mode)) {
-      case "base64":
-        return getString("endpoint-pdf-base64-short");
-      case "text":
-        return getString("endpoint-pdf-text-short");
-      case "mineru":
-        return "MinerU";
-      default:
-        return getString("endpoint-pdf-global-short");
-    }
-  }
-
   static createEndpoint(
     providerType: LLMEndpointProviderType = "openai-compat",
   ): LLMEndpoint {
@@ -276,7 +218,6 @@ export class LLMEndpointManager {
       model: defaults.model,
       customHeaders: "",
       reasoningEffort: defaults.reasoningEffort || "default",
-      pdfProcessMode: "global",
       enabled: true,
       createdAt: timestamp,
       updatedAt: timestamp,
@@ -301,30 +242,6 @@ export class LLMEndpointManager {
       return item;
     });
     setPref("llmEndpoints", JSON.stringify(normalized));
-  }
-
-  static upsertEndpoint(endpoint: LLMEndpoint): void {
-    const endpoints = this.getEndpoints();
-    const index = endpoints.findIndex((item) => item.id === endpoint.id);
-    if (index >= 0) endpoints[index] = endpoint;
-    else endpoints.push(endpoint);
-    this.saveEndpoints(endpoints);
-  }
-
-  static removeEndpoint(endpointId: string): void {
-    this.saveEndpoints(
-      this.getEndpoints().filter((endpoint) => endpoint.id !== endpointId),
-    );
-  }
-
-  static moveEndpoint(endpointId: string, direction: -1 | 1): void {
-    const endpoints = this.getEndpoints();
-    const index = endpoints.findIndex((endpoint) => endpoint.id === endpointId);
-    const next = index + direction;
-    if (index < 0 || next < 0 || next >= endpoints.length) return;
-    const [endpoint] = endpoints.splice(index, 1);
-    endpoints.splice(next, 0, endpoint);
-    this.saveEndpoints(endpoints);
   }
 
   static getRoutingStrategy(): LLMRoutingStrategy {

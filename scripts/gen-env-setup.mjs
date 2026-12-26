@@ -133,7 +133,6 @@ function buildLiveEndpoints(env, modelDefaults) {
       model,
       customHeaders: "",
       reasoningEffort: spec.defaultReasoningEffort,
-      pdfProcessMode: "global",
       enabled: true,
       createdAt: timestamp,
       updatedAt: timestamp,

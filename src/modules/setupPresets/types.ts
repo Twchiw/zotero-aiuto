@@ -1,7 +1,4 @@
-import type {
-  LLMEndpointPdfProcessMode,
-  LLMEndpointProviderType,
-} from "../llmEndpointManager";
+import type { LLMEndpointProviderType } from "../llmEndpointManager";
 import type { LLMReasoningEffortSetting } from "../llmproviders/types";
 
 export interface SetupPresetGuideStep {
@@ -17,7 +14,6 @@ export interface SetupPresetEndpointConfig {
   apiUrl: string;
   model: string;
   reasoningEffort?: LLMReasoningEffortSetting;
-  pdfProcessMode?: LLMEndpointPdfProcessMode;
 }
 
 export interface SetupPresetValues {

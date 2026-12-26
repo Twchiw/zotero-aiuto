@@ -37,15 +37,6 @@ function providerLabel(raw: unknown): string {
   );
 }
 
-function pdfModeLabel(raw: unknown): string {
-  const value = String(raw || "base64").trim();
-  const labels: Record<string, string> = {
-    text: getString("setup-preset-pdf-text"),
-    base64: getString("setup-preset-pdf-base64"),
-    mineru: getString("setup-preset-pdf-mineru"),
-  };
-  return labels[value] || value;
-}
 function getChanges(values: SetupPresetValues): SetupPresetChange[] {
   const endpoints = LLMEndpointManager.getEndpoints();
   const currentEndpoint = endpoints[0];
@@ -80,11 +71,6 @@ function getChanges(values: SetupPresetValues): SetupPresetChange[] {
       label: getString("setup-preset-change-model-priority"),
       before: currentTop,
       after: getString("setup-preset-deepseek-priority-after"),
-    },
-    {
-      label: getString("setup-preset-change-pdf-processing"),
-      before: pdfModeLabel(getPref("pdfProcessMode")),
-      after: getString("setup-preset-pdf-text"),
     },
     {
       label: getString("setup-preset-change-auto-scan"),
@@ -129,7 +115,6 @@ function apply(values: SetupPresetValues): void {
     apiKey: trimmedKey,
     model,
     reasoningEffort: model === DEEPSEEK_MODEL ? "none" : "default",
-    pdfProcessMode: "text",
     enabled: true,
     createdAt: timestamp,
     updatedAt: timestamp,
@@ -139,7 +124,6 @@ function apply(values: SetupPresetValues): void {
   );
 
   setPref("llmRoutingStrategy", "priority");
-  setPref("pdfProcessMode", "text");
   setPref("autoScan", true);
   setPref("enableTemperature", false);
   setPref("enableMaxTokens", false);
@@ -180,7 +164,6 @@ export const deepSeekPreset: SetupPreset = {
     apiUrl: DEEPSEEK_API_URL,
     model: DEEPSEEK_MODEL,
     reasoningEffort: "none",
-    pdfProcessMode: "text",
   },
   get guideSteps() {
     return [

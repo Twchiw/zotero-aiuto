@@ -481,8 +481,8 @@ export class PDFExtractor {
     // 第三步:从 PDF 附件中提取文本
     const currentPdfMode = (
       pdfProcessMode ||
-      (getPref("pdfProcessMode") as string) ||
-      "base64"
+      (getPref("newTemplatePdfProcessMode") as string) ||
+      "text"
     )
       .trim()
       .toLowerCase();
