@@ -351,6 +351,8 @@ export interface TemplatePipelineSharedContext {
   pinnedEndpointId?: string;
   endpointGroupKey?: string;
   hasExplicitBoundPeers?: boolean;
+  /** 记录已在该共享组固定端点上消费过显式绑定伙伴受限上下文的模板 ID，防止续跑重试切向备用端点 */
+  taintedTemplateIds?: Set<string>;
   sameEndpointTemplateCount?: number;
   sharedInputs?: TemplateInputs;
   sharedExcludeTagPrefixes?: string[];

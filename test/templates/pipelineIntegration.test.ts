@@ -9,6 +9,7 @@ import {
   TaskStatus,
   type TaskItem,
 } from "../../src/modules/taskQueue";
+import { executeTemplate } from "../../src/modules/templates/templateEngine";
 import { TemplateStore } from "../../src/modules/templates/templateStore";
 import {
   getTemplateNoteTag,
@@ -850,7 +851,7 @@ describe("end-to-end cross-template pipeline integration", function () {
     }
   });
 
-  it("strips explicit-bound peer data when Step 1 succeeds on A, Step 2 fails over to B, and subsequent global template runs on B (P0-B multi-step)", async function () {
+  it("keeps detached fallback endpoint sticky across Step 2 and subsequent global template under 3-endpoint roundRobin (P0-B, P2)", async function () {
     const origGen = LLMService.generate;
     const origGenEndpoint = LLMService.generateWithEndpoint;
     const origGenPref = LLMService.generateWithPreferredEndpoint;
@@ -861,11 +862,30 @@ describe("end-to-end cross-template pipeline integration", function () {
 
     try {
       const recordedHttp: Array<{ url: string; body: string }> = [];
-      let epACalls = 0;
+      const zotInit: Record<string, unknown> = {
+        Prefs: {
+          get: (key: string) => prefs.get(key),
+          set: (key: string, value: unknown) => prefs.set(key, value),
+          clear: (key: string) => prefs.delete(key),
+        },
+        Libraries: {
+          userLibraryID: 1,
+          get: (id: number) => ({ libraryID: id, editable: true }),
+          isEditable: () => true,
+        },
+        Tags: { getAll: () => [] },
+        Collections: {
+          getByLibrary: () => [],
+          get: () => null,
+          getAsync: async () => null,
+        },
+      };
+      globals.Zotero = zotInit;
 
       setPref("enablePromptCacheOptimization", true);
-      setPref("llmRoutingStrategy", "priority");
-      setPref("maxApiSwitchCount", "2");
+      setPref("llmRoutingStrategy", "roundRobin");
+      setPref("llmRoundRobinCursor", "ep-a");
+      setPref("maxApiSwitchCount", "3");
       setPref("stream", false);
       setPref(
         "llmEndpoints",
@@ -892,6 +912,17 @@ describe("end-to-end cross-template pipeline integration", function () {
             createdAt: "2026-01-01T00:00:00Z",
             updatedAt: "2026-01-01T00:00:00Z",
           },
+          {
+            id: "ep-c",
+            name: "Endpoint C",
+            providerType: "openai-compat",
+            apiUrl: "https://ep-c.example/v1/chat/completions",
+            apiKey: "key-c",
+            model: "model-c",
+            enabled: true,
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+          },
         ]),
       );
 
@@ -903,34 +934,20 @@ describe("end-to-end cross-template pipeline integration", function () {
         ) => {
           recordedHttp.push({ url, body: String(opts?.body || "") });
           if (url.includes("ep-a.example")) {
-            epACalls += 1;
-            if (epACalls === 1) {
-              return {
-                status: 200,
-                response: JSON.stringify({
-                  id: "resp-a-1",
-                  choices: [
-                    {
-                      message: { content: "step1-ok-from-a" },
-                      finish_reason: "stop",
-                    },
-                  ],
-                  usage: { prompt_tokens: 100, completion_tokens: 10 },
-                }),
-              };
-            }
-            const err = Object.assign(new Error("HTTP 401: unauthorized"), {
+            throw Object.assign(new Error("HTTP 401: unauthorized"), {
               status: 401,
               xmlhttp: { status: 401, responseText: "unauthorized" },
             });
-            throw err;
           }
           return {
             status: 200,
             response: JSON.stringify({
-              id: "resp-b",
+              id: "resp-ok",
               choices: [
-                { message: { content: "ok-from-b" }, finish_reason: "stop" },
+                {
+                  message: { content: "ok-from-backup" },
+                  finish_reason: "stop",
+                },
               ],
               usage: { prompt_tokens: 50, completion_tokens: 10 },
             }),
@@ -1003,7 +1020,8 @@ describe("end-to-end cross-template pipeline integration", function () {
             name: "S2",
             mode: "single",
             includeInMergedOutput: true,
-            promptTemplate: "Second step on title {{title}}",
+            promptTemplate:
+              "Second step on title {{title}} / {{previousOutput}}",
           },
         ],
         finalActions: [],
@@ -1087,7 +1105,7 @@ describe("end-to-end cross-template pipeline integration", function () {
           { templateId: tplGlobal2.id },
           { templateId: tplExplicitA.id },
         ],
-        { pipelineRunId: "p0b-ms-e2e-run" },
+        { pipelineRunId: "p0b-rr-sticky-run" },
       );
       manager.stop();
       await manager.executeNextBatch();
@@ -1102,9 +1120,13 @@ describe("end-to-end cross-template pipeline integration", function () {
       const sentToB = recordedHttp.filter((r) =>
         r.url.includes("ep-b.example"),
       );
-      // A saw G1 step 1 (200) and G1 step 2 (401); G2 skipped dead A and went straight to B
-      expect(sentToA).to.have.lengthOf(2);
-      expect(sentToB).to.have.lengthOf(2);
+      const sentToC = recordedHttp.filter((r) =>
+        r.url.includes("ep-c.example"),
+      );
+      // G1 step 1 fails on A (1), detaches to B (1), G1 step 2 stays on B (1), G2 stays on B (1); C is never touched
+      expect(sentToA).to.have.lengthOf(1);
+      expect(sentToB).to.have.lengthOf(3);
+      expect(sentToC).to.have.lengthOf(0);
       for (const reqToB of sentToB) {
         expect(reqToB.body).to.not.include("ULTRA_PRIVATE_NOTE_TEXT");
         expect(reqToB.body).to.not.include("SECRET_FULLTEXT_BODY_FOR_EP_A");
@@ -1113,6 +1135,662 @@ describe("end-to-end cross-template pipeline integration", function () {
       LLMService.generate = origGen;
       LLMService.generateWithEndpoint = origGenEndpoint;
       LLMService.generateWithPreferredEndpoint = origGenPref;
+      ContentExtractor.hasUsableAnalyzableAttachment = origHasUsable;
+      ContentExtractor.hasAnalyzableAttachment = origHasAnalyzable;
+      ContentExtractor.extractAnalyzableContentFromItem = origExtract;
+      if (origHttp === undefined) {
+        delete (globals.Zotero as Record<string, unknown>).HTTP;
+      } else {
+        (globals.Zotero as Record<string, unknown>).HTTP = origHttp;
+      }
+    }
+  });
+
+  it("blocks Step 2 failover, full_history Chapter 2 failover, and tainted slot-resume failover after A consumes explicit-bound peer data, and strips MinerU headingTree on Chapter Planning detach (P0-B, P2)", async function () {
+    const origHttp = (globals.Zotero as Record<string, unknown>).HTTP;
+    const origHasUsable = ContentExtractor.hasUsableAnalyzableAttachment;
+    const origHasAnalyzable = ContentExtractor.hasAnalyzableAttachment;
+    const origExtract = ContentExtractor.extractAnalyzableContentFromItem;
+
+    try {
+      const zot: Record<string, unknown> = {
+        Prefs: {
+          get: (key: string) => prefs.get(key),
+          set: (key: string, value: unknown) => prefs.set(key, value),
+          clear: (key: string) => prefs.delete(key),
+        },
+        Libraries: {
+          userLibraryID: 1,
+          get: (id: number) => ({ libraryID: id, editable: true }),
+          isEditable: () => true,
+        },
+        Tags: { getAll: () => [] },
+        Collections: {
+          getByLibrary: () => [],
+          get: () => null,
+          getAsync: async () => null,
+        },
+      };
+      globals.Zotero = zot;
+
+      setPref("enablePromptCacheOptimization", true);
+      setPref("llmRoutingStrategy", "priority");
+      setPref("stream", false);
+      setPref(
+        "llmEndpoints",
+        JSON.stringify([
+          {
+            id: "ep-a",
+            name: "Endpoint A",
+            providerType: "openai-compat",
+            apiUrl: "https://ep-a.example/v1/chat/completions",
+            apiKey: "key-a",
+            model: "model-a",
+            enabled: true,
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+          },
+          {
+            id: "ep-b",
+            name: "Endpoint B",
+            providerType: "openai-compat",
+            apiUrl: "https://ep-b.example/v1/chat/completions",
+            apiKey: "key-b",
+            model: "model-b",
+            enabled: true,
+            createdAt: "2026-01-01T00:00:00Z",
+            updatedAt: "2026-01-01T00:00:00Z",
+          },
+        ]),
+      );
+
+      const privateNote = {
+        id: 811,
+        deleted: false,
+        getNote: () => "<h1>PRIVATE</h1><p>ULTRA_PRIVATE_NOTE_TEXT</p>",
+        getTags: () => [],
+      };
+      const createdSlotNotes: Array<{
+        id: number;
+        parentID: number;
+        libraryID: number;
+        deleted: boolean;
+        html: string;
+        tags: string[];
+        isNote: () => boolean;
+        isAttachment: () => boolean;
+        getNote: () => string;
+        setNote: (h: string) => void;
+        getTags: () => Array<{ tag: string }>;
+        addTag: (t: string) => void;
+        removeTag: (t: string) => void;
+        saveTx: () => Promise<void>;
+      }> = [];
+      let nextNoteId = 900;
+      const item = {
+        id: 220,
+        key: "ITEM220",
+        libraryID: 1,
+        library: { editable: true },
+        itemType: "journalArticle",
+        deleted: false,
+        isRegularItem: () => true,
+        isNote: () => false,
+        isAttachment: () => false,
+        getField: (f: string) => (f === "title" ? "Isolated Paper" : ""),
+        getCreators: () => [],
+        getTags: () => [],
+        getCollections: () => [],
+        getNotes: () => [811, ...createdSlotNotes.map((n) => n.id)],
+        getAttachments: () => [920],
+        saveTx: async () => {},
+      } as unknown as Zotero.Item;
+
+      class MockSlotNote {
+        id = nextNoteId++;
+        parentID = 0;
+        libraryID = 1;
+        deleted = false;
+        html = "";
+        tags: string[] = [];
+        isNote() {
+          return true;
+        }
+        isAttachment() {
+          return false;
+        }
+        getNote() {
+          return this.html;
+        }
+        setNote(h: string) {
+          this.html = h;
+        }
+        getTags() {
+          return this.tags.map((tag) => ({ tag }));
+        }
+        addTag(t: string) {
+          if (!this.tags.includes(t)) this.tags.push(t);
+        }
+        removeTag(t: string) {
+          this.tags = this.tags.filter((x) => x !== t);
+        }
+        async saveTx() {
+          if (!createdSlotNotes.includes(this)) createdSlotNotes.push(this);
+        }
+      }
+
+      const origItemCtor = zot.Item;
+      zot.Item = MockSlotNote;
+      zot.Items = {
+        get: (id: number) =>
+          id === 220
+            ? item
+            : id === 811
+              ? privateNote
+              : createdSlotNotes.find((n) => n.id === id),
+        getAsync: async (id: number) =>
+          id === 220
+            ? item
+            : id === 811
+              ? privateNote
+              : createdSlotNotes.find((n) => n.id === id) || null,
+      };
+      ContentExtractor.hasUsableAnalyzableAttachment = async () => true;
+      ContentExtractor.hasAnalyzableAttachment = async () => true;
+      ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+        content: [
+          "# 1. Introduction",
+          "SECRET_FULLTEXT_BODY_FOR_EP_A ".repeat(20),
+          "",
+          "# 2. Method",
+          "Method body details ".repeat(20),
+          "",
+          "# 3. Experiments",
+          "Experiment results details ".repeat(20),
+        ].join("\n"),
+        isBase64: false,
+        kind: "pdf",
+        textSource: "mineru-markdown",
+      });
+
+      const tplExplicitA: ProcessingTemplate = {
+        id: "tpl-p0b-v2-explicit-a",
+        name: "Explicit A",
+        enabled: true,
+        endpointId: "ep-a",
+        pdfModeOverride: "mineru",
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          existingNotes: {
+            enabled: true,
+            titlePattern: "^PRIVATE$",
+            matchMode: "regex",
+          },
+          itemTags: false,
+          libraryAllTags: false,
+          libraryAllCollections: false,
+          attachmentFulltext: true,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "s1",
+            name: "S1",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "Analyze",
+          },
+        ],
+        finalActions: [],
+      };
+
+      try {
+        // Case A: Shared MinerU fulltext, chapter planning A(401) -> B(200) must NOT leak A's headingTree preview
+        {
+          setPref("taskQueue", "[]");
+          setPref("maxApiSwitchCount", "2");
+          const recorded: Array<{ url: string; body: string }> = [];
+          zot.HTTP = {
+            request: async (
+              _method: string,
+              url: string,
+              opts: { body?: string },
+            ) => {
+              recorded.push({ url, body: String(opts?.body || "") });
+              if (url.includes("ep-a.example")) {
+                throw Object.assign(new Error("HTTP 401: unauthorized"), {
+                  status: 401,
+                  xmlhttp: { status: 401, responseText: "unauthorized" },
+                });
+              }
+              const body = String(opts?.body || "");
+              const text =
+                body.includes("JSON") || body.includes("chapters")
+                  ? JSON.stringify({
+                      chapters: [
+                        {
+                          id: "c1",
+                          chapter_title_zh: "安全章节",
+                          chapter_title_en: "Safe Chapter",
+                        },
+                      ],
+                    })
+                  : "safe chapter output";
+              return {
+                status: 200,
+                response: JSON.stringify({
+                  choices: [
+                    { message: { content: text }, finish_reason: "stop" },
+                  ],
+                }),
+              };
+            },
+          };
+
+          const tplPlan: ProcessingTemplate = {
+            id: "tpl-p0b-plan-global",
+            name: "Global Plan",
+            enabled: true,
+            inputs: {
+              metadataAndAbstract: true,
+              itemFields: [],
+              extraKeys: [],
+              itemTags: false,
+              libraryAllTags: false,
+              libraryAllCollections: false,
+              attachmentFulltext: false,
+            },
+            skipRules: { enabled: false, logic: "OR", conditions: [] },
+            steps: [
+              {
+                id: "ch",
+                name: "Chapters",
+                mode: "chapter_loop",
+                includeInMergedOutput: true,
+                promptTemplate: "Read {{chapter_title_zh}}",
+                chapterConfig: {
+                  maxChapters: 6,
+                  contextPolicy: "full_history",
+                },
+              },
+            ],
+            finalActions: [],
+          };
+          TemplateStore.saveTemplate(tplPlan);
+          TemplateStore.saveTemplate(tplExplicitA);
+
+          const QueueCtor =
+            TaskQueueManager as unknown as new () => TaskQueueManager & {
+              isRunning: boolean;
+              executeNextBatch(): Promise<void>;
+            };
+          const manager = new QueueCtor();
+          manager.start = () => {
+            manager.isRunning = true;
+          };
+          const [planTaskId] = await manager.addTemplatePipeline(
+            item,
+            [{ templateId: tplPlan.id }, { templateId: tplExplicitA.id }],
+            { pipelineRunId: "p0b-plan-detach" },
+          );
+          manager.stop();
+          await manager.executeNextBatch();
+
+          expect(manager.getTask(planTaskId)?.status).to.equal(
+            TaskStatus.COMPLETED,
+          );
+          const toA = recorded.filter((r) => r.url.includes("ep-a.example"));
+          const toB = recorded.filter((r) => r.url.includes("ep-b.example"));
+          expect(toA).to.have.lengthOf(1);
+          expect(toA[0].body).to.include("SECRET_FULLTEXT_BODY_FOR_EP_A");
+          expect(toB.length).to.be.greaterThan(0);
+          for (const req of toB) {
+            expect(req.body).to.not.include("SECRET_FULLTEXT_BODY_FOR_EP_A");
+            expect(req.body).to.not.include("ULTRA_PRIVATE_NOTE_TEXT");
+          }
+        }
+
+        // Case B: Step 1 succeeds on A (returns ULTRA_PRIVATE_NOTE_TEXT), Step 2 fails on A -> MUST NOT fail over to B
+        {
+          setPref("taskQueue", "[]");
+          setPref("maxRetries", "1");
+          setPref("maxApiSwitchCount", "2");
+          const recorded: Array<{ url: string; body: string }> = [];
+          let epACalls = 0;
+          zot.HTTP = {
+            request: async (
+              _method: string,
+              url: string,
+              opts: { body?: string },
+            ) => {
+              recorded.push({ url, body: String(opts?.body || "") });
+              if (url.includes("ep-a.example")) {
+                epACalls += 1;
+                if (epACalls === 1) {
+                  return {
+                    status: 200,
+                    response: JSON.stringify({
+                      choices: [
+                        {
+                          message: {
+                            content: "Derived from ULTRA_PRIVATE_NOTE_TEXT",
+                          },
+                          finish_reason: "stop",
+                        },
+                      ],
+                    }),
+                  };
+                }
+                throw Object.assign(new Error("HTTP 401: unauthorized"), {
+                  status: 401,
+                  xmlhttp: { status: 401, responseText: "unauthorized" },
+                });
+              }
+              return {
+                status: 200,
+                response: JSON.stringify({
+                  choices: [
+                    { message: { content: "from-b" }, finish_reason: "stop" },
+                  ],
+                }),
+              };
+            },
+          };
+
+          const tplMulti: ProcessingTemplate = {
+            id: "tpl-p0b-step2-block",
+            name: "Global Step2 Block",
+            enabled: true,
+            inputs: {
+              metadataAndAbstract: true,
+              itemFields: [],
+              extraKeys: [],
+              itemTags: false,
+              libraryAllTags: false,
+              libraryAllCollections: false,
+              attachmentFulltext: false,
+            },
+            skipRules: { enabled: false, logic: "OR", conditions: [] },
+            steps: [
+              {
+                id: "s1",
+                name: "S1",
+                mode: "single",
+                includeInMergedOutput: true,
+                promptTemplate: "Step 1 {{title}}",
+              },
+              {
+                id: "s2",
+                name: "S2",
+                mode: "single",
+                includeInMergedOutput: true,
+                promptTemplate: "Step 2 refine {{previousOutput}}",
+              },
+            ],
+            finalActions: [],
+          };
+          TemplateStore.saveTemplate(tplMulti);
+          TemplateStore.saveTemplate(tplExplicitA);
+
+          const QueueCtor =
+            TaskQueueManager as unknown as new () => TaskQueueManager & {
+              isRunning: boolean;
+              executeNextBatch(): Promise<void>;
+            };
+          const manager = new QueueCtor();
+          manager.start = () => {
+            manager.isRunning = true;
+          };
+          const [multiTaskId] = await manager.addTemplatePipeline(
+            item,
+            [{ templateId: tplMulti.id }, { templateId: tplExplicitA.id }],
+            { pipelineRunId: "p0b-step2-block-run" },
+          );
+          manager.stop();
+          const task = manager.getTask(multiTaskId);
+          if (task) task.maxRetries = 1;
+          await manager.executeNextBatch();
+
+          expect(manager.getTask(multiTaskId)?.status).to.equal(
+            TaskStatus.FAILED,
+          );
+          const toB = recorded.filter((r) => r.url.includes("ep-b.example"));
+          expect(toB).to.have.lengthOf(0);
+        }
+
+        // Case C: full_history Ch1 succeeds on A, Ch2 fails on A -> 0 calls to B; resumed retry also sends 0 calls to B
+        {
+          setPref("maxApiSwitchCount", "2");
+          const recorded: Array<{ url: string; body: string }> = [];
+          let epACalls = 0;
+          zot.HTTP = {
+            request: async (
+              _method: string,
+              url: string,
+              opts: { body?: string },
+            ) => {
+              recorded.push({ url, body: String(opts?.body || "") });
+              if (url.includes("ep-a.example")) {
+                epACalls += 1;
+                if (epACalls === 1) {
+                  return {
+                    status: 200,
+                    response: JSON.stringify({
+                      choices: [
+                        {
+                          message: {
+                            content: JSON.stringify({
+                              chapters: [
+                                {
+                                  id: "c1",
+                                  chapter_title_zh: "章1",
+                                  chapter_title_en: "Ch 1",
+                                },
+                                {
+                                  id: "c2",
+                                  chapter_title_zh: "章2",
+                                  chapter_title_en: "Ch 2",
+                                },
+                              ],
+                            }),
+                          },
+                          finish_reason: "stop",
+                        },
+                      ],
+                    }),
+                  };
+                }
+                if (epACalls === 2) {
+                  return {
+                    status: 200,
+                    response: JSON.stringify({
+                      choices: [
+                        {
+                          message: {
+                            content:
+                              "Ch1 summary mentioning ULTRA_PRIVATE_NOTE_TEXT",
+                          },
+                          finish_reason: "stop",
+                        },
+                      ],
+                    }),
+                  };
+                }
+                throw Object.assign(new Error("HTTP 401: unauthorized"), {
+                  status: 401,
+                  xmlhttp: { status: 401, responseText: "unauthorized" },
+                });
+              }
+              return {
+                status: 200,
+                response: JSON.stringify({
+                  choices: [
+                    { message: { content: "from-b" }, finish_reason: "stop" },
+                  ],
+                }),
+              };
+            },
+          };
+
+          const tplHist: ProcessingTemplate = {
+            id: "tpl-p0b-full-history",
+            name: "Global FullHistory",
+            enabled: true,
+            inputs: {
+              metadataAndAbstract: true,
+              itemFields: [],
+              extraKeys: [],
+              itemTags: false,
+              libraryAllTags: false,
+              libraryAllCollections: false,
+              attachmentFulltext: true,
+            },
+            skipRules: { enabled: false, logic: "OR", conditions: [] },
+            steps: [
+              {
+                id: "ch",
+                name: "Chapters",
+                mode: "chapter_loop",
+                includeInMergedOutput: true,
+                promptTemplate: "Read {{chapter_title_zh}}",
+                chapterConfig: {
+                  maxChapters: 6,
+                  contextPolicy: "full_history",
+                },
+              },
+            ],
+            finalActions: [
+              {
+                type: "writeNote",
+                titleTemplate: "[精读-Hist] {{title}}",
+                writeMode: "overwrite",
+                contentSource: "merged",
+                enableSlotResume: true,
+              },
+            ],
+          };
+
+          const sharedCtx = {
+            pipelineRunId: "p0b-hist-run",
+            pinnedEndpointId: "ep-a",
+            hasExplicitBoundPeers: true,
+            sameEndpointTemplateCount: 2,
+            hasSharedFulltext: true,
+            sharedPdfMode: "mineru" as const,
+            sharedSendMineruImages: false,
+            sharedInputs: {
+              ...tplHist.inputs,
+              existingNotes: {
+                enabled: true,
+                titlePattern: "^PRIVATE$",
+                matchMode: "regex" as const,
+              },
+            },
+          };
+
+          let firstErr: unknown;
+          try {
+            await executeTemplate(tplHist, item, {
+              pipelineContext: sharedCtx,
+            });
+          } catch (e) {
+            firstErr = e;
+          }
+          expect(firstErr).to.be.instanceOf(Error);
+          expect(
+            recorded.filter((r) => r.url.includes("ep-b.example")),
+          ).to.have.lengthOf(0);
+
+          // Second retry resuming tainted slot note must ALSO never send resumed history to B
+          let secondErr: unknown;
+          try {
+            await executeTemplate(tplHist, item, {
+              pipelineContext: sharedCtx,
+            });
+          } catch (e) {
+            secondErr = e;
+          }
+          expect(secondErr).to.be.instanceOf(Error);
+          expect(
+            recorded.filter((r) => r.url.includes("ep-b.example")),
+          ).to.have.lengthOf(0);
+        }
+
+        // Case D: maxApiSwitchCount budget deduction on detached failover (1 => A only; 2 => A then B once)
+        {
+          const tplBudget: ProcessingTemplate = {
+            id: "tpl-p2-budget",
+            name: "Budget Test",
+            enabled: true,
+            inputs: {
+              metadataAndAbstract: true,
+              itemFields: [],
+              extraKeys: [],
+              itemTags: false,
+              libraryAllTags: false,
+              libraryAllCollections: false,
+              attachmentFulltext: false,
+            },
+            skipRules: { enabled: false, logic: "OR", conditions: [] },
+            steps: [
+              {
+                id: "s1",
+                name: "S1",
+                mode: "single",
+                includeInMergedOutput: true,
+                promptTemplate: "Summarize {{title}}",
+              },
+            ],
+            finalActions: [],
+          };
+
+          for (const [maxCount, expectedHosts] of [
+            ["1", ["ep-a"]],
+            ["2", ["ep-a", "ep-b"]],
+          ] as const) {
+            setPref("maxApiSwitchCount", maxCount);
+            const hosts: string[] = [];
+            zot.HTTP = {
+              request: async (_method: string, url: string) => {
+                hosts.push(url.includes("ep-a.example") ? "ep-a" : "ep-b");
+                throw Object.assign(new Error("HTTP 500: fail"), {
+                  status: 500,
+                  xmlhttp: { status: 500, responseText: "fail" },
+                });
+              },
+            };
+
+            let err: unknown;
+            try {
+              await executeTemplate(tplBudget, item, {
+                pipelineContext: {
+                  pipelineRunId: `budget-${maxCount}`,
+                  pinnedEndpointId: "ep-a",
+                  hasExplicitBoundPeers: true,
+                  sameEndpointTemplateCount: 2,
+                  sharedInputs: {
+                    ...tplBudget.inputs,
+                    existingNotes: {
+                      enabled: true,
+                      titlePattern: "^PRIVATE$",
+                      matchMode: "regex",
+                    },
+                  },
+                },
+              });
+            } catch (e) {
+              err = e;
+            }
+            expect(err).to.be.instanceOf(Error);
+            expect(hosts).to.deep.equal(expectedHosts);
+          }
+        }
+      } finally {
+        zot.Item = origItemCtor;
+      }
+    } finally {
       ContentExtractor.hasUsableAnalyzableAttachment = origHasUsable;
       ContentExtractor.hasAnalyzableAttachment = origHasAnalyzable;
       ContentExtractor.extractAnalyzableContentFromItem = origExtract;

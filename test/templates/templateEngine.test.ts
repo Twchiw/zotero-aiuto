@@ -3823,4 +3823,253 @@ describe("templateEngine", function () {
     await new Promise((r) => setTimeout(r, 80));
     expect(note.html).to.equal(htmlAtThrow);
   });
+
+  it("does not read all notes when non-empty dynamic titlePattern renders to empty (P0-A)", async function () {
+    const paper = env.createPaperItem({ title: "No DOI Paper", DOI: "" });
+    paper._addExistingNote("<h1>PRIVATE</h1><p>ULTRA_PRIVATE_CONTENT</p>", []);
+    paper._addExistingNote("<h1>B</h1><p>SAFE_CONTENT_OF_B</p>", []);
+
+    const capturedPrompts: string[] = [];
+    LLMService.generate = async (req) => {
+      capturedPrompts.push(
+        [
+          req.generation?.systemPrompt || "",
+          ...(req.generation?.staticPrefixBlocks || []),
+          req.prompt || "",
+        ].join("\n"),
+      );
+      return {
+        text: "ok",
+        providerId: "openai",
+        providerName: "Mock",
+        model: "m",
+        generatedAt: "2026-12-26T00:00:00.000Z",
+        warnings: [],
+      };
+    };
+
+    const makeTpl = (id: string, titlePattern: string): ProcessingTemplate => ({
+      id,
+      name: id,
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        existingNotes: {
+          enabled: true,
+          titlePattern,
+          matchMode: "template",
+        },
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "s1",
+          name: "S1",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "Read {{existingNotes}}",
+        },
+      ],
+      finalActions: [],
+    });
+
+    // Non-empty dynamic pattern rendering to "" must match 0 notes
+    await executeTemplate(
+      makeTpl("tpl-empty-dyn", "{{doi}}"),
+      paper as unknown as Zotero.Item,
+    );
+    expect(capturedPrompts[0]).to.not.include("ULTRA_PRIVATE_CONTENT");
+    expect(capturedPrompts[0]).to.not.include("SAFE_CONTENT_OF_B");
+
+    // Explicitly empty pattern still intentionally reads all notes
+    await executeTemplate(
+      makeTpl("tpl-blank-pat", ""),
+      paper as unknown as Zotero.Item,
+    );
+    expect(capturedPrompts[1]).to.include("ULTRA_PRIVATE_CONTENT");
+    expect(capturedPrompts[1]).to.include("SAFE_CONTENT_OF_B");
+  });
+
+  it("leaves zero running slots when chapter 1 warmup saveTx fails on markRunning or markDone (P1-2)", async function () {
+    ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+      content: "Paper text",
+      isBase64: false,
+      kind: "pdf",
+      textSource: "zotero-pdf-text",
+    });
+
+    const planJson = JSON.stringify({
+      chapters: [
+        { id: "c1", chapter_title_zh: "章1", chapter_title_en: "Ch 1" },
+        { id: "c2", chapter_title_zh: "章2", chapter_title_en: "Ch 2" },
+      ],
+    });
+
+    const makeWarmupTemplate = (id: string): ProcessingTemplate => ({
+      id,
+      name: id,
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: true,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "ch",
+          name: "Chapters",
+          mode: "chapter_loop",
+          includeInMergedOutput: true,
+          promptTemplate: "{{chapter_title_zh}}",
+          chapterConfig: {
+            maxChapters: 12,
+            contextPolicy: "none",
+            concurrency: 2,
+          },
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeNote",
+          titleTemplate: `[精读-${id}] {{title}}`,
+          writeMode: "overwrite",
+          contentSource: "merged",
+          enableSlotResume: true,
+        },
+      ],
+    });
+
+    // Case 1: saveTx fails while marking chapter 1 warmup running
+    {
+      const paper = env.createPaperItem({ title: "Warmup Running Fail" });
+      let call = 0;
+      LLMService.chat = async () => {
+        call += 1;
+        return {
+          text: call === 1 ? planJson : "chapter body",
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-26T00:00:00.000Z",
+          warnings: [],
+        };
+      };
+
+      let patched = false;
+      let threwOnRunning = false;
+      let caught: unknown;
+      try {
+        await executeTemplate(
+          makeWarmupTemplate("tpl-warmup-run-fail"),
+          paper as unknown as Zotero.Item,
+          {
+            onProgress: (info) => {
+              if (
+                !patched &&
+                info.stage === "chapter" &&
+                info.chapterIndex === 1
+              ) {
+                const note = env.createdNotes[env.createdNotes.length - 1];
+                if (!note) return;
+                patched = true;
+                const realSave = note.saveTx.bind(note);
+                note.saveTx = async () => {
+                  if (
+                    !threwOnRunning &&
+                    note.html.includes("zab:slot:ch_c1:running")
+                  ) {
+                    threwOnRunning = true;
+                    throw new Error("warmup-mark-running-saveTx-failed");
+                  }
+                  return realSave();
+                };
+              }
+            },
+          },
+        );
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).to.be.instanceOf(Error);
+      expect((caught as Error).message).to.equal(
+        "warmup-mark-running-saveTx-failed",
+      );
+      expect(threwOnRunning).to.equal(true);
+      const note = env.createdNotes[env.createdNotes.length - 1];
+      expect(note.html).to.not.include(":running");
+    }
+
+    // Case 2: saveTx fails once while writing chapter 1 warmup done slot
+    {
+      const paper = env.createPaperItem({ title: "Warmup Done Fail" });
+      let call = 0;
+      LLMService.chat = async () => {
+        call += 1;
+        return {
+          text: call === 1 ? planJson : "chapter 1 body",
+          providerId: "openai",
+          providerName: "Mock",
+          model: "m",
+          generatedAt: "2026-12-26T00:00:00.000Z",
+          warnings: [],
+        };
+      };
+
+      let patched = false;
+      let threwOnDone = false;
+      let caught: unknown;
+      try {
+        await executeTemplate(
+          makeWarmupTemplate("tpl-warmup-done-fail"),
+          paper as unknown as Zotero.Item,
+          {
+            onProgress: (info) => {
+              if (
+                !patched &&
+                info.stage === "chapter" &&
+                info.chapterIndex === 1
+              ) {
+                const note = env.createdNotes[env.createdNotes.length - 1];
+                if (!note) return;
+                patched = true;
+                const realSave = note.saveTx.bind(note);
+                note.saveTx = async () => {
+                  if (
+                    !threwOnDone &&
+                    note.html.includes("zab:slot:ch_c1:done")
+                  ) {
+                    threwOnDone = true;
+                    throw new Error("warmup-mark-done-saveTx-failed");
+                  }
+                  return realSave();
+                };
+              }
+            },
+          },
+        );
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).to.be.instanceOf(Error);
+      expect((caught as Error).message).to.equal(
+        "warmup-mark-done-saveTx-failed",
+      );
+      expect(threwOnDone).to.equal(true);
+      const note = env.createdNotes[env.createdNotes.length - 1];
+      expect(note.html).to.not.include(":running");
+    }
+  });
 });

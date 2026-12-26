@@ -530,7 +530,13 @@ export async function updateTemplateSlotNote(params: {
       const nextHtml = params.updater(currentHtml);
       if (nextHtml !== currentHtml) {
         params.note.setNote(nextHtml);
-        await params.note.saveTx();
+        try {
+          await params.note.saveTx();
+        } catch (error) {
+          // 持久化失败时回滚内存笔记内容，避免残留未保存的 running 等中间槽位状态。
+          params.note.setNote(currentHtml);
+          throw error;
+        }
       }
       return nextHtml;
     },

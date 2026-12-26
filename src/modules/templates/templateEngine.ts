@@ -420,9 +420,61 @@ interface SessionEndpointState {
   endpointId?: string;
   fixedByTemplate: boolean;
   requiresPinnedIsolation?: boolean;
+  consumedPinnedPeerContext?: boolean;
   detached?: boolean;
   excludeEndpointIds?: string[];
   pipelineContext?: TemplatePipelineSharedContext;
+}
+
+function hasExtraPeerInputData(
+  template: ProcessingTemplate,
+  pipelineContext: TemplatePipelineSharedContext | undefined,
+  effectivePdfMode: LLMPdfProcessMode,
+  includeImages: boolean,
+): boolean {
+  if (!pipelineContext) return false;
+  const own = template.inputs;
+  const ownPdfMode: LLMPdfProcessMode = template.pdfModeOverride || "mineru";
+  const ownIncludeImages = template.sendMineruImages !== false;
+  if (
+    pipelineContext.hasSharedFulltext &&
+    (!own.attachmentFulltext ||
+      effectivePdfMode !== ownPdfMode ||
+      includeImages !== ownIncludeImages)
+  ) {
+    return true;
+  }
+  const shared = pipelineContext.sharedInputs;
+  if (!shared) return false;
+  if (shared.metadataAndAbstract && !own.metadataAndAbstract) return true;
+  if (shared.itemTags && !own.itemTags) return true;
+  if (shared.libraryAllTags && !own.libraryAllTags) return true;
+  if (shared.libraryAllCollections && !own.libraryAllCollections) return true;
+  if (shared.existingNotes?.enabled && !own.existingNotes?.enabled) return true;
+  if (shared.attachmentFulltext && !own.attachmentFulltext) return true;
+  const ownFields = new Set(
+    (own.itemFields || []).map((f) => f.trim()).filter(Boolean),
+  );
+  if (
+    (shared.itemFields || []).some((f) => {
+      const trimmed = f.trim();
+      return Boolean(trimmed && !ownFields.has(trimmed));
+    })
+  ) {
+    return true;
+  }
+  const ownExtra = new Set(
+    (own.extraKeys || []).map((k) => k.trim().toLowerCase()).filter(Boolean),
+  );
+  if (
+    (shared.extraKeys || []).some((k) => {
+      const trimmed = k.trim().toLowerCase();
+      return Boolean(trimmed && !ownExtra.has(trimmed));
+    })
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function syncPreferredEndpoint(
@@ -600,6 +652,10 @@ async function readMatchingExistingNotes(
       expectedTitle = renderTemplateString(rawPattern, context)
         .trim()
         .toLowerCase();
+      // 非空标题模板渲染为空（如缺失 {{doi}}）时视为无匹配，避免退化为读取全部笔记
+      if (!expectedTitle) {
+        return "";
+      }
     }
   }
 
@@ -1737,6 +1793,22 @@ export async function executeTemplate(
       ? template.sendMineruImages
       : pipelineContext?.sharedSendMineruImages) !== false;
 
+  if (session.requiresPinnedIsolation) {
+    session.requiresPinnedIsolation = hasExtraPeerInputData(
+      template,
+      pipelineContext,
+      effectivePdfMode,
+      includeImages,
+    );
+    if (
+      session.requiresPinnedIsolation &&
+      resumableNote &&
+      pipelineContext?.taintedTemplateIds?.has(template.id)
+    ) {
+      session.consumedPinnedPeerContext = true;
+    }
+  }
+
   const collectedWarnings: string[] = [];
   const pushWarning = (warning: string) => {
     const trimmed = warning.trim();
@@ -1929,6 +2001,20 @@ export async function executeTemplate(
     await detachPromise;
   };
 
+  const resolveRemainingIsolatedAttempts = (
+    transport?: LLMGenerateRequest["transport"],
+  ): number => {
+    const totalAllowed =
+      transport?.retry === false
+        ? 1
+        : typeof transport?.maxAttempts === "number" &&
+            Number.isFinite(transport.maxAttempts) &&
+            transport.maxAttempts > 0
+          ? Math.floor(transport.maxAttempts)
+          : LLMService.getMaxAttemptCount();
+    return Math.max(0, totalAllowed - 1);
+  };
+
   const callModelGenerateIsolated = async (
     buildRequest: () => LLMGenerateRequest,
   ): Promise<LLMResponse> => {
@@ -1939,22 +2025,45 @@ export async function executeTemplate(
     ) {
       const pinnedId = session.endpointId;
       const initialReq = buildRequest();
+      // 已在端点 A 上消费显式绑定伙伴的受限上下文后，后续步骤的衍生输出可能含受限信息，禁止切往其他端点。
+      if (session.consumedPinnedPeerContext) {
+        return LLMService.generateWithEndpoint(pinnedId, initialReq);
+      }
       try {
-        return await LLMService.generateWithEndpoint(pinnedId, {
+        const response = await LLMService.generateWithEndpoint(pinnedId, {
           ...initialReq,
           transport: { ...initialReq.transport, retry: false },
         });
+        session.consumedPinnedPeerContext = true;
+        if (pipelineContext) {
+          pipelineContext.taintedTemplateIds ??= new Set();
+          pipelineContext.taintedTemplateIds.add(template.id);
+        }
+        return response;
       } catch (error) {
         if (
           isAbortError(error, initialReq.transport?.abortSignal) ||
-          isStructuredOutputUnsupportedError(error)
+          (Boolean(initialReq.generation?.responseFormat) &&
+            isStructuredOutputUnsupportedError(error))
         ) {
+          throw error;
+        }
+        const remainingAttempts = resolveRemainingIsolatedAttempts(
+          initialReq.transport,
+        );
+        if (remainingAttempts <= 0) {
           throw error;
         }
         await detachFromPinnedPeer(pinnedId);
         const retryReq = buildRequest();
         try {
-          return await callModelGenerate(session, retryReq);
+          return await callModelGenerate(session, {
+            ...retryReq,
+            transport: {
+              ...retryReq.transport,
+              maxAttempts: remainingAttempts,
+            },
+          });
         } catch (retryError) {
           if (
             (retryError as { noFallbackEndpoints?: boolean })
@@ -1979,22 +2088,45 @@ export async function executeTemplate(
     ) {
       const pinnedId = session.endpointId;
       const initialReq = buildRequest();
+      // 已在端点 A 上消费显式绑定伙伴的受限上下文后，后续对话/章节可能携带衍生受限信息，禁止切往其他端点。
+      if (session.consumedPinnedPeerContext) {
+        return LLMService.chatWithEndpoint(pinnedId, initialReq);
+      }
       try {
-        return await LLMService.chatWithEndpoint(pinnedId, {
+        const response = await LLMService.chatWithEndpoint(pinnedId, {
           ...initialReq,
           transport: { ...initialReq.transport, retry: false },
         });
+        session.consumedPinnedPeerContext = true;
+        if (pipelineContext) {
+          pipelineContext.taintedTemplateIds ??= new Set();
+          pipelineContext.taintedTemplateIds.add(template.id);
+        }
+        return response;
       } catch (error) {
         if (
           isAbortError(error, initialReq.transport?.abortSignal) ||
-          isStructuredOutputUnsupportedError(error)
+          (Boolean(initialReq.generation?.responseFormat) &&
+            isStructuredOutputUnsupportedError(error))
         ) {
+          throw error;
+        }
+        const remainingAttempts = resolveRemainingIsolatedAttempts(
+          initialReq.transport,
+        );
+        if (remainingAttempts <= 0) {
           throw error;
         }
         await detachFromPinnedPeer(pinnedId);
         const retryReq = buildRequest();
         try {
-          return await callModelChat(session, retryReq);
+          return await callModelChat(session, {
+            ...retryReq,
+            transport: {
+              ...retryReq.transport,
+              maxAttempts: remainingAttempts,
+            },
+          });
         } catch (retryError) {
           if (
             (retryError as { noFallbackEndpoints?: boolean })
@@ -2152,67 +2284,88 @@ export async function executeTemplate(
         });
 
         const planningPreference = cfg.planningPreference?.trim() || "";
-        const headingTree =
-          attachmentPayload?.textSource === "mineru-markdown" &&
-          !attachmentPayload.isBase64
-            ? parseMarkdownHeadingTree(attachmentPayload.content)
-            : null;
-        const headingTreeText = headingTree?.usable
-          ? formatHeadingTreeForPlanning(headingTree)
-          : "";
-        const canUseHeadingTree = Boolean(
-          headingTree?.usable && headingTreeText,
-        );
+        const resolveCurrentHeadingTree = () => {
+          const tree =
+            attachmentPayload?.textSource === "mineru-markdown" &&
+            !attachmentPayload.isBase64
+              ? parseMarkdownHeadingTree(attachmentPayload.content)
+              : null;
+          const text = tree?.usable ? formatHeadingTreeForPlanning(tree) : "";
+          return {
+            tree,
+            text,
+            usable: Boolean(tree?.usable && text),
+          };
+        };
 
-        const runChapterPlanAttempt = async (useHeadingTree: boolean) => {
-          const systemPrompt = useHeadingTree
-            ? buildChapterPlanningSystemPrompt({
-                maxChapters,
-                planningPreference,
-                hasHeadingTree: true,
-              })
-            : prefixPlan.systemPrompt;
-          const userPrompt = buildChapterPlanningUserPrompt({
-            title: contextSnapshot.title,
-            abstract: contextSnapshot.abstract,
-            headingTreeText: useHeadingTree ? headingTreeText : undefined,
-            maxChapters,
-            planningPreference,
-            includeRules: !useHeadingTree,
-          });
+        const runChapterPlanAttempt = async (allowHeadingTree: boolean) => {
+          let lastUsedHeadingTree = false;
+          let lastHeadingTree: ReturnType<
+            typeof parseMarkdownHeadingTree
+          > | null = null;
+
+          // 在 buildPlanRequest 内动态基于最新 attachmentPayload / prefixPlan 生成，
+          // 确保脱离显式绑定伙伴后不会残留对方专属全文的标题树预览。
           const buildPlanRequest = (
             withResponseFormat: boolean,
-          ): LLMChatRequest => ({
-            content: useHeadingTree
-              ? { kind: "text", text: "" }
-              : buildContentInput(attachmentPayload),
-            skipOutputLanguage: true,
-            conversation: [{ role: "user", content: userPrompt }],
-            generation: {
-              systemPrompt: useHeadingTree
-                ? systemPrompt
-                : prefixPlan.systemPrompt,
-              ...(useHeadingTree
-                ? {}
-                : {
-                    ...(prefixPlan.staticPrefixBlocks
-                      ? { staticPrefixBlocks: prefixPlan.staticPrefixBlocks }
-                      : {}),
-                    ...(prefixPlan.postDocumentPrefix
-                      ? { postDocumentPrefix: prefixPlan.postDocumentPrefix }
-                      : {}),
-                    promptCacheKey: prefixPlan.promptCacheKey,
-                  }),
-              ...(withResponseFormat
-                ? {
-                    responseFormat:
-                      buildChapterPlanResponseFormat(useHeadingTree),
-                  }
-                : {}),
-              reasoningEffort: template.generationOverrides?.reasoningEffort,
-            },
-            transport: { abortSignal: options.abortSignal },
-          });
+          ): LLMChatRequest => {
+            const currentTree = allowHeadingTree
+              ? resolveCurrentHeadingTree()
+              : { tree: null, text: "", usable: false };
+            const effectiveUseHeadingTree = Boolean(
+              allowHeadingTree && currentTree.usable,
+            );
+            lastUsedHeadingTree = effectiveUseHeadingTree;
+            lastHeadingTree = effectiveUseHeadingTree ? currentTree.tree : null;
+
+            const systemPrompt = effectiveUseHeadingTree
+              ? buildChapterPlanningSystemPrompt({
+                  maxChapters,
+                  planningPreference,
+                  hasHeadingTree: true,
+                })
+              : prefixPlan.systemPrompt;
+            const userPrompt = buildChapterPlanningUserPrompt({
+              title: contextSnapshot.title,
+              abstract: contextSnapshot.abstract,
+              headingTreeText: effectiveUseHeadingTree
+                ? currentTree.text
+                : undefined,
+              maxChapters,
+              planningPreference,
+              includeRules: !effectiveUseHeadingTree,
+            });
+            return {
+              content: effectiveUseHeadingTree
+                ? { kind: "text", text: "" }
+                : buildContentInput(attachmentPayload),
+              skipOutputLanguage: true,
+              conversation: [{ role: "user", content: userPrompt }],
+              generation: {
+                systemPrompt,
+                ...(effectiveUseHeadingTree
+                  ? {}
+                  : {
+                      ...(prefixPlan.staticPrefixBlocks
+                        ? { staticPrefixBlocks: prefixPlan.staticPrefixBlocks }
+                        : {}),
+                      ...(prefixPlan.postDocumentPrefix
+                        ? { postDocumentPrefix: prefixPlan.postDocumentPrefix }
+                        : {}),
+                      promptCacheKey: prefixPlan.promptCacheKey,
+                    }),
+                ...(withResponseFormat
+                  ? {
+                      responseFormat: buildChapterPlanResponseFormat(
+                        effectiveUseHeadingTree,
+                      ),
+                    }
+                  : {}),
+                reasoningEffort: template.generationOverrides?.reasoningEffort,
+              },
+              transport: { abortSignal: options.abortSignal },
+            };
+          };
 
           let response: LLMResponse;
           try {
@@ -2236,19 +2389,24 @@ export async function executeTemplate(
           return {
             response,
             parsed: parseChapterStructureResult(response.text, maxChapters),
+            usedHeadingTree: lastUsedHeadingTree,
+            headingTree: lastHeadingTree,
           };
         };
 
-        let usedHeadingTree = false;
-        let attempt = canUseHeadingTree
+        const initialHeadingTree = resolveCurrentHeadingTree();
+        let attempt = initialHeadingTree.usable
           ? await runChapterPlanAttempt(true)
           : await runChapterPlanAttempt(false);
 
-        if (canUseHeadingTree) {
+        let usedHeadingTree = false;
+        let usedHeadingTreeData = attempt.headingTree;
+        if (attempt.usedHeadingTree) {
           if (attempt.parsed.status === "chapters") {
             usedHeadingTree = true;
           } else {
             attempt = await runChapterPlanAttempt(false);
+            usedHeadingTreeData = attempt.headingTree;
           }
         }
 
@@ -2279,8 +2437,11 @@ export async function executeTemplate(
         }
 
         chapters = parsed.chapters.slice(0, maxChapters);
-        if (usedHeadingTree && headingTree) {
-          chapters = enrichChaptersWithHeadingTree(chapters, headingTree);
+        if (usedHeadingTree && usedHeadingTreeData) {
+          chapters = enrichChaptersWithHeadingTree(
+            chapters,
+            usedHeadingTreeData,
+          );
         }
 
         if (cfg.confirmChaptersBeforeRun === true && !restoredFromPlanMeta) {
@@ -2704,13 +2865,8 @@ export async function executeTemplate(
             throw error;
           }
 
-          if (
-            chapterManagedBySlot &&
-            activeResumeNote &&
-            markedRunning &&
-            !slotWriteFailed
-          ) {
-            if (isAbortError(error, options.abortSignal)) {
+          if (chapterManagedBySlot && activeResumeNote && markedRunning) {
+            if (isAbortError(error, options.abortSignal) || slotWriteFailed) {
               try {
                 activeResumeHtml = await updateTemplateSlotNote({
                   parentItem,
@@ -2719,7 +2875,7 @@ export async function executeTemplate(
                   updater: (html) => resetRunningDeepReadSlots(html),
                 });
               } catch {
-                // 保持原始中止错误。
+                // 保持原始中止或写槽位错误。
               }
             } else {
               const message =
