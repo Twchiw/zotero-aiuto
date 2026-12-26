@@ -61,15 +61,6 @@ export class ContentExtractor {
     return snapshot ? [snapshot] : [];
   }
 
-  /**
-   * 统一附件选择入口，实际语义为 getPreferredAnalyzableAttachments()。
-   */
-  public static async getAllAnalyzableAttachments(
-    item: Zotero.Item,
-  ): Promise<Zotero.Item[]> {
-    return this.getPreferredAnalyzableAttachments(item);
-  }
-
   public static async hasUsableAnalyzableAttachment(
     item: Zotero.Item,
   ): Promise<boolean> {

@@ -1646,36 +1646,6 @@ export class TaskQueueView extends BaseView {
   }
 
   /**
-   * 添加任务
-   *
-   * @param task 任务数据
-   */
-  public addTask(task: TaskItem): void {
-    this.tasks.push(task);
-    this.updateStats();
-    this.syncTemplateFilterSelect();
-    this.renderTaskList();
-  }
-
-  /**
-   * 更新任务
-   *
-   * @param taskId 任务 ID
-   * @param updates 更新数据
-   */
-  public updateTask(
-    taskId: string,
-    updates: Partial<Omit<TaskItem, "id">>,
-  ): void {
-    const task = this.tasks.find((t) => t.id === taskId);
-    if (task) {
-      Object.assign(task, updates);
-      this.updateStats();
-      this.renderTaskList();
-    }
-  }
-
-  /**
    * 删除任务
    *
    * @param taskId 任务 ID
@@ -1753,15 +1723,6 @@ export class TaskQueueView extends BaseView {
       await this.manager.clearCompleted();
     }
     this.syncFromManager();
-  }
-
-  /**
-   * 获取所有任务
-   *
-   * @returns 任务列表
-   */
-  public getTasks(): TaskItem[] {
-    return this.tasks;
   }
 
   /**

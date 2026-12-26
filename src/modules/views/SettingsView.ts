@@ -48,14 +48,6 @@ export class SettingsView extends BaseView {
     return content;
   }
 
-  public getCategory(): SettingCategory {
-    return this.currentCategory;
-  }
-
-  public getSelectedTemplateId(): string | null {
-    return this.pendingTemplateId;
-  }
-
   public selectTemplate(templateId: string): void {
     const trimmed = templateId?.trim() || null;
     if (this.isVisible && this.renderedCategory === "templates") {

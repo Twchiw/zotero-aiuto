@@ -183,12 +183,6 @@ export interface TaskOptions {
   source?: TaskCreationSource;
 }
 
-type TaskEnqueueBatch = {
-  hasChanges: boolean;
-  runnableTaskIds: Set<string>;
-  notifications: Map<string, () => void>;
-};
-
 /**
  * 任务项接口
  */
@@ -340,18 +334,6 @@ export type TaskCompleteCallback = (
 ) => void;
 
 /**
- * 任务流式事件回调类型
- */
-export type TaskStreamCallback = (
-  taskId: string,
-  event: {
-    type: "start" | "chunk" | "finish" | "error";
-    chunk?: string;
-    title?: string;
-  },
-) => void;
-
-/**
  * 任务队列管理器类
  */
 export class TaskQueueManager {
@@ -379,9 +361,6 @@ export class TaskQueueManager {
   /** Removal events let asynchronous consumers stop waiting for deleted tasks. */
   private removedCallbacks?: Set<(taskId: string) => void>;
 
-  /** 任务流式事件回调函数集合 */
-  private streamCallbacks: Set<TaskStreamCallback> = new Set();
-
   /** 队列执行器定时器ID */
   private executorTimerId: number | null = null;
 
@@ -390,9 +369,6 @@ export class TaskQueueManager {
 
   /** 最近一次加载到的持久化快照时间 */
   private lastLoadedSnapshotAt: string | null = null;
-
-  /** 批量入队期间暂停新批次调度和跨窗口快照覆盖。 */
-  private activeEnqueueBatches = 0;
 
   /** 最大并发数 */
   private maxConcurrency: number = 1;
@@ -449,35 +425,7 @@ export class TaskQueueManager {
     }
   }
 
-  private async saveEnqueueChanges(batch?: TaskEnqueueBatch): Promise<void> {
-    if (batch) {
-      batch.hasChanges = true;
-      return;
-    }
-    await this.saveToStorage();
-  }
-
-  private notifyEnqueueChange(
-    taskId: string,
-    notify: () => void,
-    batch?: TaskEnqueueBatch,
-  ): void {
-    if (batch) {
-      batch.notifications.set(taskId, notify);
-      return;
-    }
-    notify();
-  }
-
-  private startEnqueuedTask(
-    taskId: string,
-    priority: boolean,
-    batch?: TaskEnqueueBatch,
-  ): void {
-    if (batch) {
-      batch.runnableTaskIds.add(taskId);
-      return;
-    }
+  private startEnqueuedTask(taskId: string, priority: boolean): void {
     if (!this.isRunning) this.start();
     if (priority) {
       const task = this.tasks.get(taskId);
@@ -726,7 +674,6 @@ export class TaskQueueManager {
         },
       );
       this.notifyComplete(task.id, false, task.error);
-      this.notifyStream(task.id, { type: "error" });
     }
   }
 
@@ -948,55 +895,6 @@ export class TaskQueueManager {
       forceOverwrite: options?.forceOverwrite,
       source: options?.source ?? "auto",
     });
-  }
-
-  /** 统一批量入队的保存、UI 让步和调度恢复。 */
-  private async enqueueTaskBatch(
-    items: Zotero.Item[],
-    priority: boolean,
-    enqueue: (
-      item: Zotero.Item,
-      batch: TaskEnqueueBatch,
-    ) => Promise<string | undefined>,
-  ): Promise<string[]> {
-    if (items.length === 0) return [];
-    const taskIds: string[] = [];
-    const batch: TaskEnqueueBatch = {
-      hasChanges: false,
-      runnableTaskIds: new Set(),
-      notifications: new Map(),
-    };
-    this.activeEnqueueBatches++;
-    try {
-      for (const [index, item] of items.entries()) {
-        const taskId = await enqueue(item, batch);
-        if (taskId !== undefined) taskIds.push(taskId);
-        // 以检查数计数，全部被过滤的批次也需要让出 UI。
-        if ((index + 1) % 50 === 0 && index + 1 < items.length) {
-          await new Promise<void>((resolve) => setTimeout(resolve, 0));
-        }
-      }
-      return taskIds;
-    } finally {
-      // 即使中途失败，也保存已经入队的任务，并恢复调度。
-      try {
-        if (batch.hasChanges) await this.saveToStorage();
-      } finally {
-        this.activeEnqueueBatches--;
-      }
-      for (const [taskId, notify] of batch.notifications) {
-        if (this.tasks.has(taskId)) notify();
-      }
-      for (const taskId of batch.runnableTaskIds) {
-        const task = this.tasks.get(taskId);
-        if (
-          task?.status === TaskStatus.PENDING ||
-          task?.status === TaskStatus.PRIORITY
-        ) {
-          this.startEnqueuedTask(taskId, priority);
-        }
-      }
-    }
   }
 
   /**
@@ -1234,58 +1132,6 @@ export class TaskQueueManager {
   }
 
   /**
-   * 按状态筛选任务
-   *
-   * @param status 任务状态
-   */
-  public getTasksByStatus(status: TaskStatus): TaskItem[] {
-    return this.getAllTasks().filter((task) => task.status === status);
-  }
-
-  /**
-   * 获取排序后的任务列表
-   *
-   * 排序规则:
-   * 1. 优先处理
-   * 2. 处理中
-   * 3. 待处理
-   * 4. 失败
-   * 5. 已完成
-   *
-   * 同状态内按创建时间升序
-   */
-  public getSortedTasks(): TaskItem[] {
-    const statusOrder: Record<TaskStatus, number> = {
-      [TaskStatus.PRIORITY]: 1,
-      [TaskStatus.PROCESSING]: 2,
-      [TaskStatus.PENDING]: 3,
-      [TaskStatus.FAILED]: 4,
-      [TaskStatus.BLOCKED]: 5,
-      [TaskStatus.SKIPPED]: 6,
-      [TaskStatus.COMPLETED]: 7,
-    };
-
-    return this.getAllTasks().sort((a, b) => {
-      // 先按状态排序
-      const statusDiff = statusOrder[a.status] - statusOrder[b.status];
-      if (statusDiff !== 0) {
-        return statusDiff;
-      }
-
-      if (
-        a.pipelineRunId &&
-        a.pipelineRunId === b.pipelineRunId &&
-        (a.pipelineOrder ?? 0) !== (b.pipelineOrder ?? 0)
-      ) {
-        return (a.pipelineOrder ?? 0) - (b.pipelineOrder ?? 0);
-      }
-
-      // 同状态按创建时间排序
-      return a.createdAt.getTime() - b.createdAt.getTime();
-    });
-  }
-
-  /**
    * 获取队列统计信息
    */
   public getStats(): QueueStats {
@@ -1403,28 +1249,6 @@ export class TaskQueueManager {
   }
 
   /**
-   * 更新执行器设置
-   *
-   * @param maxConcurrency 最大并发数
-   * @param intervalSeconds 执行间隔(秒)
-   */
-  public updateSettings(batchSize: number, intervalSeconds: number): void {
-    this.batchSize = Math.max(1, Math.floor(batchSize));
-    this.maxConcurrency = Math.max(1, this.batchSize);
-    this.executionInterval = Math.max(1, Math.floor(intervalSeconds)) * 1000;
-
-    // 如果正在运行,仅重建定时器以应用新间隔
-    // 不调用 stop()/start()，避免打断正在执行的批次
-    if (this.isRunning) {
-      this.startExecutorTimer();
-    }
-
-    logTaskQueue(
-      `更新执行器设置: 批次大小=${this.batchSize}, 间隔=${this.executionInterval / 1000}秒`,
-    );
-  }
-
-  /**
    * 重新读取设置并应用到正在运行的执行器
    *
    * 供设置页保存批次大小/执行间隔后调用，避免重启 Zotero 才生效。
@@ -1478,11 +1302,7 @@ export class TaskQueueManager {
    * - 同一 pipelineRunId 下的任务严格按 pipelineOrder 升序出队
    */
   private async executeNextBatch(): Promise<void> {
-    if (
-      this.isShutDown ||
-      this.isBatchRunning ||
-      this.activeEnqueueBatches > 0
-    ) {
+    if (this.isShutDown || this.isBatchRunning) {
       return;
     }
 
@@ -1688,7 +1508,6 @@ export class TaskQueueManager {
         args: { title: task.title },
       }),
     });
-    this.notifyStream(taskId, { type: "start", title: task.title });
 
     logTaskQueue(`开始执行任务: ${task.title} (${taskId})`);
 
@@ -1768,14 +1587,6 @@ export class TaskQueueManager {
               totalRounds: info.chapterTotal,
             });
           },
-          onStreamChunk: (chunk) => {
-            if (this.abortingTasks.has(taskId)) return;
-            try {
-              this.notifyStream(taskId, { type: "chunk", chunk });
-            } catch (e) {
-              logTaskQueue(`流式内容广播失败: ${e}`);
-            }
-          },
         });
 
         if (this.abortingTasks.has(taskId) || abortController.signal.aborted) {
@@ -1805,7 +1616,6 @@ export class TaskQueueManager {
           });
           await this.saveToStorage();
           this.notifyComplete(taskId, true);
-          this.notifyStream(taskId, { type: "finish" });
           logTaskQueue(
             `模板任务已跳过: ${task.title} / ${template.name} (${task.skipReason})`,
           );
@@ -1831,7 +1641,6 @@ export class TaskQueueManager {
         );
         await this.saveToStorage();
         this.notifyComplete(taskId, true);
-        this.notifyStream(taskId, { type: "finish" });
         logTaskQueue(
           `模板任务完成: ${task.title} / ${template.name} (耗时${task.duration}秒)`,
         );
@@ -1932,7 +1741,6 @@ export class TaskQueueManager {
         },
       );
       this.notifyComplete(taskId, false, task.error);
-      this.notifyStream(taskId, { type: "error" });
 
       if (task.status === TaskStatus.FAILED && task.pipelineRunId) {
         const newlyBlocked = this.propagatePipelineBlocking(
@@ -2197,14 +2005,6 @@ export class TaskQueueManager {
   }
 
   /**
-   * 注册流式事件回调
-   */
-  public onStream(callback: TaskStreamCallback): () => void {
-    this.streamCallbacks.add(callback);
-    return () => this.streamCallbacks.delete(callback);
-  }
-
-  /**
    * 通知进度回调
    */
   private notifyProgress(
@@ -2258,24 +2058,6 @@ export class TaskQueueManager {
         callback(taskId, success, error);
       } catch (error) {
         logTaskQueue(`完成回调执行失败: ${error}`);
-      }
-    });
-  }
-
-  /** 通知流式事件 */
-  private notifyStream(
-    taskId: string,
-    event: {
-      type: "start" | "chunk" | "finish" | "error";
-      chunk?: string;
-      title?: string;
-    },
-  ): void {
-    this.streamCallbacks.forEach((cb) => {
-      try {
-        cb(taskId, event);
-      } catch (e) {
-        logTaskQueue(`流式回调执行失败: ${e}`);
       }
     });
   }
@@ -2350,7 +2132,7 @@ export class TaskQueueManager {
    * 用于跨窗口上下文读取最新快照；若本上下文正在执行任务，则以内存状态为准。
    */
   public refreshFromStorage(): void {
-    if (this.processingTasks.size > 0 || this.activeEnqueueBatches > 0) {
+    if (this.processingTasks.size > 0) {
       return;
     }
     this.loadFromStorage(false);
@@ -2383,37 +2165,5 @@ export class TaskQueueManager {
     this.maxConcurrency = Math.max(1, this.batchSize);
     this.executionInterval =
       parsePositiveIntPref(getPref("batchInterval"), 60) * 1000;
-  }
-
-  // ==================== 今日统计 ====================
-
-  /**
-   * 获取今日完成的任务数
-   */
-  public getTodayCompletedCount(): number {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    return this.getAllTasks().filter(
-      (task) =>
-        task.status === TaskStatus.COMPLETED &&
-        task.completedAt &&
-        task.completedAt >= today,
-    ).length;
-  }
-
-  /**
-   * 获取今日失败的任务数
-   */
-  public getTodayFailedCount(): number {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    return this.getAllTasks().filter(
-      (task) =>
-        task.status === TaskStatus.FAILED &&
-        task.completedAt &&
-        task.completedAt >= today,
-    ).length;
   }
 }
