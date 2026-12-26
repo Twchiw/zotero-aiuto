@@ -1210,13 +1210,74 @@ export class PDFExtractor {
     // Include the boundary itself so a newline immediately after a complete
     // block can be selected without cutting the closing line off.
     const prefix = text.slice(0, contentLimit + 2);
+    // Precompute fenced code and display math ranges so internal blank lines
+    // or headings inside a closed block are not chosen as truncation points.
+    const protectedRanges: Array<{ start: number; end: number }> = [];
+    {
+      let scanFence: { start: number; marker: string } | undefined;
+      let scanMathStart = -1;
+      let scanOffset = 0;
+      for (const line of prefix.split("\n")) {
+        const lineEnd = scanOffset + line.length;
+        const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+        if (scanFence) {
+          if (
+            marker &&
+            marker[1][0] === scanFence.marker[0] &&
+            marker[1].length >= scanFence.marker.length &&
+            /^\s*$/.test(marker[2]) &&
+            (lineEnd < prefix.length ||
+              text[lineEnd] === "\n" ||
+              lineEnd === text.length)
+          ) {
+            protectedRanges.push({ start: scanFence.start, end: lineEnd });
+            scanFence = undefined;
+          }
+        } else if (
+          scanMathStart < 0 &&
+          marker &&
+          (marker[1][0] !== "`" || !marker[2].includes("`"))
+        ) {
+          scanFence = { start: scanOffset, marker: marker[1] };
+        } else if (/^\s*\$\$/.test(line)) {
+          const count = (line.match(/\$\$/g) || []).length;
+          if (count % 2) {
+            if (scanMathStart < 0) scanMathStart = scanOffset;
+            else if (
+              lineEnd < prefix.length ||
+              text[lineEnd] === "\n" ||
+              lineEnd === text.length
+            ) {
+              protectedRanges.push({ start: scanMathStart, end: lineEnd });
+              scanMathStart = -1;
+            }
+          }
+        }
+        scanOffset = lineEnd + 1;
+      }
+      if (scanFence) {
+        protectedRanges.push({ start: scanFence.start, end: contentLimit + 2 });
+      }
+      if (scanMathStart >= 0) {
+        protectedRanges.push({ start: scanMathStart, end: contentLimit + 2 });
+      }
+    }
+    const isInsideProtectedBlock = (pos: number): boolean =>
+      protectedRanges.some((range) => pos > range.start && pos < range.end);
+
     let cut = contentLimit;
     for (const pattern of [/\n#{1,6} /g, /\n\n/g, /\n/g, /[.。]/g]) {
       let match: RegExpExecArray | null;
       let last = -1;
       while ((match = pattern.exec(prefix))) {
         const position = match.index + (pattern.source === "[.。]" ? 1 : 0);
-        if (position >= minimum && position <= contentLimit) last = position;
+        if (
+          position >= minimum &&
+          position <= contentLimit &&
+          !isInsideProtectedBlock(position)
+        ) {
+          last = position;
+        }
       }
       if (last >= 0) {
         cut = last;

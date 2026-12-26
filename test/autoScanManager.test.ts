@@ -614,6 +614,28 @@ describe("AutoScanManager (Phase 4A)", function () {
       expect(enqueued[0].entries.map((e) => e.templateId)).to.deep.equal([
         "tpl-post",
       ]);
+
+      // Case 3: user clears autoRunTemplateOrder while initial handleCandidateItem awaits attachment check
+      enqueued = [];
+      includeCols = [10];
+      TemplateStore.getAutoRunTemplateOrder = () => [
+        { templateId: "tpl-meta", enabled: true },
+        { templateId: "tpl-summary", enabled: true },
+        { templateId: "tpl-post", enabled: true },
+      ];
+      let resolveInitialCheck!: (ready: boolean) => void;
+      ContentExtractor.hasUsableAnalyzableAttachment = () =>
+        new Promise<boolean>((resolve) => {
+          resolveInitialCheck = resolve;
+        });
+      createPaper(52, [10]);
+      const pendingInitial = scanner.handleCandidateItem(52);
+      await new Promise((r) => setTimeout(r, 5));
+      TemplateStore.getAutoRunTemplateOrder = () => [];
+      resolveInitialCheck(true);
+      await pendingInitial;
+      expect(enqueued).to.have.length(0);
+      expect(scanner.getPendingParentIds()).to.not.include(52);
     } finally {
       scanner.stop();
     }

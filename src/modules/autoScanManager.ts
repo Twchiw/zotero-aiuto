@@ -599,10 +599,42 @@ export class AutoScanManager {
     const attachmentReady = await this.hasUsableAnalyzableAttachment(item);
     if (!this.isCheckActive(gen, itemId, itemGen)) return;
 
+    // 异步附件检查完成后重读当前启用模板，避免等待期间清空/修改配置仍按旧列表入队
+    const freshResolved = this.getResolvedAutoRunTemplates();
+    if (freshResolved.length === 0) {
+      this.clearItemState(itemId);
+      return;
+    }
+    const freshPlan = splitAutoRunTemplatesByAttachment(freshResolved);
+
+    if (freshPlan.attachmentSuffix.length === 0) {
+      this.clearPdfGraceTimer(itemId);
+      this.graceExpiredItems.delete(itemId);
+      this.clearRetryTimer(itemId);
+      this.pendingParents.delete(itemId);
+      const entries = toPipelineEntries(freshPlan.immediatePrefix);
+      if (
+        !this.dispatchedPrefixRuns.has(itemId) &&
+        !this.hasActiveAutoTasks(itemId, entries)
+      ) {
+        const runId = generatePipelineRunId(itemId);
+        this.dispatchedPrefixRuns.set(itemId, runId);
+        this.schedulePrefixRunCleanup(itemId);
+        await tqm.addTemplatePipeline(item, entries, {
+          source: "auto",
+          pipelineRunId: runId,
+        });
+        logAutoScan(
+          `[AutoScan] 纯元数据模板链已立即入队: ${item.getField("title")}`,
+        );
+      }
+      return;
+    }
+
     if (attachmentReady) {
       this.clearPdfGraceTimer(itemId);
       this.graceExpiredItems.delete(itemId);
-      const allEntries = toPipelineEntries(resolved);
+      const allEntries = toPipelineEntries(freshResolved);
       if (!this.hasActiveAutoTasks(itemId, allEntries)) {
         const runId =
           this.dispatchedPrefixRuns.get(itemId) ||
@@ -622,11 +654,11 @@ export class AutoScanManager {
 
     // 情况 3a：开启缓存优化且存在同端点混合共享组时，短暂等待 PDF 就绪
     if (
-      plan.immediatePrefix.length > 0 &&
+      freshPlan.immediatePrefix.length > 0 &&
       getPref("enablePromptCacheOptimization") === true &&
       this.hasSameEndpointSharedGroup(
-        plan.immediatePrefix,
-        plan.attachmentSuffix,
+        freshPlan.immediatePrefix,
+        freshPlan.attachmentSuffix,
       ) &&
       !this.dispatchedPrefixRuns.has(itemId) &&
       !this.graceExpiredItems.has(itemId)
@@ -653,11 +685,11 @@ export class AutoScanManager {
     const runId =
       this.dispatchedPrefixRuns.get(itemId) || generatePipelineRunId(itemId);
     if (
-      plan.immediatePrefix.length > 0 &&
+      freshPlan.immediatePrefix.length > 0 &&
       !this.dispatchedPrefixRuns.has(itemId)
     ) {
       if (!this.isCheckActive(gen, itemId, itemGen)) return;
-      const prefixEntries = toPipelineEntries(plan.immediatePrefix);
+      const prefixEntries = toPipelineEntries(freshPlan.immediatePrefix);
       if (!this.hasActiveAutoTasks(itemId, prefixEntries)) {
         this.dispatchedPrefixRuns.set(itemId, runId);
         await tqm.addTemplatePipeline(item, prefixEntries, {
@@ -674,7 +706,7 @@ export class AutoScanManager {
     const state: PendingParentState = {
       itemId,
       pipelineRunId: runId,
-      entries: toPipelineEntries(plan.attachmentSuffix),
+      entries: toPipelineEntries(freshPlan.attachmentSuffix),
       attempts: 0,
     };
     this.pendingParents.set(itemId, state);

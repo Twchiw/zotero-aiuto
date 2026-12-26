@@ -153,6 +153,25 @@ test("truncation keeps a closed fence at the cut and removes open blocks", () =>
     extractor.truncateTextWithMeta(partial, partialLimit).text,
     "Intro\n\n...",
   );
+
+  // Closed fence containing internal blank lines must not be cut at the inner \n\n
+  const closedWithBlankLine = `${"A".repeat(100)}\n~~~js\nxx\n\nyy\n~~~`;
+  const inputWithBlankLine = `${closedWithBlankLine}\ntrailing unneeded words`;
+  const blankLineLimit = closedWithBlankLine.length + 5;
+  const blankLineResult = extractor.truncateTextWithMeta(
+    inputWithBlankLine,
+    blankLineLimit,
+  );
+  assert.equal(blankLineResult.text, `${closedWithBlankLine}\n\n...`);
+  assert.equal(blankLineResult.truncatedLength, 122);
+
+  // Closed display math block containing internal blank lines is also preserved intact
+  const closedMath = `${"B".repeat(100)}\n$$\nx = 1\n\ny = 2\n$$`;
+  const mathResult = extractor.truncateTextWithMeta(
+    `${closedMath}\ntrailing prose`,
+    closedMath.length + 5,
+  );
+  assert.equal(mathResult.text, `${closedMath}\n\n...`);
 });
 
 test("warm text returns without reindexing", async () => {
