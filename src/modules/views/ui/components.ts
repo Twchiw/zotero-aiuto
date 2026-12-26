@@ -1,10 +1,9 @@
 /**
  * 通用 UI 组件库（macOS Sequoia 设计系统）
  *
- * - 统一组件导出函数（createStyledButton、createFormGroup、createInput、
- *   createTextarea、createSelect、createCheckbox、createSlider、createSectionTitle、
- *   createNotice、createCard、ButtonSize、CardType）。
- * - 新增标准现代组件（createButton、createToggleSwitch、createSegmentedControl、
+ * - 统一组件导出函数（createFormGroup、createInput、createTextarea、createSelect、
+ *   createSlider、createNotice）。
+ * - 标准现代组件（createButton、createToggleSwitch、createSegmentedControl、
  *   createInsetGroup、createSettingRow、createSearchInput、createSaveIndicator、
  *   createDisclosure、openModalSheet、openConfirmSheet）。
  */
@@ -70,11 +69,6 @@ function getOrCreateSelectPortal(
 function getDefaultDoc(doc?: Document): Document {
   return doc || Zotero.getMainWindow().document;
 }
-
-/**
- * 按钮尺寸配置
- */
-export type ButtonSize = "small" | "medium" | "large";
 
 export type ButtonVariant =
   "primary" | "secondary" | "subtle" | "danger" | "danger-outline";
@@ -145,75 +139,6 @@ export function createButton(options: ButtonOptions): HTMLButtonElement {
 
   if (options.onClick) {
     button.addEventListener("click", options.onClick);
-  }
-
-  return button;
-}
-
-/**
- * 将颜色值映射到语义按钮变体
- */
-function inferButtonVariant(color: string): ButtonVariant {
-  const normalized = (color || "").trim().toLowerCase();
-  if (
-    normalized === "#f44336" ||
-    normalized === "#e53935" ||
-    normalized === "#dc2626" ||
-    normalized === "#ef4444" ||
-    normalized === "#d32f2f" ||
-    normalized === "#ff3b30" ||
-    normalized === "#ff453a" ||
-    normalized === "#ff5722" ||
-    normalized === "#c62828" ||
-    normalized === "red"
-  ) {
-    return "danger";
-  }
-  if (
-    normalized === "#9e9e9e" ||
-    normalized === "#757575" ||
-    normalized === "#666" ||
-    normalized === "#666666" ||
-    normalized === "#6b7280" ||
-    normalized === "#999" ||
-    normalized === "#999999" ||
-    normalized === "#607d8b" ||
-    normalized === "#4b5563" ||
-    normalized === "gray" ||
-    normalized === "grey"
-  ) {
-    return "secondary";
-  }
-  return "primary";
-}
-
-/**
- * 创建带悬停效果的按钮
- */
-export function createStyledButton(
-  text: string,
-  color: string,
-  size: ButtonSize = "medium",
-  targetDoc?: Document,
-): HTMLButtonElement {
-  const doc = getDefaultDoc(targetDoc);
-  const sizeClass =
-    size === "small"
-      ? "ai-btn--sm"
-      : size === "large"
-        ? "ai-btn--lg"
-        : "ai-btn--md";
-  const variant = inferButtonVariant(color);
-
-  const button = createHtmlElement(doc, "button", {
-    className: `ai-btn ai-btn--${variant} ${sizeClass}`,
-    attributes: { type: "button" },
-  });
-
-  if (/<[a-z][\s\S]*>/i.test(text)) {
-    button.innerHTML = text;
-  } else {
-    button.textContent = text;
   }
 
   return button;
@@ -829,41 +754,6 @@ export function createToggleSwitch(
 }
 
 /**
- * 创建复选框，保留 #setting-${id} 原生 checkbox 并使用 ToggleSwitch 视觉渲染
- */
-export function createCheckbox(
-  id: string,
-  checked: boolean,
-  targetDoc?: Document,
-): HTMLElement {
-  const doc = getDefaultDoc(targetDoc);
-  const labelText = () =>
-    toggle.input.checked
-      ? getString("endpoint-enabled")
-      : getString("endpoint-disabled");
-
-  const toggle = createToggleSwitch({
-    id: `setting-${id}`,
-    checked,
-    label: checked
-      ? getString("endpoint-enabled")
-      : getString("endpoint-disabled"),
-    doc,
-  });
-
-  const labelEl = toggle.querySelector(
-    ".ai-toggle__label",
-  ) as HTMLElement | null;
-  toggle.input.addEventListener("change", () => {
-    if (labelEl) {
-      labelEl.textContent = labelText();
-    }
-  });
-
-  return toggle;
-}
-
-/**
  * 创建滑块和数值显示
  */
 export function createSlider(
@@ -904,22 +794,6 @@ export function createSlider(
   return container;
 }
 
-/** 创建分节标题 */
-export function createSectionTitle(
-  text: string,
-  targetDoc?: Document,
-): HTMLElement {
-  const doc = getDefaultDoc(targetDoc);
-  return createHtmlElement(doc, "h3", {
-    className: "ai-group__title",
-    textContent: text,
-    styles: {
-      marginTop: "12px",
-      marginBottom: "8px",
-    },
-  });
-}
-
 /** 信息条，支持暗黑模式 */
 export function createNotice(
   html: string,
@@ -952,97 +826,6 @@ export function createNotice(
     attributes: { role: type === "error" ? "alert" : "status" },
     children: [iconWrap, body],
   });
-}
-
-/** 卡片类型 */
-export type CardType = "stat" | "activity" | "generic";
-
-interface CardOptions {
-  accentColor?: string;
-  icon?: string;
-  value?: string;
-  extra?: HTMLElement | string;
-  classes?: string[];
-}
-
-/**
- * 创建统一卡片组件
- */
-export function createCard(
-  type: CardType,
-  title: string,
-  content?: string | HTMLElement,
-  opts: CardOptions = {},
-  targetDoc?: Document,
-): HTMLElement {
-  const doc = getDefaultDoc(targetDoc);
-  const card = createHtmlElement(doc, "div", {
-    className: `ai-card ai-card--${type}`,
-  });
-  if (opts.classes) {
-    card.classList.add(...opts.classes);
-  }
-  if (opts.accentColor) {
-    card.style.setProperty("--ai-card-accent", opts.accentColor);
-    card.classList.add("ai-card--accented");
-  }
-
-  const header = createHtmlElement(doc, "div", {
-    className: "ai-card__header",
-  });
-  const titleEl = createHtmlElement(doc, "div", {
-    className: "ai-card__title",
-    textContent: title,
-  });
-  header.appendChild(titleEl);
-
-  if (opts.extra) {
-    if (typeof opts.extra === "string") {
-      const wrap = createHtmlElement(doc, "div");
-      wrap.innerHTML = opts.extra;
-      header.appendChild(wrap);
-    } else {
-      header.appendChild(opts.extra);
-    }
-  }
-
-  const body = createHtmlElement(doc, "div", {
-    className: "ai-card__body",
-  });
-
-  if (type === "stat") {
-    const valueEl = createHtmlElement(doc, "div", {
-      className: "ai-card__value stat-value",
-      textContent: opts.value || "-",
-    });
-    body.appendChild(valueEl);
-  } else if (content) {
-    if (typeof content === "string") {
-      body.appendChild(createHtmlElement(doc, "div", { textContent: content }));
-    } else {
-      body.appendChild(content);
-    }
-  }
-
-  if (opts.icon) {
-    body.appendChild(
-      createHtmlElement(doc, "div", {
-        className: "ai-card__icon",
-        textContent: opts.icon,
-      }),
-    );
-  }
-
-  card.append(header, body);
-
-  (card as HTMLElement & { setValue?: (val: string) => void }).setValue = (
-    val: string,
-  ) => {
-    const v = card.querySelector(".ai-card__value");
-    if (v) v.textContent = val;
-  };
-
-  return card;
 }
 
 /* =====================================================================

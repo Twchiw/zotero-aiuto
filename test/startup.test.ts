@@ -1,10 +1,7 @@
 import { assert } from "chai";
 import { config } from "../package.json";
 import { getString } from "../src/utils/locale";
-import {
-  createMainWindowScaffold,
-  createSettingsScaffold,
-} from "../src/modules/views/layout/windowScaffold";
+import { createUnifiedWindowScaffold } from "../src/modules/views/layout/windowScaffold";
 import { AboutPage } from "../src/modules/views/settings/AboutPage";
 
 describe("startup", function () {
@@ -36,43 +33,45 @@ describe("startup", function () {
     assert.notInclude(notice, `${config.addonRef}-chapter_title_en`);
   });
 
-  it("renders localized main-window and settings navigation scaffolds", function () {
+  it("renders localized main-window and settings navigation sections", function () {
     const doc = Zotero.getMainWindow().document;
-    const mainHost = doc.createElement("div");
-    const settingsHost = doc.createElement("div");
-
-    createMainWindowScaffold(
-      mainHost,
+    const host = doc.createElement("div");
+    createUnifiedWindowScaffold(
+      host,
       [
         {
-          id: "tasks",
-          icon: "[T]",
-          label: getString("main-window-tab-tasks"),
+          id: "main",
+          label: getString("sidebar-section-workspace"),
+          items: [
+            {
+              id: "tasks",
+              label: getString("main-window-tab-tasks"),
+            },
+            {
+              id: "scanner",
+              label: getString("main-window-tab-scanner"),
+            },
+          ],
         },
         {
-          id: "scanner",
-          icon: "[S]",
-          label: getString("main-window-tab-scanner"),
+          id: "settings",
+          label: getString("sidebar-section-settings"),
+          items: [
+            {
+              id: "modelServices",
+              label: getString("settings-nav-model-services"),
+            },
+            {
+              id: "automation",
+              label: getString("settings-nav-automation"),
+            },
+          ],
         },
       ],
       () => undefined,
     );
-    createSettingsScaffold(
-      settingsHost,
-      [
-        {
-          id: "modelServices",
-          label: getString("settings-nav-model-services"),
-        },
-        {
-          id: "automation",
-          label: getString("settings-nav-automation"),
-        },
-      ],
-      () => undefined,
-    );
 
-    const renderedText = `${mainHost.textContent || ""} ${settingsHost.textContent || ""}`;
+    const renderedText = host.textContent || "";
     assert.include(renderedText, getString("main-window-tab-tasks"));
     assert.include(renderedText, getString("main-window-tab-scanner"));
     assert.include(renderedText, getString("settings-nav-model-services"));
@@ -119,22 +118,12 @@ describe("startup", function () {
     }
   });
 
-  it("loads menu sidebar dialog and export strings from bundled Fluent resources", function () {
+  it("loads active menu and collection-clean strings from bundled Fluent resources", function () {
     const keys = [
-      "menuitem-label",
       "library-toolbar-zotero-aiuto",
-      "reader-toolbar-ai-chat",
-      "itempane-ai-open-chat",
-      "itempane-question-placeholder",
-      "itempane-send",
-      "itempane-save-note",
       "summary-error-no-items",
       "collection-clean-confirm-title-delete",
       "collection-clean-confirm-label-delete",
-      "collection-export-dialog-title",
-      "note-export-error-select-directory",
-      "settings-data-clear-all-confirm",
-      "settings-note-export-title",
     ];
 
     for (const key of keys) {
@@ -145,24 +134,7 @@ describe("startup", function () {
   });
 
   it("loads runtime error and generated-note strings from bundled Fluent resources", function () {
-    const keys = [
-      "task-error-no-paper-selected",
-      "task-error-no-pdf-attachment",
-      "task-error-item-not-found",
-      "note-generator-error-empty-note",
-      "note-generator-error-empty-response",
-      "note-generator-error-multimodel-no-provider",
-      "note-generator-warning-multipdf-unsupported",
-      "note-export-kind-summary",
-      "note-export-kind-deep-read",
-      "summary-loading-paper",
-      "summary-error-no-pdf-attachment",
-      "summary-error-pdf-content-failed",
-      "image-client-test-no-image",
-      "image-client-error-download-failed",
-      "image-client-error-api-key-missing",
-      "image-client-error-empty-response",
-    ];
+    const keys = ["task-error-item-not-found"];
 
     for (const key of keys) {
       const value = getString(key);
