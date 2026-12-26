@@ -2670,6 +2670,410 @@ describe("end-to-end cross-template pipeline integration", function () {
             expect(req.body).to.not.include("ULTRA_PRIVATE_NOTE_TEXT");
           }
         }
+
+        // Case I (Wave 11 P0-1): Shared baseItemSnapshot created by explicit-A must NOT leak restricted A note to global G on failover
+        {
+          const restrictedNoteHtml = [
+            `<!-- zab:template-plan:${encodeURIComponent(
+              JSON.stringify({
+                templateId: "tpl-origin",
+                stepId: "ch",
+                chapters: [
+                  { id: "c1", chapter_title_zh: "章1", chapter_title_en: "C1" },
+                ],
+                restrictedEndpointId: "ep-a",
+              }),
+            )} -->`,
+            "<h1>Restricted Skeleton</h1>",
+            "<p>ULTRA_PRIVATE_NOTE_TEXT</p>",
+          ].join("\n");
+          const restrictedNote = {
+            id: 814,
+            deleted: false,
+            getNote: () => restrictedNoteHtml,
+            getTags: () => [],
+          };
+          const itemSharedSnap = {
+            ...item,
+            id: 224,
+            key: "ITEM224",
+            getField: (f: string) =>
+              f === "title" ? "Shared Snap Restricted Paper" : "",
+            getNotes: () => [814],
+          } as unknown as Zotero.Item;
+          zot.Items = {
+            get: (id: number) =>
+              id === 224
+                ? itemSharedSnap
+                : id === 814
+                  ? restrictedNote
+                  : undefined,
+            getAsync: async (id: number) =>
+              id === 224 ? itemSharedSnap : id === 814 ? restrictedNote : null,
+          };
+
+          for (const withFulltext of [false, true]) {
+            setPref("taskQueue", "[]");
+            setPref("maxRetries", "1");
+            setPref("maxApiSwitchCount", "2");
+            setPref("llmRoutingStrategy", "priority");
+
+            const recorded: Array<{ url: string; body: string }> = [];
+            let epACalls = 0;
+            zot.HTTP = {
+              request: async (
+                _method: string,
+                url: string,
+                opts: { body?: string },
+              ) => {
+                const body = String(opts?.body || "");
+                recorded.push({ url, body });
+                if (url.includes("ep-a.example")) {
+                  epACalls += 1;
+                  if (epACalls === 1) {
+                    return {
+                      status: 200,
+                      response: JSON.stringify({
+                        choices: [
+                          {
+                            message: { content: "ok-a" },
+                            finish_reason: "stop",
+                          },
+                        ],
+                      }),
+                    };
+                  }
+                  throw Object.assign(new Error("HTTP 401: A down for G"), {
+                    status: 401,
+                    xmlhttp: { status: 401, responseText: "unauthorized" },
+                  });
+                }
+                return {
+                  status: 200,
+                  response: JSON.stringify({
+                    choices: [
+                      { message: { content: "ok-b" }, finish_reason: "stop" },
+                    ],
+                  }),
+                };
+              },
+            };
+
+            const sharedNoteInputs = {
+              metadataAndAbstract: true,
+              itemFields: [],
+              extraKeys: [],
+              existingNotes: {
+                enabled: true,
+                titlePattern: "Restricted Skeleton",
+                matchMode: "template" as const,
+              },
+              itemTags: false,
+              libraryAllTags: false,
+              libraryAllCollections: false,
+              attachmentFulltext: withFulltext,
+            };
+            const tplEA: ProcessingTemplate = {
+              id: `tpl-w11-p01-ea-${withFulltext}`,
+              name: "EA",
+              enabled: true,
+              endpointId: "ep-a",
+              inputs: sharedNoteInputs,
+              skipRules: { enabled: false, logic: "OR", conditions: [] },
+              steps: [
+                {
+                  id: "s1",
+                  name: "S1",
+                  mode: "single",
+                  includeInMergedOutput: true,
+                  promptTemplate: "EA_STEP {{existingNotes}}",
+                },
+              ],
+              finalActions: [],
+            };
+            const tplG: ProcessingTemplate = {
+              id: `tpl-w11-p01-g-${withFulltext}`,
+              name: "G",
+              enabled: true,
+              inputs: sharedNoteInputs,
+              skipRules: { enabled: false, logic: "OR", conditions: [] },
+              steps: [
+                {
+                  id: "s1",
+                  name: "S1",
+                  mode: "single",
+                  includeInMergedOutput: true,
+                  promptTemplate: "G_STEP {{existingNotes}}",
+                },
+              ],
+              finalActions: [],
+            };
+            TemplateStore.saveTemplate(tplEA);
+            TemplateStore.saveTemplate(tplG);
+
+            const QueueCtor =
+              TaskQueueManager as unknown as new () => TaskQueueManager & {
+                isRunning: boolean;
+                executeNextBatch(): Promise<void>;
+              };
+            const manager = new QueueCtor();
+            manager.start = () => {
+              manager.isRunning = true;
+            };
+            const [idEA, idG] = await manager.addTemplatePipeline(
+              itemSharedSnap,
+              [{ templateId: tplEA.id }, { templateId: tplG.id }],
+              { pipelineRunId: `w11-p01-${withFulltext}` },
+            );
+            manager.stop();
+            await manager.executeNextBatch();
+            await manager.executeNextBatch();
+
+            expect(manager.getTask(idEA)?.status).to.equal(
+              TaskStatus.COMPLETED,
+            );
+            expect(manager.getTask(idG)?.status).to.equal(TaskStatus.COMPLETED);
+
+            const eaReq = recorded.find((r) => r.body.includes("EA_STEP"));
+            const gReqs = recorded.filter((r) => r.body.includes("G_STEP"));
+            expect(eaReq?.body).to.include("ULTRA_PRIVATE_NOTE_TEXT");
+            expect(gReqs).to.have.lengthOf(2);
+            for (const req of gReqs) {
+              expect(req.body).to.not.include("ULTRA_PRIVATE_NOTE_TEXT");
+            }
+          }
+        }
+
+        // Case J (Wave 11 P0-2): Derivative skeleton created after explicit-A reads restricted note must inherit restrictedEndpointId
+        {
+          setPref("taskQueue", "[]");
+          setPref("maxRetries", "1");
+          setPref("maxApiSwitchCount", "2");
+          setPref("llmRoutingStrategy", "priority");
+          createdSlotNotes.length = 0;
+
+          const sourceRestrictedHtml = [
+            `<!-- zab:template-plan:${encodeURIComponent(
+              JSON.stringify({
+                templateId: "tpl-src",
+                stepId: "ch",
+                chapters: [
+                  {
+                    id: "c1",
+                    chapter_title_zh: "源章",
+                    chapter_title_en: "S1",
+                  },
+                ],
+                restrictedEndpointId: "ep-a",
+              }),
+            )} -->`,
+            "<h1>Source Restricted</h1>",
+            "<p>ULTRA_PRIVATE_NOTE_TEXT</p>",
+          ].join("\n");
+          const sourceRestrictedNote = {
+            id: 815,
+            deleted: false,
+            getNote: () => sourceRestrictedHtml,
+            getTags: () => [],
+          };
+          const itemDeriv = {
+            ...item,
+            id: 225,
+            key: "ITEM225",
+            getField: (f: string) => (f === "title" ? "Derivative Paper" : ""),
+            getNotes: () => [815, ...createdSlotNotes.map((n) => n.id)],
+          } as unknown as Zotero.Item;
+          zot.Items = {
+            get: (id: number) =>
+              id === 225
+                ? itemDeriv
+                : id === 815
+                  ? sourceRestrictedNote
+                  : createdSlotNotes.find((n) => n.id === id),
+            getAsync: async (id: number) =>
+              id === 225
+                ? itemDeriv
+                : id === 815
+                  ? sourceRestrictedNote
+                  : createdSlotNotes.find((n) => n.id === id) || null,
+          };
+
+          const recorded: Array<{ url: string; body: string }> = [];
+          let epACalls = 0;
+          zot.HTTP = {
+            request: async (
+              _method: string,
+              url: string,
+              opts: { body?: string },
+            ) => {
+              const body = String(opts?.body || "");
+              recorded.push({ url, body });
+              if (url.includes("ep-a.example")) {
+                epACalls += 1;
+                if (epACalls === 1) {
+                  return {
+                    status: 200,
+                    response: JSON.stringify({
+                      choices: [
+                        {
+                          message: {
+                            content: JSON.stringify({
+                              chapters: [
+                                {
+                                  id: "c1",
+                                  chapter_title_zh: "章1",
+                                  chapter_title_en: "C1",
+                                },
+                                {
+                                  id: "c2",
+                                  chapter_title_zh: "章2",
+                                  chapter_title_en: "C2",
+                                },
+                              ],
+                            }),
+                          },
+                          finish_reason: "stop",
+                        },
+                      ],
+                    }),
+                  };
+                }
+                if (epACalls === 2) {
+                  return {
+                    status: 200,
+                    response: JSON.stringify({
+                      choices: [
+                        {
+                          message: {
+                            content: "Echoing ULTRA_PRIVATE_NOTE_TEXT",
+                          },
+                          finish_reason: "stop",
+                        },
+                      ],
+                    }),
+                  };
+                }
+                throw Object.assign(new Error("HTTP 401: A down"), {
+                  status: 401,
+                  xmlhttp: { status: 401, responseText: "unauthorized" },
+                });
+              }
+              const text =
+                body.includes("JSON") || body.includes("chapters")
+                  ? JSON.stringify({
+                      chapters: [
+                        {
+                          id: "c1",
+                          chapter_title_zh: "干净章",
+                          chapter_title_en: "Clean",
+                        },
+                      ],
+                    })
+                  : "clean-b";
+              return {
+                status: 200,
+                response: JSON.stringify({
+                  choices: [
+                    { message: { content: text }, finish_reason: "stop" },
+                  ],
+                }),
+              };
+            },
+          };
+
+          const tplDeriv: ProcessingTemplate = {
+            id: "tpl-w11-p02-deriv",
+            name: "Deriv Deep",
+            enabled: true,
+            endpointId: "ep-a",
+            inputs: {
+              metadataAndAbstract: true,
+              itemFields: [],
+              extraKeys: [],
+              existingNotes: {
+                enabled: true,
+                titlePattern: "Source Restricted",
+                matchMode: "template",
+              },
+              itemTags: false,
+              libraryAllTags: false,
+              libraryAllCollections: false,
+              attachmentFulltext: false,
+            },
+            skipRules: { enabled: false, logic: "OR", conditions: [] },
+            steps: [
+              {
+                id: "ch",
+                name: "Chapters",
+                mode: "chapter_loop",
+                includeInMergedOutput: true,
+                promptTemplate: "Read {{chapter_title_zh}} {{existingNotes}}",
+                chapterConfig: {
+                  maxChapters: 6,
+                  contextPolicy: "full_history",
+                },
+              },
+            ],
+            finalActions: [
+              {
+                type: "writeNote",
+                titleTemplate: "[衍生精读] {{title}}",
+                writeMode: "overwrite",
+                contentSource: "merged",
+                enableSlotResume: true,
+              },
+            ],
+          };
+          TemplateStore.saveTemplate(tplDeriv);
+
+          const QueueCtor =
+            TaskQueueManager as unknown as new () => TaskQueueManager & {
+              isRunning: boolean;
+              executeNextBatch(): Promise<void>;
+            };
+          const manager = new QueueCtor();
+          manager.start = () => {
+            manager.isRunning = true;
+          };
+          const [derivTaskId] = await manager.addTemplatePipeline(
+            itemDeriv,
+            [{ templateId: tplDeriv.id }],
+            { pipelineRunId: "w11-p02-deriv-run" },
+          );
+          manager.stop();
+          await manager.executeNextBatch();
+
+          expect(manager.getTask(derivTaskId)?.status).to.equal(
+            TaskStatus.FAILED,
+          );
+          expect(createdSlotNotes).to.have.lengthOf(1);
+          expect(createdSlotNotes[0].html).to.include("restrictedEndpointId");
+
+          // Re-bind to ep-b AND disable existingNotes -> retryTask() must drop tainted skeleton and never send Ch1 history to B
+          TemplateStore.saveTemplate({
+            ...tplDeriv,
+            endpointId: "ep-b",
+            inputs: {
+              ...tplDeriv.inputs,
+              existingNotes: { enabled: false },
+            },
+          });
+          const beforeRetry = recorded.length;
+          await manager.retryTask(derivTaskId);
+          manager.stop();
+          await manager.executeNextBatch();
+
+          expect(manager.getTask(derivTaskId)?.status).to.equal(
+            TaskStatus.COMPLETED,
+          );
+          const toB = recorded
+            .slice(beforeRetry)
+            .filter((r) => r.url.includes("ep-b.example"));
+          expect(toB.length).to.be.greaterThan(0);
+          for (const req of toB) {
+            expect(req.body).to.not.include("ULTRA_PRIVATE_NOTE_TEXT");
+          }
+        }
       } finally {
         zot.Item = origItemCtor;
       }

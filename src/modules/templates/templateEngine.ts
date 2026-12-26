@@ -753,12 +753,12 @@ async function readMatchingExistingNotes(
   template: ProcessingTemplate,
   context: TemplateContextSnapshot,
   allowedRestrictedEndpointId?: string,
-): Promise<string> {
+): Promise<{ text: string; consumedRestrictedEndpointId?: string }> {
   const cfg = template.inputs.existingNotes;
-  if (!cfg?.enabled) return "";
+  if (!cfg?.enabled) return { text: "" };
 
   const noteIDs: number[] = item.getNotes?.() || [];
-  if (!noteIDs.length) return "";
+  if (!noteIDs.length) return { text: "" };
 
   const rawPattern = (cfg.titlePattern || "").trim();
   const matchMode = cfg.matchMode || "template";
@@ -771,7 +771,7 @@ async function readMatchingExistingNotes(
       try {
         regex = new RegExp(rawPattern, "i");
       } catch {
-        return "";
+        return { text: "" };
       }
     } else {
       expectedTitle = renderTemplateString(rawPattern, context)
@@ -779,12 +779,13 @@ async function readMatchingExistingNotes(
         .toLowerCase();
       // 非空标题模板渲染为空（如缺失 {{doi}}）时视为无匹配，避免退化为读取全部笔记
       if (!expectedTitle) {
-        return "";
+        return { text: "" };
       }
     }
   }
 
   const normalizedAllowedEndpoint = (allowedRestrictedEndpointId || "").trim();
+  let consumedRestrictedEndpointId: string | undefined;
   const blocks: string[] = [];
   for (const nid of noteIDs) {
     const note = await Zotero.Items.getAsync(nid);
@@ -819,14 +820,19 @@ async function readMatchingExistingNotes(
       .replace(/\n{3,}/g, "\n\n")
       .trim();
     if (plainText) {
+      if (noteRestrictedEndpointId) {
+        consumedRestrictedEndpointId = noteRestrictedEndpointId;
+      }
       blocks.push(title ? `### ${title}\n${plainText}` : plainText);
     }
   }
 
   const combined = blocks.join("\n\n").trim();
-  return combined.length > maxChars
-    ? `${combined.slice(0, maxChars)}\n...`
-    : combined;
+  const text =
+    combined.length > maxChars
+      ? `${combined.slice(0, maxChars)}\n...`
+      : combined;
+  return { text, consumedRestrictedEndpointId };
 }
 
 function normalizeTagPrefixesKey(prefixes: readonly string[]): string {
@@ -921,6 +927,7 @@ export async function buildTemplateContextSnapshot(
       excludedCollectionIds?: number[];
     };
     allowedRestrictedEndpointId?: string;
+    onRestrictedNoteConsumed?: (endpointId: string) => void;
   } = {},
 ): Promise<TemplateContextSnapshot> {
   const inputs = options.inputsOverride || template.inputs;
@@ -1018,12 +1025,18 @@ export async function buildTemplateContextSnapshot(
       options.allowedRestrictedEndpointId !== undefined
         ? options.allowedRestrictedEndpointId
         : template.endpointId?.trim() || "";
-    snapshot.existingNotes = await readMatchingExistingNotes(
+    const notesResult = await readMatchingExistingNotes(
       item,
       effectiveTemplate,
       snapshot,
       allowedRestrictedEndpointId,
     );
+    snapshot.existingNotes = notesResult.text;
+    if (notesResult.consumedRestrictedEndpointId) {
+      options.onRestrictedNoteConsumed?.(
+        notesResult.consumedRestrictedEndpointId,
+      );
+    }
   }
 
   return snapshot;
@@ -1843,10 +1856,16 @@ export async function executeTemplate(
   });
 
   // 1. 构建按需上下文快照（此时不读取 PDF 附件）
+  let consumedRestrictedNoteEndpointId: string | undefined;
   const contextSnapshot = await buildTemplateContextSnapshot(
     template,
     parentItem,
-    { date: options.date },
+    {
+      date: options.date,
+      onRestrictedNoteConsumed: (epId) => {
+        consumedRestrictedNoteEndpointId = epId;
+      },
+    },
   );
 
   // 2. 逐章断点续跑优先于跳过规则
@@ -1953,6 +1972,9 @@ export async function executeTemplate(
     session.requiresPinnedIsolation = false;
     session.consumedPinnedPeerContext = true;
     session.consumedPinnedEndpointId = persistedRestrictedEndpointId;
+  } else if (consumedRestrictedNoteEndpointId) {
+    // 显式绑定模板通过 existingNotes 合法消费受限骨架后，将来源端点限制传播至本会话与后续衍生骨架
+    session.consumedPinnedEndpointId = consumedRestrictedNoteEndpointId;
   }
 
   // 5. 在勾选 attachmentFulltext 或共享全文流水线时提取附件（两层内存缓存：原始文档 + 构建结果）
@@ -2080,7 +2102,11 @@ export async function executeTemplate(
       (pipelineContext?.sameEndpointTemplateCount ?? 0) >= 2);
   if (pipelineContext && isSharedGroup && !baseItemSnapshot) {
     const sharedInputs = pipelineContext.sharedInputs || template.inputs;
+    // 共享基准快照始终排除带端点限制的笔记（allowedRestrictedEndpointId: ""），
+    // 允许读取的显式绑定模板会自动通过自身 contextSnapshot 在第 3 层 <ItemUpdates> 补充受限内容，
+    // 防止同组全局模板复用基准快照并在故障切换时泄露受限笔记。
     baseItemSnapshot =
+      !consumedRestrictedNoteEndpointId &&
       areTemplateInputsEqual(sharedInputs, template.inputs) &&
       !pipelineContext.sharedExcludeTagPrefixes &&
       !pipelineContext.sharedCollectionFilter
@@ -2091,9 +2117,7 @@ export async function executeTemplate(
             excludeTagPrefixesOverride:
               pipelineContext.sharedExcludeTagPrefixes,
             collectionFilterOverride: pipelineContext.sharedCollectionFilter,
-            allowedRestrictedEndpointId: session.fixedByTemplate
-              ? session.endpointId || ""
-              : "",
+            allowedRestrictedEndpointId: "",
           });
     pipelineContext.baseItemSnapshot = baseItemSnapshot;
   }
