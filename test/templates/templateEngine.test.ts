@@ -21,7 +21,6 @@ import {
   isStructuredOutputUnsupportedError,
 } from "../../src/modules/templates/chapterPlanner";
 import { INCOMPLETE_NOTE_TAG } from "../../src/modules/aiNoteClassifier";
-import { DEEP_READ_PLAN_META_PREFIX } from "../../src/modules/deepReadEngine";
 import { buildBuiltinMetadataExtractTemplate } from "../../src/modules/templates/builtinTemplates";
 import { buildEmptyContextSnapshot } from "../../src/modules/templates/templateRenderer";
 import { getTemplateNoteTag } from "../../src/modules/templates/types";
@@ -1790,7 +1789,7 @@ describe("templateEngine", function () {
         {
           type: "writeNote",
           titleTemplate: "[精读] {{title}}",
-          noteTags: ["AI-DeepRead"],
+          noteTags: ["Custom-DeepRead"],
           writeMode: "overwrite",
           contentSource: "merged",
           enableSlotResume: true,
@@ -1897,7 +1896,7 @@ describe("templateEngine", function () {
     expect(planIdx).to.be.lessThan(headingIdx);
     expect(headingIdx).to.be.lessThan(sourceIdx);
     expect(note.tags.map((t) => t.tag)).to.not.include(INCOMPLETE_NOTE_TAG);
-    expect(note.tags.map((t) => t.tag)).to.include("AI-DeepRead");
+    expect(note.tags.map((t) => t.tag)).to.include("Custom-DeepRead");
     expect(resumedRes.actionResults[0]).to.include({
       type: "writeNote",
       status: "completed",
@@ -1905,49 +1904,45 @@ describe("templateEngine", function () {
     });
   });
 
-  it("resumes legacy user notes with old title_zh/title_en metadata in both template-plan and deep-read-plan comments", async function () {
-    const legacyTemplateMeta = buildTemplatePlanMetadataComment({
-      templateId: "tpl-legacy",
+  it("parses only zab:template-plan metadata with chapter_title_zh/chapter_title_en fields", async function () {
+    const templateMeta = buildTemplatePlanMetadataComment({
+      templateId: "tpl-current",
       stepId: "ch",
       chapters: [
         { id: "ch1", chapter_title_zh: "引言", chapter_title_en: "Intro" },
       ],
     });
-    const oldPayloadHtml = `<!-- zab:template-plan:${encodeURIComponent(
+    const oldFieldPayloadHtml = `<!-- zab:template-plan:${encodeURIComponent(
       JSON.stringify({
         templateId: "tpl-legacy",
         stepId: "ch",
         chapters: [{ id: "ch1", title_zh: "旧引言", title_en: "Old Intro" }],
       }),
     )} -->`;
-    const oldDeepReadHtml = `<!-- ${DEEP_READ_PLAN_META_PREFIX}:${encodeURIComponent(
+    const oldDeepReadHtml = `<!-- zab:deep-read-plan:${encodeURIComponent(
       JSON.stringify({
         templateId: "default-v2",
-        chapters: [{ id: "ch1", title_zh: "老章节", title_en: "Old Chapter" }],
+        chapters: [
+          {
+            id: "ch1",
+            chapter_title_zh: "老章节",
+            chapter_title_en: "Old Chapter",
+          },
+        ],
       }),
     )} -->`;
 
     expect(
-      extractTemplatePlanMetadata(legacyTemplateMeta)?.chapters[0],
+      extractTemplatePlanMetadata(templateMeta)?.chapters[0],
     ).to.deep.equal({
       id: "ch1",
       chapter_title_zh: "引言",
       chapter_title_en: "Intro",
     });
     expect(
-      extractTemplatePlanMetadata(oldPayloadHtml)?.chapters[0],
-    ).to.deep.equal({
-      id: "ch1",
-      chapter_title_zh: "旧引言",
-      chapter_title_en: "Old Intro",
-    });
-    expect(
-      extractTemplatePlanMetadata(oldDeepReadHtml)?.chapters[0],
-    ).to.deep.equal({
-      id: "ch1",
-      chapter_title_zh: "老章节",
-      chapter_title_en: "Old Chapter",
-    });
+      extractTemplatePlanMetadata(oldFieldPayloadHtml)?.chapters,
+    ).to.deep.equal([]);
+    expect(extractTemplatePlanMetadata(oldDeepReadHtml)).to.equal(null);
   });
 
   it("enforces strict OpenAI JSON schema parity for both heading-tree and full-text planning", function () {
@@ -2419,7 +2414,7 @@ describe("templateEngine", function () {
     });
   });
 
-  it("resumes legacy v2 zab:deep-read-plan notes by matching chapter_ch* slot ids without duplicating slots", async function () {
+  it("resumes zab:template-plan notes by matching chapter_ch* slot ids without duplicating slots", async function () {
     ContentExtractor.extractAnalyzableContentFromItem = async () => ({
       content: "Paper text",
       isBase64: false,
@@ -2428,23 +2423,27 @@ describe("templateEngine", function () {
     });
 
     const paper = env.createPaperItem({});
-    const legacyPlanComment = `<!-- ${DEEP_READ_PLAN_META_PREFIX}:${encodeURIComponent(
-      JSON.stringify({
-        templateId: "tpl-legacy-resume",
-        chapters: [
-          { id: "ch1", title_zh: "旧引言", title_en: "Old Intro" },
-          { id: "ch2", title_zh: "旧方法", title_en: "Old Method" },
-        ],
-      }),
-    )} -->`;
+    const planComment = buildTemplatePlanMetadataComment({
+      templateId: "tpl-legacy-resume",
+      stepId: "chapter_reading",
+      chapters: [
+        {
+          id: "ch1",
+          chapter_title_zh: "旧引言",
+          chapter_title_en: "Old Intro",
+        },
+        {
+          id: "ch2",
+          chapter_title_zh: "旧方法",
+          chapter_title_en: "Old Method",
+        },
+      ],
+    });
     const baseSkeleton = fillDeepReadSlot(
-      appendTemplateSlotsToNoteHtml(
-        `${legacyPlanComment}\n<h1>[精读] Paper</h1>`,
-        [
-          { id: "chapter_ch1", title: "1. 旧引言", headingLevel: 2 },
-          { id: "chapter_ch2", title: "2. 旧方法", headingLevel: 2 },
-        ],
-      ),
+      appendTemplateSlotsToNoteHtml(`${planComment}\n<h1>[精读] Paper</h1>`, [
+        { id: "chapter_ch1", title: "1. 旧引言", headingLevel: 2 },
+        { id: "chapter_ch2", title: "2. 旧方法", headingLevel: 2 },
+      ]),
       "chapter_ch1",
       "Done chapter 1 body.",
       "1. 旧引言",

@@ -28,7 +28,6 @@ export interface AppendTemplateSlotItem {
 }
 
 export const DEEP_READ_SLOT_PREFIX = "zab:slot";
-export const DEEP_READ_PLAN_META_PREFIX = "zab:deep-read-plan";
 
 function normalizeHeadingLevel(level?: 2 | 3): 2 | 3 {
   return level === 3 ? 3 : 2;

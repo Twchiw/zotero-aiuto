@@ -17,7 +17,6 @@ import {
 import { AiNoteService } from "../aiNoteService";
 import {
   appendTemplateSlotsToNoteHtml,
-  DEEP_READ_PLAN_META_PREFIX,
   DEEP_READ_SLOT_PREFIX,
   fillDeepReadSlot,
   getDeepReadSlotStatus,
@@ -92,7 +91,7 @@ function stripLeadingDuplicateTitle(markdown: string, title: string): string {
 }
 
 /**
- * 将新/旧章节条目规范化为新版 ChapterInfo（兼容既有用户旧笔记中的 title_zh / title_en）。
+ * 将章节条目规范化为 ChapterInfo（仅读取 chapter_title_zh / chapter_title_en）。
  */
 function normalizePlanChapterEntry(
   raw: unknown,
@@ -101,17 +100,9 @@ function normalizePlanChapterEntry(
   if (!raw || typeof raw !== "object") return null;
   const entry = raw as Record<string, unknown>;
   const rawZh =
-    typeof entry.chapter_title_zh === "string"
-      ? entry.chapter_title_zh
-      : typeof entry.title_zh === "string"
-        ? entry.title_zh
-        : "";
+    typeof entry.chapter_title_zh === "string" ? entry.chapter_title_zh : "";
   const rawEn =
-    typeof entry.chapter_title_en === "string"
-      ? entry.chapter_title_en
-      : typeof entry.title_en === "string"
-        ? entry.title_en
-        : "";
+    typeof entry.chapter_title_en === "string" ? entry.chapter_title_en : "";
   const titleZh = rawZh.trim();
   const titleEn = rawEn.trim();
   if (!titleZh && !titleEn) return null;
@@ -266,9 +257,7 @@ export function upsertTemplatePlanMetadataComment(
 }
 
 /**
- * 纯函数：从笔记 HTML 读取模板章节规划元数据。
- * 兼容新版 `zab:template-plan`（chapter_title_zh/en + stepPlans）、
- * 旧版 `zab:template-plan`（title_zh/en）以及旧版 `zab:deep-read-plan`。
+ * 纯函数：从笔记 HTML 读取模板章节规划元数据（仅解析 `zab:template-plan`）。
  */
 export function extractTemplatePlanMetadata(
   noteHtml: string,
@@ -298,25 +287,6 @@ export function extractTemplatePlanMetadata(
           stepId: typeof parsed.stepId === "string" ? parsed.stepId : "",
           chapters: normalizePlanChapters(parsed.chapters),
           ...(Object.keys(stepPlans).length > 0 ? { stepPlans } : {}),
-        };
-      }
-    } catch {
-      return null;
-    }
-  }
-
-  const legacyMatch = html.match(
-    new RegExp(`<!-- ${DEEP_READ_PLAN_META_PREFIX}:([\\s\\S]*?) -->`),
-  );
-  if (legacyMatch?.[1]) {
-    try {
-      const parsed = JSON.parse(decodeURIComponent(legacyMatch[1]));
-      if (parsed && Array.isArray(parsed.chapters)) {
-        return {
-          templateId:
-            typeof parsed.templateId === "string" ? parsed.templateId : "",
-          stepId: "",
-          chapters: normalizePlanChapters(parsed.chapters),
         };
       }
     } catch {
