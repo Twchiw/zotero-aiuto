@@ -61,6 +61,8 @@ describe("analyzable content source support", function () {
       dateAdded: "2024-01-01T00:00:00Z",
       attachmentContentType: "",
       isAttachment: () => true,
+      isFileAttachment: () => true,
+      isEPUBAttachment: () => false,
       getField: () => "Older Snapshot",
       getFilePathAsync: async () => snapshotPath,
     } as unknown as Zotero.Item;
@@ -69,6 +71,8 @@ describe("analyzable content source support", function () {
       dateAdded: "2024-02-01T00:00:00Z",
       attachmentContentType: "text/html",
       isAttachment: () => true,
+      isFileAttachment: () => true,
+      isEPUBAttachment: () => false,
       getField: () => "Newer Snapshot",
       getFilePathAsync: async () => getTempPath("zotero-aiuto-newer.html"),
     } as unknown as Zotero.Item;
@@ -113,6 +117,8 @@ describe("analyzable content source support", function () {
       dateAdded: "2024-03-01T00:00:00Z",
       attachmentContentType: "application/pdf",
       isAttachment: () => true,
+      isFileAttachment: () => true,
+      isEPUBAttachment: () => false,
       getField: () => "PDF",
       getFilePathAsync: async () => getTempPath("paper.pdf"),
     } as unknown as Zotero.Item;

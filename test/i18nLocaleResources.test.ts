@@ -4,19 +4,21 @@ import { getString } from "../src/utils/locale";
 describe("i18n getString helper", function () {
   let previousAddon: any;
   let globalAddon: any;
+  let previousLocale: any;
 
   beforeEach(function () {
     previousAddon = (globalThis as any).addon;
     globalAddon = previousAddon || { data: {} };
     (globalThis as any).addon = globalAddon;
     globalAddon.data = globalAddon.data || {};
+    previousLocale = globalAddon.data.locale;
   });
 
   afterEach(function () {
     if (previousAddon) {
       (globalThis as any).addon = previousAddon;
       previousAddon.data = previousAddon.data || {};
-      previousAddon.data.locale = undefined;
+      previousAddon.data.locale = previousLocale;
     } else {
       delete globalAddon.data.locale;
     }

@@ -42,12 +42,15 @@ describe("end-to-end cross-template pipeline integration", function () {
   const globals = globalThis as unknown as Record<string, unknown>;
   let prevZotero: unknown;
   let prevAddon: unknown;
+  let prevZtoolkit: unknown;
   let originalGenerate: typeof LLMService.generate;
   let prefs: Map<string, unknown>;
 
   beforeEach(function () {
     prevZotero = globals.Zotero;
     prevAddon = globals.addon;
+    prevZtoolkit = globals.ztoolkit;
+    globals.ztoolkit = prevZtoolkit ?? { log() {} };
     originalGenerate = LLMService.generate;
     prefs = new Map([
       [`${config.prefsPrefix}.maxRetries`, "1"],
@@ -77,6 +80,11 @@ describe("end-to-end cross-template pipeline integration", function () {
     LLMService.generate = originalGenerate;
     globals.Zotero = prevZotero;
     globals.addon = prevAddon;
+    if (prevZtoolkit === undefined) {
+      delete globals.ztoolkit;
+    } else {
+      globals.ztoolkit = prevZtoolkit;
+    }
   });
 
   it("passes Extra custom key and note written by Template A into Template B for tagging and collection assignment", async function () {
@@ -822,7 +830,8 @@ describe("end-to-end cross-template pipeline integration", function () {
       manager.stop();
       await manager.executeNextBatch();
 
-      expect(manager.getTask(taskGlobalId)?.status).to.equal(
+      const taskGlobal = manager.getTask(taskGlobalId);
+      expect(taskGlobal?.status, taskGlobal?.error || "").to.equal(
         TaskStatus.COMPLETED,
       );
       const sentToA = recordedHttp.filter((r) =>
@@ -1114,8 +1123,14 @@ describe("end-to-end cross-template pipeline integration", function () {
       await manager.executeNextBatch();
       await manager.executeNextBatch();
 
-      expect(manager.getTask(taskG1Id)?.status).to.equal(TaskStatus.COMPLETED);
-      expect(manager.getTask(taskG2Id)?.status).to.equal(TaskStatus.COMPLETED);
+      const taskG1 = manager.getTask(taskG1Id);
+      const taskG2 = manager.getTask(taskG2Id);
+      expect(taskG1?.status, taskG1?.error || "").to.equal(
+        TaskStatus.COMPLETED,
+      );
+      expect(taskG2?.status, taskG2?.error || "").to.equal(
+        TaskStatus.COMPLETED,
+      );
 
       const sentToA = recordedHttp.filter((r) =>
         r.url.includes("ep-a.example"),
@@ -1441,7 +1456,8 @@ describe("end-to-end cross-template pipeline integration", function () {
           manager.stop();
           await manager.executeNextBatch();
 
-          expect(manager.getTask(planTaskId)?.status).to.equal(
+          const planTask = manager.getTask(planTaskId);
+          expect(planTask?.status, planTask?.error || "").to.equal(
             TaskStatus.COMPLETED,
           );
           const toA = recorded.filter((r) => r.url.includes("ep-a.example"));

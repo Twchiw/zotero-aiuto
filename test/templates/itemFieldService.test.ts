@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { getString } from "../../src/utils/locale";
 import {
   clearLibraryExtraKeysCache,
   collectExtraKeysFromTexts,
@@ -491,7 +492,11 @@ describe("itemFieldService", function () {
     }
     expect(arrayErr).to.not.equal(null);
     expect(arrayErr?.name).to.equal("FieldOutputParseError");
-    expect(arrayErr?.message).to.include("template-error-invalid-fields-json");
+    expect(arrayErr?.message).to.include(
+      getString("template-error-invalid-fields-json", {
+        args: { reason: "JSON root must be an object" },
+      }),
+    );
   });
 
   it("batch-writes field mappings in a single saveTx and records skipped/unchanged entries accurately", async function () {
@@ -611,7 +616,9 @@ describe("itemFieldService", function () {
         await writeItemFieldMappings(mock.item, [], {});
       } catch (error) {
         readOnlyThrown = (error as Error).message.includes(
-          "taxonomy-error-library-read-only",
+          getString("taxonomy-error-library-read-only", {
+            args: { libraryId: mock.item.libraryID },
+          }),
         );
       }
       expect(readOnlyThrown).to.equal(true);

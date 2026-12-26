@@ -14,6 +14,7 @@ import {
   importTemplatesFromJson,
   TemplateStore,
 } from "../../src/modules/templates/templateStore";
+import { getString } from "../../src/utils/locale";
 import { getPref, setPref } from "../../src/utils/prefs";
 
 describe("templateStore & builtinTemplates", function () {
@@ -77,10 +78,10 @@ describe("templateStore & builtinTemplates", function () {
     ]) {
       setPref("processingTemplates", raw);
       expect(() => TemplateStore.listTemplates()).to.throw(
-        "template-error-stored-data",
+        getString("template-error-stored-data"),
       );
       expect(() => TemplateStore.saveTemplate(valid)).to.throw(
-        "template-error-stored-data",
+        getString("template-error-stored-data"),
       );
       expect(getPref("processingTemplates")).to.equal(raw);
     }
@@ -117,7 +118,7 @@ describe("templateStore & builtinTemplates", function () {
       const raw = JSON.stringify([{ ...template, pdfModeOverride: value }]);
       setPref("processingTemplates", raw);
       expect(() => TemplateStore.listTemplates()).to.throw(
-        "template-error-stored-data",
+        getString("template-error-stored-data"),
       );
       expect(getPref("processingTemplates")).to.equal(raw);
     }
@@ -182,10 +183,14 @@ describe("templateStore & builtinTemplates", function () {
         const raw = JSON.stringify(payload);
         const before = getPref("processingTemplates");
         expect(() => importTemplatesFromJson(raw)).to.throw(
-          "template-error-invalid-template",
+          getString("template-error-invalid-template", {
+            args: { reason: "invalid pdfModeOverride" },
+          }),
         );
         expect(() => TemplateStore.importTemplates(raw)).to.throw(
-          "template-error-invalid-template",
+          getString("template-error-invalid-template", {
+            args: { reason: "invalid pdfModeOverride" },
+          }),
         );
         expect(getPref("processingTemplates")).to.equal(before);
         expect(TemplateStore.getTemplate("existing")?.name).to.equal(

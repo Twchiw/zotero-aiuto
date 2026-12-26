@@ -32,8 +32,9 @@ import type {
   ProcessingTemplate,
   TemplatePipelineSharedContext,
 } from "../../src/modules/templates/types";
+import { getString } from "../../src/utils/locale";
 import { getGlobalSystemPrompt } from "../../src/utils/prompts";
-import { setPref } from "../../src/utils/prefs";
+import { clearPref, getPref, setPref } from "../../src/utils/prefs";
 
 interface FakeNote {
   id: number;
@@ -236,6 +237,8 @@ function installFakeZotero() {
 }
 
 describe("templateEngine", function () {
+  const globals = globalThis as unknown as Record<string, unknown>;
+  let prevZtoolkit: unknown;
   let env: ReturnType<typeof installFakeZotero>;
   let origGenerate: typeof LLMService.generate;
   let origGenerateWithEndpoint: typeof LLMService.generateWithEndpoint;
@@ -244,6 +247,8 @@ describe("templateEngine", function () {
   let origExtract: typeof ContentExtractor.extractAnalyzableContentFromItem;
 
   beforeEach(function () {
+    prevZtoolkit = globals.ztoolkit;
+    globals.ztoolkit = prevZtoolkit ?? { log() {} };
     setPref("enablePdfSizeLimit", false);
     setPref("enablePromptCacheOptimization", false);
     env = installFakeZotero();
@@ -261,6 +266,11 @@ describe("templateEngine", function () {
     LLMService.chatWithEndpoint = origChatWithEndpoint;
     ContentExtractor.extractAnalyzableContentFromItem = origExtract;
     env.restore();
+    if (prevZtoolkit === undefined) {
+      delete globals.ztoolkit;
+    } else {
+      globals.ztoolkit = prevZtoolkit;
+    }
   });
 
   it("runs a multi-step metadata-only template without reading attachments and binds endpointId", async function () {
@@ -1122,7 +1132,9 @@ describe("templateEngine", function () {
     expect(res.actionResults[0].status).to.equal("completed");
     expect(res.actionResults[0].valueChanged).to.equal(true);
     expect(res.actionResults[0].detail).to.include(
-      "template-fields-result-summary",
+      getString("template-fields-result-summary", {
+        args: { written: 3, unchanged: 0, skipped: 0 },
+      }),
     );
   });
 
@@ -1253,7 +1265,11 @@ describe("templateEngine", function () {
     } catch (error) {
       thrownMessage = error instanceof Error ? error.message : String(error);
     }
-    expect(thrownMessage).to.include("template-error-missing-content-source");
+    expect(thrownMessage).to.include(
+      getString("template-error-missing-content-source", {
+        args: { step: "Missing Source", stepId: "nonexistent" },
+      }),
+    );
   });
 
   it("sends systemPrompt + responseFormat for chapter planning and falls back when unsupported", async function () {
@@ -1425,7 +1441,9 @@ describe("templateEngine", function () {
     }
     expect(caught?.name).to.equal("TemplateChapterPlanningEmptyError");
     expect(caught?.suppressTaskRetry).to.equal(true);
-    expect(caught?.message).to.include("template-error-chapter-planning-empty");
+    expect(caught?.message).to.include(
+      getString("template-error-chapter-planning-empty"),
+    );
     expect(env.createdNotes).to.have.lengthOf(0);
   });
 
@@ -2989,19 +3007,12 @@ describe("templateEngine", function () {
     const origSave = LLMEndpointManager.saveEndpoints;
     const origGeneratePref = LLMService.generateWithPreferredEndpoint;
     const origHttp = (globals.Zotero as Record<string, unknown>).HTTP;
-    const prevPrefsEnable = Zotero.Prefs.get(
-      `${config.prefsPrefix}.enablePromptCacheOptimization`,
-    );
-    const prevMaxSwitch = Zotero.Prefs.get(
-      `${config.prefsPrefix}.maxApiSwitchCount`,
-    );
+    const prevPrefsEnable = getPref("enablePromptCacheOptimization");
+    const prevMaxSwitch = getPref("maxApiSwitchCount");
     const calledUrls: string[] = [];
     try {
-      Zotero.Prefs.set(
-        `${config.prefsPrefix}.enablePromptCacheOptimization`,
-        true,
-      );
-      Zotero.Prefs.set(`${config.prefsPrefix}.maxApiSwitchCount`, "2");
+      setPref("enablePromptCacheOptimization", true);
+      setPref("maxApiSwitchCount", "2");
       LLMEndpointManager.saveEndpoints([
         {
           id: "ep-a",
@@ -3101,22 +3112,14 @@ describe("templateEngine", function () {
       LLMService.generateWithPreferredEndpoint = origGeneratePref;
       (globals.Zotero as Record<string, unknown>).HTTP = origHttp;
       if (prevPrefsEnable === undefined) {
-        Zotero.Prefs.clear(
-          `${config.prefsPrefix}.enablePromptCacheOptimization`,
-        );
+        clearPref("enablePromptCacheOptimization");
       } else {
-        Zotero.Prefs.set(
-          `${config.prefsPrefix}.enablePromptCacheOptimization`,
-          prevPrefsEnable,
-        );
+        setPref("enablePromptCacheOptimization", prevPrefsEnable);
       }
       if (prevMaxSwitch === undefined) {
-        Zotero.Prefs.clear(`${config.prefsPrefix}.maxApiSwitchCount`);
+        clearPref("maxApiSwitchCount");
       } else {
-        Zotero.Prefs.set(
-          `${config.prefsPrefix}.maxApiSwitchCount`,
-          prevMaxSwitch,
-        );
+        setPref("maxApiSwitchCount", prevMaxSwitch);
       }
     }
   });
@@ -3250,7 +3253,7 @@ describe("templateEngine", function () {
   });
 
   it("truncates MinerU markdown before heading-tree parsing and records truncation warning (P1-8)", async function () {
-    const prevMaxChars = Zotero.Prefs.get(`${config.prefsPrefix}.maxTextChars`);
+    const prevMaxChars = getPref("maxTextChars");
     try {
       const introBody = "Introduction content. ".repeat(15);
       const methodBody = "Method content. ".repeat(15);
@@ -3263,7 +3266,7 @@ describe("templateEngine", function () {
         "Final conclusion details that exceed limit.",
       ].join("\n\n");
       const cutoff = fullMd.indexOf("# 3 Conclusion") - 5;
-      Zotero.Prefs.set(`${config.prefsPrefix}.maxTextChars`, cutoff);
+      setPref("maxTextChars", cutoff);
 
       ContentExtractor.extractAnalyzableContentFromItem = async () => ({
         content: fullMd,
@@ -3343,9 +3346,9 @@ describe("templateEngine", function () {
       ).to.equal(true);
     } finally {
       if (prevMaxChars === undefined) {
-        Zotero.Prefs.clear(`${config.prefsPrefix}.maxTextChars`);
+        clearPref("maxTextChars");
       } else {
-        Zotero.Prefs.set(`${config.prefsPrefix}.maxTextChars`, prevMaxChars);
+        setPref("maxTextChars", prevMaxChars);
       }
     }
   });
@@ -3549,12 +3552,8 @@ describe("templateEngine", function () {
     const globals = globalThis as unknown as Record<string, unknown>;
     const origSave = LLMEndpointManager.saveEndpoints;
     const origHttp = (globals.Zotero as Record<string, unknown>).HTTP;
-    const prevStrategy = Zotero.Prefs.get(
-      `${config.prefsPrefix}.llmRoutingStrategy`,
-    );
-    const prevMaxSwitch = Zotero.Prefs.get(
-      `${config.prefsPrefix}.maxApiSwitchCount`,
-    );
+    const prevStrategy = getPref("llmRoutingStrategy");
+    const prevMaxSwitch = getPref("maxApiSwitchCount");
     const calledUrls: string[] = [];
     try {
       ContentExtractor.extractAnalyzableContentFromItem = async () => ({
@@ -3563,8 +3562,8 @@ describe("templateEngine", function () {
         kind: "pdf",
         textSource: "zotero-pdf-text",
       });
-      Zotero.Prefs.set(`${config.prefsPrefix}.llmRoutingStrategy`, "priority");
-      Zotero.Prefs.set(`${config.prefsPrefix}.maxApiSwitchCount`, "2");
+      setPref("llmRoutingStrategy", "priority");
+      setPref("maxApiSwitchCount", "2");
       LLMEndpointManager.saveEndpoints([
         {
           id: "ep-a",
@@ -3662,20 +3661,14 @@ describe("templateEngine", function () {
       LLMEndpointManager.saveEndpoints = origSave;
       (globals.Zotero as Record<string, unknown>).HTTP = origHttp;
       if (prevStrategy === undefined) {
-        Zotero.Prefs.clear(`${config.prefsPrefix}.llmRoutingStrategy`);
+        clearPref("llmRoutingStrategy");
       } else {
-        Zotero.Prefs.set(
-          `${config.prefsPrefix}.llmRoutingStrategy`,
-          prevStrategy,
-        );
+        setPref("llmRoutingStrategy", prevStrategy);
       }
       if (prevMaxSwitch === undefined) {
-        Zotero.Prefs.clear(`${config.prefsPrefix}.maxApiSwitchCount`);
+        clearPref("maxApiSwitchCount");
       } else {
-        Zotero.Prefs.set(
-          `${config.prefsPrefix}.maxApiSwitchCount`,
-          prevMaxSwitch,
-        );
+        setPref("maxApiSwitchCount", prevMaxSwitch);
       }
     }
   });

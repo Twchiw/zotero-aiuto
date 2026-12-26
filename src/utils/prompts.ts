@@ -119,14 +119,6 @@ export function parseChapterStructureResult(
   const jsonCandidates: string[] = [
     ...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi),
   ].map((match) => match[1]);
-  const objectMatch = text.match(/\{[\s\S]*\}/);
-  if (objectMatch) {
-    jsonCandidates.push(objectMatch[0]);
-  }
-  const arrayMatch = text.match(/\[[\s\S]*\]/);
-  if (arrayMatch) {
-    jsonCandidates.push(arrayMatch[0]);
-  }
   jsonCandidates.push(text);
 
   let sawExplicitEmpty = false;

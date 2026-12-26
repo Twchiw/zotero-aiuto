@@ -88,8 +88,9 @@ describe("startup", function () {
 
     const renderedText = host.textContent || "";
     const expectedTexts = [
-      getString("settings-about-title"),
-      getString("settings-about-open-tutorial"),
+      getString("settings-about-clean-title"),
+      getString("settings-about-subtitle"),
+      getString("settings-about-intro-title"),
       getString("settings-about-features-title"),
       getString("settings-about-info-title"),
     ];
@@ -97,8 +98,8 @@ describe("startup", function () {
     for (const text of expectedTexts) {
       assert.include(renderedText, text);
     }
-    assert.notInclude(renderedText, "settings-about-title");
-    assert.notInclude(renderedText, "settings-about-open-tutorial");
+    assert.notInclude(renderedText, "settings-about-clean-title");
+    assert.notInclude(renderedText, "settings-about-intro-title");
   });
 
   it("loads task queue runtime strings from bundled Fluent resources", function () {
