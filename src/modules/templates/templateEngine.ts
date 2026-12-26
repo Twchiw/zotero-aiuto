@@ -891,7 +891,19 @@ async function buildLoadedAttachmentPayload(
         };
     if (truncatedMeta.truncated) {
       warnings.push(
-        `MinerU 文档正文超出字符上限，已在边界处截断（${truncatedMeta.originalLength} -> ${truncatedMeta.truncatedLength} 字符）。`,
+        getString("llm-warning-text-truncated", {
+          args: {
+            original: truncatedMeta.originalLength,
+            truncated: truncatedMeta.truncatedLength,
+          },
+        }),
+      );
+    }
+    if (multimodalResult.stats.skippedOversized > 0) {
+      warnings.push(
+        getString("mineru-warning-oversized-images-skipped", {
+          args: { count: multimodalResult.stats.skippedOversized },
+        }),
       );
     }
   } else {

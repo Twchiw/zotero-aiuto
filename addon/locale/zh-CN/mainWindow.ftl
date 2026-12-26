@@ -358,6 +358,10 @@ snapshot-error-empty-file = 网页快照文件为空或无法读取
 snapshot-error-no-readable-text = 无法从网页快照中提取可读文本
 
 llm-warning-auto-continuation-used = 检测到输出被截断，已自动续写 { $count } 轮。
+llm-warning-text-truncated = 正文超出字符上限，已在段落边界处截断（{ $original } → { $truncated } 字符）。
+llm-warning-vision-fallback = 模型 { $model } 不支持图片输入，已自动剥离图片并在当前端点改用纯文本重试。
+llm-warning-vision-fallback-remembered = 模型 { $model } 已记录为不支持图片输入，本次已自动剥离图片并改用纯文本发送。
+mineru-warning-oversized-images-skipped = 已跳过 { $count } 张压缩失败或超出体积上限的 MinerU 图片，并在原位保留文字占位。
 
 llm-error-incomplete-output = 输出未完成（{ $reason }），任务未标记为完成。请调整输出长度或上下文后重试。
 llm-error-invalid-output-tokens = 输出 token 数 { $value } 无效；已知模型上限为 { $limit }。

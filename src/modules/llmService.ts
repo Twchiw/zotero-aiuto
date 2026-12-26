@@ -952,8 +952,12 @@ export class LLMService {
         stripped.trim() || resolved.fallbackText || resolved.content;
       const modelLabel = options.model || endpoint.model || endpoint.name;
       const warning = remembered
-        ? `模型 ${modelLabel} 已记录为不支持图片输入，本次已自动剥离图片并改用纯文本发送。`
-        : `模型 ${modelLabel} 不支持图片输入，已自动剥离图片并在当前端点改用纯文本重试。`;
+        ? getString("llm-warning-vision-fallback-remembered", {
+            args: { model: modelLabel },
+          })
+        : getString("llm-warning-vision-fallback", {
+            args: { model: modelLabel },
+          });
       if (!warnings.includes(warning)) warnings.push(warning);
       ztoolkit.log(`[LLMService] Vision fallback for ${cacheKey}: ${warning}`);
       const fallbackOptions: LLMOptions = {
@@ -1450,7 +1454,12 @@ export class LLMService {
     const truncated = PDFExtractor.truncateTextWithMeta(cleaned);
     if (truncated.truncated) {
       warnings.push(
-        `Document text truncated at boundary (${truncated.originalLength} -> ${truncated.truncatedLength} chars).`,
+        getString("llm-warning-text-truncated", {
+          args: {
+            original: truncated.originalLength,
+            truncated: truncated.truncatedLength,
+          },
+        }),
       );
     }
     return {

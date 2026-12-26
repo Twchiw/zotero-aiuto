@@ -3336,7 +3336,11 @@ describe("templateEngine", function () {
 
       expect(chatPrompts[0]).to.include("Introduction");
       expect(chatPrompts[0]).to.not.include("Conclusion");
-      expect(res.warnings?.some((w) => w.includes("截断"))).to.equal(true);
+      expect(
+        res.warnings?.some(
+          (w) => w.includes("truncated") || w.includes("截断"),
+        ),
+      ).to.equal(true);
     } finally {
       if (prevMaxChars === undefined) {
         Zotero.Prefs.clear(`${config.prefsPrefix}.maxTextChars`);

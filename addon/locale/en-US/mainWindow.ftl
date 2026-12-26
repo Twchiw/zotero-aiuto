@@ -358,6 +358,10 @@ snapshot-error-empty-file = The web snapshot file is empty or cannot be read.
 snapshot-error-no-readable-text = Could not extract readable text from the web snapshot.
 
 llm-warning-auto-continuation-used = Output was truncated and automatically continued { $count } round(s).
+llm-warning-text-truncated = Document text exceeded the character limit and was truncated at a safe boundary ({ $original } -> { $truncated } chars).
+llm-warning-vision-fallback = Model { $model } does not support image inputs; stripped images and retried as plain text on the current endpoint.
+llm-warning-vision-fallback-remembered = Model { $model } is remembered as text-only; stripped images and sent plain text.
+mineru-warning-oversized-images-skipped = Skipped { $count } oversized or uncompressible MinerU image(s) and kept inline text placeholders.
 
 llm-error-incomplete-output = Output is incomplete ({ $reason }). The task was not marked complete. Adjust the output budget or context, then retry.
 llm-error-invalid-output-tokens = Invalid output token budget { $value }; the known model limit is { $limit }.
