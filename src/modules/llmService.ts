@@ -120,6 +120,7 @@ export type LLMTransportOptions = {
   timeoutMs?: number;
   totalTimeoutMs?: number;
   retry?: boolean;
+  maxAttempts?: number;
   keyRotation?: boolean;
   excludeEndpointIds?: string[];
   abortSignal?: LLMAbortSignal;
@@ -493,6 +494,25 @@ export class LLMService {
     return this.runGenerateWithFixedEndpoint(endpoint, request, prompt);
   }
 
+  static getMaxAttemptCount(): number {
+    return LLMEndpointManager.getMaxAttemptCount();
+  }
+
+  private static resolveMaxAttempts(
+    defaultMax: number,
+    transport?: LLMTransportOptions,
+  ): number {
+    if (transport?.retry === false) return 1;
+    if (
+      typeof transport?.maxAttempts === "number" &&
+      Number.isFinite(transport.maxAttempts) &&
+      transport.maxAttempts > 0
+    ) {
+      return Math.min(defaultMax, Math.floor(transport.maxAttempts));
+    }
+    return defaultMax;
+  }
+
   /**
    * 优先尝试缓存偏好的全局路由端点，失败时仍按全局路由候选列表执行故障切换。
    */
@@ -507,10 +527,11 @@ export class LLMService {
     const prompt = request.prompt ?? "";
     return this.runEndpointAttempts(
       route.endpoints,
-      request.transport?.retry === false ? 1 : route.maxAttempts,
+      this.resolveMaxAttempts(route.maxAttempts, request.transport),
       request.transport,
       false,
       (endpoint) => this.generateOnceWithEndpoint(endpoint, request, prompt),
+      Boolean(request.generation?.responseFormat),
     );
   }
 
@@ -559,10 +580,11 @@ export class LLMService {
     );
     return this.runEndpointAttempts(
       route.endpoints,
-      request.transport?.retry === false ? 1 : route.maxAttempts,
+      this.resolveMaxAttempts(route.maxAttempts, request.transport),
       request.transport,
       false,
       (endpoint) => this.chatOnceWithEndpoint(endpoint, request),
+      Boolean(request.generation?.responseFormat),
     );
   }
 
@@ -871,6 +893,7 @@ export class LLMService {
     transport: LLMTransportOptions | undefined,
     markAttempted: boolean,
     call: (endpoint: LLMEndpoint) => Promise<T>,
+    hasStructuredOutput = false,
   ): Promise<T> {
     let lastError: LLMApiCallError | undefined;
     const attempts: LLMApiAttemptDiagnostic[] = [];
@@ -891,7 +914,9 @@ export class LLMService {
         const extractionError = PDFTextExtractionError.find(error);
         if (extractionError) throw extractionError;
         if (error instanceof EPUBExtractionError) throw error;
-        if (isStructuredOutputUnsupportedError(error)) throw error;
+        if (hasStructuredOutput && isStructuredOutputUnsupportedError(error)) {
+          throw error;
+        }
         if (markAttempted)
           LLMEndpointManager.markEndpointAttempted(endpoint.id);
         lastError = this.toApiCallError(endpoint, error);
@@ -924,10 +949,11 @@ export class LLMService {
     );
     return this.runEndpointAttempts(
       endpoints,
-      request.transport?.retry === false ? 1 : route.maxAttempts,
+      this.resolveMaxAttempts(route.maxAttempts, request.transport),
       request.transport,
       true,
       (endpoint) => this.generateOnceWithEndpoint(endpoint, request, prompt),
+      Boolean(request.generation?.responseFormat),
     );
   }
 
@@ -1206,12 +1232,14 @@ export class LLMService {
   ): Promise<LLMResponse> {
     return this.runEndpointAttempts(
       [endpoint],
-      request.transport?.retry === false
-        ? 1
-        : LLMEndpointManager.getMaxAttemptCount(),
+      this.resolveMaxAttempts(
+        LLMEndpointManager.getMaxAttemptCount(),
+        request.transport,
+      ),
       request.transport,
       false,
       () => this.generateOnceWithEndpoint(endpoint, request, prompt),
+      Boolean(request.generation?.responseFormat),
     );
   }
 
@@ -1221,10 +1249,11 @@ export class LLMService {
   ): Promise<LLMResponse> {
     return this.runEndpointAttempts(
       route.endpoints,
-      request.transport?.retry === false ? 1 : route.maxAttempts,
+      this.resolveMaxAttempts(route.maxAttempts, request.transport),
       request.transport,
       true,
       (endpoint) => this.chatOnceWithEndpoint(endpoint, request),
+      Boolean(request.generation?.responseFormat),
     );
   }
 
@@ -1369,12 +1398,14 @@ export class LLMService {
   ): Promise<LLMResponse> {
     return this.runEndpointAttempts(
       [endpoint],
-      request.transport?.retry === false
-        ? 1
-        : LLMEndpointManager.getMaxAttemptCount(),
+      this.resolveMaxAttempts(
+        LLMEndpointManager.getMaxAttemptCount(),
+        request.transport,
+      ),
       request.transport,
       false,
       () => this.chatOnceWithEndpoint(endpoint, request),
+      Boolean(request.generation?.responseFormat),
     );
   }
 

@@ -285,7 +285,7 @@ const IMAGE_PAYLOAD_ERROR_RE =
   /\b(?:invalid\s+base64|base64\s+decode|corrupt(?:ed)?|malformed|cannot\s+decode|failed\s+to\s+decode|decode\s+(?:error|failed)|too\s+large|size\s+limit|file\s+size|payload\s+too\s+large|exceeds?\s+(?:the\s+)?(?:max(?:imum)?\s+)?(?:image|file|size|limit|pixel|dimension|resolution)|dimensions?\s+too\s+large)\b/i;
 
 const IMAGE_FORMAT_ERROR_RE =
-  /\b(?:unsupported\s+(?:image\s+)?(?:format|mime(?:\s+type)?|media\s+type)|unsupported\s+image\s+type\b|image\s+(?:format|type)\b[^\n.]{0,60}\b(?:only|jpeg|jpg|png|webp|gif|bmp)|only\s+(?:jpeg|jpg|png|webp|gif|bmp)\b|invalid\s+image\s+(?:format|type|data|url))\b/i;
+  /(?:\b(?:unsupported|invalid|not\s+supported|disallowed|unacceptable)\b[^\n.]{0,40}\b(?:image\s+)?(?:format|mime(?:\s+type)?|media\s+type|file\s+type)\b|\b(?:image\s+)?(?:format|mime(?:\s+type)?|media\s+type|file\s+type)\b[^\n.]{0,50}\b(?:is\s+)?(?:not\s+supported|unsupported|not\s+accepted|not\s+allowed|invalid)\b|\bunsupported\s+image\s+type\b|\bimage\/(?:jpeg|jpg|png|webp|gif|bmp|tiff|svg\+xml|heic|heif|avif)\b[^\n.]{0,50}\b(?:is\s+)?(?:not\s+supported|unsupported|invalid|not\s+accepted|not\s+allowed)\b|\b(?:unsupported|invalid|not\s+supported)\b[^\n.]{0,50}\bimage\/(?:jpeg|jpg|png|webp|gif|bmp|tiff|svg\+xml|heic|heif|avif)\b|\b(?:image\s+(?:format|type))\b[^\n.]{0,60}\b(?:only|jpeg|jpg|png|webp|gif|bmp)\b|\bonly\s+(?:jpeg|jpg|png|webp|gif|bmp)\b|\binvalid\s+image\s+(?:format|type|data|url)\b|(?:不支持|不受支持|无效的?)\s*(?:的)?\s*(?:图片|图像)\s*(?:格式|类型)|(?:图片|图像)\s*(?:格式|类型)\s*(?:不支持|不受支持|无效))/i;
 
 const VISION_UNSUPPORTED_PATTERNS: RegExp[] = [
   /\b(?:image_url|input_image|image|images|vision|multimodal)\b[^\n.]{0,60}\b(?:not\s+supported|unsupported|does\s+not\s+support|is\s+not\s+allowed|not\s+accepted|disabled|unavailable)\b/i,
@@ -568,7 +568,7 @@ export function isStructuredOutputUnsupportedError(error: unknown): boolean {
     message.includes("text.format") ||
     message.includes("structured output") ||
     message.includes("structured_output") ||
-    message.includes("invalid schema") ||
+    message.includes("invalid schema for") ||
     (/\bformat\b/.test(message) && /\bschema\b/.test(message));
 
   if (mentionsStructuredOutput) {
@@ -576,7 +576,14 @@ export function isStructuredOutputUnsupportedError(error: unknown): boolean {
   }
 
   if (has400Or422) {
-    return /\bschema\b/.test(message) || /\bstructured\b/.test(message);
+    if (/\bstructured\b/.test(message)) {
+      return true;
+    }
+    const isGenericRequestValidation =
+      /\brequest\s+schema\b/.test(message) ||
+      /\bmessages\s*\[/.test(message) ||
+      /\bmust\s+be\s+a\s+string\b/.test(message);
+    return !isGenericRequestValidation && /\bschema\b/.test(message);
   }
 
   return false;

@@ -16,6 +16,7 @@ import {
   buildFirstUserBlocks,
   computeCacheHitRate,
   hasImageParts,
+  isStructuredOutputUnsupportedError,
   isVisionUnsupportedError,
   mergeLlmUsage,
   stripMultimodalImagesToText,
@@ -1317,6 +1318,93 @@ describe("Prompt caching, system prompts, output language prefix, and multimodal
       } finally {
         globals.ztoolkit.log = origLog;
       }
+    });
+
+    it("does not misclassify MIME/format rejections as vision unsupported or pollute vision cache (P1-6, P1-1)", async function () {
+      const mimeErrors = [
+        "MIME type image/gif is not supported",
+        "image format is not supported",
+        "Unsupported content type: image/webp",
+        "不支持图片格式 GIF",
+      ];
+      for (const msg of mimeErrors) {
+        expect(
+          isVisionUnsupportedError({
+            status: 400,
+            message: `HTTP 400: ${msg}`,
+          }),
+          msg,
+        ).to.equal(false);
+      }
+      // Genuine content-block rejection must still match
+      expect(
+        isVisionUnsupportedError({
+          status: 400,
+          message: "HTTP 400: Invalid content type: image_url",
+        }),
+      ).to.equal(true);
+      // Generic request validation mentioning "request schema" must not match structured-output unsupported
+      expect(
+        isStructuredOutputUnsupportedError({
+          status: 400,
+          message:
+            "HTTP 400: Invalid request schema: messages[0].content must be a string",
+        }),
+      ).to.equal(false);
+
+      // End-to-end: MIME rejection must NOT downgrade or poison subsequent multimodal request
+      let call = 0;
+      const sawArray: boolean[] = [];
+      mockHandler = async (_url, payload) => {
+        call += 1;
+        const userContent = (payload.messages as Array<{ content: unknown }>)[1]
+          .content;
+        sawArray.push(Array.isArray(userContent));
+        if (call === 1) {
+          throw Object.assign(
+            new Error("HTTP 400: MIME type image/gif is not supported"),
+            {
+              xmlhttp: {
+                status: 400,
+                response: JSON.stringify({
+                  error: { message: "MIME type image/gif is not supported" },
+                }),
+              },
+            },
+          );
+        }
+        return {
+          status: 200,
+          response: JSON.stringify({
+            choices: [
+              { message: { content: "vision-ok" }, finish_reason: "stop" },
+            ],
+          }),
+        };
+      };
+
+      let err: unknown;
+      try {
+        await LLMService.generateWithEndpoint(endpoint.id, {
+          task: "summary",
+          prompt: "BAD_MIME",
+          content: { kind: "multimodal", parts: sampleParts },
+          transport: { stream: false, retry: false },
+        });
+      } catch (e) {
+        err = e;
+      }
+      expect(err).to.be.instanceOf(Error);
+
+      const second = await LLMService.generateWithEndpoint(endpoint.id, {
+        task: "summary",
+        prompt: "NEXT_PNG",
+        content: { kind: "multimodal", parts: sampleParts },
+        transport: { stream: false, retry: false },
+      });
+      expect(second.text).to.equal("vision-ok");
+      // Both calls carried multimodal arrays (no fallback retry on call 1, no cached text-only on call 2)
+      expect(sawArray).to.deep.equal([true, true]);
     });
   });
 });

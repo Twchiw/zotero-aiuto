@@ -809,5 +809,76 @@ describe("LLM completion", function () {
       expect((caught as Error).message).to.include("json_schema");
       expect(called).to.deep.equal([epA.apiUrl]);
     });
+
+    it("fails over ordinary requests without responseFormat even when error mentions Invalid request schema (P1-1)", async function () {
+      const epA: LLMEndpoint = {
+        id: "ep-a",
+        name: "A",
+        providerType: "openai-compat",
+        enabled: true,
+        createdAt: "",
+        updatedAt: "",
+        apiUrl: "https://a.invalid/v1/chat/completions",
+        apiKey: "ka",
+        model: "ma",
+      };
+      const epB: LLMEndpoint = {
+        id: "ep-b",
+        name: "B",
+        providerType: "openai-compat",
+        enabled: true,
+        createdAt: "",
+        updatedAt: "",
+        apiUrl: "https://b.invalid/v1/chat/completions",
+        apiKey: "kb",
+        model: "mb",
+      };
+      LLMEndpointManager.saveEndpoints([epA, epB]);
+      LLMEndpointManager.setRoutingStrategy("priority");
+      Zotero.Prefs.set("extensions.zotero.zotero-aiuto.maxApiSwitchCount", "3");
+
+      const called: string[] = [];
+      Zotero.HTTP.request = async (_method, url) => {
+        called.push(url);
+        if (url === epA.apiUrl) {
+          throw Object.assign(
+            new Error(
+              "HTTP 400: Invalid request schema: messages[0].content must be a string",
+            ),
+            {
+              status: 400,
+              xmlhttp: {
+                status: 400,
+                response: JSON.stringify({
+                  error: {
+                    message:
+                      "Invalid request schema: messages[0].content must be a string",
+                  },
+                }),
+              },
+            },
+          );
+        }
+        return {
+          status: 200,
+          response: JSON.stringify({
+            choices: [
+              { message: { content: "ok-from-b" }, finish_reason: "stop" },
+            ],
+          }),
+        };
+      };
+
+      const res = await LLMService.generate({
+        task: "summary",
+        prompt: "Summarize",
+        content: { kind: "text", text: "doc" },
+        transport: { stream: false },
+      });
+
+      expect(res.text).to.equal("ok-from-b");
+      expect(res.endpointId).to.equal(epB.id);
+      expect(called).to.deep.equal([epA.apiUrl, epB.apiUrl]);
+    });
   });
 });
