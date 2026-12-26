@@ -1,12 +1,9 @@
 ﻿import { expect } from "chai";
 import {
   DEFAULT_DEEP_READ_CHAPTER_LIMIT,
-  DEFAULT_SUMMARY_PROMPT,
   MAX_DEEP_READ_CHAPTER_LIMIT,
   buildUserMessage,
   clampDeepReadChapterLimit,
-  getConfiguredSummaryPrompt,
-  isKnownDefaultSummaryPrompt,
   parseChapterStructureResult,
 } from "../src/utils/prompts";
 import {
@@ -262,21 +259,6 @@ describe("chapter structure parsing and deep-read slot helpers", function () {
       expect(buildUserMessage("Plan chapters.", "")).to.equal("Plan chapters.");
       expect(buildUserMessage("Plan chapters.", "   \n\t  ")).to.equal(
         "Plan chapters.",
-      );
-    });
-
-    it("preserves custom summary prompts and resolves built-in defaults", function () {
-      const customPrompt = "请用中文总结并输出要点。";
-      expect(isKnownDefaultSummaryPrompt(customPrompt)).to.equal(false);
-      expect(getConfiguredSummaryPrompt(customPrompt)).to.equal(customPrompt);
-      expect(isKnownDefaultSummaryPrompt(DEFAULT_SUMMARY_PROMPT)).to.equal(
-        true,
-      );
-      expect(getConfiguredSummaryPrompt(DEFAULT_SUMMARY_PROMPT)).to.equal(
-        DEFAULT_SUMMARY_PROMPT,
-      );
-      expect(getConfiguredSummaryPrompt(undefined)).to.equal(
-        DEFAULT_SUMMARY_PROMPT,
       );
     });
   });

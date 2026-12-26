@@ -24,7 +24,7 @@
  * setPref("stream", true);
  *
  * // 清除配置
- * clearPref("summaryPrompt");
+ * clearPref("outputLanguage");
  * ```
  *
  * @module prefs
@@ -140,8 +140,8 @@ export function setPref<K extends keyof PluginPrefsMap>(
  *
  * @example
  * ```typescript
- * // 清除自定义提示词(恢复到默认提示词)
- * clearPref("summaryPrompt");
+ * // 清除自定义输出语言（恢复默认）
+ * clearPref("outputLanguage");
  * ```
  */
 export function clearPref<K extends PrefKey>(key: K) {

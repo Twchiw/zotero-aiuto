@@ -33,17 +33,9 @@ import { createButton, openModalSheet } from "./modules/views/ui/components";
 import { createHtmlElement } from "./modules/views/ui/theme";
 import { AutoScanManager } from "./modules/autoScanManager";
 import { TemplateStore } from "./modules/templates/templateStore";
-import {
-  CONTEXT_MENU_ITEMS,
-  DEFAULT_CONTEXT_MENU_COLLAPSED,
-  DEFAULT_CONTEXT_MENU_ITEM_ORDER_PREF,
-  DEFAULT_CONTEXT_MENU_ITEM_VISIBILITY_PREF,
-  type ContextMenuItemId,
-} from "./modules/uiCustomization";
 import { config } from "../package.json";
 import { getPref, setPref } from "./utils/prefs";
 import { LLMEndpointManager } from "./modules/llmEndpointManager";
-import { getDefaultSummaryPrompt } from "./utils/prompts";
 
 async function onStartup(isAppStartup = false) {
   await Promise.all([
@@ -135,10 +127,6 @@ function initializeDefaultPrefsOnStartup() {
     reasoningEffort: "default",
     stream: true,
     outputLanguage: "",
-    summaryPrompt: getDefaultSummaryPrompt(),
-    contextMenuCollapsed: DEFAULT_CONTEXT_MENU_COLLAPSED,
-    contextMenuItemVisibility: DEFAULT_CONTEXT_MENU_ITEM_VISIBILITY_PREF,
-    contextMenuItemOrder: DEFAULT_CONTEXT_MENU_ITEM_ORDER_PREF,
     openTaskPanelOnSummon: false,
   };
 
@@ -175,14 +163,14 @@ async function openMainWindowTasks(): Promise<void> {
 
 const windowListenerCleanups = new Map<Window, (() => void)[]>();
 
-const CONTEXT_MENU_DOM_IDS: Record<ContextMenuItemId, string> = {
+const CONTEXT_MENU_DOM_IDS = {
   runAutoPipeline: "zotero-itemmenu-zotero-aiuto-auto-pipeline",
   runCustomPipeline: "zotero-itemmenu-zotero-aiuto-custom-pipeline",
   scanCollectionTemplates:
     "zotero-collectionmenu-zotero-aiuto-scan-collection-templates",
   clearCollectionAiNotes:
     "zotero-collectionmenu-zotero-aiuto-clear-collection-ai-notes",
-};
+} as const;
 
 const TEMPLATE_MENU_ITEM_ID_PREFIX = "zotero-itemmenu-zotero-aiuto-tpl-";
 const TEMPLATE_MENU_SEPARATOR_ID = "zotero-itemmenu-zotero-aiuto-tpl-separator";
@@ -215,8 +203,8 @@ function unregisterContextMenuItems(doc: Document): void {
     doc.getElementById(menuId)?.remove();
   }
   doc.getElementById(TEMPLATE_MENU_SEPARATOR_ID)?.remove();
-  for (const item of CONTEXT_MENU_ITEMS) {
-    doc.getElementById(CONTEXT_MENU_DOM_IDS[item.id])?.remove();
+  for (const menuId of Object.values(CONTEXT_MENU_DOM_IDS)) {
+    doc.getElementById(menuId)?.remove();
   }
   doc
     .querySelectorAll(`[id^="${TEMPLATE_MENU_ITEM_ID_PREFIX}"]`)

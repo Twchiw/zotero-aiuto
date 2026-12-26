@@ -8,7 +8,6 @@ declare namespace _ZoteroTypes {
   interface Prefs {
     PluginPrefsMap: {
       "maxApiSwitchCount": string;
-      "failedKeyCooldown": string;
       "llmEndpoints": string;
       "llmRoutingStrategy": string;
       "llmRoundRobinCursor": string;
@@ -36,34 +35,18 @@ declare namespace _ZoteroTypes {
       "mineruSaveAsAttachment": boolean;
       "mineruFileNameMode": string;
       "outputLanguage": string;
-      "summaryPrompt": string;
-      "multiRoundContextStrategy": string;
-      "multiRoundIndependentParallelEnabled": boolean;
-      "multiRoundIndependentMaxConcurrency": number;
       "taskQueue": string;
       "maxRetries": string;
       "batchSize": string;
       "batchInterval": string;
       "autoScan": boolean;
-      "pdfProcessMode": string;
-      "pdfAttachmentMode": string;
       "autoDownloadMissingPdf": boolean;
       "enablePdfSizeLimit": boolean;
       "maxPdfSizeMB": number;
       "theme": string;
-      "fontSize": string;
-      "autoScroll": boolean;
-      "windowWidth": string;
-      "windowHeight": string;
       "openTaskPanelOnSummon": boolean;
-      "contextMenuCollapsed": boolean;
-      "contextMenuItemVisibility": string;
-      "contextMenuItemOrder": string;
-      "notePrefix": string;
-      "noteStrategy": string;
       "processingTemplates": string;
       "deletedBuiltinTemplateIds": string;
-      "builtinTemplatePdfModes": string;
       "autoRunTemplateOrder": string;
       "autoScanIncludeCollections": string;
       "autoScanExcludeCollections": string;

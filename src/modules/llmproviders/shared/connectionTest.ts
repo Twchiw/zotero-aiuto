@@ -11,8 +11,7 @@ export type ConnectionTestInput = {
   pdfBase64?: string;
 };
 
-const CONNECTION_TEST_TEXT =
-  "Please respond with 'OK' to confirm connection.";
+const CONNECTION_TEST_TEXT = "Please respond with 'OK' to confirm connection.";
 
 // Thinking tokens share the output budget with the visible connection-test reply.
 const reasoningModels = new Set([

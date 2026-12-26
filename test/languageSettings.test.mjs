@@ -232,20 +232,18 @@ function settingsFixture(initialPrefs) {
   };
 }
 
-test("output language persists while custom prompts remain unchanged", async () => {
-  const fixture = settingsFixture({ summaryPrompt: "Custom" });
+test("output language persists across export, reset, and import", async () => {
+  const fixture = settingsFixture({});
   fixture.change("outputLanguagePreset", "__custom__");
   fixture.change("outputLanguage", "日本語");
   const saved = JSON.parse(fixture.exportJSON());
   assert.equal(saved.outputLanguage, "日本語");
-  assert.equal(saved.summaryPrompt, "Custom");
   assert.equal("promptLanguage" in saved, false);
   assert.equal("outputLanguageDomain" in saved, false);
   await fixture.dataPage.resetAll();
   assert.equal(fixture.prefs.get("outputLanguage"), "");
   fixture.importJSON(JSON.stringify(saved));
   assert.equal(fixture.prefs.get("outputLanguage"), "日本語");
-  assert.equal(fixture.prefs.get("summaryPrompt"), "Custom");
 });
 
 test("configuration exports omit the retired note rendering theme", () => {

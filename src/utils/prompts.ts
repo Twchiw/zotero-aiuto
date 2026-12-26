@@ -5,7 +5,7 @@
  *
  * 本模块集中管理：
  * 1. 默认论文总结提示词与系统角色提示词
- * 2. 提示词构建与默认值比较工具
+ * 2. 提示词构建工具
  * 3. 逐章精读章节结构定义与三态 JSON 解析器
  *
  * @module prompts
@@ -42,16 +42,6 @@ ${text}
  */
 export function getDefaultSummaryPrompt(): string {
   return DEFAULT_SUMMARY_PROMPT;
-}
-
-export function isKnownDefaultSummaryPrompt(value?: string): boolean {
-  return isKnownDefaultPrompt(value, [DEFAULT_SUMMARY_PROMPT]);
-}
-
-export function getConfiguredSummaryPrompt(value?: string): string {
-  return resolveConfiguredDefaultPrompt(value, DEFAULT_SUMMARY_PROMPT, [
-    DEFAULT_SUMMARY_PROMPT,
-  ]);
 }
 
 // ================================================================
@@ -277,33 +267,4 @@ function normalizeOptionalString(value: unknown): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
-}
-
-// ================================================================
-
-function normalizePromptForDefaultComparison(value: string): string {
-  return value.replace(/\r\n/g, "\n").trim();
-}
-
-function isKnownDefaultPrompt(
-  value: string | undefined,
-  defaults: string[],
-): boolean {
-  if (!value || !value.trim()) {
-    return true;
-  }
-  const normalized = normalizePromptForDefaultComparison(value);
-  return defaults.some(
-    (item) => normalizePromptForDefaultComparison(item) === normalized,
-  );
-}
-
-function resolveConfiguredDefaultPrompt(
-  value: string | undefined,
-  defaultValue: string,
-  knownDefaults: string[],
-): string {
-  return isKnownDefaultPrompt(value, knownDefaults)
-    ? defaultValue
-    : value!.trim();
 }

@@ -8,13 +8,7 @@
  */
 
 import { getString } from "../../../utils/locale";
-import {
-  getPref,
-  setPref,
-  type PluginPrefsMap,
-  type PrefKey,
-} from "../../../utils/prefs";
-import { getDefaultSummaryPrompt } from "../../../utils/prompts";
+import { getPref, setPref, type PrefKey } from "../../../utils/prefs";
 import { isTemplateNote } from "../../aiNoteClassifier";
 import { AutoScanManager } from "../../autoScanManager";
 import { syncTemplateStatusColumns } from "../../libraryStatusColumn";
@@ -63,10 +57,8 @@ const EXPORT_PREF_KEYS: readonly PrefKey[] = [
   "mineruSaveAsAttachment",
   "mineruFileNameMode",
   "outputLanguage",
-  "summaryPrompt",
   "processingTemplates",
   "deletedBuiltinTemplateIds",
-  "builtinTemplatePdfModes",
   "autoRunTemplateOrder",
   "autoScanIncludeCollections",
   "autoScanExcludeCollections",
@@ -74,18 +66,11 @@ const EXPORT_PREF_KEYS: readonly PrefKey[] = [
   "batchSize",
   "batchInterval",
   "autoScan",
-  "pdfProcessMode",
-  "pdfAttachmentMode",
   "autoDownloadMissingPdf",
   "enablePdfSizeLimit",
   "maxPdfSizeMB",
   "theme",
-  "fontSize",
-  "autoScroll",
-  "windowWidth",
-  "windowHeight",
   "openTaskPanelOnSummon",
-  "noteStrategy",
 ];
 
 const BOOLEAN_PREF_KEYS: ReadonlySet<PrefKey> = new Set<PrefKey>([
@@ -96,18 +81,14 @@ const BOOLEAN_PREF_KEYS: ReadonlySet<PrefKey> = new Set<PrefKey>([
   "enablePromptCacheOptimization",
   "mineruSaveMarkdown",
   "mineruSaveAsAttachment",
-  "multiRoundIndependentParallelEnabled",
   "autoScan",
   "autoDownloadMissingPdf",
   "enablePdfSizeLimit",
-  "autoScroll",
   "openTaskPanelOnSummon",
-  "contextMenuCollapsed",
 ]);
 
 const INTEGER_PREF_KEYS: ReadonlySet<PrefKey> = new Set<PrefKey>([
   "mineruRetryCount",
-  "multiRoundIndependentMaxConcurrency",
   "maxPdfSizeMB",
 ]);
 
@@ -723,7 +704,6 @@ export class GeneralDataSettingsPage {
     if (!ok) return;
 
     setPref("outputLanguage", "");
-    setPref("summaryPrompt", getDefaultSummaryPrompt());
     setPref("llmEndpoints", "[]");
     setPref("llmRoutingStrategy", "priority");
     setPref("maxApiSwitchCount", "3");
@@ -738,8 +718,6 @@ export class GeneralDataSettingsPage {
     setPref("enablePromptCacheOptimization", true);
     setPref("requestTimeout", "300000");
     setPref("autoContinuationRounds", "2");
-    setPref("pdfProcessMode", "base64");
-    setPref("pdfAttachmentMode", "default");
     setPref("autoDownloadMissingPdf", true);
     setPref("enablePdfSizeLimit", false);
     setPref("maxPdfSizeMB", 50);
@@ -756,19 +734,13 @@ export class GeneralDataSettingsPage {
     setPref("mineruSaveAsAttachment", true);
     setPref("mineruFileNameMode", "citationKey-title");
     setPref("theme", DEFAULT_UI_THEME);
-    setPref("fontSize", "14");
-    setPref("autoScroll", true);
     setPref("openTaskPanelOnSummon", false);
-    setPref("noteStrategy", "skip");
-    setPref("windowWidth", "900");
-    setPref("windowHeight", "650");
     setPref("maxRetries", "3");
     setPref("batchSize", "1");
     setPref("batchInterval", "60");
     setPref("autoScan", false);
     setPref("processingTemplates", "[]");
     setPref("deletedBuiltinTemplateIds", "[]");
-    setPref("builtinTemplatePdfModes", "");
     setPref("autoRunTemplateOrder", "[]");
     setPref("autoScanIncludeCollections", "[]");
     setPref("autoScanExcludeCollections", "[]");
