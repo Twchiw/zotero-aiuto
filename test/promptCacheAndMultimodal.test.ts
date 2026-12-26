@@ -1329,6 +1329,9 @@ describe("Prompt caching, system prompts, output language prefix, and multimodal
         "The image type is not supported",
         "Unsupported content type: image/x-png",
         "Unsupported image file extension: .gif",
+        "GIF images are not supported",
+        "Unsupported image: only .png and .jpg are accepted",
+        "不支持图片文件格式 GIF",
       ];
       for (const msg of mimeErrors) {
         expect(
@@ -1355,59 +1358,68 @@ describe("Prompt caching, system prompts, output language prefix, and multimodal
         }),
       ).to.equal(false);
 
-      // End-to-end: MIME rejection must NOT downgrade or poison subsequent multimodal request
-      let call = 0;
-      const sawArray: boolean[] = [];
-      mockHandler = async (_url, payload) => {
-        call += 1;
-        const userContent = (payload.messages as Array<{ content: unknown }>)[1]
-          .content;
-        sawArray.push(Array.isArray(userContent));
-        if (call === 1) {
-          throw Object.assign(
-            new Error("HTTP 400: MIME type image/gif is not supported"),
-            {
+      // End-to-end: each format rejection must NOT downgrade or poison subsequent multimodal request
+      for (const formatErr of [
+        "MIME type image/gif is not supported",
+        "GIF images are not supported",
+        "Unsupported image: only .png and .jpg are accepted",
+        "不支持图片文件格式 GIF",
+      ]) {
+        LLMService.clearVisionFallbackCache();
+        let call = 0;
+        const sawArray: boolean[] = [];
+        mockHandler = async (_url, payload) => {
+          call += 1;
+          const userContent = (
+            payload.messages as Array<{ content: unknown }>
+          )[1].content;
+          sawArray.push(Array.isArray(userContent));
+          if (call === 1) {
+            throw Object.assign(new Error(`HTTP 400: ${formatErr}`), {
               xmlhttp: {
                 status: 400,
                 response: JSON.stringify({
-                  error: { message: "MIME type image/gif is not supported" },
+                  error: { message: formatErr },
                 }),
               },
-            },
-          );
-        }
-        return {
-          status: 200,
-          response: JSON.stringify({
-            choices: [
-              { message: { content: "vision-ok" }, finish_reason: "stop" },
-            ],
-          }),
+            });
+          }
+          return {
+            status: 200,
+            response: JSON.stringify({
+              choices: [
+                { message: { content: "vision-ok" }, finish_reason: "stop" },
+              ],
+            }),
+          };
         };
-      };
 
-      let err: unknown;
-      try {
-        await LLMService.generateWithEndpoint(endpoint.id, {
+        let err: unknown;
+        try {
+          await LLMService.generateWithEndpoint(endpoint.id, {
+            task: "summary",
+            prompt: "BAD_MIME",
+            content: { kind: "multimodal", parts: sampleParts },
+            transport: { stream: false, retry: false },
+          });
+        } catch (e) {
+          err = e;
+        }
+        expect(err, formatErr).to.be.instanceOf(Error);
+
+        const second = await LLMService.generateWithEndpoint(endpoint.id, {
           task: "summary",
-          prompt: "BAD_MIME",
+          prompt: "NEXT_PNG",
           content: { kind: "multimodal", parts: sampleParts },
           transport: { stream: false, retry: false },
         });
-      } catch (e) {
-        err = e;
+        expect(second.text, formatErr).to.equal("vision-ok");
+        expect((second.warnings || []).join("\n"), formatErr).to.not.include(
+          "llm-warning-vision-fallback",
+        );
+        // Both calls carried multimodal arrays (no fallback retry on call 1, no cached text-only on call 2)
+        expect(sawArray, formatErr).to.deep.equal([true, true]);
       }
-      expect(err).to.be.instanceOf(Error);
-
-      const second = await LLMService.generateWithEndpoint(endpoint.id, {
-        task: "summary",
-        prompt: "NEXT_PNG",
-        content: { kind: "multimodal", parts: sampleParts },
-        transport: { stream: false, retry: false },
-      });
-      expect(second.text).to.equal("vision-ok");
-      // Both calls carried multimodal arrays (no fallback retry on call 1, no cached text-only on call 2)
-      expect(sawArray).to.deep.equal([true, true]);
     });
   });
 });
