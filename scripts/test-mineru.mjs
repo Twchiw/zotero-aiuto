@@ -7,7 +7,12 @@ const directory = path.resolve(".scaffold/mineru-tests");
 await mkdir(directory, { recursive: true });
 const outfile = path.join(directory, "mineru-suite.cjs");
 await build({
-  entryPoints: ["test/mineruIntegration.test.ts"],
+  stdin: {
+    contents:
+      'import "./test/mineruIntegration.test.ts"; import "./test/mineruImageProcessor.test.ts";',
+    resolveDir: process.cwd(),
+    loader: "ts",
+  },
   outfile,
   bundle: true,
   platform: "node",

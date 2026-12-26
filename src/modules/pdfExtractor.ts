@@ -22,6 +22,7 @@
 
 import { getString } from "../utils/locale";
 import { getPref } from "../utils/prefs";
+import type { MineruMarkdownAsset } from "./mineruMarkdownSaver";
 import { MineruConfigurationError } from "./mineruConfig";
 import type { TaskProgressMeta } from "./taskQueue";
 import type { LLMAbortSignal } from "./llmproviders/types";
@@ -119,9 +120,24 @@ export type PdfExtractionProgressCallback = (
 
 export type PDFExtractedTextSource = "mineru-markdown" | "zotero-pdf-text";
 
+export const DEFAULT_MAX_TEXT_CHARS = 500000;
+
+export function getConfiguredMaxTextChars(): number {
+  try {
+    const value = getPref("maxTextChars");
+    return typeof value === "number" && Number.isFinite(value) && value >= 0
+      ? Math.floor(value)
+      : DEFAULT_MAX_TEXT_CHARS;
+  } catch {
+    return DEFAULT_MAX_TEXT_CHARS;
+  }
+}
+
 export interface PDFExtractedTextResult {
   content: string;
   source: PDFExtractedTextSource;
+  assets?: MineruMarkdownAsset[];
+  missingAssetPaths?: string[];
 }
 
 export class PDFExtractor {
@@ -499,14 +515,19 @@ export class PDFExtractor {
         retriesPerformed = attempt;
         try {
           const { MineruClient } = await import("./mineruIntegration");
-          const markdown = await MineruClient.extractMarkdown(
+          const document = await MineruClient.extractDocument(
             item,
             progressCallback,
             options,
           );
-          if (!markdown.trim())
+          if (!document.markdown.trim())
             throw new Error(getString("pdf-error-text-empty"));
-          return { content: markdown, source: "mineru-markdown" };
+          return {
+            content: document.markdown,
+            source: "mineru-markdown",
+            assets: document.assets,
+            missingAssetPaths: document.missingAssetPaths,
+          };
         } catch (error) {
           if ((error as any)?.mineruSaveFailure) throw error;
           if (isAbortError(error, options.abortSignal)) {
@@ -1117,28 +1138,20 @@ export class PDFExtractor {
    * ```
    */
   public static cleanText(text: string): string {
-    // 步骤1:规范化空白字符
-    // 将制表符、多个空格等统一为单个空格
-    text = text.replace(/\s+/g, " ");
+    return this.cleanMarkdownText(text)
+      .replace(/[ \t]+/g, " ")
+      .replace(/[ \t]+\n/g, "\n");
+  }
 
-    // 步骤2:移除控制字符
-    // 删除 ASCII 控制字符范围内的字符(除了换行和回车)
-    // 这些字符在文本处理中通常是无用的
-    // eslint-disable-next-line no-control-regex
-    text = text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/g, "");
-
-    // 步骤3:统一换行符
-    // Windows (\r\n) -> Unix (\n)
-    text = text.replace(/\r\n/g, "\n");
-    // Mac (\r) -> Unix (\n)
-    text = text.replace(/\r/g, "\n");
-
-    // 步骤4:压缩多余空行
-    // 将三个或更多连续换行符压缩为两个(保留段落分隔)
-    text = text.replace(/\n{3,}/g, "\n\n");
-
-    // 步骤5:修剪首尾空白
-    return text.trim();
+  public static cleanMarkdownText(text: string): string {
+    return (
+      text
+        .replace(/\r\n?/g, "\n")
+        // eslint-disable-next-line no-control-regex
+        .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim()
+    );
   }
 
   /**
@@ -1168,26 +1181,67 @@ export class PDFExtractor {
    * console.log(`原文 ${longText.length} 字符,截断为 ${truncated.length} 字符`);
    * ```
    */
-  public static truncateText(text: string, maxLength: number = 100000): string {
-    // 文本长度在限制内,无需截断
-    if (text.length <= maxLength) {
-      return text;
+  public static truncateText(text: string, maxLength?: number): string {
+    return this.truncateTextWithMeta(text, maxLength).text;
+  }
+
+  public static truncateTextWithMeta(
+    text: string,
+    maxLength = getConfiguredMaxTextChars(),
+  ): {
+    text: string;
+    truncated: boolean;
+    originalLength: number;
+    truncatedLength: number;
+  } {
+    const originalLength = text.length;
+    if (!Number.isFinite(maxLength)) maxLength = DEFAULT_MAX_TEXT_CHARS;
+    if (maxLength <= 0 || originalLength <= maxLength)
+      return {
+        text,
+        truncated: false,
+        originalLength,
+        truncatedLength: originalLength,
+      };
+    const limit = Math.floor(maxLength);
+    const minimum = Math.floor(limit * 0.8);
+    const prefix = text.slice(0, limit);
+    let cut = limit;
+    for (const pattern of [/\n#{1,6} /g, /\n\n/g, /\n/g, /[.。]/g]) {
+      let match: RegExpExecArray | null;
+      let last = -1;
+      while ((match = pattern.exec(prefix))) {
+        const position = match.index + (pattern.source === "[.。]" ? 1 : 0);
+        if (position >= minimum) last = position;
+      }
+      if (last >= 0) {
+        cut = last;
+        break;
+      }
     }
-
-    // 初步截断到最大长度
-    const truncated = text.substring(0, maxLength);
-
-    // 尝试在句子边界截断,提高可读性
-    const lastPeriod = truncated.lastIndexOf(".");
-
-    // 如果找到了句号,且位置合理(在后 20% 范围内)
-    // 则在句号处截断,保持句子完整性
-    if (lastPeriod > maxLength * 0.8) {
-      return truncated.substring(0, lastPeriod + 1);
+    // Avoid sending a prefix with an open fenced code or display math block.
+    let fenceStart = -1;
+    let mathStart = -1;
+    let offset = 0;
+    for (const line of text.slice(0, cut).split("\n")) {
+      if (/^ {0,3}`{3,}/.test(line)) fenceStart = fenceStart < 0 ? offset : -1;
+      else if (fenceStart < 0 && /^\s*\$\$/.test(line)) {
+        const count = (line.match(/\$\$/g) || []).length;
+        if (count % 2) mathStart = mathStart < 0 ? offset : -1;
+      }
+      offset += line.length + 1;
     }
-
-    // 无法找到合适的句子边界,添加省略号标记
-    return truncated + "...";
+    const blockStart = [fenceStart, mathStart]
+      .filter((n) => n >= 0)
+      .sort((a, b) => a - b)[0];
+    if (blockStart !== undefined) cut = blockStart;
+    const result = text.slice(0, cut).trimEnd() + "\n\n...";
+    return {
+      text: result,
+      truncated: true,
+      originalLength,
+      truncatedLength: result.length,
+    };
   }
 
   /**

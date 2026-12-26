@@ -1,3 +1,4 @@
+import type { MineruMarkdownAsset } from "./mineruMarkdownSaver";
 import { getString } from "../utils/locale";
 import {
   PDFExtractor,
@@ -24,6 +25,8 @@ export type ResolvedAnalyzableContent = {
   kind: AnalyzableContentKind;
   textSource?: AnalyzableTextSource;
   attachment?: Zotero.Item;
+  assets?: MineruMarkdownAsset[];
+  missingAssetPaths?: string[];
 };
 
 /**
@@ -126,6 +129,8 @@ export class ContentExtractor {
         isBase64: false,
         kind: "pdf",
         textSource: extracted.source,
+        assets: extracted.assets,
+        missingAssetPaths: extracted.missingAssetPaths,
         attachment: pdfAttachments[0],
       };
     }

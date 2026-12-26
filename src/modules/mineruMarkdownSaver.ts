@@ -1,3 +1,4 @@
+import type { MineruExtractedDocument } from "./mineruIntegration";
 import { getString } from "../utils/locale";
 import { getPref } from "../utils/prefs";
 import type { LLMAbortSignal } from "./llmproviders/types";
@@ -104,6 +105,13 @@ export class MineruMarkdownSaver {
     item: Zotero.Item,
     pdf: Zotero.Item,
   ): Promise<string | null> {
+    return (await this.readCachedDocument(item, pdf))?.markdown ?? null;
+  }
+
+  public static async readCachedDocument(
+    item: Zotero.Item,
+    pdf: Zotero.Item,
+  ): Promise<MineruExtractedDocument | null> {
     try {
       const digest = await this.fingerprint(pdf);
       const marker = this.marker(pdf, digest);
@@ -119,7 +127,60 @@ export class MineruMarkdownSaver {
         const path = await attachment.getFilePathAsync();
         if (!path) continue;
         const content = await this.matchesCache(path, marker);
-        if (content) return content;
+        if (content) {
+          const raw = await Zotero.File.getContentsAsync(path, "utf-8");
+          const manifest = String(raw).match(
+            /<!-- zotero-aiuto:assets:([^\n]*) -->/,
+          );
+          const paths = new Set<string>();
+          try {
+            const decoded: unknown = JSON.parse(
+              decodeURIComponent(manifest?.[1] || ""),
+            );
+            if (Array.isArray(decoded))
+              for (const value of decoded)
+                if (typeof value === "string") paths.add(value);
+          } catch {
+            /* Older or malformed manifests can still use Markdown references. */
+          }
+          for (const match of content.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)) {
+            const ref = match[1].trim().replace(/^<|>$/g, "").split(/[?#]/)[0];
+            if (!ref || /^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(ref)) continue;
+            try {
+              paths.add(decodeURIComponent(ref));
+            } catch {
+              paths.add(ref);
+            }
+          }
+          const assets: MineruMarkdownAsset[] = [];
+          const missingAssetPaths: string[] = [];
+          const baseDir = paths.size ? PathUtils.parent(path) : undefined;
+          for (const relativePath of paths) {
+            const safe = this.sanitizeRelativeAssetPath(relativePath);
+            if (
+              !safe ||
+              !baseDir ||
+              /^(?:[a-z][a-z0-9+.-]*:|[\\/])/i.test(relativePath)
+            ) {
+              missingAssetPaths.push(relativePath);
+              continue;
+            }
+            try {
+              const assetPath = PathUtils.join(baseDir, ...safe.split("/"));
+              if (!(await IOUtils.exists(assetPath))) {
+                missingAssetPaths.push(relativePath);
+                continue;
+              }
+              assets.push({
+                relativePath,
+                data: await IOUtils.read(assetPath),
+              });
+            } catch {
+              missingAssetPaths.push(relativePath);
+            }
+          }
+          return { markdown: content, assets, missingAssetPaths };
+        }
       }
     } catch (error) {
       ztoolkit.log("[zotero-aiuto][MinerU] 读取缓存失败:", error);

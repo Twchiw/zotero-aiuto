@@ -42,10 +42,13 @@ type MineruModelVersion = "pipeline" | "vlm";
 const MINERU_POLL_INTERVAL_MS = 5000;
 const DEFAULT_MINERU_TIMEOUT_MS = 300000;
 
-interface MineruExtractedResult {
+export interface MineruExtractedDocument {
   markdown: string;
   assets: MineruMarkdownAsset[];
+  missingAssetPaths?: string[];
 }
+
+type MineruExtractedResult = MineruExtractedDocument;
 
 interface MineruV4BatchResponse {
   data?: {
@@ -134,6 +137,15 @@ export class MineruClient {
     progressCallback?: PdfExtractionProgressCallback,
     options: { persist?: boolean; abortSignal?: LLMAbortSignal } = {},
   ): Promise<string> {
+    return (await this.extractDocument(item, progressCallback, options))
+      .markdown;
+  }
+
+  public static async extractDocument(
+    item: Zotero.Item,
+    progressCallback?: PdfExtractionProgressCallback,
+    options: { persist?: boolean; abortSignal?: LLMAbortSignal } = {},
+  ): Promise<MineruExtractedDocument> {
     const signal = options.abortSignal;
     throwIfAborted(signal);
     // A native signal works with fetch even when the caller uses a structural
@@ -174,7 +186,7 @@ export class MineruClient {
     item: Zotero.Item,
     progressCallback: PdfExtractionProgressCallback | undefined,
     options: { persist?: boolean; abortSignal: AbortSignal },
-  ): Promise<string> {
+  ): Promise<MineruExtractedDocument> {
     const signal = options.abortSignal;
     throwIfAborted(signal);
     // Get PDF file path
@@ -191,7 +203,7 @@ export class MineruClient {
     }
 
     {
-      const cachedMarkdown = await MineruMarkdownSaver.readCachedMarkdown(
+      const cachedMarkdown = await MineruMarkdownSaver.readCachedDocument(
         item,
         pdfAttachment,
       );
@@ -351,7 +363,7 @@ export class MineruClient {
         args: { count: result.markdown.length },
       }),
     });
-    return result.markdown;
+    return result;
   }
 
   private static async extractViaV4(

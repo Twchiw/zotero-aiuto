@@ -19,7 +19,7 @@ describe("MinerU service selection and extraction", function () {
   let archive: Uint8Array;
   let paper: Zotero.Item;
   let getPdfs: typeof PDFExtractor.getAllPdfAttachments;
-  let readCache: typeof MineruMarkdownSaver.readCachedMarkdown;
+  let readCache: typeof MineruMarkdownSaver.readCachedDocument;
   let enabled: typeof MineruMarkdownSaver.isSaveEnabled;
   let save: typeof MineruMarkdownSaver.save;
   let saveCount: number;
@@ -70,11 +70,11 @@ describe("MinerU service selection and extraction", function () {
     globals.ztoolkit = { log: () => {} };
     globals.IOUtils = { read: async () => pdfBytes };
     getPdfs = PDFExtractor.getAllPdfAttachments;
-    readCache = MineruMarkdownSaver.readCachedMarkdown;
+    readCache = MineruMarkdownSaver.readCachedDocument;
     enabled = MineruMarkdownSaver.isSaveEnabled;
     save = MineruMarkdownSaver.save;
     PDFExtractor.getAllPdfAttachments = async () => [pdf];
-    MineruMarkdownSaver.readCachedMarkdown = async () => null;
+    MineruMarkdownSaver.readCachedDocument = async () => null;
     MineruMarkdownSaver.isSaveEnabled = () => true;
     MineruMarkdownSaver.save = async (_item, _markdown, assets) => {
       saveCount++;
@@ -96,7 +96,7 @@ describe("MinerU service selection and extraction", function () {
       else globals[key] = value;
     }
     PDFExtractor.getAllPdfAttachments = getPdfs;
-    MineruMarkdownSaver.readCachedMarkdown = readCache;
+    MineruMarkdownSaver.readCachedDocument = readCache;
     MineruMarkdownSaver.isSaveEnabled = enabled;
     MineruMarkdownSaver.save = save;
   });
@@ -233,12 +233,24 @@ describe("MinerU service selection and extraction", function () {
     ).to.deep.equal({
       content: markdown,
       source: "mineru-markdown",
+      assets: [{ relativePath: "images/figure.png", data: imageBytes }],
+      missingAssetPaths: undefined,
     });
     expect(requests).to.have.length(2);
     expect(saveCount).to.equal(2);
     expect(savedAssets).to.deep.equal([
       { relativePath: "images/figure.png", data: imageBytes },
     ]);
+  });
+
+  it("retains in-memory images when saving is disabled", async function () {
+    MineruMarkdownSaver.isSaveEnabled = () => false;
+    mockFetch(() => zipResponse());
+    expect(await MineruClient.extractDocument(paper)).to.deep.equal({
+      markdown,
+      assets: [{ relativePath: "images/figure.png", data: imageBytes }],
+    });
+    expect(saveCount).to.equal(0);
   });
 
   it("retries saving in memory without another MinerU request", async function () {
@@ -341,7 +353,10 @@ describe("MinerU service selection and extraction", function () {
   });
 
   it("reuses saved Markdown on a custom server without making network requests", async function () {
-    MineruMarkdownSaver.readCachedMarkdown = async () => markdown;
+    MineruMarkdownSaver.readCachedDocument = async () => ({
+      markdown,
+      assets: [],
+    });
     expect(await MineruClient.extractMarkdown(paper)).to.equal(markdown);
     expect(requests).to.have.length(0);
     expect(saveCount).to.equal(0);
@@ -457,7 +472,7 @@ describe("MinerU service selection and extraction", function () {
   });
 
   it("accepts only marked cache for the selected unchanged PDF", async function () {
-    MineruMarkdownSaver.readCachedMarkdown = readCache;
+    MineruMarkdownSaver.readCachedDocument = readCache;
     let bytes = new Uint8Array([1, 2, 3]);
     const digest = await MineruMarkdownSaver.digestBytes(bytes);
     const files: Record<string, string> = {
@@ -1524,14 +1539,17 @@ describe("MinerU service selection and extraction", function () {
     }
   });
 
-  it("reuses an existing attachment cache without reading missing images", async function () {
+  it("reuses cached images and reports missing files", async function () {
     const { files, pdf } = attachmentFixture();
-    MineruMarkdownSaver.readCachedMarkdown = readCache;
+    MineruMarkdownSaver.readCachedDocument = readCache;
     values.mineruSaveAsAttachment = true;
     const digest = await MineruMarkdownSaver.digestBytes(new Uint8Array([1]));
-    const manifest = encodeURIComponent(JSON.stringify(["images/missing.png"]));
+    const manifest = encodeURIComponent(
+      JSON.stringify(["images/present.png", "images/missing.png"]),
+    );
     const marked = `<!-- zotero-aiuto:mineru:v3:0:2:${digest} -->\n<!-- zotero-aiuto:assets:${manifest} -->\nreused body`;
     files.set("/storage/7/result.md", new TextEncoder().encode(marked));
+    files.set("/storage/7/images/present.png", imageBytes);
     const attachment = {
       id: 7,
       getField: () => "[zotero-aiuto] MinerU Markdown: Paper.md",
@@ -1548,6 +1566,7 @@ describe("MinerU service selection and extraction", function () {
     io.read = async (path: string) => {
       readCalls.push(path);
       if (path === "/paper.pdf") return new Uint8Array([1]);
+      if (path === "/storage/7/images/present.png") return imageBytes;
       throw new Error(`unexpected image read: ${path}`);
     };
     const zotero = globals.Zotero as any;
@@ -1555,8 +1574,13 @@ describe("MinerU service selection and extraction", function () {
       getAsync: async (id: number) => (id === 7 ? attachment : null),
     };
     PDFExtractor.getAllPdfAttachments = async () => [pdf];
-    expect(await MineruClient.extractMarkdown(item)).to.equal("reused body");
+    expect(await MineruClient.extractDocument(item)).to.deep.equal({
+      markdown: "reused body",
+      assets: [{ relativePath: "images/present.png", data: imageBytes }],
+      missingAssetPaths: ["images/missing.png"],
+    });
     expect(requests).to.have.length(0);
-    expect(readCalls.every((path) => path === "/paper.pdf")).to.equal(true);
+    expect(readCalls).to.include("/storage/7/images/present.png");
+    expect(readCalls).not.to.include("/storage/7/images/missing.png");
   });
 });
