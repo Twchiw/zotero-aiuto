@@ -291,8 +291,16 @@ function routingHost() {
       "./pdfExtractor": host,
       "./epubExtractor": loadSource("modules/epubExtractor.ts", {
         "../utils/locale": locale,
+        "./llmproviders/shared/multimodal": loadSource(
+          "modules/llmproviders/shared/multimodal.ts",
+          {},
+        ),
         "./llmproviders/shared/requestAbort": host.abort,
       }),
+      "./llmproviders/shared/multimodal": loadSource(
+        "modules/llmproviders/shared/multimodal.ts",
+        {},
+      ),
       "./llmproviders/shared/requestAbort": host.abort,
       "./llmproviders/shared/retry": {
         getApiRetryDelay: () => 0,

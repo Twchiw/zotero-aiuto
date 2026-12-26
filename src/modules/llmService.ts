@@ -44,6 +44,7 @@ import { LLMIncompleteError } from "./llmproviders/shared/completion";
 import { getApiRetryDelay, waitForApiRetry } from "./llmproviders/shared/retry";
 import {
   hasImageParts,
+  isStructuredOutputUnsupportedError,
   isVisionUnsupportedError,
   mergeLlmUsage,
   stripMultimodalImagesToText,
@@ -53,7 +54,6 @@ import {
   normalizeAbortError,
   throwIfAborted,
 } from "./llmproviders/shared/requestAbort";
-import { isStructuredOutputUnsupportedError } from "./templates/chapterPlanner";
 import type {
   ConversationMessage,
   LLMAbortSignal,
