@@ -1,7 +1,7 @@
 {
   "name": "zotero-aiuto",
   "type": "module",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Process Zotero items automatically or manually with customizable multi-step AI templates.",
   "config": {
     "addonName": "zotero-aiuto",
