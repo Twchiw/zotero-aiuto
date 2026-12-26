@@ -710,6 +710,7 @@ export type FluentMessageId =
   | 'settings-templates-root-collection'
   | 'settings-templates-save-failed'
   | 'settings-templates-section-steps'
+  | 'settings-templates-skip-collections-hint'
   | 'settings-templates-skip-delete-label'
   | 'settings-templates-skip-enabled'
   | 'settings-templates-skip-ignore-prefixes'

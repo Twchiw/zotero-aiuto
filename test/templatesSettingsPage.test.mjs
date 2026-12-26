@@ -2448,6 +2448,51 @@ test("Chapter loop card hides planningPrompt, labels prompts, folds preferences,
   );
 });
 
+test("Skip rule editor explains field, tag-prefix, and collection matching", () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule();
+  const template = templatesStore.find((t) => t.id === "builtin-summary");
+  template.skipRules.conditions = [
+    {
+      type: "fieldNotEmpty",
+      targetType: "extraKey",
+      fieldName: "Research Status",
+      enabled: true,
+    },
+    { type: "hasNonEmptyTags", ignorePrefixes: ["AI-"], enabled: true },
+    {
+      type: "inTargetCollections",
+      rootCollectionId: 10,
+      collectionIds: [20],
+      enabled: true,
+    },
+  ];
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  page.selectTemplate("builtin-summary");
+  container.querySelector(".ai-tpl-v2-skip-summary").click();
+
+  assert.ok(container.querySelector("#setting-skip-field-target-0"));
+  assert.equal(
+    container.querySelector("#setting-skip-field-name-0").value,
+    "Research Status",
+  );
+  assert.equal(
+    container.querySelector("#setting-skip-tag-prefixes-1").value,
+    "AI-",
+  );
+  assert.equal(
+    container.querySelector(".ai-tpl-v2-skip-collections-hint")?.textContent,
+    "settings-templates-skip-collections-hint",
+  );
+  assert.match(
+    container.querySelector(".ai-tpl-v2-skip-summary").textContent,
+    /^settings-templates-v2-skip-summary-multi:/,
+  );
+});
+
 test("Switching to chapter_loop initializes new defaults without planningPrompt and toggles concurrency visibility by contextPolicy", () => {
   const {
     TemplatesSettingsPage,

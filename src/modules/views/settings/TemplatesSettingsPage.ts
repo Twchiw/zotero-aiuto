@@ -1032,8 +1032,12 @@ export class TemplatesSettingsPage {
         );
       }
       if (cond.type === "fieldNotEmpty") {
+        const field =
+          cond.targetType === "extraKey"
+            ? `Extra: ${cond.fieldName || "..."}`
+            : cond.fieldName || "...";
         return getString("settings-templates-v2-skip-summary-field", {
-          args: { field: cond.fieldName || "..." },
+          args: { field },
         });
       }
       if (cond.type === "hasNonEmptyTags") {
@@ -2217,6 +2221,12 @@ export class TemplatesSettingsPage {
     );
 
     if (cond.type === "inTargetCollections") {
+      item.appendChild(
+        createHtmlElement(this.doc, "div", {
+          className: "ai-tpl-v2-skip-collections-hint",
+          textContent: getString("settings-templates-skip-collections-hint"),
+        }),
+      );
       item.appendChild(
         this.createCollectionMultiPicker(cond.collectionIds || [], (ids) => {
           cond.collectionIds = ids;
