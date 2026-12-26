@@ -15,7 +15,7 @@
 
 > **隐私说明**：本插件在本地运行，不提供模型代理服务，也不收集、存储或上传您的文献、笔记或密钥。所有 API 请求均由本地设备直接发往您配置的模型与解析服务商。
 
-![Zotero 中由 zotero-aiuto 生成的笔记](./assets/images/Zotero中由AI管家生成的笔记.png)
+![zotero-aiuto 主窗口与多模板编辑器](./assets/images/zotero-aiuto-main-window.png)
 
 ---
 

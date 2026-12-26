@@ -15,7 +15,7 @@ A TypeScript AI literature-processing plugin for **Zotero 11**, refactored as an
 
 > **Privacy statement**: This plugin runs locally without any proxy service and never collects, stores, or uploads your library items, notes, or API keys. All requests go directly from your machine to the model and parsing providers you configure.
 
-![Generated note in Zotero](./assets/images/Zotero中由AI管家生成的笔记.png)
+![zotero-aiuto main window and template editor](./assets/images/zotero-aiuto-main-window.png)
 
 ---
 
