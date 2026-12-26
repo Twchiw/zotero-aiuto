@@ -109,7 +109,7 @@ export settingsAboutScreen = frame : shell.appShell {
 
         verPill = frame : disp.pillInfo {
           label {
-            contents: "v5.2.0"
+            contents: "v0.1.0"
           }
         }
       }
@@ -414,7 +414,7 @@ export settingsAboutScreen = frame : shell.appShell {
 
           v1 = text {
             fill: c.colors.text-secondary,
-            contents: "zotero-aiuto  ·  v5.2.0",
+            contents: "zotero-aiuto  ·  v0.1.0",
             font-size: t.font-sizes.body,
             font-family: t.font-families.sans,
             font-style: t.font-styles.medium

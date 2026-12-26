@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "zotero-aiuto 是独立分支。引用上游软件时请使用下列原始出版信息。"
 title: "zotero-aiuto"
-version: "5.2.0"
+version: "0.1.0"
 url: "https://github.com/Twchiw/zotero-aiuto"
 license: AGPL-3.0-or-later
 authors:

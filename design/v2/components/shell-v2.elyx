@@ -324,7 +324,7 @@ export sidebarV2 = frame {
 
     verLeft = text {
       fill: c.colors.text-tertiary,
-      contents: "zotero-aiuto v5.2.0",
+      contents: "zotero-aiuto v0.1.0",
       font-size: t.font-sizes.caption,
       font-family: t.font-families.sans,
       font-style: t.font-styles.medium
