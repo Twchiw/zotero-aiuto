@@ -639,6 +639,22 @@ function clipboardHost(nativeCopy, browserCopy) {
   };
 }
 
+test("task diagnostics distinguish unknown cache writes from zero", () => {
+  const { view } = clipboardHost(() => {});
+  const task = {
+    usageSummary: { inputTokens: 100, cachedInputTokens: 50, calls: 1 },
+  };
+  assert.match(
+    view.buildTaskErrorCopyText(task),
+    /"cacheCreationInputTokens":"—"/,
+  );
+  task.usageSummary.cacheCreationInputTokens = 0;
+  assert.match(
+    view.buildTaskErrorCopyText(task),
+    /"cacheCreationInputTokens":0/,
+  );
+});
+
 test("task error copy uses host-native clipboard without browser permissions", async () => {
   const copies = [];
   const host = clipboardHost((text) => copies.push(text));

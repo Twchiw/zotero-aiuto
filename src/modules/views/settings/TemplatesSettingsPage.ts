@@ -2557,7 +2557,7 @@ export class TemplatesSettingsPage {
     });
     syncPromptVisibility(draft.systemPromptMode || "inherit");
     const promptField = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-v2-field",
+      className: "ai-tpl-v2-field ai-tpl-v2-field--system-prompt",
       children: [
         createHtmlElement(this.doc, "label", {
           className: "ai-tpl-v2-field__label",
@@ -2568,7 +2568,7 @@ export class TemplatesSettingsPage {
         promptHelp,
       ],
     });
-    grid.append(modelField, langField, promptField, reasoningField);
+    grid.append(modelField, langField, reasoningField, promptField);
     return grid;
   }
 

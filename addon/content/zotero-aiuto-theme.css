@@ -4559,6 +4559,10 @@
   min-width: 0;
 }
 
+.ai-tpl-v2-field--system-prompt {
+  grid-column: 1 / -1;
+}
+
 .ai-tpl-v2-field__label {
   font-size: 11.5px;
   font-weight: 500;

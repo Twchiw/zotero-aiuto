@@ -1351,7 +1351,7 @@ export class TaskQueueView extends BaseView {
         args: {
           input: inputTokens,
           cached: cachedTokens,
-          written: usage.cacheCreationInputTokens ?? 0,
+          written: usage.cacheCreationInputTokens ?? "—",
           calls: usage.calls,
         },
       });
@@ -1561,7 +1561,9 @@ export class TaskQueueView extends BaseView {
       `errorMessage: ${task.error || unknownValue}`,
       ...(task.errorDetails ? [`errorDetails: ${task.errorDetails}`] : []),
       ...(task.usageSummary
-        ? [`usageSummary: ${JSON.stringify(task.usageSummary)}`]
+        ? [
+            `usageSummary: ${JSON.stringify({ ...task.usageSummary, cacheCreationInputTokens: task.usageSummary.cacheCreationInputTokens ?? "—" })}`,
+          ]
         : []),
     ].join("\n");
   }

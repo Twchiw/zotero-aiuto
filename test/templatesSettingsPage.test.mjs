@@ -2623,6 +2623,10 @@ test("template system prompt modes and MinerU images persist and track visibilit
     "#setting-tpl-system-prompt-mode .ai-select__option",
   );
   const prompt = container.querySelector("#setting-tpl-system-prompt");
+  assert.equal(
+    prompt.parentNode.classList.contains("ai-tpl-v2-field--system-prompt"),
+    true,
+  );
   assert.equal(prompt.hidden, true);
   modes[1].click();
   assert.equal(prompt.hidden, false);
