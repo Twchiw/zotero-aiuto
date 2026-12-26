@@ -350,6 +350,7 @@ export interface TemplatePipelineSharedContext {
   pipelineRunId?: string;
   pinnedEndpointId?: string;
   endpointGroupKey?: string;
+  hasExplicitBoundPeers?: boolean;
   sameEndpointTemplateCount?: number;
   sharedInputs?: TemplateInputs;
   sharedExcludeTagPrefixes?: string[];

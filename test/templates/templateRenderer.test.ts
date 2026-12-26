@@ -5,6 +5,7 @@ import {
   buildEmptyContextSnapshot,
   buildItemMetadataBlock,
   buildItemMetadataDeltaBlock,
+  buildItemMetadataDeltaBlockWithMeta,
   buildLibraryContextBlock,
   buildStepSectionTitle,
   extractDeltaUpdatedLargeVars,
@@ -547,5 +548,100 @@ describe("templateRenderer", function () {
     expect(rendered).to.equal(
       "Abs=[见上文 <ItemUpdates> 中的摘要] Tags=[见上文 <LibraryContext> 中的文库现有标签] Notes=[见上文 <ItemUpdates> 中的已有笔记]",
     );
+  });
+
+  it("disables shared existingNotes when template titlePattern contains dynamic placeholders (P0-A)", function () {
+    const dynamicA = mergeTemplateInputsUnion([
+      {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        existingNotes: {
+          enabled: true,
+          titlePattern: "{{templateName}}",
+          matchMode: "template",
+          maxChars: 5000,
+        },
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+    ]);
+    expect(dynamicA.existingNotes).to.deep.equal({ enabled: false });
+
+    const dynamicSame = mergeTemplateInputsUnion([
+      {
+        metadataAndAbstract: false,
+        itemFields: [],
+        extraKeys: [],
+        existingNotes: {
+          enabled: true,
+          titlePattern: "{{templateName}}",
+          matchMode: "template",
+        },
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      {
+        metadataAndAbstract: false,
+        itemFields: [],
+        extraKeys: [],
+        existingNotes: {
+          enabled: true,
+          titlePattern: "{{templateName}}",
+          matchMode: "template",
+        },
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+    ]);
+    expect(dynamicSame.existingNotes).to.deep.equal({ enabled: false });
+  });
+
+  it("returns structured updatedLargeVars without being misled by note body text (P2-5)", function () {
+    const inputs = {
+      metadataAndAbstract: true,
+      itemFields: [],
+      extraKeys: [],
+      existingNotes: { enabled: true },
+      itemTags: false,
+      libraryAllTags: false,
+      libraryAllCollections: false,
+      attachmentFulltext: false,
+    };
+    const baseSnapshot = {
+      ...buildEmptyContextSnapshot("tpl-a", "A", "2026-12-26"),
+      abstract: "Original abstract",
+      existingNotes: "Old note",
+    };
+    const currentSnapshot = {
+      ...baseSnapshot,
+      existingNotes: "Updated note\n摘要：note text that mimics abstract line",
+    };
+
+    const result = buildItemMetadataDeltaBlockWithMeta(
+      baseSnapshot,
+      currentSnapshot,
+      inputs,
+    );
+    expect(result.block).to.include("已有笔记：");
+    expect(result.block).to.include("摘要：note text");
+    expect(Array.from(result.updatedLargeVars)).to.deep.equal([
+      "existingNotes",
+    ]);
   });
 });

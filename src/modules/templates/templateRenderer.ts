@@ -221,7 +221,10 @@ export function mergeTemplateInputsUnion(
       const pat = (inputs.existingNotes.titlePattern || "").trim();
       const mode: "template" | "regex" =
         inputs.existingNotes.matchMode === "regex" ? "regex" : "template";
-      if (!notesRuleDiverged) {
+      const hasDynamicPlaceholder = mode !== "regex" && /\{\{/.test(pat);
+      if (hasDynamicPlaceholder) {
+        notesRuleDiverged = true;
+      } else if (!notesRuleDiverged) {
         if (unifiedPattern === undefined) {
           unifiedPattern = pat;
           unifiedMatchMode = mode;
@@ -348,15 +351,21 @@ export function buildItemMetadataBlock(
 }
 
 /**
- * 对比基准快照与当前快照，仅输出被前序模板新增或修改的字段增量块 `<ItemUpdates>`（第 3 层动态区）。
+ * 对比基准快照与当前快照，输出被前序模板新增或修改的字段增量块 `<ItemUpdates>` 及结构化大字段变更集合（第 3 层动态区）。
  */
-export function buildItemMetadataDeltaBlock(
+export function buildItemMetadataDeltaBlockWithMeta(
   baseSnapshot: TemplateContextSnapshot,
   currentSnapshot: TemplateContextSnapshot,
   inputs: TemplateInputs,
-): string {
+): { block: string; updatedLargeVars: Set<string> } {
   const lines: string[] = [];
-  const pushIfChanged = (label: string, baseVal: string, currVal: string) => {
+  const updatedLargeVars = new Set<string>();
+  const pushIfChanged = (
+    label: string,
+    baseVal: string,
+    currVal: string,
+    largeVarName?: string,
+  ) => {
     const cleanCurr = (currVal ?? "").trim();
     const cleanBase = (baseVal ?? "").trim();
     if (cleanCurr !== cleanBase) {
@@ -364,6 +373,9 @@ export function buildItemMetadataDeltaBlock(
         lines.push(`${label}：${cleanCurr}`);
       } else if (cleanBase) {
         lines.push(`${label}：（已清空）`);
+      }
+      if (largeVarName) {
+        updatedLargeVars.add(largeVarName);
       }
     }
   };
@@ -379,7 +391,12 @@ export function buildItemMetadataDeltaBlock(
     );
     pushIfChanged("DOI", baseSnapshot.doi, currentSnapshot.doi);
     pushIfChanged("条目类型", baseSnapshot.itemType, currentSnapshot.itemType);
-    pushIfChanged("摘要", baseSnapshot.abstract, currentSnapshot.abstract);
+    pushIfChanged(
+      "摘要",
+      baseSnapshot.abstract,
+      currentSnapshot.abstract,
+      "abstract",
+    );
   }
 
   for (const fieldName of dedupeAndSortStrings(inputs.itemFields || [])) {
@@ -411,13 +428,32 @@ export function buildItemMetadataDeltaBlock(
       } else if (cleanBase) {
         lines.push("已有笔记：（已清空）");
       }
+      updatedLargeVars.add("existingNotes");
     }
   }
 
   if (lines.length === 0) {
-    return "";
+    return { block: "", updatedLargeVars };
   }
-  return `<ItemUpdates>\n${lines.join("\n")}\n</ItemUpdates>`;
+  return {
+    block: `<ItemUpdates>\n${lines.join("\n")}\n</ItemUpdates>`,
+    updatedLargeVars,
+  };
+}
+
+/**
+ * 对比基准快照与当前快照，仅输出被前序模板新增或修改的字段增量块 `<ItemUpdates>`（第 3 层动态区）。
+ */
+export function buildItemMetadataDeltaBlock(
+  baseSnapshot: TemplateContextSnapshot,
+  currentSnapshot: TemplateContextSnapshot,
+  inputs: TemplateInputs,
+): string {
+  return buildItemMetadataDeltaBlockWithMeta(
+    baseSnapshot,
+    currentSnapshot,
+    inputs,
+  ).block;
 }
 
 /**

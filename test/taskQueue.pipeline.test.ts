@@ -959,4 +959,60 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     expect(manager.getTask(taskId)?.status).to.equal(TaskStatus.SKIPPED);
     expect(manager.getTask(taskId)?.usageSummary).to.equal(undefined);
   });
+
+  it("pins a single sticky endpoint for concurrent same-template pure-metadata pipelines on the first batch under roundRobin (P1-3)", async function () {
+    prefs.set(`${config.prefsPrefix}.enablePromptCacheOptimization`, true);
+    prefs.set(`${config.prefsPrefix}.llmRoutingStrategy`, "roundRobin");
+    prefs.set(`${config.prefsPrefix}.llmRoundRobinCursor`, "ep-rr-1");
+    prefs.set(
+      `${config.prefsPrefix}.llmEndpoints`,
+      JSON.stringify([
+        {
+          id: "ep-rr-1",
+          name: "EP 1",
+          providerType: "openai-compat",
+          apiUrl: "https://ep1.example/v1/chat/completions",
+          apiKey: "k1",
+          model: "m1",
+          enabled: true,
+        },
+        {
+          id: "ep-rr-2",
+          name: "EP 2",
+          providerType: "openai-compat",
+          apiUrl: "https://ep2.example/v1/chat/completions",
+          apiKey: "k2",
+          model: "m2",
+          enabled: true,
+        },
+      ]),
+    );
+    prefs.set(`${config.prefsPrefix}.batchSize`, "2");
+    prefs.set(`${config.prefsPrefix}.batchInterval`, "60");
+
+    try {
+      const manager = createQueue(false);
+      manager.batchSize = 2;
+      manager.maxConcurrency = 2;
+      const p1 = addPaper(401);
+      const p2 = addPaper(402);
+
+      const seenPinned: Array<string | undefined> = [];
+      manager.runTemplate = async (tpl, _item, opts) => {
+        seenPinned.push(opts.pipelineContext?.pinnedEndpointId);
+        await new Promise((r) => setTimeout(r, 10));
+        return makeCompletedResult(tpl);
+      };
+
+      await manager.addTemplatePipeline(p1, [{ templateId: "tpl-a" }]);
+      await manager.addTemplatePipeline(p2, [{ templateId: "tpl-a" }]);
+      await manager.executeNextBatch();
+
+      expect(seenPinned).to.deep.equal(["ep-rr-1", "ep-rr-1"]);
+    } finally {
+      prefs.delete(`${config.prefsPrefix}.llmRoutingStrategy`);
+      prefs.delete(`${config.prefsPrefix}.llmRoundRobinCursor`);
+      prefs.delete(`${config.prefsPrefix}.llmEndpoints`);
+    }
+  });
 });

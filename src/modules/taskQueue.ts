@@ -751,6 +751,12 @@ export class TaskQueueManager {
         this.getEndpointGroupKey(tpl, globalGroupEndpointId) ===
         endpointGroupKey,
     );
+    const hasExplicitBoundPeers = sameGroupTemplates.some((tpl) =>
+      Boolean(tpl.endpointId?.trim()),
+    );
+    groupCtx.hasExplicitBoundPeers = Boolean(
+      groupCtx.hasExplicitBoundPeers || hasExplicitBoundPeers,
+    );
     if (!groupCtx.sharedInputs) {
       const mergedInputs = mergeTemplateInputsUnion(
         sameGroupTemplates.map((tpl) => tpl.inputs),
@@ -1722,6 +1728,42 @@ export class TaskQueueManager {
       logTaskQueue(
         `开始并行执行批次任务: ${tasksToExecute.length} 个 (批次大小=${this.batchSize})`,
       );
+
+      // 首次并发批次若包含多个同模板的独立纯元数据任务，先固定粘性端点避免轮询拆散
+      if (
+        getPref("enablePromptCacheOptimization") === true &&
+        !this.lastCompletedStandaloneMeta?.endpointId
+      ) {
+        const metaTemplateCounts = new Map<string, number>();
+        for (const candidate of tasksToExecute) {
+          if (
+            !candidate.templateId ||
+            !this.isStandalonePureMetadataTask(candidate)
+          ) {
+            continue;
+          }
+          const tpl = TemplateStore.getTemplate(candidate.templateId);
+          if (!tpl || tpl.endpointId?.trim()) continue;
+          metaTemplateCounts.set(
+            candidate.templateId,
+            (metaTemplateCounts.get(candidate.templateId) ?? 0) + 1,
+          );
+        }
+        for (const [templateId, count] of metaTemplateCounts.entries()) {
+          if (count >= 2) {
+            try {
+              const endpoint = LLMService.acquireChatSessionEndpoint();
+              this.lastCompletedStandaloneMeta = {
+                templateId,
+                endpointId: endpoint.id,
+              };
+            } catch {
+              // 无可用端点时交由任务执行阶段报错
+            }
+            break;
+          }
+        }
+      }
 
       // 并行执行本批选中任务（均来自不同 itemId）
       const taskPromises = tasksToExecute.map(async (task) => {

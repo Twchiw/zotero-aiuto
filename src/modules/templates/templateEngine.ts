@@ -108,10 +108,9 @@ import {
   buildChapterSectionTitle,
   buildEmptyContextSnapshot,
   buildItemMetadataBlock,
-  buildItemMetadataDeltaBlock,
+  buildItemMetadataDeltaBlockWithMeta,
   buildLibraryContextBlock,
   buildStepSectionTitle,
-  extractDeltaUpdatedLargeVars,
   formatIsoDate,
   formatMergedSection,
   renderTemplateString,
@@ -259,13 +258,13 @@ function buildPrefixPlan(params: {
     const deltaInputs: TemplateInputs = notesSharedInMeta
       ? template.inputs
       : { ...template.inputs, existingNotes: { enabled: false } };
-    const deltaBlock = pipelineContext?.baseItemSnapshot
-      ? buildItemMetadataDeltaBlock(
+    const delta = pipelineContext?.baseItemSnapshot
+      ? buildItemMetadataDeltaBlockWithMeta(
           pipelineContext.baseItemSnapshot,
           contextSnapshot,
           deltaInputs,
         )
-      : "";
+      : { block: "", updatedLargeVars: new Set<string>() };
     const injectedLargeVars = new Map<string, LargeVarSource>();
     for (const v of metaBlock.injectedVars) {
       injectedLargeVars.set(v, "ItemMetadata");
@@ -273,12 +272,12 @@ function buildPrefixPlan(params: {
     for (const v of libBlock.injectedVars) {
       injectedLargeVars.set(v, "LibraryContext");
     }
-    for (const v of extractDeltaUpdatedLargeVars(deltaBlock)) {
+    for (const v of delta.updatedLargeVars) {
       injectedLargeVars.set(v, "ItemUpdates");
     }
     const dynamicParts: string[] = [];
     if (libBlock.block) dynamicParts.push(libBlock.block);
-    if (deltaBlock) dynamicParts.push(deltaBlock);
+    if (delta.block) dynamicParts.push(delta.block);
     if (
       !notesSharedInMeta &&
       template.inputs.existingNotes?.enabled &&
@@ -338,13 +337,13 @@ function buildPrefixPlan(params: {
     const deltaInputs: TemplateInputs = notesSharedInMeta
       ? template.inputs
       : { ...template.inputs, existingNotes: { enabled: false } };
-    const deltaBlock = pipelineContext.baseItemSnapshot
-      ? buildItemMetadataDeltaBlock(
+    const delta = pipelineContext.baseItemSnapshot
+      ? buildItemMetadataDeltaBlockWithMeta(
           pipelineContext.baseItemSnapshot,
           contextSnapshot,
           deltaInputs,
         )
-      : "";
+      : { block: "", updatedLargeVars: new Set<string>() };
     const injectedLargeVars = new Map<string, LargeVarSource>();
     for (const v of libInjectedVars) {
       injectedLargeVars.set(v, "LibraryContext");
@@ -355,14 +354,14 @@ function buildPrefixPlan(params: {
     for (const v of perTemplateLibBlock.injectedVars) {
       injectedLargeVars.set(v, "LibraryContext");
     }
-    for (const v of extractDeltaUpdatedLargeVars(deltaBlock)) {
+    for (const v of delta.updatedLargeVars) {
       injectedLargeVars.set(v, "ItemUpdates");
     }
     const dynamicParts: string[] = [];
     if (perTemplateLibBlock.block) {
       dynamicParts.push(perTemplateLibBlock.block);
     }
-    if (deltaBlock) dynamicParts.push(deltaBlock);
+    if (delta.block) dynamicParts.push(delta.block);
     if (
       !notesSharedInMeta &&
       template.inputs.existingNotes?.enabled &&
@@ -420,6 +419,9 @@ function withDynamicHeader(header: string, prompt: string): string {
 interface SessionEndpointState {
   endpointId?: string;
   fixedByTemplate: boolean;
+  requiresPinnedIsolation?: boolean;
+  detached?: boolean;
+  excludeEndpointIds?: string[];
   pipelineContext?: TemplatePipelineSharedContext;
 }
 
@@ -429,14 +431,25 @@ function syncPreferredEndpoint(
 ): void {
   if (
     !session.fixedByTemplate &&
+    !session.requiresPinnedIsolation &&
     response.endpointId &&
     response.endpointId !== session.endpointId
   ) {
     session.endpointId = response.endpointId;
-    if (session.pipelineContext) {
+    if (!session.detached && session.pipelineContext) {
       session.pipelineContext.pinnedEndpointId = response.endpointId;
     }
   }
+}
+
+function withExcludedEndpoints<
+  T extends { excludeEndpointIds?: string[] } | undefined,
+>(transport: T, excludeEndpointIds?: string[]): T {
+  if (!excludeEndpointIds?.length) return transport;
+  const merged = Array.from(
+    new Set([...(transport?.excludeEndpointIds || []), ...excludeEndpointIds]),
+  );
+  return { ...(transport || {}), excludeEndpointIds: merged } as T;
 }
 
 function formatCreators(item: Zotero.Item): {
@@ -948,6 +961,7 @@ function createSessionEndpoint(
     return {
       endpointId: pinned,
       fixedByTemplate: false,
+      requiresPinnedIsolation: pipelineContext?.hasExplicitBoundPeers === true,
       pipelineContext,
     };
   }
@@ -979,36 +993,48 @@ async function callModelGenerate(
   session: SessionEndpointState,
   request: LLMGenerateRequest,
 ): Promise<LLMResponse> {
+  const transport = withExcludedEndpoints(
+    request.transport,
+    session.excludeEndpointIds,
+  );
+  const req =
+    transport !== request.transport ? { ...request, transport } : request;
   if (session.endpointId) {
     if (session.fixedByTemplate) {
-      return LLMService.generateWithEndpoint(session.endpointId, request);
+      return LLMService.generateWithEndpoint(session.endpointId, req);
     }
     const response = await LLMService.generateWithPreferredEndpoint(
       session.endpointId,
-      request,
+      req,
     );
     syncPreferredEndpoint(session, response);
     return response;
   }
-  return LLMService.generate(request);
+  return LLMService.generate(req);
 }
 
 async function callModelChat(
   session: SessionEndpointState,
   request: LLMChatRequest,
 ): Promise<LLMResponse> {
+  const transport = withExcludedEndpoints(
+    request.transport,
+    session.excludeEndpointIds,
+  );
+  const req =
+    transport !== request.transport ? { ...request, transport } : request;
   if (session.endpointId) {
     if (session.fixedByTemplate) {
-      return LLMService.chatWithEndpoint(session.endpointId, request);
+      return LLMService.chatWithEndpoint(session.endpointId, req);
     }
     const response = await LLMService.chatWithPreferredEndpoint(
       session.endpointId,
-      request,
+      req,
     );
     syncPreferredEndpoint(session, response);
     return response;
   }
-  return LLMService.chat(request);
+  return LLMService.chat(req);
 }
 
 interface SlotResumeNoteBinding {
@@ -1819,7 +1845,7 @@ export async function executeTemplate(
     pipelineContext.baseItemSnapshot = baseItemSnapshot;
   }
 
-  const prefixPlan = buildPrefixPlan({
+  let prefixPlan = buildPrefixPlan({
     template,
     parentItem,
     contextSnapshot,
@@ -1828,6 +1854,156 @@ export async function executeTemplate(
     attachmentPayload,
     effectivePdfMode,
   });
+
+  // 当全局模板与显式绑定端点 A 的模板共享输入/全文时，脱离 A 后按本模板自身输入重建上下文再切向备用端点。
+  let detachPromise: Promise<void> | null = null;
+  const detachFromPinnedPeer = async (
+    failedEndpointId: string,
+  ): Promise<void> => {
+    if (session.detached) return;
+    if (detachPromise) {
+      await detachPromise;
+      return;
+    }
+    detachPromise = (async () => {
+      session.detached = true;
+      session.requiresPinnedIsolation = false;
+      session.endpointId = undefined;
+      session.excludeEndpointIds = Array.from(
+        new Set([...(session.excludeEndpointIds || []), failedEndpointId]),
+      );
+
+      const ownPdfMode: LLMPdfProcessMode =
+        template.pdfModeOverride || "mineru";
+      if (!template.inputs.attachmentFulltext) {
+        attachmentPayload = null;
+      } else {
+        const ownIncludeImages = template.sendMineruImages !== false;
+        const maxTextChars = getConfiguredMaxTextChars();
+        const maxImages = getConfiguredMineruMaxImages();
+        const rawCacheKey = ownPdfMode;
+        const builtCacheKey = `${ownPdfMode}::${ownIncludeImages}::${maxTextChars}::${maxImages}`;
+        const cachedBuilt =
+          pipelineContext?.cachedBuiltPayloads?.get(builtCacheKey);
+        if (isLoadedAttachmentPayload(cachedBuilt)) {
+          attachmentPayload = cachedBuilt;
+        } else {
+          const cachedRaw =
+            pipelineContext?.cachedRawAttachments?.get(rawCacheKey);
+          const rawExtracted = isResolvedRawAttachment(cachedRaw)
+            ? cachedRaw
+            : await extractRawAttachmentContent(
+                parentItem,
+                options.abortSignal,
+                ownPdfMode,
+              );
+          pipelineContext?.cachedRawAttachments?.set(rawCacheKey, rawExtracted);
+          attachmentPayload = await buildLoadedAttachmentPayload(
+            rawExtracted,
+            ownPdfMode,
+            ownIncludeImages,
+            maxTextChars,
+            maxImages,
+          );
+          pipelineContext?.cachedBuiltPayloads?.set(
+            builtCacheKey,
+            attachmentPayload,
+          );
+        }
+      }
+
+      prefixPlan = buildPrefixPlan({
+        template,
+        parentItem,
+        contextSnapshot,
+        baseItemSnapshot: undefined,
+        pipelineContext: undefined,
+        attachmentPayload,
+        effectivePdfMode: ownPdfMode,
+      });
+    })();
+    await detachPromise;
+  };
+
+  const callModelGenerateIsolated = async (
+    buildRequest: () => LLMGenerateRequest,
+  ): Promise<LLMResponse> => {
+    if (
+      session.requiresPinnedIsolation &&
+      session.endpointId &&
+      !session.fixedByTemplate
+    ) {
+      const pinnedId = session.endpointId;
+      const initialReq = buildRequest();
+      try {
+        return await LLMService.generateWithEndpoint(pinnedId, {
+          ...initialReq,
+          transport: { ...initialReq.transport, retry: false },
+        });
+      } catch (error) {
+        if (
+          isAbortError(error, initialReq.transport?.abortSignal) ||
+          isStructuredOutputUnsupportedError(error)
+        ) {
+          throw error;
+        }
+        await detachFromPinnedPeer(pinnedId);
+        const retryReq = buildRequest();
+        try {
+          return await callModelGenerate(session, retryReq);
+        } catch (retryError) {
+          if (
+            (retryError as { noFallbackEndpoints?: boolean })
+              ?.noFallbackEndpoints
+          ) {
+            throw error;
+          }
+          throw retryError;
+        }
+      }
+    }
+    return callModelGenerate(session, buildRequest());
+  };
+
+  const callModelChatIsolated = async (
+    buildRequest: () => LLMChatRequest,
+  ): Promise<LLMResponse> => {
+    if (
+      session.requiresPinnedIsolation &&
+      session.endpointId &&
+      !session.fixedByTemplate
+    ) {
+      const pinnedId = session.endpointId;
+      const initialReq = buildRequest();
+      try {
+        return await LLMService.chatWithEndpoint(pinnedId, {
+          ...initialReq,
+          transport: { ...initialReq.transport, retry: false },
+        });
+      } catch (error) {
+        if (
+          isAbortError(error, initialReq.transport?.abortSignal) ||
+          isStructuredOutputUnsupportedError(error)
+        ) {
+          throw error;
+        }
+        await detachFromPinnedPeer(pinnedId);
+        const retryReq = buildRequest();
+        try {
+          return await callModelChat(session, retryReq);
+        } catch (retryError) {
+          if (
+            (retryError as { noFallbackEndpoints?: boolean })
+              ?.noFallbackEndpoints
+          ) {
+            throw error;
+          }
+          throw retryError;
+        }
+      }
+    }
+    return callModelChat(session, buildRequest());
+  };
 
   // 6. 执行步骤流水线
   const stepResults: TemplateStepResult[] = [];
@@ -2000,16 +2176,18 @@ export async function executeTemplate(
             planningPreference,
             includeRules: !useHeadingTree,
           });
-          const contentInput: LLMContentInput = useHeadingTree
-            ? { kind: "text", text: "" }
-            : buildContentInput(attachmentPayload);
-
-          const chatReq: LLMChatRequest = {
-            content: contentInput,
+          const buildPlanRequest = (
+            withResponseFormat: boolean,
+          ): LLMChatRequest => ({
+            content: useHeadingTree
+              ? { kind: "text", text: "" }
+              : buildContentInput(attachmentPayload),
             skipOutputLanguage: true,
             conversation: [{ role: "user", content: userPrompt }],
             generation: {
-              systemPrompt,
+              systemPrompt: useHeadingTree
+                ? systemPrompt
+                : prefixPlan.systemPrompt,
               ...(useHeadingTree
                 ? {}
                 : {
@@ -2021,44 +2199,30 @@ export async function executeTemplate(
                       : {}),
                     promptCacheKey: prefixPlan.promptCacheKey,
                   }),
-              responseFormat: buildChapterPlanResponseFormat(useHeadingTree),
+              ...(withResponseFormat
+                ? {
+                    responseFormat:
+                      buildChapterPlanResponseFormat(useHeadingTree),
+                  }
+                : {}),
               reasoningEffort: template.generationOverrides?.reasoningEffort,
             },
-            transport: { abortSignal: options.abortSignal, retry: false },
-          };
+            transport: { abortSignal: options.abortSignal },
+          });
 
           let response: LLMResponse;
           try {
-            response = await callModelChat(session, chatReq);
+            response = await callModelChatIsolated(() =>
+              buildPlanRequest(true),
+            );
           } catch (error) {
             if (
               !isAbortError(error, options.abortSignal) &&
               isStructuredOutputUnsupportedError(error)
             ) {
-              response = await callModelChat(session, {
-                ...chatReq,
-                generation: {
-                  systemPrompt,
-                  ...(useHeadingTree
-                    ? {}
-                    : {
-                        ...(prefixPlan.staticPrefixBlocks
-                          ? {
-                              staticPrefixBlocks: prefixPlan.staticPrefixBlocks,
-                            }
-                          : {}),
-                        ...(prefixPlan.postDocumentPrefix
-                          ? {
-                              postDocumentPrefix: prefixPlan.postDocumentPrefix,
-                            }
-                          : {}),
-                        promptCacheKey: prefixPlan.promptCacheKey,
-                      }),
-                  reasoningEffort:
-                    template.generationOverrides?.reasoningEffort,
-                },
-                transport: { abortSignal: options.abortSignal },
-              });
+              response = await callModelChatIsolated(() =>
+                buildPlanRequest(false),
+              );
             } else {
               throw error;
             }
@@ -2330,116 +2494,129 @@ export async function executeTemplate(
           chapterIndex,
           contextSnapshot,
         );
-
-        const renderedChapterPrompt = renderTemplateStringWithDedup(
-          step.promptTemplate,
-          contextSnapshot,
-          {
-            stepName: step.name,
-            chapter_index: String(chapterIndex),
-            chapter_title_zh: chapter.chapter_title_zh || "",
-            chapter_title_en: chapter.chapter_title_en || "",
-          },
-          prefixPlan.injectedLargeVars,
-        );
-        const chapterPrompt =
-          idx === 0 || !isFullHistory
-            ? withDynamicHeader(prefixPlan.dynamicHeader, renderedChapterPrompt)
-            : renderedChapterPrompt;
-
-        if (
-          chapterManagedBySlot &&
-          activeResumeNote &&
-          activeResumeHtml &&
-          isSlotDoneInHtml(activeResumeHtml, slot.id)
-        ) {
-          const existingContent = extractSlotInnerMarkdown(
-            activeResumeHtml,
-            slot.id,
-          );
-          if (existingContent && isFullHistory) {
-            history.push(
-              { role: "user", content: chapterPrompt },
-              { role: "assistant", content: existingContent },
-            );
-          }
-          chapterResults[idx] = {
-            chapter,
-            index: chapterIndex,
-            slotId: slot.id,
-            sectionTitle,
-            output: existingContent,
-            status: "resumed",
-          };
-          return;
-        }
-
-        throwIfAborted(effectiveSignal);
-        options.onProgress?.({
-          stage: "chapter",
-          progress:
-            stepBaseProgress +
-            Math.round(
-              ((idx + 0.5) / Math.max(1, chapters.length)) * (65 / totalSteps),
-            ),
-          message: getString("template-progress-chapter-item", {
-            args: {
-              step: step.name,
-              index: chapterIndex,
-              total: chapters.length,
-              title:
-                chapter.chapter_title_zh ||
-                chapter.chapter_title_en ||
-                `Ch ${chapterIndex}`,
-            },
-          }),
-          stepId: step.id,
-          stepName: step.name,
-          chapterIndex,
-          chapterTotal: chapters.length,
-          chapterTitle: chapter.chapter_title_zh || chapter.chapter_title_en,
-        });
-
-        if (chapterManagedBySlot && activeResumeNote) {
-          throwIfAborted(effectiveSignal);
-          activeResumeHtml = await updateTemplateSlotNote({
-            parentItem,
-            templateId: template.id,
-            note: activeResumeNote,
-            updater: (html) =>
-              markDeepReadSlotRunning(
-                html,
-                slot.id,
-                slot.title,
-                chapterHeadingLevel,
-              ),
-          });
-        }
-
-        const conversation: ConversationMessage[] = isFullHistory
-          ? [...history, { role: "user", content: chapterPrompt }]
-          : [{ role: "user", content: chapterPrompt }];
+        let markedRunning = false;
+        let slotWriteFailed = false;
 
         try {
+          const buildChapterPrompt = () => {
+            const rendered = renderTemplateStringWithDedup(
+              step.promptTemplate,
+              contextSnapshot,
+              {
+                stepName: step.name,
+                chapter_index: String(chapterIndex),
+                chapter_title_zh: chapter.chapter_title_zh || "",
+                chapter_title_en: chapter.chapter_title_en || "",
+              },
+              prefixPlan.injectedLargeVars,
+            );
+            return idx === 0 || !isFullHistory
+              ? withDynamicHeader(prefixPlan.dynamicHeader, rendered)
+              : rendered;
+          };
+
+          if (
+            chapterManagedBySlot &&
+            activeResumeNote &&
+            activeResumeHtml &&
+            isSlotDoneInHtml(activeResumeHtml, slot.id)
+          ) {
+            const existingContent = extractSlotInnerMarkdown(
+              activeResumeHtml,
+              slot.id,
+            );
+            if (existingContent && isFullHistory) {
+              history.push(
+                { role: "user", content: buildChapterPrompt() },
+                { role: "assistant", content: existingContent },
+              );
+            }
+            chapterResults[idx] = {
+              chapter,
+              index: chapterIndex,
+              slotId: slot.id,
+              sectionTitle,
+              output: existingContent,
+              status: "resumed",
+            };
+            return;
+          }
+
           throwIfAborted(effectiveSignal);
-          const response = await callModelChat(session, {
-            content: buildContentInput(attachmentPayload),
-            conversation,
-            outputLanguage: template.outputLanguage,
-            generation: {
-              ...template.generationOverrides,
-              systemPrompt: prefixPlan.systemPrompt,
-              ...(prefixPlan.staticPrefixBlocks
-                ? { staticPrefixBlocks: prefixPlan.staticPrefixBlocks }
-                : {}),
-              ...(prefixPlan.postDocumentPrefix
-                ? { postDocumentPrefix: prefixPlan.postDocumentPrefix }
-                : {}),
-              outputLanguagePlacement: prefixPlan.outputLanguagePlacement,
-              promptCacheKey: prefixPlan.promptCacheKey,
-            },
-            transport: { abortSignal: effectiveSignal },
-            onProgress: (chunk) => options.onStreamChunk?.(chunk, step.id),
+          options.onProgress?.({
+            stage: "chapter",
+            progress:
+              stepBaseProgress +
+              Math.round(
+                ((idx + 0.5) / Math.max(1, chapters.length)) *
+                  (65 / totalSteps),
+              ),
+            message: getString("template-progress-chapter-item", {
+              args: {
+                step: step.name,
+                index: chapterIndex,
+                total: chapters.length,
+                title:
+                  chapter.chapter_title_zh ||
+                  chapter.chapter_title_en ||
+                  `Ch ${chapterIndex}`,
+              },
+            }),
+            stepId: step.id,
+            stepName: step.name,
+            chapterIndex,
+            chapterTotal: chapters.length,
+            chapterTitle: chapter.chapter_title_zh || chapter.chapter_title_en,
+          });
+
+          if (chapterManagedBySlot && activeResumeNote) {
+            throwIfAborted(effectiveSignal);
+            try {
+              activeResumeHtml = await updateTemplateSlotNote({
+                parentItem,
+                templateId: template.id,
+                note: activeResumeNote,
+                updater: (html) =>
+                  markDeepReadSlotRunning(
+                    html,
+                    slot.id,
+                    slot.title,
+                    chapterHeadingLevel,
+                  ),
+              });
+              markedRunning = true;
+            } catch (slotErr) {
+              slotWriteFailed = true;
+              throw slotErr;
+            }
+          }
+
+          let sentChapterPrompt = "";
+          throwIfAborted(effectiveSignal);
+          const response = await callModelChatIsolated(() => {
+            sentChapterPrompt = buildChapterPrompt();
+            const conversation: ConversationMessage[] = isFullHistory
+              ? [...history, { role: "user", content: sentChapterPrompt }]
+              : [{ role: "user", content: sentChapterPrompt }];
+            return {
+              content: buildContentInput(attachmentPayload),
+              conversation,
+              outputLanguage: template.outputLanguage,
+              generation: {
+                ...template.generationOverrides,
+                systemPrompt: prefixPlan.systemPrompt,
+                ...(prefixPlan.staticPrefixBlocks
+                  ? { staticPrefixBlocks: prefixPlan.staticPrefixBlocks }
+                  : {}),
+                ...(prefixPlan.postDocumentPrefix
+                  ? { postDocumentPrefix: prefixPlan.postDocumentPrefix }
+                  : {}),
+                outputLanguagePlacement: prefixPlan.outputLanguagePlacement,
+                promptCacheKey: prefixPlan.promptCacheKey,
+              },
+              transport: { abortSignal: effectiveSignal },
+              onProgress: (chunk) => options.onStreamChunk?.(chunk, step.id),
+            };
           });
           throwIfAborted(effectiveSignal);
           recordResponse(response);
@@ -2448,27 +2625,32 @@ export async function executeTemplate(
 
           if (isFullHistory) {
             history.push(
-              { role: "user", content: chapterPrompt },
+              { role: "user", content: sentChapterPrompt },
               { role: "assistant", content: chapterOutput },
             );
           }
 
           if (chapterManagedBySlot && activeResumeNote) {
             throwIfAborted(effectiveSignal);
-            activeResumeHtml = await updateTemplateSlotNote({
-              parentItem,
-              templateId: template.id,
-              note: activeResumeNote,
-              updater: (html) =>
-                fillDeepReadSlot(
-                  html,
-                  slot.id,
-                  chapterOutput,
-                  slot.title,
-                  "done",
-                  chapterHeadingLevel,
-                ),
-            });
+            try {
+              activeResumeHtml = await updateTemplateSlotNote({
+                parentItem,
+                templateId: template.id,
+                note: activeResumeNote,
+                updater: (html) =>
+                  fillDeepReadSlot(
+                    html,
+                    slot.id,
+                    chapterOutput,
+                    slot.title,
+                    "done",
+                    chapterHeadingLevel,
+                  ),
+              });
+            } catch (slotErr) {
+              slotWriteFailed = true;
+              throw slotErr;
+            }
           }
 
           chapterResults[idx] = {
@@ -2488,52 +2670,74 @@ export async function executeTemplate(
             if (!batchControl.hasError()) {
               batchControl.recordFailure(error);
             }
-            if (chapterManagedBySlot && activeResumeNote) {
+            if (
+              chapterManagedBySlot &&
+              activeResumeNote &&
+              markedRunning &&
+              !slotWriteFailed
+            ) {
               const message =
                 error instanceof Error ? error.message : String(error);
-              activeResumeHtml = await updateTemplateSlotNote({
-                parentItem,
-                templateId: template.id,
-                note: activeResumeNote,
-                updater: (html) =>
-                  fillDeepReadSlot(
-                    html,
-                    slot.id,
-                    message,
-                    slot.title,
-                    "error",
-                    chapterHeadingLevel,
-                  ),
-              });
+              try {
+                activeResumeHtml = await updateTemplateSlotNote({
+                  parentItem,
+                  templateId: template.id,
+                  note: activeResumeNote,
+                  updater: (html) =>
+                    fillDeepReadSlot(
+                      html,
+                      slot.id,
+                      message,
+                      slot.title,
+                      "error",
+                      chapterHeadingLevel,
+                    ),
+                });
+              } catch {
+                // 不以次生写笔记错误覆盖 firstError。
+              }
             }
             throw error;
           }
 
-          if (chapterManagedBySlot && activeResumeNote) {
+          if (
+            chapterManagedBySlot &&
+            activeResumeNote &&
+            markedRunning &&
+            !slotWriteFailed
+          ) {
             if (isAbortError(error, options.abortSignal)) {
-              activeResumeHtml = await updateTemplateSlotNote({
-                parentItem,
-                templateId: template.id,
-                note: activeResumeNote,
-                updater: (html) => resetRunningDeepReadSlots(html),
-              });
+              try {
+                activeResumeHtml = await updateTemplateSlotNote({
+                  parentItem,
+                  templateId: template.id,
+                  note: activeResumeNote,
+                  updater: (html) => resetRunningDeepReadSlots(html),
+                });
+              } catch {
+                // 保持原始中止错误。
+              }
             } else {
               const message =
                 error instanceof Error ? error.message : String(error);
-              activeResumeHtml = await updateTemplateSlotNote({
-                parentItem,
-                templateId: template.id,
-                note: activeResumeNote,
-                updater: (html) =>
-                  fillDeepReadSlot(
-                    html,
-                    slot.id,
-                    message,
-                    slot.title,
-                    "error",
-                    chapterHeadingLevel,
-                  ),
-              });
+              try {
+                activeResumeHtml = await updateTemplateSlotNote({
+                  parentItem,
+                  templateId: template.id,
+                  note: activeResumeNote,
+                  updater: (html) =>
+                    fillDeepReadSlot(
+                      html,
+                      slot.id,
+                      message,
+                      slot.title,
+                      "error",
+                      chapterHeadingLevel,
+                    ),
+                });
+              } catch {
+                // 保持原始错误。
+              }
             }
           }
           throw error;
@@ -2655,12 +2859,16 @@ export async function executeTemplate(
           );
           if (hasError || rejected) {
             if (chapterManagedBySlot && activeResumeNote) {
-              activeResumeHtml = await updateTemplateSlotNote({
-                parentItem,
-                templateId: template.id,
-                note: activeResumeNote,
-                updater: (html) => resetRunningDeepReadSlots(html),
-              });
+              try {
+                activeResumeHtml = await updateTemplateSlotNote({
+                  parentItem,
+                  templateId: template.id,
+                  note: activeResumeNote,
+                  updater: (html) => resetRunningDeepReadSlots(html),
+                });
+              } catch {
+                // 不以次生写笔记错误覆盖 firstError。
+              }
             }
             throw hasError ? firstError : rejected!.reason;
           }
@@ -2870,24 +3078,22 @@ export async function executeTemplate(
       });
     }
 
-    const renderedPrompt = withDynamicHeader(
-      prefixPlan.dynamicHeader,
-      renderTemplateStringWithDedup(
-        step.promptTemplate,
-        contextSnapshot,
-        undefined,
-        prefixPlan.injectedLargeVars,
-      ),
-    );
-
     let response: LLMResponse;
     let outputText: string;
     try {
-      response = await callModelGenerate(session, {
+      response = await callModelGenerateIsolated(() => ({
         task: "custom",
         skipOutputLanguage: isPureStructuredJsonStep(template, step, stepIndex),
         outputLanguage: template.outputLanguage,
-        prompt: renderedPrompt,
+        prompt: withDynamicHeader(
+          prefixPlan.dynamicHeader,
+          renderTemplateStringWithDedup(
+            step.promptTemplate,
+            contextSnapshot,
+            undefined,
+            prefixPlan.injectedLargeVars,
+          ),
+        ),
         content: buildContentInput(attachmentPayload),
         generation: {
           ...template.generationOverrides,
@@ -2903,7 +3109,7 @@ export async function executeTemplate(
         },
         transport: { abortSignal: options.abortSignal },
         onProgress: (chunk) => options.onStreamChunk?.(chunk, step.id),
-      });
+      }));
       recordResponse(response);
       lastResponse = response;
       outputText = response.text.trim();

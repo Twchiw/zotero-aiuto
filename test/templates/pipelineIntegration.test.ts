@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import { config } from "../../package.json";
+import { ContentExtractor } from "../../src/modules/contentExtractor";
 import LLMService, {
   type LLMGenerateRequest,
 } from "../../src/modules/llmService";
@@ -611,5 +612,241 @@ describe("end-to-end cross-template pipeline integration", function () {
     expect(captured[1].allText).to.not.include("AI / NLP");
     expect(captured[1].allText).to.include("AI / CV");
     expect(captured[1].allText).to.not.include("Internal-Draft");
+  });
+
+  it("detaches global template from explicit-bound peer on A(401) -> B(200) so PRIVATE notes and fulltext never reach B (P0-B)", async function () {
+    const libraryID = 1;
+    const privateNote = {
+      id: 700,
+      key: "NOTE700",
+      parentID: 120,
+      deleted: false,
+      isNote: () => true,
+      isAttachment: () => false,
+      getNote: () => "<h1>PRIVATE</h1><p>ULTRA_PRIVATE_NOTE_TEXT</p>",
+      getTags: () => [],
+    };
+    const item = {
+      id: 120,
+      key: "ITEM120",
+      libraryID,
+      library: { editable: true },
+      itemType: "journalArticle",
+      deleted: false,
+      isRegularItem: () => true,
+      isNote: () => false,
+      isAttachment: () => false,
+      getField: (name: string) => (name === "title" ? "Paper 120" : ""),
+      getCreators: () => [],
+      getNotes: () => [700],
+      getTags: () => [],
+      getCollections: () => [],
+      saveTx: async () => undefined,
+    } as unknown as Zotero.Item;
+
+    const origHttp = (globals.Zotero as Record<string, unknown>)?.HTTP;
+    const origHasUsable = ContentExtractor.hasUsableAnalyzableAttachment;
+    const origHasAnalyzable = ContentExtractor.hasAnalyzableAttachment;
+    const origExtract = ContentExtractor.extractAnalyzableContentFromItem;
+
+    globals.Zotero = {
+      Prefs: {
+        get: (key: string) => prefs.get(key),
+        set: (key: string, value: unknown) => prefs.set(key, value),
+        clear: (key: string) => prefs.delete(key),
+      },
+      Items: {
+        get: (id: number) =>
+          id === 120 ? item : id === 700 ? privateNote : undefined,
+        getAsync: async (id: number) =>
+          id === 120 ? item : id === 700 ? privateNote : null,
+      },
+      Libraries: {
+        userLibraryID: libraryID,
+        get: (id: number) => ({ libraryID: id, editable: true }),
+        isEditable: () => true,
+      },
+      Tags: { getAll: () => [] },
+      Collections: {
+        getByLibrary: () => [],
+        get: () => null,
+        getAsync: async () => null,
+      },
+      HTTP: {
+        request: async (_method: string, url: string, reqOpts?: unknown) => {
+          const bodyText =
+            typeof (reqOpts as { body?: unknown })?.body === "string"
+              ? ((reqOpts as { body: string }).body ?? "")
+              : "";
+          recordedHttp.push({ url, body: bodyText });
+          if (url.includes("ep-a.example")) {
+            throw Object.assign(new Error("HTTP 401: unauthorized"), {
+              status: 401,
+              xmlhttp: { status: 401, response: '{"error":{"message":"bad"}}' },
+            });
+          }
+          return {
+            status: 200,
+            response: `data: ${JSON.stringify({
+              choices: [
+                { delta: { content: "from-b-safe" }, finish_reason: "stop" },
+              ],
+            })}\n\ndata: [DONE]\n\n`,
+          };
+        },
+      },
+    };
+
+    const recordedHttp: Array<{ url: string; body: string }> = [];
+    const origGen = LLMService.generate;
+    const origGenEndpoint = LLMService.generateWithEndpoint;
+    const origGenPref = LLMService.generateWithPreferredEndpoint;
+
+    try {
+      setPref("processingTemplates", "[]");
+      setPref("enablePromptCacheOptimization", true);
+      setPref("llmRoutingStrategy", "priority");
+      setPref("maxApiSwitchCount", "2");
+      setPref(
+        "llmEndpoints",
+        JSON.stringify([
+          {
+            id: "ep-a",
+            name: "EP A",
+            providerType: "openai-compat",
+            apiUrl: "https://ep-a.example/v1/chat/completions",
+            apiKey: "ka",
+            model: "ma",
+            enabled: true,
+          },
+          {
+            id: "ep-b",
+            name: "EP B",
+            providerType: "openai-compat",
+            apiUrl: "https://ep-b.example/v1/chat/completions",
+            apiKey: "kb",
+            model: "mb",
+            enabled: true,
+          },
+        ]),
+      );
+
+      ContentExtractor.hasUsableAnalyzableAttachment = async () => true;
+      ContentExtractor.hasAnalyzableAttachment = async () => true;
+      ContentExtractor.extractAnalyzableContentFromItem = async () => ({
+        content: "SECRET_FULLTEXT_BODY_FOR_EP_A",
+        isBase64: false,
+        kind: "pdf",
+        textSource: "zotero-pdf-text",
+      });
+
+      const tplGlobal: ProcessingTemplate = {
+        id: "tpl-p0b-global",
+        name: "GlobalNoNotesNoFulltext",
+        enabled: true,
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          itemTags: false,
+          libraryAllTags: false,
+          libraryAllCollections: false,
+          attachmentFulltext: false,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "s1",
+            name: "S1",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "Summarize title: {{title}}",
+          },
+        ],
+        finalActions: [],
+      };
+      const tplExplicitA: ProcessingTemplate = {
+        id: "tpl-p0b-explicit-a",
+        name: "ExplicitA",
+        enabled: true,
+        endpointId: "ep-a",
+        inputs: {
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+          existingNotes: {
+            enabled: true,
+            titlePattern: "^PRIVATE$",
+            matchMode: "regex",
+          },
+          itemTags: false,
+          libraryAllTags: false,
+          libraryAllCollections: false,
+          attachmentFulltext: true,
+        },
+        skipRules: { enabled: false, logic: "OR", conditions: [] },
+        steps: [
+          {
+            id: "s1",
+            name: "S1",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "Analyze private note and fulltext",
+          },
+        ],
+        finalActions: [],
+      };
+
+      TemplateStore.saveTemplate(tplGlobal);
+      TemplateStore.saveTemplate(tplExplicitA);
+
+      type PipelineQueue = TaskQueueManager & {
+        isRunning: boolean;
+        executeNextBatch(): Promise<void>;
+      };
+      const QueueCtor = TaskQueueManager as unknown as new () => PipelineQueue;
+      const manager = new QueueCtor();
+      manager.start = () => {
+        manager.isRunning = true;
+      };
+
+      const [taskGlobalId] = await manager.addTemplatePipeline(
+        item,
+        [{ templateId: tplGlobal.id }, { templateId: tplExplicitA.id }],
+        { pipelineRunId: "p0b-e2e-run" },
+      );
+      manager.stop();
+      await manager.executeNextBatch();
+
+      expect(manager.getTask(taskGlobalId)?.status).to.equal(
+        TaskStatus.COMPLETED,
+      );
+      const sentToA = recordedHttp.filter((r) =>
+        r.url.includes("ep-a.example"),
+      );
+      const sentToB = recordedHttp.filter((r) =>
+        r.url.includes("ep-b.example"),
+      );
+      expect(sentToA).to.have.lengthOf(1);
+      expect(sentToB).to.have.lengthOf(1);
+      // Request to A is allowed to carry shared prefix/fulltext
+      expect(sentToA[0].body).to.include("ULTRA_PRIVATE_NOTE_TEXT");
+      expect(sentToA[0].body).to.include("SECRET_FULLTEXT_BODY_FOR_EP_A");
+      // Failover request to B must NEVER carry E's private notes or fulltext
+      expect(sentToB[0].body).to.not.include("ULTRA_PRIVATE_NOTE_TEXT");
+      expect(sentToB[0].body).to.not.include("SECRET_FULLTEXT_BODY_FOR_EP_A");
+    } finally {
+      LLMService.generate = origGen;
+      LLMService.generateWithEndpoint = origGenEndpoint;
+      LLMService.generateWithPreferredEndpoint = origGenPref;
+      ContentExtractor.hasUsableAnalyzableAttachment = origHasUsable;
+      ContentExtractor.hasAnalyzableAttachment = origHasAnalyzable;
+      ContentExtractor.extractAnalyzableContentFromItem = origExtract;
+      if (origHttp === undefined) {
+        delete (globals.Zotero as Record<string, unknown>).HTTP;
+      } else {
+        (globals.Zotero as Record<string, unknown>).HTTP = origHttp;
+      }
+    }
   });
 });
