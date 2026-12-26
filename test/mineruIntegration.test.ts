@@ -527,6 +527,68 @@ describe("MinerU service selection and extraction", function () {
     ).to.equal(null);
   });
 
+  it("trusts new fixed title and legacy title prefix while ignoring saving attachments", async function () {
+    MineruMarkdownSaver.readCachedDocument = readCache;
+    const bytes = new Uint8Array([1, 2, 3]);
+    const digest = await MineruMarkdownSaver.digestBytes(bytes);
+    const files: Record<string, string> = {
+      "/cache.md": `<!-- zotero-aiuto:mineru:v3:1:PDFKEY:${digest} -->\n<!-- zotero-aiuto:assets:%5B%5D -->\nreused`,
+    };
+    const pdf = {
+      id: 2,
+      libraryID: 1,
+      key: "PDFKEY",
+      attachmentContentType: "application/pdf",
+      getField: () => "PDF",
+      getFilePathAsync: async () => "/paper.pdf",
+    } as unknown as Zotero.Item;
+    const createAttachment = (id: number, title: string) => ({
+      id,
+      getField: () => title,
+      getTags: () => [],
+      getFilePathAsync: async () => "/cache.md",
+    });
+    const attachments: Record<number, unknown> = {
+      2: pdf,
+      10: createAttachment(10, "MinerU Markdown"),
+      11: createAttachment(11, "[zotero-aiuto] MinerU Markdown: Paper.md"),
+      12: createAttachment(12, "[zotero-aiuto] MinerU saving: Paper.md"),
+    };
+    globals.Zotero = {
+      Prefs: { get: () => false },
+      Items: { getAsync: async (id: number) => attachments[id] },
+      File: { getContentsAsync: async (path: string) => files[path] },
+    };
+    globals.IOUtils = {
+      read: async () => bytes,
+      exists: async (path: string) => path in files,
+    };
+
+    const withNewTitle = {
+      id: 1,
+      getAttachments: () => [2, 10],
+    } as Zotero.Item;
+    expect(
+      await MineruMarkdownSaver.readCachedMarkdown(withNewTitle, pdf),
+    ).to.equal("reused");
+
+    const withLegacyTitle = {
+      id: 1,
+      getAttachments: () => [2, 11],
+    } as Zotero.Item;
+    expect(
+      await MineruMarkdownSaver.readCachedMarkdown(withLegacyTitle, pdf),
+    ).to.equal("reused");
+
+    const withSavingTitle = {
+      id: 1,
+      getAttachments: () => [2, 12],
+    } as Zotero.Item;
+    expect(
+      await MineruMarkdownSaver.readCachedMarkdown(withSavingTitle, pdf),
+    ).to.equal(null);
+  });
+
   it("does not save a cache if the PDF changed during parsing", async function () {
     MineruMarkdownSaver.save = save;
     const pdf = {
@@ -835,6 +897,7 @@ describe("MinerU service selection and extraction", function () {
   it("does not publish an attachment until its assets succeed and retries without another import", async function () {
     const { files, pdf, item } = attachmentFixture();
     let imports = 0;
+    let importedFile = "";
     let title = "";
     let tagged = false;
     let failed = false;
@@ -851,6 +914,7 @@ describe("MinerU service selection and extraction", function () {
       options: any,
     ) => {
       imports++;
+      importedFile = options.file;
       title = options.title;
       files.set("/storage/result.md", files.get(options.file)!);
       files.delete(options.file);
@@ -872,6 +936,7 @@ describe("MinerU service selection and extraction", function () {
       MineruMarkdownSaver.save(item, "body", assets, pdf, undefined, session),
       "image failed",
     );
+    expect(title).to.not.equal("MinerU Markdown");
     expect(title).not.to.contain("MinerU Markdown");
     expect(tagged).to.equal(false);
     const result = await MineruMarkdownSaver.save(
@@ -884,7 +949,9 @@ describe("MinerU service selection and extraction", function () {
     );
     expect(imports).to.equal(1);
     expect(result.attachmentId).to.equal(7);
-    expect(title).to.contain("MinerU Markdown");
+    expect(title).to.equal("MinerU Markdown");
+    expect(importedFile).to.match(/-Paper-Paper\.md$/);
+    expect(importedFile).not.to.contain("MinerU Markdown");
     expect(tagged).to.equal(true);
   });
 

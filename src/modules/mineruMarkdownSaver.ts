@@ -38,7 +38,8 @@ function sanitizePathSegment(
     : cleaned;
 }
 
-const ATTACHMENT_TITLE_PREFIX = "[zotero-aiuto] MinerU Markdown";
+const ATTACHMENT_TITLE = "MinerU Markdown";
+const LEGACY_ATTACHMENT_TITLE_PREFIX = "[zotero-aiuto] MinerU Markdown";
 const ATTACHMENT_TAG = "AI-MinerU-Markdown";
 
 type MineruMarkdownFileNameMode = "title" | "citationKey" | "citationKey-title";
@@ -121,7 +122,8 @@ export class MineruMarkdownSaver {
         const title = String(attachment.getField("title") || "");
         const tags = (attachment.getTags?.() || []).map((tag: any) => tag.tag);
         const trusted =
-          title.startsWith(ATTACHMENT_TITLE_PREFIX) ||
+          title === ATTACHMENT_TITLE ||
+          title.startsWith(LEGACY_ATTACHMENT_TITLE_PREFIX) ||
           tags.includes(ATTACHMENT_TAG);
         if (!trusted) continue;
         const path = await attachment.getFilePathAsync();
@@ -363,7 +365,7 @@ export class MineruMarkdownSaver {
       signal,
     );
     throwIfAborted(signal);
-    attachment.setField("title", `${ATTACHMENT_TITLE_PREFIX}: ${filename}`);
+    attachment.setField("title", ATTACHMENT_TITLE);
     attachment.addTag(ATTACHMENT_TAG);
     await attachment.saveTx();
     throwIfAborted(signal);
