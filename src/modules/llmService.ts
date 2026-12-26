@@ -11,9 +11,14 @@ import { getString } from "../utils/locale";
 import modelDefaults from "../utils/modelDefaults.json";
 import { getPref } from "../utils/prefs";
 import {
+  OUTPUT_LANGUAGE_TAG,
   applyOutputLanguageToConversation,
   applyOutputLanguageToPrompt,
+  mergeSystemPromptWithOutputLanguage,
+  resolveOutputLanguageDirective,
+  type OutputLanguageContext,
 } from "../utils/outputLanguage";
+import { getGlobalSystemPrompt } from "../utils/prompts";
 import {
   LLMEndpointManager,
   type LLMEndpoint,
@@ -38,6 +43,12 @@ import { parseCustomRequestHeaders } from "./llmproviders/shared/requestHeaders"
 import { LLMIncompleteError } from "./llmproviders/shared/completion";
 import { getApiRetryDelay, waitForApiRetry } from "./llmproviders/shared/retry";
 import {
+  hasImageParts,
+  isVisionUnsupportedError,
+  mergeLlmUsage,
+  stripMultimodalImagesToText,
+} from "./llmproviders/shared/multimodal";
+import {
   isAbortError,
   normalizeAbortError,
   throwIfAborted,
@@ -45,6 +56,7 @@ import {
 import type {
   ConversationMessage,
   LLMAbortSignal,
+  LLMContentPart,
   LLMContinuationRoundDiagnostic,
   LLMOptions,
   LLMModelInfo,
@@ -68,9 +80,17 @@ type LLMInlineContent = {
   kind: "inline";
   content: string;
   isBase64: boolean;
+  preserveFormatting?: boolean;
 };
 
-export type LLMContentInput = LLMTextContent | LLMInlineContent;
+export type LLMMultimodalContent = {
+  kind: "multimodal";
+  parts: LLMContentPart[];
+  fallbackText?: string;
+};
+
+export type LLMContentInput =
+  LLMTextContent | LLMInlineContent | LLMMultimodalContent;
 
 export type LLMGenerationOptions = {
   systemPrompt?: string;
@@ -80,6 +100,10 @@ export type LLMGenerationOptions = {
   reasoningEffort?: LLMReasoningEffortSetting;
   verbosity?: string;
   responseFormat?: LLMResponseFormat;
+  staticPrefixBlocks?: string[];
+  postDocumentPrefix?: string;
+  promptCacheKey?: string;
+  outputLanguagePlacement?: "system" | "postDocument" | "user";
   vendorOptions?: Record<string, unknown>;
 };
 
@@ -133,6 +157,8 @@ export type LLMChatRequest = {
 type ResolvedContent = {
   content: string;
   isBase64: boolean;
+  documentParts?: LLMContentPart[];
+  fallbackText?: string;
   warnings: string[];
 };
 
@@ -230,6 +256,16 @@ export class LLMService {
   private static readonly MAX_AUTO_CONTINUATION_ROUNDS = 10;
   private static readonly CONTINUATION_DEDUPE_LOOKBACK_CHARS = 4000;
   private static readonly CONTINUATION_MIN_OVERLAP_CHARS = 16;
+  private static readonly textOnlyEndpointModels = new Set<string>();
+
+  /** 清理运行期记录的纯文本降级（不支持视觉）端点模型缓存，供测试与诊断使用。 */
+  static clearVisionFallbackCache(): void {
+    this.textOnlyEndpointModels.clear();
+  }
+
+  private static visionCacheKey(endpoint: LLMEndpoint, model?: string): string {
+    return `${endpoint.id}::${(model || endpoint.model || "").trim()}`;
+  }
 
   static getRequestTimeout(): number {
     const raw = (getPref("requestTimeout") as string) || "300000";
@@ -340,11 +376,25 @@ export class LLMService {
     if (reasoningEffort) {
       common.reasoningEffort = reasoningEffort;
     }
-    if (generation?.systemPrompt?.trim()) {
-      common.systemPrompt = generation.systemPrompt.trim();
-    }
+    common.systemPrompt =
+      generation?.systemPrompt?.trim() || getGlobalSystemPrompt();
     if (generation?.responseFormat) {
       common.responseFormat = generation.responseFormat;
+    }
+    if (
+      Array.isArray(generation?.staticPrefixBlocks) &&
+      generation.staticPrefixBlocks.length > 0
+    ) {
+      const blocks = generation.staticPrefixBlocks
+        .map((block) => (typeof block === "string" ? block.trim() : ""))
+        .filter(Boolean);
+      if (blocks.length > 0) common.staticPrefixBlocks = blocks;
+    }
+    if (generation?.postDocumentPrefix?.trim()) {
+      common.postDocumentPrefix = generation.postDocumentPrefix.trim();
+    }
+    if (generation?.promptCacheKey?.trim()) {
+      common.promptCacheKey = generation.promptCacheKey.trim();
     }
     if (generation?.vendorOptions) {
       common.vendorOptions = generation.vendorOptions;
@@ -574,22 +624,7 @@ export class LLMService {
         break;
       }
       const added = this.removeContinuationOverlap(result.text, next.text);
-      const sumKnown = (a?: number, b?: number) =>
-        a !== undefined && b !== undefined ? a + b : undefined;
-      const usage = {
-        inputTokens: sumKnown(
-          result.usage?.inputTokens,
-          next.usage?.inputTokens,
-        ),
-        outputTokens: sumKnown(
-          result.usage?.outputTokens,
-          next.usage?.outputTokens,
-        ),
-        totalTokens: sumKnown(
-          result.usage?.totalTokens,
-          next.usage?.totalTokens,
-        ),
-      };
+      const usage = mergeLlmUsage(result.usage, next.usage);
       // A duplicate/empty continuation is not evidence that the missing answer was completed.
       const noProgress =
         !added.trim() || result.text.includes(next.text.trim());
@@ -775,17 +810,140 @@ export class LLMService {
     );
   }
 
+  private static applyOutputLanguagePlacement(args: {
+    resolved: ResolvedContent;
+    options: LLMOptions;
+    generation?: LLMGenerationOptions;
+    context: OutputLanguageContext;
+  }): "system" | "postDocument" | "user" {
+    const hasDocument =
+      args.resolved.isBase64 ||
+      Boolean(args.resolved.documentParts?.length) ||
+      Boolean(args.resolved.content?.trim());
+    const placement =
+      args.generation?.outputLanguagePlacement ??
+      (hasDocument ? "postDocument" : "system");
+
+    if (placement === "system") {
+      args.options.systemPrompt = mergeSystemPromptWithOutputLanguage(
+        args.options.systemPrompt ?? getGlobalSystemPrompt(),
+        args.context,
+      );
+    } else if (placement === "postDocument") {
+      const directive = resolveOutputLanguageDirective(args.context);
+      if (directive) {
+        const existing = args.options.postDocumentPrefix?.trim() || "";
+        if (!existing.includes(`<${OUTPUT_LANGUAGE_TAG}>`)) {
+          args.options.postDocumentPrefix = existing
+            ? `${existing}\n\n${directive}`
+            : directive;
+        }
+      }
+    }
+    return placement;
+  }
+
+  private static async executeWithVisionFallback(args: {
+    endpoint: LLMEndpoint;
+    resolved: ResolvedContent;
+    options: LLMOptions;
+    warnings: string[];
+    runInitial: (
+      content: string,
+      isBase64: boolean,
+      options: LLMOptions,
+    ) => Promise<LLMProviderResult>;
+    runContinue: (
+      content: string,
+      isBase64: boolean,
+      initial: LLMProviderResult,
+      options: LLMOptions,
+    ) => Promise<{ result: LLMProviderResult; rounds: number }>;
+  }): Promise<{ result: LLMProviderResult; rounds: number }> {
+    const { endpoint, resolved, options, warnings } = args;
+    const requestHasImages =
+      !resolved.isBase64 && hasImageParts(resolved.documentParts);
+    const cacheKey = this.visionCacheKey(endpoint, options.model);
+
+    const buildFallback = (remembered: boolean) => {
+      const stripped = resolved.documentParts
+        ? stripMultimodalImagesToText(resolved.documentParts)
+        : "";
+      const fallbackContent =
+        stripped.trim() || resolved.fallbackText || resolved.content;
+      const modelLabel = options.model || endpoint.model || endpoint.name;
+      const warning = remembered
+        ? `模型 ${modelLabel} 已记录为不支持图片输入，本次已自动剥离图片并改用纯文本发送。`
+        : `模型 ${modelLabel} 不支持图片输入，已自动剥离图片并在当前端点改用纯文本重试。`;
+      if (!warnings.includes(warning)) warnings.push(warning);
+      ztoolkit.log(`[LLMService] Vision fallback for ${cacheKey}: ${warning}`);
+      const fallbackOptions: LLMOptions = {
+        ...options,
+        documentParts: undefined,
+      };
+      return { content: fallbackContent, options: fallbackOptions };
+    };
+
+    if (requestHasImages && this.textOnlyEndpointModels.has(cacheKey)) {
+      const fallback = buildFallback(true);
+      const initial = await args.runInitial(
+        fallback.content,
+        false,
+        fallback.options,
+      );
+      return args.runContinue(
+        fallback.content,
+        false,
+        initial,
+        fallback.options,
+      );
+    }
+
+    let activeContent = resolved.content;
+    let activeIsBase64 = resolved.isBase64;
+    let activeOptions = options;
+    let initial: LLMProviderResult;
+
+    try {
+      initial = await args.runInitial(
+        activeContent,
+        activeIsBase64,
+        activeOptions,
+      );
+    } catch (error: unknown) {
+      if (
+        requestHasImages &&
+        !isAbortError(error, options.abortSignal) &&
+        isVisionUnsupportedError(error)
+      ) {
+        this.textOnlyEndpointModels.add(cacheKey);
+        const fallback = buildFallback(false);
+        activeContent = fallback.content;
+        activeIsBase64 = false;
+        activeOptions = fallback.options;
+        initial = await args.runInitial(
+          activeContent,
+          activeIsBase64,
+          activeOptions,
+        );
+      } else {
+        throw error;
+      }
+    }
+
+    return args.runContinue(
+      activeContent,
+      activeIsBase64,
+      initial,
+      activeOptions,
+    );
+  }
+
   private static async generateOnceWithEndpoint(
     endpoint: LLMEndpoint,
     request: LLMGenerateRequest,
     prompt: string,
   ): Promise<LLMResponse> {
-    // 输出语言：统一在这里注入，所有 generate 类任务（总结/表格/综述/导图）自动生效
-    prompt = applyOutputLanguageToPrompt(prompt, {
-      task: request.task,
-      skipOutputLanguage: request.skipOutputLanguage,
-      language: request.outputLanguage,
-    });
     const provider = this.getProviderForEndpoint(endpoint);
     const warnings: string[] = [];
     request.transport?.onStatus?.({
@@ -810,7 +968,24 @@ export class LLMService {
       endpoint,
       request.generation,
       request.transport,
+      resolved.documentParts
+        ? { documentParts: resolved.documentParts }
+        : undefined,
     );
+    const langContext: OutputLanguageContext = {
+      task: request.task,
+      skipOutputLanguage: request.skipOutputLanguage,
+      language: request.outputLanguage,
+    };
+    const placement = this.applyOutputLanguagePlacement({
+      resolved,
+      options,
+      generation: request.generation,
+      context: langContext,
+    });
+    if (placement === "user") {
+      prompt = applyOutputLanguageToPrompt(prompt, langContext);
+    }
     request.transport?.onStatus?.({
       stage: "llm-uploading",
       label: getString("progress-llm-uploading"),
@@ -838,27 +1013,35 @@ export class LLMService {
     });
     let result: LLMProviderResult;
     try {
-      result = await provider.generateSummary(
-        resolved.content,
-        resolved.isBase64,
-        prompt,
+      const executed = await this.executeWithVisionFallback({
+        endpoint,
+        resolved,
         options,
-        progressProxy,
-      );
-      const continued = await this.autoContinueSummaryText(
-        provider,
-        resolved.content,
-        resolved.isBase64,
-        prompt,
-        result,
-        options,
-        progressProxy,
-      );
-      result = continued.result;
+        warnings,
+        runInitial: (content, isBase64, activeOptions) =>
+          provider.generateSummary(
+            content,
+            isBase64,
+            prompt,
+            activeOptions,
+            progressProxy,
+          ),
+        runContinue: (content, isBase64, initial, activeOptions) =>
+          this.autoContinueSummaryText(
+            provider,
+            content,
+            isBase64,
+            prompt,
+            initial,
+            activeOptions,
+            progressProxy,
+          ),
+      });
+      result = executed.result;
       this.appendAutoContinuationWarning(
         warnings,
-        continued.rounds,
-        continued.result,
+        executed.rounds,
+        executed.result,
       );
     } catch (error: unknown) {
       if (error instanceof LLMIncompleteError) throw error;
@@ -921,15 +1104,7 @@ export class LLMService {
     endpoint: LLMEndpoint,
     request: LLMChatRequest,
   ): Promise<LLMResponse> {
-    // 输出语言：统一在这里注入，覆盖 AI 精读各轮与侧边栏对话
-    const conversation = applyOutputLanguageToConversation(
-      request.conversation,
-      {
-        task: request.task,
-        skipOutputLanguage: request.skipOutputLanguage,
-        language: request.outputLanguage,
-      },
-    );
+    let conversation = request.conversation;
     const provider = this.getProviderForEndpoint(endpoint);
     const warnings: string[] = [];
     request.transport?.onStatus?.({
@@ -954,7 +1129,27 @@ export class LLMService {
       endpoint,
       request.generation,
       request.transport,
+      resolved.documentParts
+        ? { documentParts: resolved.documentParts }
+        : undefined,
     );
+    const langContext: OutputLanguageContext = {
+      task: request.task,
+      skipOutputLanguage: request.skipOutputLanguage,
+      language: request.outputLanguage,
+    };
+    const placement = this.applyOutputLanguagePlacement({
+      resolved,
+      options,
+      generation: request.generation,
+      context: langContext,
+    });
+    if (placement === "user") {
+      conversation = applyOutputLanguageToConversation(
+        conversation,
+        langContext,
+      );
+    }
     request.transport?.onStatus?.({
       stage: "llm-uploading",
       label: getString("progress-llm-uploading"),
@@ -982,27 +1177,35 @@ export class LLMService {
     });
     let result: LLMProviderResult;
     try {
-      result = await provider.chat(
-        resolved.content,
-        resolved.isBase64,
-        conversation,
+      const executed = await this.executeWithVisionFallback({
+        endpoint,
+        resolved,
         options,
-        progressProxy,
-      );
-      const continued = await this.autoContinueChatText(
-        provider,
-        resolved.content,
-        resolved.isBase64,
-        conversation,
-        result,
-        options,
-        progressProxy,
-      );
-      result = continued.result;
+        warnings,
+        runInitial: (content, isBase64, activeOptions) =>
+          provider.chat(
+            content,
+            isBase64,
+            conversation,
+            activeOptions,
+            progressProxy,
+          ),
+        runContinue: (content, isBase64, initial, activeOptions) =>
+          this.autoContinueChatText(
+            provider,
+            content,
+            isBase64,
+            conversation,
+            initial,
+            activeOptions,
+            progressProxy,
+          ),
+      });
+      result = executed.result;
       this.appendAutoContinuationWarning(
         warnings,
-        continued.rounds,
-        continued.result,
+        executed.rounds,
+        executed.result,
       );
     } catch (error: unknown) {
       if (error instanceof LLMIncompleteError) throw error;
@@ -1143,11 +1346,22 @@ export class LLMService {
     if (input.kind === "text") {
       return { content: input.text, isBase64: false, warnings };
     }
+    if (input.kind === "multimodal") {
+      return {
+        content: input.fallbackText ?? "",
+        isBase64: false,
+        documentParts: input.parts,
+        fallbackText: input.fallbackText,
+        warnings,
+      };
+    }
 
     return {
       content: input.isBase64
         ? input.content
-        : this.normalizeText(input.content),
+        : input.preserveFormatting
+          ? PDFExtractor.truncateText(input.content)
+          : this.normalizeText(input.content),
       isBase64: input.isBase64,
       warnings,
     };

@@ -172,7 +172,7 @@ describe("Structured output responseFormat and custom systemPrompt", function ()
     expect(built.responseFormat).to.deep.equal(sampleSchemaFormat);
 
     const empty = LLMService.buildOptions(endpoint, { systemPrompt: "   " });
-    expect(empty.systemPrompt).to.equal(undefined);
+    expect(empty.systemPrompt).to.equal(SYSTEM_ROLE_PROMPT);
     expect(empty.responseFormat).to.equal(undefined);
   });
 

@@ -18,6 +18,7 @@ await build({
       "llmTruncation",
       "openaiResponsesParser",
       "requestHeaders",
+      "promptCacheAndMultimodal",
     ]
       .map((name) => `import './test/${name}.test.ts';`)
       .join("\n"),
