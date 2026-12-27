@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import { config } from "../../package.json";
+import { executeActionList } from "../../src/modules/templates/templateActionRunner";
 import { ContentExtractor } from "../../src/modules/contentExtractor";
 import { LLMEndpointManager } from "../../src/modules/llmEndpointManager";
 import LLMService from "../../src/modules/llmService";
@@ -270,6 +271,61 @@ describe("templateEngine", function () {
       delete globals.ztoolkit;
     } else {
       globals.ztoolkit = prevZtoolkit;
+    }
+  });
+
+  it("stops remaining result writes after an action fails or cancels", async function () {
+    for (const failure of ["error", "cancel"] as const) {
+      const controller = new AbortController();
+      const writes: string[] = [];
+      const template = {
+        id: "action-failure",
+        name: "Action failure",
+        finalActions: [],
+        steps: [],
+      } as unknown as ProcessingTemplate;
+      const actions = [
+        {
+          type: "writeNote",
+          titleTemplate: "First",
+          writeMode: "createNew",
+          contentSource: "merged",
+        },
+        {
+          type: "writeNote",
+          titleTemplate: "Second",
+          writeMode: "createNew",
+          contentSource: "merged",
+        },
+      ] as const;
+      let error: unknown;
+      try {
+        await executeActionList({
+          template,
+          item: env.createPaperItem({}) as unknown as Zotero.Item,
+          actions: [...actions],
+          contextSnapshot: buildEmptyContextSnapshot(
+            template.id,
+            template.name,
+            "2026-12-27",
+          ),
+          stepOutputs: {},
+          mergedOutput: "result",
+          abortSignal: controller.signal,
+          actionHandlers: {
+            writeNote: async ({ action }) => {
+              writes.push(action.titleTemplate);
+              if (failure === "error") throw new Error("write failed");
+              controller.abort();
+              return { type: "writeNote", status: "completed" };
+            },
+          },
+        });
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).to.be.instanceOf(Error);
+      expect(writes).to.deep.equal(["First"]);
     }
   });
 
