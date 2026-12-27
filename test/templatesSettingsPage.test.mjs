@@ -2729,3 +2729,49 @@ test("template system prompt modes and MinerU images persist and track visibilit
   pdfOptions[0].click();
   assert.equal(toggle.parentNode.parentNode.hidden, false);
 });
+
+test("Switching during an Extra scan saves the outgoing prompt and detaches its insert panel", async () => {
+  const {
+    TemplatesSettingsPage,
+    document,
+    body,
+    savedTemplates,
+    setListLibraryExtraKeysImpl,
+  } = loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  let resolveScan;
+  setListLibraryExtraKeysImpl(
+    () =>
+      new Promise((resolve) => {
+        resolveScan = resolve;
+      }),
+  );
+  const prompt = container.querySelector("#setting-step-prompt-0");
+  prompt.value = "切换前的提示词 {{title}}";
+  prompt.dispatchEvent(new Event("input"));
+  container.querySelector(".ai-tpl-v2-vars-insert-btn").click();
+  assert.ok(body.querySelector("#setting-tpl-insert-custom-extra"));
+  assert.equal(savedTemplates.length, 0);
+
+  page.selectTemplate("builtin-deep-read");
+  assert.equal(savedTemplates.length, 1);
+  assert.equal(savedTemplates[0].id, "builtin-summary");
+  assert.equal(savedTemplates[0].steps[0].promptTemplate, prompt.value);
+  assert.equal(body.querySelector("#setting-tpl-insert-custom-extra"), null);
+
+  resolveScan([{ key: "LateKey", count: 2 }]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(body.querySelector('[data-insert-extra="LateKey"]'), null);
+  assert.equal(savedTemplates.length, 1);
+  page.selectTemplate("builtin-summary");
+  assert.equal(
+    container.querySelector("#setting-step-prompt-0").value,
+    prompt.value,
+  );
+  container.querySelector(".ai-tpl-v2-vars-insert-btn").click();
+  assert.ok(body.querySelector('[data-insert-extra="LateKey"]'));
+  await page.canLeave();
+});
