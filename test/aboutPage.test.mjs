@@ -604,3 +604,16 @@ test("SettingsView onHide destroys the AboutPage and calls its base lifecycle", 
   assert.equal(baseCalled, 1);
   assert.equal(destroyed, 1);
 });
+
+test("MainWindow places About in the sidebar settings section and navigates directly to the About page", async () => {
+  const source = await readFile(
+    new URL("../src/modules/views/MainWindow.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    source,
+    /id:\s*"settings:general"[\s\S]*?id:\s*"settings:about",\s*label:\s*getString\("settings-about-clean-title"\),\s*icon:\s*"about"/,
+  );
+  assert.match(source, /void this\.navigateToSettings\("about"\);/);
+  assert.doesNotMatch(source, /openAboutModal/);
+});

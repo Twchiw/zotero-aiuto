@@ -2498,14 +2498,6 @@
   color: var(--ai-text-muted);
 }
 
-.ai-about-modal-host .ai-page__header {
-  display: none;
-}
-
-.ai-about-modal-host .ai-settings-page {
-  gap: 16px;
-}
-
 .ai-task-card__header {
   display: flex;
   align-items: flex-start;
@@ -3447,6 +3439,8 @@
 
 /* About Page */
 .ai-about-page {
+  max-width: 600px;
+  padding-top: 8px;
   gap: 18px;
   align-items: center;
 }
@@ -3593,12 +3587,6 @@
 .ai-about-link__external {
   flex: none;
   color: var(--ai-text-muted);
-}
-.ai-about-modal-host .ai-about-page {
-  gap: 14px;
-}
-.ai-about-modal-host .ai-about-hero {
-  padding: 18px 18px 16px;
 }
 
 /* =====================================================================
@@ -5957,17 +5945,6 @@
   border: 1px dashed var(--ai-border-strong);
   border-radius: var(--ai-radius-sm);
   background: var(--ai-surface-2);
-}
-
-/* About Modal Embedding */
-
-.ai-about-modal-host {
-  min-width: 0;
-}
-
-.ai-about-page--modal {
-  max-width: none;
-  gap: 14px;
 }
 
 @media (max-width: 820px) {

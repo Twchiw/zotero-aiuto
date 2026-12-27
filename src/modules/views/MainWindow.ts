@@ -16,7 +16,6 @@ import { getInstalledAddonVersion } from "../updateChecker";
 import { TaskQueueView } from "./TaskQueueView";
 import { SettingsView, type SettingCategory } from "./SettingsView";
 import { LibraryScannerView } from "./LibraryScannerView";
-import { AboutPage } from "./settings/AboutPage";
 import { BaseView } from "./BaseView";
 import { syncTemplateStatusColumns } from "../libraryStatusColumn";
 import { TaskQueueManager } from "../taskQueue";
@@ -521,6 +520,11 @@ export class MainWindow {
             label: getString("settings-nav-general"),
             icon: "general",
           },
+          {
+            id: "settings:about",
+            label: getString("settings-about-clean-title"),
+            icon: "about",
+          },
         ],
       },
     ];
@@ -557,39 +561,6 @@ export class MainWindow {
       .catch((error) => {
         ztoolkit.log("[zotero-aiuto] 刷新右键菜单失败:", error);
       });
-  }
-
-  /**
-   * 以模态弹窗打开「关于」页面
-   */
-  public openAboutModal(): void {
-    const doc = this.dialog?.window?.document as Document | undefined;
-    if (!doc) {
-      void this.navigateToSettings("about");
-      return;
-    }
-    const contentHost = createHtmlElement(doc, "div", {
-      className: "ai-about-modal-host",
-    });
-    const aboutPage = new AboutPage(contentHost);
-    aboutPage.render();
-
-    const closeBtn = createButton({
-      label: getString("ui-modal-close"),
-      variant: "secondary",
-      size: "sm",
-      doc,
-      onClick: () => handle.close(),
-    });
-
-    const handle = openModalSheet({
-      title: getString("settings-about-clean-title"),
-      body: contentHost,
-      footer: [closeBtn],
-      width: "520px",
-      doc,
-      onClose: () => aboutPage.destroy(),
-    });
   }
 
   private async handleCreateTemplateFromSidebar(): Promise<void> {
@@ -927,7 +898,9 @@ export class MainWindow {
             title: getString("sidebar-footer-about-title", {
               args: { name: config.addonName },
             }),
-            onClick: () => this.openAboutModal(),
+            onClick: () => {
+              void this.navigateToSettings("about");
+            },
           },
         },
       );
