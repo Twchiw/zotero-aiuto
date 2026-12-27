@@ -23,16 +23,12 @@ import {
 import {
   clearLibraryExtraKeysCache,
   listLibraryExtraKeys,
-  listStandardFieldOptions,
   type ExtraKeyOption,
 } from "../../templates/itemFieldService";
 import {
   getTemplateNoteTag,
   type ProcessingTemplate,
   type TemplateAction,
-  type WriteFieldAction,
-  type WriteFieldActionMode,
-  type WriteFieldMapping,
 } from "../../templates/types";
 import {
   listLibraryCollections,
@@ -40,13 +36,8 @@ import {
 } from "../../zoteroItemTaxonomy";
 import {
   createButton,
-  createDisclosure,
-  createFormGroup,
-  createInput,
   createPopoverMenu,
   createSaveIndicator,
-  createSegmentedControl,
-  createSelect,
   createToggleSwitch,
   openConfirmSheet,
   openModalSheet,
@@ -60,7 +51,6 @@ import {
   THEME_ROOT_CLASS,
 } from "../ui/theme";
 import { TemplateStandardFieldPickers } from "./TemplateStandardFieldPickers";
-import { renderTitleTemplateVariableRow } from "./TemplateVariables";
 import {
   TemplateExtraState,
   createExtraFieldPickers,
@@ -69,9 +59,7 @@ import {
 } from "./TemplateExtraFieldPickers";
 import {
   type TemplateEditorContext,
-  createCollectionMultiPicker,
   createPill,
-  parseCommaList,
 } from "./TemplateEditorControls";
 import { renderInputCard, TemplateInputState } from "./TemplateInputEditor";
 import {
@@ -80,18 +68,10 @@ import {
   type GenerationOverrideKey,
   validateGenerationOverride,
 } from "./TemplateAnalysisEditor";
+import { renderOutputCard, TemplateOutputState } from "./TemplateOutputEditor";
 
 const TEMPLATES_CHANGED_EVENT = "zotero-aiuto:templates-changed";
 const AUTOSAVE_DEBOUNCE_MS = 450;
-
-const NOTE_TITLE_TEMPLATE_CHIPS: string[] = [
-  "{{title}}",
-  "{{shortTitle}}",
-  "{{firstAuthor}}",
-  "{{year}}",
-  "{{date}}",
-  "{{templateName}}",
-];
 
 const FLOAT_PORTAL_ID = "zotero-aiuto-select-portal";
 
@@ -139,15 +119,13 @@ export class TemplatesSettingsPage {
   private readonly extra = new TemplateExtraState();
   private readonly input = new TemplateInputState();
   private readonly analysis = new TemplateAnalysisState();
+  private readonly output = new TemplateOutputState();
   private container: HTMLElement;
   private readonly doc: Document;
   private selectedTemplateId: string | null = null;
   private draft: ProcessingTemplate | null = null;
   private lastSavedName = "";
   private collectionNodes: CollectionNode[] = [];
-
-  // UI-only transient disclosure states
-  private expandedActionMoreKeys = new Set<string>();
 
   // Lazy-loaded library Extra keys cache (never scanned on initial render)
   private extraKeyLoadPromise: Promise<ExtraKeyOption[]> | null = null;
@@ -237,7 +215,7 @@ export class TemplatesSettingsPage {
     this.analysis.expandedStepMoreIds.clear();
     this.analysis.expandedPlanPrefStepIds.clear();
     this.analysis.touchedPlanPrefStepIds.clear();
-    this.expandedActionMoreKeys.clear();
+    this.output.expandedActionMoreKeys.clear();
   }
 
   private loadTemplateState(template: ProcessingTemplate | null): void {
@@ -571,13 +549,6 @@ export class TemplatesSettingsPage {
     });
   }
 
-  private editorContext(): TemplateEditorContext {
-    return {
-      doc: this.doc,
-      saveImmediately: this.saveImmediately.bind(this),
-      scheduleDebouncedSave: this.scheduleDebouncedSave.bind(this),
-    };
-  }
   public render(): void {
     this.container.innerHTML = "";
     this.clearLiveRefs();
@@ -615,15 +586,23 @@ export class TemplatesSettingsPage {
       return;
     }
 
+    const editor: TemplateEditorContext = {
+      doc: this.doc,
+      saveImmediately: this.saveImmediately.bind(this),
+      scheduleDebouncedSave: this.scheduleDebouncedSave.bind(this),
+    };
+    const fieldControls = {
+      collectionNodes: this.collectionNodes,
+      standardFieldPickers: this.standardFieldPickers,
+      extraFieldPickers: this.extraFieldPickers,
+    };
     page.appendChild(this.renderHeader(draft));
     page.appendChild(
       renderInputCard(
         {
-          ...this.editorContext(),
+          ...editor,
           state: this.input,
-          collectionNodes: this.collectionNodes,
-          standardFieldPickers: this.standardFieldPickers,
-          extraFieldPickers: this.extraFieldPickers,
+          ...fieldControls,
           formatSkipSummaryText: this.formatSkipSummaryText.bind(this),
           refreshAllStepVarsRows: this.refreshAllStepVarsRows.bind(this),
           refreshAllStepWarnings: this.refreshAllStepWarnings.bind(this),
@@ -636,7 +615,7 @@ export class TemplatesSettingsPage {
     page.appendChild(
       renderAnalyzeCard(
         {
-          ...this.editorContext(),
+          ...editor,
           state: this.analysis,
           extraFieldPickers: this.extraFieldPickers,
           ensureInputsInclude: this.ensureInputsInclude,
@@ -651,7 +630,17 @@ export class TemplatesSettingsPage {
         draft,
       ),
     );
-    page.appendChild(this.renderOutputCard(draft));
+    page.appendChild(
+      renderOutputCard(
+        {
+          ...editor,
+          state: this.output,
+          ...fieldControls,
+          render: this.render.bind(this),
+        },
+        draft,
+      ),
+    );
 
     this.container.appendChild(page);
     this.validateAndDisplayErrors(draft);
@@ -955,1055 +944,6 @@ export class TemplatesSettingsPage {
       "success",
     );
     this.render();
-  }
-
-  /* =====================================================================
-   * Card 3 · 3 写到哪
-   * ===================================================================== */
-
-  private renderOutputCard(draft: ProcessingTemplate): HTMLElement {
-    const card = createHtmlElement(this.doc, "section", {
-      className: "ai-tpl-v2-card",
-    });
-
-    const head = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-v2-card__head",
-      children: [
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-v2-card__head-left",
-          children: [
-            createPill(this.doc, "3", "info", "ai-tpl-v2-card__num"),
-            createHtmlElement(this.doc, "h3", {
-              className: "ai-tpl-v2-card__title",
-              textContent: getString("settings-templates-v2-step3-title"),
-            }),
-          ],
-        }),
-      ],
-    });
-
-    const actionsList = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-v2-actions-list",
-    });
-
-    if (draft.finalActions.length === 0) {
-      actionsList.appendChild(
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-v2-action-empty",
-          textContent: getString("settings-templates-v2-output-empty"),
-        }),
-      );
-    } else {
-      draft.finalActions.forEach((action, idx) => {
-        actionsList.appendChild(this.renderActionCard(draft, action, idx));
-      });
-    }
-
-    const body = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-v2-card__body",
-      children: [head, actionsList],
-    });
-
-    const lastStepId = draft.steps[draft.steps.length - 1]?.id || "";
-    const outAdd = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-v2-out-add",
-      children: [
-        createHtmlElement(this.doc, "span", {
-          className: "ai-tpl-v2-out-add__label",
-          textContent: getString("settings-templates-v2-output-add-label"),
-        }),
-        createButton({
-          label: getString("settings-templates-action-add-note"),
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => {
-            draft.finalActions.push({
-              type: "writeNote",
-              titleTemplate: "[AI] {{title}}",
-              noteTags: [getTemplateNoteTag(draft.id)],
-              writeMode: "overwrite",
-              contentSource: "merged",
-            });
-            this.saveImmediately();
-            this.render();
-          },
-        }),
-        createButton({
-          label: getString("settings-templates-action-add-tags"),
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => {
-            draft.finalActions.push({
-              type: "addTags",
-              sourceStepId: lastStepId,
-              allowCreateNew: false,
-              preserveExisting: true,
-              excludeTagPrefixes: ["AI-"],
-            });
-            this.saveImmediately();
-            this.render();
-          },
-        }),
-        createButton({
-          label: getString("settings-templates-action-add-collections"),
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => {
-            draft.finalActions.push({
-              type: "assignCollections",
-              sourceStepId: lastStepId,
-              allowMultiple: true,
-              allowCreateSubcollection: false,
-              maxNewDepth: 1,
-            });
-            this.saveImmediately();
-            this.render();
-          },
-        }),
-        createButton({
-          label: getString("settings-templates-action-add-field"),
-          variant: "secondary",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => {
-            draft.finalActions.push({
-              type: "writeField",
-              mode: "text",
-              targetType: "extraKey",
-              fieldName: "",
-              writeMode: "overwrite",
-              contentSource: "merged",
-              sourceStepId: lastStepId,
-              mappings: [],
-            });
-            this.saveImmediately();
-            this.render();
-          },
-        }),
-      ],
-    });
-
-    card.append(body, outAdd);
-    return card;
-  }
-
-  private renderActionCard(
-    draft: ProcessingTemplate,
-    action: TemplateAction,
-    idx: number,
-  ): HTMLElement {
-    const card = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-v2-action-card",
-    });
-
-    const stepOptions = draft.steps.map((s) => ({
-      value: s.id,
-      label: `${s.name} (${s.id})`,
-    }));
-
-    const buildStepSelectOptions = (
-      currentStepId: string | undefined,
-      allowEmpty: boolean,
-    ) => {
-      const opts = [...stepOptions];
-      const trimmed = (currentStepId || "").trim();
-      if (!trimmed && allowEmpty) {
-        opts.unshift({
-          value: "",
-          label: getString("settings-templates-action-step-unselected"),
-        });
-      } else if (trimmed && !opts.some((o) => o.value === trimmed)) {
-        opts.push({
-          value: trimmed,
-          label: getString("settings-templates-action-step-missing", {
-            args: { id: trimmed },
-          }),
-        });
-      }
-      return opts;
-    };
-
-    const makeDeleteBtn = () =>
-      createButton({
-        icon: "trash",
-        iconOnly: true,
-        label: getString("settings-templates-action-delete"),
-        variant: "subtle",
-        size: "sm",
-        doc: this.doc,
-        onClick: () => {
-          draft.finalActions.splice(idx, 1);
-          this.saveImmediately();
-          this.render();
-        },
-      });
-
-    const moreKey = `${draft.id}:${idx}:${action.type}`;
-
-    if (action.type === "writeNote") {
-      const titleInput = createInput(
-        `act-note-title-final-${idx}`,
-        "text",
-        action.titleTemplate,
-        getString("settings-templates-v2-action-note-title-placeholder"),
-        this.doc,
-      );
-      titleInput.addEventListener("input", () => {
-        action.titleTemplate = titleInput.value;
-        this.scheduleDebouncedSave();
-      });
-
-      const modeSelect = createSelect(
-        `act-note-mode-final-${idx}`,
-        [
-          {
-            value: "overwrite",
-            label: getString("settings-templates-v2-mode-overwrite"),
-          },
-          {
-            value: "append",
-            label: getString("settings-templates-v2-mode-append"),
-          },
-          {
-            value: "createNew",
-            label: getString("settings-templates-v2-mode-create-new"),
-          },
-        ],
-        action.writeMode,
-        (val) => {
-          action.writeMode =
-            val === "append" || val === "createNew" ? val : "overwrite";
-          this.saveImmediately();
-        },
-        this.doc,
-      );
-
-      const tagsInput = createInput(
-        `act-note-tags-final-${idx}`,
-        "text",
-        (action.noteTags || []).join(", "),
-        getString("settings-templates-v2-action-note-tags-placeholder"),
-        this.doc,
-      );
-      tagsInput.addEventListener("input", () => {
-        action.noteTags = parseCommaList(tagsInput.value);
-        this.scheduleDebouncedSave();
-      });
-
-      const noteField = (label: string, input: HTMLInputElement) =>
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-v2-field",
-          children: [
-            createHtmlElement(this.doc, "label", {
-              className: "ai-tpl-v2-field__label",
-              textContent: label,
-              attributes: { for: input.id },
-            }),
-            input,
-          ],
-        });
-
-      card.appendChild(
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-v2-action-note-grid",
-          children: [
-            createPill(
-              this.doc,
-              getString("settings-templates-v2-action-note-pill"),
-              "info",
-            ),
-            noteField(
-              getString("settings-templates-v2-action-note-title-label"),
-              titleInput,
-            ),
-            modeSelect,
-            noteField(
-              getString("settings-templates-v2-action-note-tags-label"),
-              tagsInput,
-            ),
-            makeDeleteBtn(),
-          ],
-        }),
-      );
-      card.appendChild(
-        renderTitleTemplateVariableRow(
-          this.doc,
-          draft,
-          titleInput,
-          NOTE_TITLE_TEMPLATE_CHIPS,
-          (val) => {
-            action.titleTemplate = val;
-            this.saveImmediately();
-          },
-        ),
-      );
-
-      const hasChapterLoop = draft.steps.some((s) => s.mode === "chapter_loop");
-      if (hasChapterLoop || action.enableSlotResume) {
-        const slotToggle = createToggleSwitch({
-          id: `setting-act-note-slot-final-${idx}`,
-          checked: Boolean(action.enableSlotResume),
-          doc: this.doc,
-          onChange: (checked) => {
-            action.enableSlotResume = checked;
-            this.saveImmediately();
-          },
-        });
-        card.appendChild(
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-v2-action-subrow",
-            children: [
-              createHtmlElement(this.doc, "span", {
-                className: "ai-tpl-v2-action-subrow__label",
-                textContent: getString(
-                  "settings-templates-v2-slot-resume-short",
-                ),
-              }),
-              slotToggle,
-            ],
-          }),
-        );
-      }
-
-      if (draft.steps.length > 1 || action.contentSource === "step") {
-        const stepSelect = createSelect(
-          `act-note-step-final-${idx}`,
-          buildStepSelectOptions(action.stepId, false),
-          action.stepId || stepOptions[0]?.value || "",
-          (val) => {
-            action.stepId = val;
-            this.saveImmediately();
-          },
-          this.doc,
-        );
-        stepSelect.hidden = action.contentSource !== "step";
-
-        const srcSelect = createSelect(
-          `act-note-src-final-${idx}`,
-          [
-            {
-              value: "merged",
-              label: getString("settings-templates-source-merged"),
-            },
-            {
-              value: "step",
-              label: getString("settings-templates-source-step"),
-            },
-          ],
-          action.contentSource,
-          (val) => {
-            action.contentSource = val === "step" ? "step" : "merged";
-            if (
-              action.contentSource === "step" &&
-              !action.stepId &&
-              stepOptions.length > 0
-            ) {
-              action.stepId = stepOptions[0].value;
-              stepSelect.setValue(action.stepId);
-            }
-            stepSelect.hidden = action.contentSource !== "step";
-            this.saveImmediately();
-          },
-          this.doc,
-        );
-
-        card.appendChild(
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-v2-action-subrow",
-            children: [
-              createHtmlElement(this.doc, "span", {
-                className: "ai-tpl-v2-action-subrow__label",
-                textContent: getString(
-                  "settings-templates-action-content-source",
-                ),
-              }),
-              createHtmlElement(this.doc, "div", {
-                className: "ai-tpl-v2-action-inline-left",
-                children: [srcSelect, stepSelect],
-              }),
-            ],
-          }),
-        );
-      }
-    } else if (action.type === "addTags") {
-      const sourceSelect = createSelect(
-        `act-tag-step-final-${idx}`,
-        buildStepSelectOptions(action.sourceStepId, true),
-        action.sourceStepId || "",
-        (val) => {
-          action.sourceStepId = val;
-          this.saveImmediately();
-        },
-        this.doc,
-      );
-      const allowCreateToggle = createToggleSwitch({
-        id: `setting-act-tag-create-final-${idx}`,
-        checked: action.allowCreateNew,
-        label: getString("settings-templates-action-allow-create-tag"),
-        doc: this.doc,
-        onChange: (checked) => {
-          action.allowCreateNew = checked;
-          this.saveImmediately();
-        },
-      });
-
-      card.appendChild(
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-v2-action-inline-row",
-          children: [
-            createHtmlElement(this.doc, "div", {
-              className: "ai-tpl-v2-action-inline-left",
-              children: [
-                createPill(
-                  this.doc,
-                  getString("settings-templates-v2-action-tags-pill"),
-                  "indigo",
-                ),
-                sourceSelect,
-                allowCreateToggle,
-              ],
-            }),
-            makeDeleteBtn(),
-          ],
-        }),
-      );
-
-      const exInput = createInput(
-        `act-tag-ex-final-${idx}`,
-        "text",
-        (action.excludeTagPrefixes || []).join(", "),
-        "AI-",
-        this.doc,
-      );
-      exInput.addEventListener("input", () => {
-        action.excludeTagPrefixes = parseCommaList(exInput.value);
-        this.scheduleDebouncedSave();
-      });
-
-      card.appendChild(
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-v2-action-more",
-          children: [
-            createDisclosure({
-              title: getString("settings-templates-v2-action-more"),
-              content: createFormGroup(
-                getString("settings-templates-skip-ignore-prefixes"),
-                exInput,
-                undefined,
-                this.doc,
-              ),
-              expanded: this.expandedActionMoreKeys.has(moreKey),
-              doc: this.doc,
-              onToggle: (open) => {
-                if (open) this.expandedActionMoreKeys.add(moreKey);
-                else this.expandedActionMoreKeys.delete(moreKey);
-              },
-            }).root,
-          ],
-        }),
-      );
-    } else if (action.type === "assignCollections") {
-      const sourceSelect = createSelect(
-        `act-col-step-final-${idx}`,
-        buildStepSelectOptions(action.sourceStepId, true),
-        action.sourceStepId || "",
-        (val) => {
-          action.sourceStepId = val;
-          this.saveImmediately();
-        },
-        this.doc,
-      );
-      const allowMultipleToggle = createToggleSwitch({
-        id: `setting-act-col-multi-final-${idx}`,
-        checked: action.allowMultiple,
-        label: getString("settings-templates-action-allow-multiple"),
-        doc: this.doc,
-        onChange: (checked) => {
-          action.allowMultiple = checked;
-          this.saveImmediately();
-        },
-      });
-
-      card.appendChild(
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-v2-action-inline-row",
-          children: [
-            createHtmlElement(this.doc, "div", {
-              className: "ai-tpl-v2-action-inline-left",
-              children: [
-                createPill(
-                  this.doc,
-                  getString("settings-templates-v2-action-collections-pill"),
-                  "indigo",
-                ),
-                sourceSelect,
-                allowMultipleToggle,
-              ],
-            }),
-            makeDeleteBtn(),
-          ],
-        }),
-      );
-
-      const moreBody = createHtmlElement(this.doc, "div", {});
-      moreBody.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-scope-collections"),
-          createCollectionMultiPicker(
-            { ...this.editorContext(), collectionNodes: this.collectionNodes },
-            action.scopeCollectionIds || [],
-            (ids) => {
-              action.scopeCollectionIds = ids;
-            },
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-      moreBody.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-exclude-collections"),
-          createCollectionMultiPicker(
-            { ...this.editorContext(), collectionNodes: this.collectionNodes },
-            action.excludedCollectionIds || [],
-            (ids) => {
-              action.excludedCollectionIds = ids;
-            },
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-
-      const createSubWrap = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-conditional-wrap",
-      });
-      createSubWrap.hidden = !action.allowCreateSubcollection;
-      createSubWrap.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-create-parents"),
-          createCollectionMultiPicker(
-            { ...this.editorContext(), collectionNodes: this.collectionNodes },
-            [],
-            () => {},
-            {
-              allowRootNull: true,
-              selectedNullableIds: action.createUnderParentIds || [],
-              onChangeNullable: (ids) => {
-                action.createUnderParentIds = ids;
-              },
-            },
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-
-      const depthInput = createInput(
-        `act-col-depth-final-${idx}`,
-        "number",
-        String(action.maxNewDepth || 1),
-        "1",
-        this.doc,
-      );
-      depthInput.min = "1";
-      depthInput.addEventListener("input", () => {
-        const n = parseInt(depthInput.value, 10);
-        action.maxNewDepth = Number.isFinite(n) && n >= 1 ? n : 1;
-        this.scheduleDebouncedSave();
-      });
-      createSubWrap.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-max-depth"),
-          depthInput,
-          undefined,
-          this.doc,
-        ),
-      );
-
-      moreBody.appendChild(
-        createToggleSwitch({
-          id: `setting-act-col-create-sub-final-${idx}`,
-          checked: action.allowCreateSubcollection,
-          label: getString("settings-templates-action-allow-create-sub"),
-          doc: this.doc,
-          onChange: (checked) => {
-            action.allowCreateSubcollection = checked;
-            createSubWrap.hidden = !checked;
-            this.saveImmediately();
-          },
-        }),
-      );
-      moreBody.appendChild(createSubWrap);
-
-      moreBody.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-remove-sources"),
-          createCollectionMultiPicker(
-            { ...this.editorContext(), collectionNodes: this.collectionNodes },
-            action.removeFromSourceCollectionIds || [],
-            (ids) => {
-              action.removeFromSourceCollectionIds = ids;
-            },
-          ),
-          undefined,
-          this.doc,
-        ),
-      );
-
-      card.appendChild(
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-v2-action-more",
-          children: [
-            createDisclosure({
-              title: getString("settings-templates-v2-action-more"),
-              content: moreBody,
-              expanded: this.expandedActionMoreKeys.has(moreKey),
-              doc: this.doc,
-              onToggle: (open) => {
-                if (open) this.expandedActionMoreKeys.add(moreKey);
-                else this.expandedActionMoreKeys.delete(moreKey);
-              },
-            }).root,
-          ],
-        }),
-      );
-    } else if (action.type === "writeField") {
-      this.renderWriteFieldActionCard(
-        card,
-        draft,
-        action,
-        idx,
-        stepOptions,
-        buildStepSelectOptions,
-        makeDeleteBtn,
-      );
-    }
-
-    return card;
-  }
-
-  private renderWriteFieldActionCard(
-    card: HTMLElement,
-    draft: ProcessingTemplate,
-    action: WriteFieldAction,
-    idx: number,
-    stepOptions: Array<{ value: string; label: string }>,
-    buildStepSelectOptions: (
-      currentStepId: string | undefined,
-      allowEmpty: boolean,
-    ) => Array<{ value: string; label: string }>,
-    makeDeleteBtn: () => HTMLButtonElement,
-  ): void {
-    const currentMode: WriteFieldActionMode =
-      action.mode === "json" ? "json" : "text";
-    const lastStepId = draft.steps[draft.steps.length - 1]?.id || "";
-
-    const modeSwitch = createSegmentedControl<WriteFieldActionMode>({
-      ariaLabel: getString("settings-templates-v2-writefield-mode-aria"),
-      value: currentMode,
-      options: [
-        {
-          value: "text",
-          label: getString("settings-templates-v2-writefield-mode-text"),
-        },
-        {
-          value: "json",
-          label: getString("settings-templates-v2-writefield-mode-json"),
-        },
-      ],
-      doc: this.doc,
-      onChange: (nextMode) => {
-        action.mode = nextMode;
-        if (nextMode === "json") {
-          if (!Array.isArray(action.mappings) || action.mappings.length === 0) {
-            action.mappings = [
-              {
-                jsonKey: "",
-                targetType: "extraKey",
-                fieldName: "",
-                writeMode: "overwrite",
-              },
-            ];
-          }
-          if (!action.sourceStepId?.trim() && lastStepId) {
-            action.sourceStepId = lastStepId;
-          }
-        }
-        this.saveImmediately();
-        this.render();
-      },
-    });
-    modeSwitch.element.classList.add("ai-tpl-v2-wf-mode-switch");
-
-    card.appendChild(
-      createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-v2-action-inline-row ai-tpl-v2-wf-header",
-        children: [
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-v2-action-inline-left",
-            children: [
-              createPill(
-                this.doc,
-                getString("settings-templates-v2-action-field-pill"),
-                "default",
-              ),
-              modeSwitch.element,
-            ],
-          }),
-          makeDeleteBtn(),
-        ],
-      }),
-    );
-
-    if (currentMode === "json") {
-      if (!Array.isArray(action.mappings)) {
-        action.mappings = [];
-      }
-
-      const sourceStepSelect = createSelect(
-        `act-fld-source-step-final-${idx}`,
-        buildStepSelectOptions(action.sourceStepId, true),
-        action.sourceStepId || "",
-        (val) => {
-          action.sourceStepId = val || "";
-          delete action.stepId;
-          this.saveImmediately();
-        },
-        this.doc,
-      );
-
-      card.appendChild(
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-v2-action-subrow ai-tpl-v2-wf-source-row",
-          children: [
-            createHtmlElement(this.doc, "span", {
-              className: "ai-tpl-v2-action-subrow__label",
-              textContent: getString(
-                "settings-templates-v2-writefield-source-step",
-              ),
-            }),
-            sourceStepSelect,
-          ],
-        }),
-      );
-
-      const table = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-v2-mapping-table",
-      });
-
-      const tableHeader = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-v2-mapping-head",
-        children: [
-          createHtmlElement(this.doc, "span", {
-            textContent: getString(
-              "settings-templates-v2-mapping-col-json-key",
-            ),
-          }),
-          createHtmlElement(this.doc, "span", {
-            textContent: getString(
-              "settings-templates-v2-mapping-col-target-type",
-            ),
-          }),
-          createHtmlElement(this.doc, "span", {
-            textContent: getString(
-              "settings-templates-v2-mapping-col-target-field",
-            ),
-          }),
-          createHtmlElement(this.doc, "span", {
-            textContent: getString(
-              "settings-templates-v2-mapping-col-write-mode",
-            ),
-          }),
-          createHtmlElement(this.doc, "span"),
-        ],
-      });
-      table.appendChild(tableHeader);
-
-      const mappings = action.mappings;
-      mappings.forEach((mapping: WriteFieldMapping, mIdx: number) => {
-        const jsonKeyInput = createInput(
-          `act-fld-map-key-${idx}-${mIdx}`,
-          "text",
-          mapping.jsonKey,
-          "Summary",
-          this.doc,
-        );
-        jsonKeyInput.addEventListener("input", () => {
-          mapping.jsonKey = jsonKeyInput.value;
-          this.scheduleDebouncedSave();
-        });
-
-        const targetSelect = createSelect(
-          `act-fld-map-target-${idx}-${mIdx}`,
-          [
-            {
-              value: "standardField",
-              label: getString("settings-templates-target-standard-field"),
-            },
-            {
-              value: "extraKey",
-              label: getString("settings-templates-target-extra-key"),
-            },
-          ],
-          mapping.targetType,
-          (val) => {
-            const nextType = val === "extraKey" ? "extraKey" : "standardField";
-            mapping.targetType = nextType;
-            if (
-              nextType === "standardField" &&
-              !listStandardFieldOptions().some(
-                (opt) => opt.name === mapping.fieldName,
-              )
-            ) {
-              mapping.fieldName = "";
-            }
-            this.saveImmediately();
-            this.render();
-          },
-          this.doc,
-        );
-
-        const fieldPickerEl =
-          mapping.targetType === "standardField"
-            ? this.standardFieldPickers.createStandardFieldSinglePicker(
-                mapping.fieldName,
-                (val) => {
-                  mapping.fieldName = val;
-                  this.saveImmediately();
-                },
-                `act-fld-map-name-${idx}-${mIdx}`,
-              )
-            : this.extraFieldPickers.createExtraKeySinglePicker(
-                mapping.fieldName,
-                (val) => {
-                  mapping.fieldName = val;
-                  this.scheduleDebouncedSave();
-                },
-                () => this.saveImmediately(),
-                `act-fld-map-name-${idx}-${mIdx}`,
-                () => draft.inputs.extraKeys,
-              );
-
-        const writeModeSelect = createSelect(
-          `act-fld-map-mode-${idx}-${mIdx}`,
-          [
-            {
-              value: "overwrite",
-              label: getString("settings-templates-v2-mode-overwrite"),
-            },
-            {
-              value: "append",
-              label: getString("settings-templates-v2-mode-append"),
-            },
-          ],
-          mapping.writeMode,
-          (val) => {
-            mapping.writeMode = val === "append" ? "append" : "overwrite";
-            this.saveImmediately();
-          },
-          this.doc,
-        );
-
-        const deleteRowBtn = createButton({
-          icon: "trash",
-          iconOnly: true,
-          label: getString("settings-templates-v2-mapping-delete"),
-          variant: "subtle",
-          size: "sm",
-          doc: this.doc,
-          onClick: () => {
-            mappings.splice(mIdx, 1);
-            this.saveImmediately();
-            this.render();
-          },
-        });
-
-        table.appendChild(
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-v2-mapping-row",
-            children: [
-              jsonKeyInput,
-              targetSelect,
-              fieldPickerEl,
-              writeModeSelect,
-              deleteRowBtn,
-            ],
-          }),
-        );
-      });
-
-      const addMappingBtn = createButton({
-        label: getString("settings-templates-v2-mapping-add"),
-        variant: "secondary",
-        size: "sm",
-        className: "ai-tpl-v2-mapping-add-btn",
-        doc: this.doc,
-        onClick: () => {
-          mappings.push({
-            jsonKey: "",
-            targetType: "extraKey",
-            fieldName: "",
-            writeMode: "overwrite",
-          });
-          this.saveImmediately();
-          this.render();
-        },
-      });
-
-      card.append(
-        table,
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-v2-mapping-footer",
-          children: [addMappingBtn],
-        }),
-      );
-      return;
-    }
-
-    // Plain text single-target mode
-    const targetSelect = createSelect(
-      `act-fld-target-final-${idx}`,
-      [
-        {
-          value: "standardField",
-          label: getString("settings-templates-target-standard-field"),
-        },
-        {
-          value: "extraKey",
-          label: getString("settings-templates-target-extra-key"),
-        },
-      ],
-      action.targetType,
-      (val) => {
-        const nextType = val === "extraKey" ? "extraKey" : "standardField";
-        action.targetType = nextType;
-        if (
-          nextType === "standardField" &&
-          !listStandardFieldOptions().some(
-            (opt) => opt.name === action.fieldName,
-          )
-        ) {
-          action.fieldName = "";
-        }
-        this.saveImmediately();
-        this.render();
-      },
-      this.doc,
-    );
-
-    const targetPickerEl =
-      action.targetType === "standardField"
-        ? this.standardFieldPickers.createStandardFieldSinglePicker(
-            action.fieldName,
-            (val) => {
-              action.fieldName = val;
-              this.saveImmediately();
-            },
-            `act-fld-name-final-${idx}`,
-          )
-        : this.extraFieldPickers.createExtraKeySinglePicker(
-            action.fieldName,
-            (val) => {
-              action.fieldName = val;
-              this.scheduleDebouncedSave();
-            },
-            () => this.saveImmediately(),
-            `act-fld-name-final-${idx}`,
-            () => draft.inputs.extraKeys,
-          );
-
-    const modeSelect = createSelect(
-      `act-fld-mode-final-${idx}`,
-      [
-        {
-          value: "overwrite",
-          label: getString("settings-templates-v2-mode-overwrite"),
-        },
-        {
-          value: "append",
-          label: getString("settings-templates-v2-mode-append"),
-        },
-      ],
-      action.writeMode,
-      (val) => {
-        action.writeMode = val === "append" ? "append" : "overwrite";
-        this.saveImmediately();
-      },
-      this.doc,
-    );
-
-    card.appendChild(
-      createHtmlElement(this.doc, "div", {
-        className:
-          "ai-tpl-v2-action-field-grid ai-tpl-v2-action-field-grid--text",
-        children: [targetSelect, targetPickerEl, modeSelect],
-      }),
-    );
-
-    if (draft.steps.length > 1 || action.contentSource === "step") {
-      const stepSelect = createSelect(
-        `act-fld-step-final-${idx}`,
-        buildStepSelectOptions(action.stepId, false),
-        action.stepId || stepOptions[0]?.value || "",
-        (val) => {
-          action.stepId = val;
-          this.saveImmediately();
-        },
-        this.doc,
-      );
-      stepSelect.hidden = action.contentSource !== "step";
-
-      const srcSelect = createSelect(
-        `act-fld-src-final-${idx}`,
-        [
-          {
-            value: "merged",
-            label: getString("settings-templates-source-merged"),
-          },
-          {
-            value: "step",
-            label: getString("settings-templates-source-step"),
-          },
-        ],
-        action.contentSource,
-        (val) => {
-          action.contentSource = val === "step" ? "step" : "merged";
-          if (
-            action.contentSource === "step" &&
-            !action.stepId &&
-            stepOptions.length > 0
-          ) {
-            action.stepId = stepOptions[0].value;
-            stepSelect.setValue(action.stepId);
-          }
-          stepSelect.hidden = action.contentSource !== "step";
-          this.saveImmediately();
-        },
-        this.doc,
-      );
-
-      card.appendChild(
-        createHtmlElement(this.doc, "div", {
-          className: "ai-tpl-v2-action-subrow",
-          children: [
-            createHtmlElement(this.doc, "span", {
-              className: "ai-tpl-v2-action-subrow__label",
-              textContent: getString(
-                "settings-templates-action-content-source",
-              ),
-            }),
-            createHtmlElement(this.doc, "div", {
-              className: "ai-tpl-v2-action-inline-left",
-              children: [srcSelect, stepSelect],
-            }),
-          ],
-        }),
-      );
-    }
   }
 
   /* =====================================================================
