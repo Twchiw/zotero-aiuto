@@ -1953,7 +1953,7 @@ describe("templateEngine", function () {
     let resumedPrompt = "";
     LLMService.generate = async (request) => {
       genCalls++;
-      resumedPrompt = request.prompt;
+      resumedPrompt = request.prompt ?? "";
       return {
         text: "### 局限\n\nLimited dataset.",
         providerId: "openai",
