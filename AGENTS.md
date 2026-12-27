@@ -19,3 +19,8 @@
 
 - 小步提交：每完成一个独立小功能、修复或文档阶段就提交一次 commit，保持变更聚焦、可回溯。
 - 合并到主分支：阶段开发与全量验证通过后，及时合并到 main 主分支并保持工作树干净。
+
+## 发版与版本号规范
+
+- **版本号格式**：采用「年(YY).月日(MMDD).当日发布序号(R)」，例如 2026-12-27 当日首次发布为 `26.1227.1`，对应 Git tag 为 `v26.1227.1`。
+- **发版步骤**：同步更新 `package.json`、`package-lock.json`（根字段与 `packages[""].version`）和 `CITATION.cff` 的顶层 `version`（不改动 `preferred-citation.version`），提交后推送 `main` 与带注解的 `v<version>` tag，由 `.github/workflows/release.yml` 自动构建并发布。
