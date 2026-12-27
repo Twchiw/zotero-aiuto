@@ -192,8 +192,8 @@ const ICON_PATHS: Record<IconName, SvgNodeSpec[]> = {
   ],
   x: [{ tag: "path", attrs: { d: "M6 6l12 12M18 6L6 18" } }],
   refresh: [
-    { tag: "path", attrs: { d: "M20 11a8 8 0 1 0 2 5.5" } },
-    { tag: "path", attrs: { d: "M20 4v7h-7" } },
+    { tag: "path", attrs: { d: "M19.42 15a8 8 0 1 1 0-6" } },
+    { tag: "path", attrs: { d: "M19.42 4.5V9h-4.5" } },
   ],
   "external-link": [
     { tag: "path", attrs: { d: "M14 4h6v6" } },

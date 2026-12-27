@@ -3518,6 +3518,8 @@
   margin-left: 3px;
 }
 .ai-about-spin {
+  transform-box: border-box;
+  transform-origin: 50% 50%;
   animation: ai-spin 1s linear infinite;
 }
 .ai-about-links {
