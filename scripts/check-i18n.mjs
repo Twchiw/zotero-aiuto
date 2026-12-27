@@ -359,6 +359,10 @@ for (const ftl of FTL_FILES) {
 const MIGRATED_FORBIDDEN_TEXT = [
   {
     file: "src/modules/views/TaskQueueView.ts",
+    related: [
+      "src/modules/views/TaskCardRenderer.ts",
+      "src/modules/views/TaskQueueFilters.ts",
+    ],
     texts: [
       "📋 任务队列管理",
       "总任务",
@@ -376,6 +380,10 @@ const MIGRATED_FORBIDDEN_TEXT = [
   },
   {
     file: "src/modules/views/LibraryScannerView.ts",
+    related: [
+      "src/modules/views/LibraryScan.ts",
+      "src/modules/views/LibraryTreeSelection.ts",
+    ],
     texts: [
       "扫描缺",
       "正在扫描",
@@ -536,19 +544,21 @@ const MIGRATED_FORBIDDEN_TEXT = [
   },
 ];
 
-for (const { file, texts } of MIGRATED_FORBIDDEN_TEXT) {
-  const fullPath = path.join(ROOT, file);
-  if (!fs.existsSync(fullPath)) continue;
-  const source = fs.readFileSync(fullPath, "utf8");
-  for (const text of texts) {
-    if (source.includes(text)) {
-      failed = true;
-      console.error(
-        "[i18n] Migrated file still hard-codes UI text: " +
-          file +
-          " -> " +
-          text,
-      );
+for (const entry of MIGRATED_FORBIDDEN_TEXT) {
+  for (const file of [entry.file, ...(entry.related ?? [])]) {
+    const fullPath = path.join(ROOT, file);
+    if (!fs.existsSync(fullPath)) continue;
+    const source = fs.readFileSync(fullPath, "utf8");
+    for (const text of entry.texts) {
+      if (source.includes(text)) {
+        failed = true;
+        console.error(
+          "[i18n] Migrated file still hard-codes UI text: " +
+            file +
+            " -> " +
+            text,
+        );
+      }
     }
   }
 }

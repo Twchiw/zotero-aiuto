@@ -777,8 +777,10 @@ export class TaskQueueView extends BaseView {
     }
   }
 
+  private renderer?: TaskCardRenderer;
+
   private get cardRenderer(): TaskCardRenderer {
-    return new TaskCardRenderer({
+    return (this.renderer ??= new TaskCardRenderer({
       getDoc: () => this.getDoc(),
       createElement: this.createElement.bind(this),
       sanitizeTaskElementId: (id) => this.sanitizeTaskElementId(id),
@@ -794,7 +796,7 @@ export class TaskQueueView extends BaseView {
       buildTaskStageTooltip: (task) => this.buildTaskStageTooltip(task),
       getTaskTypeBadgeText: (task) => this.getTaskTypeBadgeText(task),
       abortingTaskIds: this.abortingTaskIds,
-    });
+    }));
   }
 
   private createTaskCard(task: TaskItem): TaskCardRefs {
