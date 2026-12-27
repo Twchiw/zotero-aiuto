@@ -199,7 +199,7 @@ describe("templateMarkdownWriter", function () {
         },
         exists: async (p: string) => files.has(p),
         stat: async (p: string) => ({
-          size: Buffer.byteLength(files.get(p) || "", "utf8"),
+          size: new TextEncoder().encode(files.get(p) || "").byteLength,
         }),
         readUTF8: async (p: string) => files.get(p) || "",
         writeUTF8: async (p: string, content: string) => {
