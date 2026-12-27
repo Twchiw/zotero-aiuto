@@ -1,6 +1,6 @@
 import { getString } from "../utils/locale";
 import { PDFTextExtractionError } from "./pdfExtractor";
-import { TaskStatus, type TaskItem } from "./taskQueue";
+import { TaskStatus, type TaskItem } from "./taskQueueTypes";
 
 export function getTaskErrorMessage(error: unknown): string {
   const withDetails = error as

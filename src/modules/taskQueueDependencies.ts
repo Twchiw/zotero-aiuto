@@ -1,5 +1,5 @@
 import { getString } from "../utils/locale";
-import { TaskStatus, type TaskItem } from "./taskQueue";
+import { TaskStatus, type TaskItem } from "./taskQueueTypes";
 
 export function isTaskPipelineEligible(
   task: TaskItem,

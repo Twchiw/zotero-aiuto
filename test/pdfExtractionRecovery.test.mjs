@@ -337,7 +337,15 @@ function routingHost() {
     },
     { ztoolkit: { log() {} } },
   );
+  const types = loadSource("modules/taskQueueTypes.ts", {});
+  const retry = loadSource("modules/taskQueueRetry.ts", {
+    "../utils/locale": locale,
+    "./pdfExtractor": host,
+    "./taskQueueTypes": types,
+  });
   const queue = loadSource("modules/taskQueue.ts", {
+    "./taskQueueTypes": types,
+    "./taskQueueRetry": retry,
     "../../package.json": pkg,
     "../utils/locale": locale,
     "./pdfExtractor": host,
@@ -347,7 +355,7 @@ function routingHost() {
     "Fixture extraction failure",
     { itemId: 42, startedAt: "2026-10-18T00:00:00Z", steps: [] },
   );
-  return { ...host, ...llm, ...queue, endpoint, counts, failure };
+  return { ...host, ...llm, ...queue, retry, endpoint, counts, failure };
 }
 for (const method of [
   "runGenerateWithEndpointRouting",
@@ -398,12 +406,14 @@ test("real provider errors retain existing endpoint retry cap", async () => {
 });
 test("queue treats PDF failures as terminal rather than API failures", () => {
   const host = routingHost();
-  const queue = Object.create(host.TaskQueueManager.prototype);
   assert.equal(
-    queue.shouldSuppressTaskRetry(host.failure, { progress: 40 }),
+    host.retry.shouldSuppressTaskRetry(host.failure, { progress: 40 }),
     true,
   );
-  assert.equal(queue.isLikelyApiFailure(host.failure, { progress: 40 }), false);
+  assert.equal(
+    host.retry.isLikelyApiFailure(host.failure, { progress: 40 }),
+    false,
+  );
 });
 test("queue error details include diagnostics nested under exhausted wrappers", () => {
   const host = routingHost();

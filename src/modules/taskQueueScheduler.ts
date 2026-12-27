@@ -1,5 +1,5 @@
 import { getPref } from "../utils/prefs";
-import { TaskStatus, type TaskItem } from "./taskQueue";
+import { TaskStatus, type TaskItem } from "./taskQueueTypes";
 import { isTaskPipelineEligible } from "./taskQueueDependencies";
 
 export function selectTaskBatch(

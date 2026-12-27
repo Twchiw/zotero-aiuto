@@ -1,5 +1,5 @@
 import { getPref, setPref } from "../utils/prefs";
-import { TaskStatus, type TaskItem } from "./taskQueue";
+import { TaskStatus, type TaskItem } from "./taskQueueTypes";
 
 export class TaskQueueStorage {
   private lastLoadedSnapshotAt: string | null = null;

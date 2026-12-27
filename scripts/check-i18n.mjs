@@ -383,6 +383,8 @@ const MIGRATED_FORBIDDEN_TEXT = [
     related: [
       "src/modules/views/LibraryScan.ts",
       "src/modules/views/LibraryTreeSelection.ts",
+      "src/modules/views/LibraryTreeRenderer.ts",
+      "src/modules/views/LibraryText.ts",
     ],
     texts: [
       "扫描缺",
@@ -537,6 +539,12 @@ const MIGRATED_FORBIDDEN_TEXT = [
   },
   {
     file: "src/modules/taskQueue.ts",
+    related: [
+      "src/modules/taskQueueScheduler.ts",
+      "src/modules/taskQueueStorage.ts",
+      "src/modules/taskQueueDependencies.ts",
+      "src/modules/taskQueueRetry.ts",
+    ],
     texts: [
       "AI artifact already exists; skipped",
       "AI artifact already complete; marked completed",
