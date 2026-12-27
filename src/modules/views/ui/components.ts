@@ -983,6 +983,8 @@ export interface SettingRowOptions {
   description?: string;
   control: HTMLElement;
   stacked?: boolean;
+  /** 标签行右侧的轻量操作（如“恢复默认”），与标签同行显示 */
+  action?: HTMLElement;
   doc?: Document;
 }
 
@@ -997,13 +999,19 @@ export function createSettingRow(options: SettingRowOptions): HTMLElement {
       : "ai-setting-row",
   });
 
+  const label = createHtmlElement(doc, "div", {
+    className: "ai-setting-row__label",
+    textContent: options.label,
+  });
   const info = createHtmlElement(doc, "div", {
     className: "ai-setting-row__info",
     children: [
-      createHtmlElement(doc, "div", {
-        className: "ai-setting-row__label",
-        textContent: options.label,
-      }),
+      options.action
+        ? createHtmlElement(doc, "div", {
+            className: "ai-setting-row__head",
+            children: [label, options.action],
+          })
+        : label,
       options.description
         ? createHtmlElement(doc, "div", {
             className: "ai-setting-row__desc",

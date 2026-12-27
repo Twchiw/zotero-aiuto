@@ -250,7 +250,8 @@ test("global prompt, text limit, and MinerU image limit use shared settings cont
     /commitGlobalPref\("globalSystemPrompt", systemPrompt\.value\)/,
   );
   assert.match(endpointPanel, /systemPrompt\.value = ""/);
-  assert.match(endpointPanel, /createInput\(\s*"maxTextChars"/);
+  assert.match(endpointPanel, /makeUnitNumber\(\s*"maxTextChars"/);
+  assert.match(endpointPanel, /createInput\(id, "number", value, value, doc\)/);
   assert.match(endpointPanel, /commitGlobalPref\("maxTextChars", normalized\)/);
   assert.match(settingsPage, /createInput\(\s*"mineruMaxImages"/);
   assert.match(

@@ -1408,6 +1408,15 @@
   color: var(--ai-text);
 }
 
+.ai-setting-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+  min-width: 0;
+}
+
 .ai-setting-row__desc {
   font-size: 12px;
   line-height: 1.4;
@@ -1423,6 +1432,11 @@
 
 .ai-setting-row--stacked .ai-setting-row__control {
   width: 100%;
+}
+
+/* Zotero 全局样式会给 html|input 加 2px 4px 外边距，导致行高与右缘参差不齐 */
+.ai-setting-row__control :is(.ai-input, .ai-textarea) {
+  margin: 0;
 }
 
 /* =====================================================================
@@ -5643,7 +5657,7 @@
 .ai-v2-adv-sections {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 4px;
 }
 
 .ai-v2-adv-group {
@@ -5664,8 +5678,18 @@
   color: var(--ai-text-muted);
 }
 
+/* 统一行高：开关、下拉、数字框、滑块行均为 48px */
 .ai-v2-adv-group .ai-setting-row {
-  padding: 9px 0;
+  min-height: 48px;
+  padding: 8px 0;
+}
+
+.ai-v2-adv-group .ai-setting-row--stacked {
+  padding: 12px 0;
+}
+
+.ai-v2-prompt-textarea {
+  min-height: 104px;
 }
 
 .ai-v2-adv-rows {
@@ -5680,25 +5704,69 @@
 
 /* Compact unit number input (e.g. "3 个", "10 秒", "5 分钟") */
 
-.ai-v2-unit-input {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  min-width: 96px;
+/* 外框承担输入框外观，单位作为同行元素排在数字后，任意语言的单位长度都不会压到数字 */
+
+:where(.ai-v2-unit-input) {
+  width: 132px;
 }
 
-.ai-v2-unit-input__field {
-  width: 100%;
-  padding-right: 34px !important;
+.ai-v2-unit-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 32px;
+  padding: 0 10px 0 0;
+  background: var(--ai-input-bg);
+  border: 1px solid var(--ai-input-border);
+  border-radius: var(--ai-radius-sm);
+  box-shadow: var(--ai-shadow-xs);
+  transition:
+    border-color var(--ai-duration-fast) var(--ai-ease-spring),
+    box-shadow var(--ai-duration-fast) var(--ai-ease-spring);
+}
+
+.ai-v2-unit-input:hover {
+  border-color: var(--ai-border-strong);
+}
+
+.ai-v2-unit-input:focus-within {
+  border-color: var(--ai-accent);
+  box-shadow: 0 0 0 3px var(--ai-focus-ring);
+}
+
+.ai-v2-unit-input:has(.ai-v2-unit-input__field:disabled) {
+  opacity: 0.52;
+  border-color: var(--ai-input-border);
+  background: var(--ai-surface-2);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.ai-v2-unit-input .ai-v2-unit-input__field,
+.ai-v2-unit-input .ai-v2-unit-input__field:hover,
+.ai-v2-unit-input .ai-v2-unit-input__field:focus,
+.ai-v2-unit-input .ai-v2-unit-input__field:disabled {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0 0 0 11px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: none;
+  opacity: 1;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
 .ai-v2-unit-input__suffix {
-  position: absolute;
-  right: 9px;
+  flex: none;
   font-size: 12px;
   color: var(--ai-text-muted);
+  white-space: nowrap;
   pointer-events: none;
 }
 

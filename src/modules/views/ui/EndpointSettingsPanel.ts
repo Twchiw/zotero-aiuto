@@ -1144,6 +1144,44 @@ export class EndpointSettingsPanel {
       className: "ai-v2-adv-sections",
     });
 
+    // 数字输入统一使用带单位的等宽外框，保证各行控件宽高与右缘对齐
+    const wrapUnitField = (input: HTMLInputElement, unit?: string) => {
+      input.classList.add("ai-v2-unit-input__field");
+      return createHtmlElement(doc, "div", {
+        className: "ai-v2-unit-input",
+        children: [
+          input,
+          unit
+            ? createHtmlElement(doc, "span", {
+                className: "ai-v2-unit-input__suffix",
+                textContent: unit,
+              })
+            : null,
+        ],
+      });
+    };
+
+    const makeUnitNumber = (
+      id: string,
+      value: string,
+      unit: string,
+      opts: { min: string; max?: string; step: string },
+      onInput: (val: string) => void,
+      onChange: (val: string, input: HTMLInputElement) => void,
+      onBlur?: (val: string, input: HTMLInputElement) => void,
+    ) => {
+      const input = createInput(id, "number", value, value, doc);
+      input.min = opts.min;
+      if (opts.max) input.max = opts.max;
+      input.step = opts.step;
+      input.addEventListener("input", () => onInput(input.value));
+      input.addEventListener("change", () => onChange(input.value, input));
+      if (onBlur) {
+        input.addEventListener("blur", () => onBlur(input.value, input));
+      }
+      return wrapUnitField(input, unit);
+    };
+
     const languageGroup = createHtmlElement(doc, "div", {
       className: "ai-v2-adv-group",
     });
@@ -1151,64 +1189,71 @@ export class EndpointSettingsPanel {
     const systemPrompt = createTextarea(
       "globalSystemPrompt",
       String(getPref("globalSystemPrompt") || ""),
-      4,
+      5,
       t("settings-global-system-prompt-placeholder"),
       doc,
     );
-    systemPrompt.addEventListener("input", () =>
-      this.scheduleGlobalPref("globalSystemPrompt", systemPrompt.value),
-    );
+    systemPrompt.classList.add("ai-v2-prompt-textarea");
     const commitSystemPrompt = () =>
       this.commitGlobalPref("globalSystemPrompt", systemPrompt.value);
+    const resetSystemPrompt = createButton({
+      label: t("settings-global-system-prompt-reset"),
+      variant: "subtle",
+      size: "sm",
+      className: "ai-v2-field__action",
+      doc,
+      onClick: () => {
+        systemPrompt.value = "";
+        commitSystemPrompt();
+        syncResetState();
+      },
+    });
+    const syncResetState = () => {
+      resetSystemPrompt.disabled = systemPrompt.value.trim() === "";
+    };
+    syncResetState();
+    systemPrompt.addEventListener("input", () => {
+      this.scheduleGlobalPref("globalSystemPrompt", systemPrompt.value);
+      syncResetState();
+    });
     systemPrompt.addEventListener("change", commitSystemPrompt);
     systemPrompt.addEventListener("blur", commitSystemPrompt);
     languageGroup.appendChild(
       createSettingRow({
         label: t("settings-global-system-prompt"),
+        description: t("settings-global-system-prompt-desc"),
+        action: resetSystemPrompt,
         stacked: true,
         doc,
-        control: createHtmlElement(doc, "div", {
-          children: [
-            systemPrompt,
-            createButton({
-              label: t("settings-global-system-prompt-reset"),
-              size: "sm",
-              doc,
-              onClick: () => {
-                systemPrompt.value = "";
-                commitSystemPrompt();
-              },
-            }),
-          ],
-        }),
+        control: systemPrompt,
       }),
     );
-    const maxText = createInput(
+    const maxTextFallback = String(getPref("maxTextChars") ?? 500000);
+    const maxTextControl = makeUnitNumber(
       "maxTextChars",
-      "number",
-      String(getPref("maxTextChars") ?? 500000),
-      "500000",
-      doc,
+      maxTextFallback,
+      t("settings-max-text-chars-unit"),
+      { min: "0", step: "1" },
+      () => undefined,
+      (val, input) => commitMaxText(val, input),
+      (val, input) => commitMaxText(val, input),
     );
-    maxText.min = "0";
-    maxText.step = "1";
-    const commitMaxText = () => {
-      const n = Number(maxText.value);
-      if (maxText.value.trim() === "" || !Number.isFinite(n) || n < 0) {
+    const commitMaxText = (val: string, input: HTMLInputElement) => {
+      const n = Number(val);
+      if (val.trim() === "" || !Number.isFinite(n) || n < 0) {
         this.pendingPrefs.delete("maxTextChars");
-        maxText.value = String(getPref("maxTextChars") ?? 500000);
+        input.value = String(getPref("maxTextChars") ?? 500000);
         return;
       }
       const normalized = Math.floor(n);
-      maxText.value = String(normalized);
+      input.value = String(normalized);
       this.commitGlobalPref("maxTextChars", normalized);
     };
-    maxText.addEventListener("change", commitMaxText);
-    maxText.addEventListener("blur", commitMaxText);
     languageGroup.appendChild(
       createSettingRow({
         label: t("settings-max-text-chars"),
-        control: maxText,
+        description: t("settings-max-text-chars-desc"),
+        control: maxTextControl,
         doc,
       }),
     );
@@ -1251,37 +1296,6 @@ export class EndpointSettingsPanel {
         doc,
       }),
     );
-
-    const makeUnitNumber = (
-      id: string,
-      value: string,
-      unit: string,
-      opts: { min: string; max?: string; step: string },
-      onInput: (val: string) => void,
-      onChange: (val: string, input: HTMLInputElement) => void,
-      onBlur?: (val: string, input: HTMLInputElement) => void,
-    ) => {
-      const input = createInput(id, "number", value, value, doc);
-      input.min = opts.min;
-      if (opts.max) input.max = opts.max;
-      input.step = opts.step;
-      input.classList.add("ai-v2-unit-input__field");
-      input.addEventListener("input", () => onInput(input.value));
-      input.addEventListener("change", () => onChange(input.value, input));
-      if (onBlur) {
-        input.addEventListener("blur", () => onBlur(input.value, input));
-      }
-      return createHtmlElement(doc, "div", {
-        className: "ai-v2-unit-input",
-        children: [
-          input,
-          createHtmlElement(doc, "span", {
-            className: "ai-v2-unit-input__suffix",
-            textContent: unit,
-          }),
-        ],
-      });
-    };
 
     const getCurrentValidMinutes = (
       prefKey: "requestTimeout",
@@ -1458,7 +1472,6 @@ export class EndpointSettingsPanel {
       doc,
     );
     maxInput.min = "1";
-    maxInput.classList.add("ai-settings-control-w-sm");
     maxInput.disabled = !enableMax;
     maxInput.addEventListener("input", () =>
       this.scheduleGlobalPref(
@@ -1486,7 +1499,7 @@ export class EndpointSettingsPanel {
                 this.commitGlobalPref("enableMaxTokens", checked);
               },
             }),
-            maxInput,
+            wrapUnitField(maxInput),
           ],
         }),
         doc,
