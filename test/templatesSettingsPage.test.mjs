@@ -662,10 +662,8 @@ function loadPageModule(options = {}) {
         return loadTs("../src/modules/views/ui/theme.ts");
       if (specifier === "../ui/icons")
         return loadTs("../src/modules/views/ui/icons.ts");
-      if (specifier === "./TemplateStandardFieldPickers")
-        return loadTs(
-          "../src/modules/views/settings/TemplateStandardFieldPickers.ts",
-        );
+      if (/^\.\/Template\w+$/.test(specifier))
+        return loadTs(`../src/modules/views/settings/${specifier.slice(2)}.ts`);
       if (specifier === "../ui/theme")
         return loadTs("../src/modules/views/ui/theme.ts");
       if (specifier === "../ui/components") {

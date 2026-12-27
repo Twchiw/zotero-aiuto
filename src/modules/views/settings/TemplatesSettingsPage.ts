@@ -27,9 +27,7 @@ import {
   clearLibraryExtraKeysCache,
   listLibraryExtraKeys,
   listStandardFieldOptions,
-  STANDARD_FIELD_SHORT_VARIABLE_MAP,
   type ExtraKeyOption,
-  type StandardFieldOption,
 } from "../../templates/itemFieldService";
 import {
   getTemplateNoteTag,
@@ -74,18 +72,20 @@ import {
   THEME_DARK_CLASS,
   THEME_ROOT_CLASS,
 } from "../ui/theme";
-
+import { TemplateStandardFieldPickers } from "./TemplateStandardFieldPickers";
 import {
-  TemplateStandardFieldPickers,
-  formatStandardFieldLabel,
-  matchesSearchQuery,
-} from "./TemplateStandardFieldPickers";
-
-const METADATA_DEPENDENT_FIELDS = new Set([
-  "abstractNote",
-  "publicationTitle",
-  "DOI",
-]);
+  getShortVariableForField,
+  buildStandardFieldLabelMap,
+  resolveVariableTooltip,
+  insertTextAtCursor,
+  renderTitleTemplateVariableRow,
+} from "./TemplateVariables";
+import {
+  TemplateExtraState,
+  createExtraFieldPickers,
+  type TemplateExtraFieldPickers,
+  type EnsureInputsInclude,
+} from "./TemplateExtraFieldPickers";
 
 const TEMPLATES_CHANGED_EVENT = "zotero-aiuto:templates-changed";
 const AUTOSAVE_DEBOUNCE_MS = 450;
@@ -152,15 +152,6 @@ const TEMPLATE_VARIABLE_RE =
 
 const FLOAT_PORTAL_ID = "zotero-aiuto-select-portal";
 
-function getShortVariableForField(fieldName: string): string | undefined {
-  return Object.prototype.hasOwnProperty.call(
-    STANDARD_FIELD_SHORT_VARIABLE_MAP,
-    fieldName,
-  )
-    ? STANDARD_FIELD_SHORT_VARIABLE_MAP[fieldName]
-    : undefined;
-}
-
 const METADATA_REQUIRED_VARIABLES = new Set([
   "authors",
   "firstAuthor",
@@ -179,152 +170,6 @@ interface UnreadTemplateVariables {
   needsLibraryAllCollections: boolean;
   missingItemFields: string[];
   missingExtraKeys: string[];
-}
-
-function buildStandardFieldLabelMap(
-  options: StandardFieldOption[] = listStandardFieldOptions(),
-): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const opt of options) {
-    const name = opt.name.trim();
-    const label = (opt.label || "").trim();
-    if (name && label) {
-      map.set(name, label);
-    }
-  }
-  return map;
-}
-
-function getLocalizedStandardFieldLabel(
-  fieldName: string,
-  fieldLabelMap?: Map<string, string>,
-): string {
-  const fromMap = fieldLabelMap?.get(fieldName)?.trim();
-  if (fromMap) return fromMap;
-  try {
-    const zoteroRef = (
-      globalThis as {
-        Zotero?: {
-          ItemFields?: { getLocalizedString?: (name: string) => string };
-        };
-      }
-    ).Zotero;
-    const localized = zoteroRef?.ItemFields?.getLocalizedString?.(fieldName);
-    if (typeof localized === "string" && localized.trim()) {
-      return localized.trim();
-    }
-  } catch {
-    // Ignore localization lookup failures
-  }
-  return "";
-}
-
-function resolveVariableTooltip(
-  token: string,
-  context: {
-    steps?: TemplateStep[];
-    fieldLabelMap?: Map<string, string>;
-  } = {},
-): string {
-  const inner = token
-    .trim()
-    .replace(/^\{\{\s*/, "")
-    .replace(/\s*\}\}$/, "")
-    .trim();
-
-  switch (inner) {
-    case "title":
-      return getString("settings-templates-v2-var-tip-title");
-    case "shortTitle":
-      return getString("settings-templates-v2-var-tip-short-title");
-    case "authors":
-      return getString("settings-templates-v2-var-tip-authors");
-    case "firstAuthor":
-      return getString("settings-templates-v2-var-tip-first-author");
-    case "year":
-      return getString("settings-templates-v2-var-tip-year");
-    case "publicationTitle":
-      return getString("settings-templates-v2-var-tip-publication-title");
-    case "abstract":
-      return getString("settings-templates-v2-var-tip-abstract");
-    case "doi":
-      return getString("settings-templates-v2-var-tip-doi");
-    case "itemType":
-      return getString("settings-templates-v2-var-tip-item-type");
-    case "templateName":
-      return getString("settings-templates-v2-var-tip-template-name");
-    case "date":
-      return getString("settings-templates-v2-var-tip-date");
-    case "existingNotes":
-      return getString("settings-templates-v2-var-tip-existing-notes");
-    case "itemTags":
-      return getString("settings-templates-v2-var-tip-item-tags");
-    case "allTags":
-      return getString("settings-templates-v2-var-tip-all-tags");
-    case "allCollections":
-      return getString("settings-templates-v2-var-tip-all-collections");
-    case "previousOutput":
-      return getString("settings-templates-v2-var-tip-previous-output");
-    case "mergedOutput":
-      return getString("settings-templates-v2-var-tip-merged-output");
-    case "stepName":
-      return getString("settings-templates-v2-var-tip-step-name");
-    case "chapter_index":
-      return getString("settings-templates-v2-var-tip-chapter-index");
-    case "chapter_title_zh":
-      return getString("settings-templates-v2-var-tip-chapter-title-zh");
-    case "chapter_title_en":
-      return getString("settings-templates-v2-var-tip-chapter-title-en");
-    default:
-      break;
-  }
-
-  if (inner.startsWith("field.")) {
-    const fieldName = inner.slice("field.".length).trim();
-    if (fieldName) {
-      const label = getLocalizedStandardFieldLabel(
-        fieldName,
-        context.fieldLabelMap,
-      );
-      if (label && label !== fieldName) {
-        return getString("settings-templates-v2-var-tip-field-localized", {
-          args: { label, field: fieldName },
-        });
-      }
-      return getString("settings-templates-v2-var-tip-field", {
-        args: { field: fieldName },
-      });
-    }
-  }
-
-  if (inner.startsWith("extra.")) {
-    const key = inner.slice("extra.".length).trim();
-    if (key) {
-      return getString("settings-templates-v2-var-tip-extra", {
-        args: { key },
-      });
-    }
-  }
-
-  if (inner.startsWith("steps.") && inner.endsWith(".output")) {
-    const stepId = inner
-      .slice("steps.".length, inner.length - ".output".length)
-      .trim();
-    if (stepId) {
-      const step = context.steps?.find((s) => s.id.trim() === stepId);
-      const stepName = step?.name?.trim() || "";
-      if (stepName) {
-        return getString("settings-templates-v2-var-tip-step-output-named", {
-          args: { name: stepName, id: stepId },
-        });
-      }
-      return getString("settings-templates-v2-var-tip-step-output", {
-        args: { id: stepId },
-      });
-    }
-  }
-
-  return token;
 }
 
 function findUnreadTemplateVariables(
@@ -414,47 +259,6 @@ function findUnreadTemplateVariables(
   }
 
   return result;
-}
-
-function mergeExtraKeyCandidates(
-  scanned: ExtraKeyOption[],
-  configuredKeys: string[],
-  pinnedKeys: string[] = [],
-): { pinned: ExtraKeyOption[]; others: ExtraKeyOption[] } {
-  const countMap = new Map<string, number>();
-  for (const entry of scanned) {
-    const lower = entry.key.toLowerCase();
-    if (!countMap.has(lower)) {
-      countMap.set(lower, entry.count);
-    }
-  }
-
-  const seenLower = new Set<string>();
-  const pinned: ExtraKeyOption[] = [];
-  for (const rawKey of pinnedKeys) {
-    const key = rawKey.trim();
-    const lower = key.toLowerCase();
-    if (!key || seenLower.has(lower)) continue;
-    seenLower.add(lower);
-    pinned.push({ key, count: countMap.get(lower) ?? 0 });
-  }
-
-  const others: ExtraKeyOption[] = [];
-  for (const entry of scanned) {
-    const lower = entry.key.toLowerCase();
-    if (seenLower.has(lower)) continue;
-    seenLower.add(lower);
-    others.push(entry);
-  }
-  for (const rawKey of configuredKeys) {
-    const key = rawKey.trim();
-    const lower = key.toLowerCase();
-    if (!key || seenLower.has(lower)) continue;
-    seenLower.add(lower);
-    others.push({ key, count: countMap.get(lower) ?? 0 });
-  }
-
-  return { pinned, others };
 }
 
 const CHAPTER_EXTRA_CHIPS: string[] = ["{{stepName}}"];
@@ -547,34 +351,6 @@ function checkRegexError(pattern: string): string | null {
   }
 }
 
-function insertTextAtCursor(
-  control: HTMLTextAreaElement | HTMLInputElement,
-  snippet: string,
-  onAfterInsert: (nextValue: string) => void,
-): void {
-  const prevScrollTop = control.scrollTop;
-  const start =
-    typeof control.selectionStart === "number"
-      ? control.selectionStart
-      : control.value.length;
-  const end =
-    typeof control.selectionEnd === "number"
-      ? control.selectionEnd
-      : control.value.length;
-  const before = control.value.slice(0, start);
-  const after = control.value.slice(end);
-  control.value = `${before}${snippet}${after}`;
-  const nextCursor = start + snippet.length;
-  try {
-    control.focus();
-    control.setSelectionRange(nextCursor, nextCursor);
-  } catch {
-    // Ignore selection errors in headless/unfocused environments
-  }
-  control.scrollTop = prevScrollTop;
-  onAfterInsert(control.value);
-}
-
 async function notifyTemplateMenusChanged(): Promise<void> {
   try {
     const { refreshTemplateContextMenus } = await import("../../../hooks");
@@ -604,7 +380,9 @@ function getPrimaryEndpoint(endpoints: LLMEndpoint[]): LLMEndpoint | null {
 }
 
 export class TemplatesSettingsPage {
+  private readonly extraFieldPickers: TemplateExtraFieldPickers;
   private readonly standardFieldPickers: TemplateStandardFieldPickers;
+  private readonly extra = new TemplateExtraState();
   private container: HTMLElement;
   private readonly doc: Document;
   private selectedTemplateId: string | null = null;
@@ -616,7 +394,6 @@ export class TemplatesSettingsPage {
   private skipEditorExpanded = false;
   private advancedExpanded = false;
   private customFieldsExpanded = false;
-  private extraKeyMultiPanelExpanded = false;
   private expandedVarsStepIds = new Set<string>();
   private expandedStepMoreIds = new Set<string>();
   private expandedPlanPrefStepIds = new Set<string>();
@@ -624,12 +401,8 @@ export class TemplatesSettingsPage {
   private expandedActionMoreKeys = new Set<string>();
 
   // Lazy-loaded library Extra keys cache (never scanned on initial render)
-  private extraKeyOptionsCache: ExtraKeyOption[] | null = null;
-  private extraKeyLoading = false;
-  private extraKeyLoadError = false;
   private extraKeyLoadPromise: Promise<ExtraKeyOption[]> | null = null;
   private extraKeyLoadRequestId = 0;
-  private extraKeyListeners = new Set<() => void>();
   private activeFloatingClose: (() => void) | null = null;
 
   // Live DOM handles for targeted in-place updates (preserve focus during typing)
@@ -668,6 +441,15 @@ export class TemplatesSettingsPage {
   constructor(container: HTMLElement) {
     this.container = container;
     this.doc = container.ownerDocument || Zotero.getMainWindow().document;
+    this.extraFieldPickers = createExtraFieldPickers({
+      doc: this.doc,
+      state: this.extra,
+      ensureInputsInclude: this.ensureInputsInclude,
+      ensureLibraryExtraKeysLoaded:
+        this.ensureLibraryExtraKeysLoaded.bind(this),
+      closeActiveFloatingPanel: this.closeActiveFloatingPanel.bind(this),
+      openFloatingPanel: this.openFloatingPanel.bind(this),
+    });
     this.standardFieldPickers = new TemplateStandardFieldPickers(
       this.doc,
       () => this.closeActiveFloatingPanel(),
@@ -726,7 +508,7 @@ export class TemplatesSettingsPage {
     this.skipEditorExpanded = false;
     this.advancedExpanded = false;
     this.customFieldsExpanded = false;
-    this.extraKeyMultiPanelExpanded = false;
+    this.extra.extraKeyMultiPanelExpanded = false;
     this.expandedVarsStepIds.clear();
     this.expandedStepMoreIds.clear();
     this.expandedPlanPrefStepIds.clear();
@@ -748,7 +530,7 @@ export class TemplatesSettingsPage {
 
   private clearLiveRefs(): void {
     this.closeActiveFloatingPanel();
-    this.extraKeyListeners.clear();
+    this.extra.extraKeyListeners.clear();
     this.saveIndicator = null;
     this.stepsBadgeEl = null;
     this.nameErrorEl = null;
@@ -1705,7 +1487,7 @@ export class TemplatesSettingsPage {
         },
       );
 
-    const extraPicker = this.createExtraKeyMultiPicker(
+    const extraPicker = this.extraFieldPickers.createExtraKeyMultiPicker(
       draft.inputs.extraKeys,
       (nextKeys) => {
         draft.inputs.extraKeys = nextKeys;
@@ -2734,7 +2516,7 @@ export class TemplatesSettingsPage {
       });
       insertFieldBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        this.openFieldInsertPanel(
+        this.extraFieldPickers.openFieldInsertPanel(
           insertFieldBtn,
           draft,
           textarea,
@@ -2834,42 +2616,6 @@ export class TemplatesSettingsPage {
 
     wrap.append(promptLabel, textarea, errorEl, varsRow);
     return wrap;
-  }
-
-  private renderTitleTemplateVariableRow(
-    draft: ProcessingTemplate,
-    input: HTMLInputElement,
-    tokens: string[],
-    onInserted: (nextValue: string) => void,
-  ): HTMLElement {
-    const fieldLabelMap = buildStandardFieldLabelMap();
-    const row = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-v2-vars-row ai-tpl-v2-title-vars-row",
-    });
-    row.appendChild(
-      createHtmlElement(this.doc, "span", {
-        className: "ai-tpl-v2-vars-label",
-        textContent: getString("settings-templates-v2-title-vars-label"),
-      }),
-    );
-    for (const token of tokens) {
-      const btn = createHtmlElement(this.doc, "button", {
-        className: "ai-tpl-var-chip",
-        textContent: token,
-        title: resolveVariableTooltip(token, {
-          steps: draft.steps,
-          fieldLabelMap,
-        }),
-        attributes: { type: "button" },
-      });
-      btn.addEventListener("click", () => {
-        insertTextAtCursor(input, token, (nextVal) => {
-          onInserted(nextVal);
-        });
-      });
-      row.appendChild(btn);
-    }
-    return row;
   }
 
   private renderStepCard(
@@ -3324,7 +3070,8 @@ export class TemplatesSettingsPage {
         className: "ai-tpl-v2-title-field-wrap",
         children: [
           chapterTitleInput,
-          this.renderTitleTemplateVariableRow(
+          renderTitleTemplateVariableRow(
+            this.doc,
             draft,
             chapterTitleInput,
             CHAPTER_TITLE_TEMPLATE_CHIPS,
@@ -3360,7 +3107,8 @@ export class TemplatesSettingsPage {
       className: "ai-tpl-v2-title-field-wrap",
       children: [
         secInput,
-        this.renderTitleTemplateVariableRow(
+        renderTitleTemplateVariableRow(
+          this.doc,
           draft,
           secInput,
           STEP_TITLE_TEMPLATE_CHIPS,
@@ -3920,7 +3668,8 @@ export class TemplatesSettingsPage {
         }),
       );
       card.appendChild(
-        this.renderTitleTemplateVariableRow(
+        renderTitleTemplateVariableRow(
+          this.doc,
           draft,
           titleInput,
           NOTE_TITLE_TEMPLATE_CHIPS,
@@ -4456,7 +4205,7 @@ export class TemplatesSettingsPage {
                 },
                 `act-fld-map-name-${idx}-${mIdx}`,
               )
-            : this.createExtraKeySinglePicker(
+            : this.extraFieldPickers.createExtraKeySinglePicker(
                 mapping.fieldName,
                 (val) => {
                   mapping.fieldName = val;
@@ -4584,7 +4333,7 @@ export class TemplatesSettingsPage {
             },
             `act-fld-name-final-${idx}`,
           )
-        : this.createExtraKeySinglePicker(
+        : this.extraFieldPickers.createExtraKeySinglePicker(
             action.fieldName,
             (val) => {
               action.fieldName = val;
@@ -4704,7 +4453,7 @@ export class TemplatesSettingsPage {
   }
 
   private notifyExtraKeyListeners(): void {
-    for (const listener of Array.from(this.extraKeyListeners)) {
+    for (const listener of Array.from(this.extra.extraKeyListeners)) {
       try {
         listener();
       } catch {
@@ -4720,15 +4469,15 @@ export class TemplatesSettingsPage {
     if (libraryID === null) {
       this.extraKeyLoadRequestId++;
       this.extraKeyLoadPromise = null;
-      this.extraKeyOptionsCache = [];
-      this.extraKeyLoading = false;
-      this.extraKeyLoadError = false;
+      this.extra.extraKeyOptionsCache = [];
+      this.extra.extraKeyLoading = false;
+      this.extra.extraKeyLoadError = false;
       this.notifyExtraKeyListeners();
       return [];
     }
 
-    if (!forceRefresh && this.extraKeyOptionsCache !== null) {
-      return this.extraKeyOptionsCache;
+    if (!forceRefresh && this.extra.extraKeyOptionsCache !== null) {
+      return this.extra.extraKeyOptionsCache;
     }
     if (!forceRefresh && this.extraKeyLoadPromise) {
       return this.extraKeyLoadPromise;
@@ -4739,25 +4488,25 @@ export class TemplatesSettingsPage {
     }
 
     const requestId = ++this.extraKeyLoadRequestId;
-    this.extraKeyLoading = true;
-    this.extraKeyLoadError = false;
+    this.extra.extraKeyLoading = true;
+    this.extra.extraKeyLoadError = false;
     this.notifyExtraKeyListeners();
 
     const task = listLibraryExtraKeys(libraryID, { forceRefresh })
       .then((options) => {
         if (this.extraKeyLoadRequestId !== requestId) {
-          return this.extraKeyOptionsCache || [];
+          return this.extra.extraKeyOptionsCache || [];
         }
-        this.extraKeyOptionsCache = Array.isArray(options) ? options : [];
-        this.extraKeyLoadError = false;
-        return this.extraKeyOptionsCache;
+        this.extra.extraKeyOptionsCache = Array.isArray(options) ? options : [];
+        this.extra.extraKeyLoadError = false;
+        return this.extra.extraKeyOptionsCache;
       })
       .catch(() => {
         if (this.extraKeyLoadRequestId !== requestId) {
-          return this.extraKeyOptionsCache || [];
+          return this.extra.extraKeyOptionsCache || [];
         }
-        this.extraKeyLoadError = true;
-        return this.extraKeyOptionsCache || [];
+        this.extra.extraKeyLoadError = true;
+        return this.extra.extraKeyOptionsCache || [];
       })
       .finally(() => {
         if (this.extraKeyLoadRequestId !== requestId) {
@@ -4766,7 +4515,7 @@ export class TemplatesSettingsPage {
         if (this.extraKeyLoadPromise === task) {
           this.extraKeyLoadPromise = null;
         }
-        this.extraKeyLoading = false;
+        this.extra.extraKeyLoading = false;
         this.notifyExtraKeyListeners();
       });
 
@@ -4960,19 +4709,11 @@ export class TemplatesSettingsPage {
     return close;
   }
 
-  private ensureInputsInclude(
-    draft: ProcessingTemplate,
-    patch: {
-      metadataAndAbstract?: boolean;
-      itemTags?: boolean;
-      existingNotes?: boolean;
-      libraryAllTags?: boolean;
-      libraryAllCollections?: boolean;
-      itemFields?: string[];
-      extraKeys?: string[];
-    },
-    options?: { skipSave?: boolean },
-  ): boolean {
+  private readonly ensureInputsInclude: EnsureInputsInclude = (
+    draft,
+    patch,
+    options,
+  ) => {
     let changed = false;
     let customFieldsChanged = false;
 
@@ -5067,7 +4808,7 @@ export class TemplatesSettingsPage {
       this.saveImmediately();
     }
     return changed;
-  }
+  };
 
   private refreshAllStepWarnings(): void {
     for (const refresher of this.stepVarsRefreshers.values()) {
@@ -5089,761 +4830,6 @@ export class TemplatesSettingsPage {
     for (const refresher of this.stepVarsRefreshers.values()) {
       refresher.refreshChipsAndWarning();
     }
-  }
-
-  private createExtraKeyMultiPicker(
-    initialSelected: string[],
-    onChange: (next: string[]) => void,
-  ): { element: HTMLElement; sync: (next: string[]) => void } {
-    let selected = [...initialSelected];
-    let query = "";
-
-    const picker = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-col-picker ai-tpl-extra-picker",
-    });
-
-    const customInput = createInput(
-      "tpl-extra-keys-input",
-      "text",
-      "",
-      getString("settings-templates-v2-extra-input-placeholder"),
-      this.doc,
-    );
-    customInput.classList.add("ai-tpl-extra-picker__input");
-
-    const addCustomKey = () => {
-      const key = customInput.value.trim();
-      if (!key) return;
-      customInput.value = "";
-      const lower = key.toLowerCase();
-      if (!selected.some((item) => item.toLowerCase() === lower)) {
-        selected = [...selected, key];
-        renderChips();
-        renderCandidates();
-        onChange([...selected]);
-      }
-    };
-
-    customInput.addEventListener("keydown", (e: KeyboardEvent) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        addCustomKey();
-      }
-    });
-
-    const addBtn = createButton({
-      label: getString("settings-templates-v2-extra-add-btn"),
-      variant: "secondary",
-      size: "sm",
-      doc: this.doc,
-      onClick: addCustomKey,
-    });
-
-    const candidatePanel = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-extra-picker__panel",
-    });
-    candidatePanel.hidden = !this.extraKeyMultiPanelExpanded;
-
-    const browseBtn = createButton({
-      label: getString(
-        this.extraKeyMultiPanelExpanded
-          ? "settings-templates-v2-extra-browse-close"
-          : "settings-templates-v2-extra-browse-open",
-      ),
-      variant: "subtle",
-      size: "sm",
-      className: "ai-tpl-extra-picker__browse-btn",
-      doc: this.doc,
-      onClick: () => {
-        this.extraKeyMultiPanelExpanded = !this.extraKeyMultiPanelExpanded;
-        candidatePanel.hidden = !this.extraKeyMultiPanelExpanded;
-        const labelSpan = browseBtn.querySelector("span") || browseBtn;
-        labelSpan.textContent = getString(
-          this.extraKeyMultiPanelExpanded
-            ? "settings-templates-v2-extra-browse-close"
-            : "settings-templates-v2-extra-browse-open",
-        );
-        if (this.extraKeyMultiPanelExpanded) {
-          void this.ensureLibraryExtraKeysLoaded(false);
-          renderCandidates();
-        }
-      },
-    });
-
-    const inputRow = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-extra-picker__add-row",
-      children: [customInput, addBtn, browseBtn],
-    });
-
-    const chipsWrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-col-chips",
-    });
-
-    const searchHandle = createSearchInput({
-      placeholder: getString("settings-templates-v2-extra-search-placeholder"),
-      doc: this.doc,
-      onInput: (val) => {
-        query = val;
-        renderCandidates();
-      },
-    });
-
-    const refreshBtn = createButton({
-      label: getString("settings-templates-v2-extra-refresh"),
-      icon: "refresh",
-      variant: "subtle",
-      size: "sm",
-      doc: this.doc,
-      onClick: () => {
-        void this.ensureLibraryExtraKeysLoaded(true);
-      },
-    });
-
-    const listWrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-col-list ai-tpl-field-list",
-    });
-
-    candidatePanel.append(
-      createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-col-picker__header",
-        children: [searchHandle.container, refreshBtn],
-      }),
-      listWrap,
-    );
-
-    const toggleKey = (key: string, checked: boolean) => {
-      const lower = key.toLowerCase();
-      if (checked) {
-        if (!selected.some((item) => item.toLowerCase() === lower)) {
-          selected = [...selected, key];
-        }
-      } else {
-        selected = selected.filter((item) => item.toLowerCase() !== lower);
-      }
-      renderChips();
-      renderCandidates();
-      onChange([...selected]);
-    };
-
-    const renderChips = () => {
-      chipsWrap.textContent = "";
-      chipsWrap.hidden = selected.length === 0;
-      for (const key of selected) {
-        const removeBtn = createHtmlElement(this.doc, "button", {
-          className: "ai-tpl-col-chip__remove",
-          title: getString("settings-templates-v2-field-remove-chip", {
-            args: { name: key },
-          }),
-          attributes: {
-            type: "button",
-            "aria-label": getString("settings-templates-v2-field-remove-chip", {
-              args: { name: key },
-            }),
-          },
-          children: [
-            createIcon("x", { size: 11, strokeWidth: 2, doc: this.doc }),
-          ],
-        });
-        removeBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          toggleKey(key, false);
-        });
-        chipsWrap.appendChild(
-          createHtmlElement(this.doc, "span", {
-            className: "ai-tpl-col-chip",
-            title: key,
-            attributes: { "data-extra-key": key },
-            children: [
-              createHtmlElement(this.doc, "span", {
-                className: "ai-tpl-col-chip__label",
-                textContent: key,
-              }),
-              removeBtn,
-            ],
-          }),
-        );
-      }
-    };
-
-    const renderCandidates = () => {
-      listWrap.textContent = "";
-      if (this.extraKeyLoading) {
-        listWrap.appendChild(
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-col-empty",
-            textContent: getString("settings-templates-v2-extra-loading"),
-          }),
-        );
-        return;
-      }
-
-      if (this.extraKeyLoadError) {
-        listWrap.appendChild(
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-col-empty ai-tpl-extra-picker__error",
-            textContent: getString("settings-templates-v2-extra-error"),
-          }),
-        );
-      }
-
-      const { others } = mergeExtraKeyCandidates(
-        this.extraKeyOptionsCache || [],
-        selected,
-      );
-      const selectedLower = new Set(selected.map((k) => k.toLowerCase()));
-
-      if (others.length === 0) {
-        if (!this.extraKeyLoadError) {
-          listWrap.appendChild(
-            createHtmlElement(this.doc, "div", {
-              className: "ai-tpl-col-empty",
-              textContent: getString("settings-templates-v2-extra-empty"),
-            }),
-          );
-        }
-        return;
-      }
-
-      let rendered = 0;
-      for (const entry of others) {
-        if (!matchesSearchQuery(query, entry.key)) continue;
-        rendered += 1;
-        const row = createHtmlElement(this.doc, "label", {
-          className: "ai-tpl-col-item",
-          title:
-            entry.count > 0
-              ? getString("settings-templates-v2-extra-count-title", {
-                  args: { count: entry.count },
-                })
-              : entry.key,
-          attributes: { "data-extra-key": entry.key },
-        });
-        const cb = createHtmlElement(this.doc, "input", {
-          attributes: { type: "checkbox" },
-        });
-        cb.checked = selectedLower.has(entry.key.toLowerCase());
-        cb.addEventListener("change", () => toggleKey(entry.key, cb.checked));
-
-        row.append(
-          cb,
-          createHtmlElement(this.doc, "span", {
-            className: "ai-tpl-col-item__label",
-            textContent: entry.key,
-          }),
-        );
-        if (entry.count > 0) {
-          row.appendChild(
-            createHtmlElement(this.doc, "span", {
-              className: "ai-tpl-extra-picker__count",
-              textContent: `· ${entry.count}`,
-            }),
-          );
-        }
-        listWrap.appendChild(row);
-      }
-
-      if (rendered === 0) {
-        listWrap.appendChild(
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-col-empty",
-            textContent: getString("settings-templates-v2-extra-no-match"),
-          }),
-        );
-      }
-    };
-
-    const listener = () => {
-      if (!candidatePanel.hidden) {
-        renderCandidates();
-      }
-    };
-    this.extraKeyListeners.add(listener);
-
-    picker.append(inputRow, chipsWrap, candidatePanel);
-    renderChips();
-    if (this.extraKeyMultiPanelExpanded) {
-      renderCandidates();
-    }
-
-    return {
-      element: picker,
-      sync: (next: string[]) => {
-        selected = [...next];
-        renderChips();
-        if (!candidatePanel.hidden) {
-          renderCandidates();
-        }
-      },
-    };
-  }
-
-  private createExtraKeySinglePicker(
-    initialValue: string,
-    onInput: (next: string) => void,
-    onCommit: () => void,
-    idSuffix: string,
-    getPinnedKeys: () => string[],
-  ): HTMLElement {
-    const wrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-extra-combo",
-    });
-
-    const input = createInput(
-      idSuffix,
-      "text",
-      initialValue,
-      "Summary / Method",
-      this.doc,
-    );
-    input.classList.add("ai-tpl-extra-combo__input");
-    input.addEventListener("input", () => {
-      onInput(input.value);
-    });
-
-    const toggleBtn = createButton({
-      icon: "chevron-down",
-      iconOnly: true,
-      label: getString("settings-templates-v2-extra-picker-toggle"),
-      variant: "secondary",
-      size: "sm",
-      className: "ai-tpl-extra-combo__trigger",
-      doc: this.doc,
-    });
-    toggleBtn.setAttribute("aria-haspopup", "dialog");
-    toggleBtn.setAttribute("aria-expanded", "false");
-
-    toggleBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (toggleBtn.getAttribute("aria-expanded") === "true") {
-        this.closeActiveFloatingPanel();
-        return;
-      }
-
-      let query = "";
-      const panelBody = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-float-picker",
-      });
-      const listWrap = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-float-picker__list",
-      });
-
-      const refreshBtn = createButton({
-        label: getString("settings-templates-v2-extra-refresh"),
-        icon: "refresh",
-        variant: "subtle",
-        size: "sm",
-        doc: this.doc,
-        onClick: () => {
-          void this.ensureLibraryExtraKeysLoaded(true);
-        },
-      });
-
-      const searchHandle = createSearchInput({
-        placeholder: getString(
-          "settings-templates-v2-extra-search-placeholder",
-        ),
-        doc: this.doc,
-        onInput: (val) => {
-          query = val;
-          renderList();
-        },
-      });
-
-      const header = createHtmlElement(this.doc, "div", {
-        className: "ai-tpl-col-picker__header",
-        children: [searchHandle.container, refreshBtn],
-      });
-
-      const renderOptionBtn = (entry: ExtraKeyOption, isPinned: boolean) => {
-        const currentLower = input.value.trim().toLowerCase();
-        const isSelected = currentLower === entry.key.toLowerCase();
-        const classes = ["ai-tpl-float-picker__option"];
-        if (isSelected) classes.push("is-selected");
-        if (isPinned) classes.push("is-pinned");
-        const btn = createHtmlElement(this.doc, "button", {
-          className: classes.join(" "),
-          title:
-            entry.count > 0
-              ? getString("settings-templates-v2-extra-count-title", {
-                  args: { count: entry.count },
-                })
-              : entry.key,
-          attributes: {
-            type: "button",
-            "data-extra-key": entry.key,
-          },
-          children: [
-            createHtmlElement(this.doc, "span", {
-              className: "ai-tpl-float-picker__label",
-              textContent: entry.key,
-            }),
-            entry.count > 0
-              ? createHtmlElement(this.doc, "span", {
-                  className: "ai-tpl-extra-picker__count",
-                  textContent: `· ${entry.count}`,
-                })
-              : null,
-          ],
-        });
-        btn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          input.value = entry.key;
-          closePanel();
-          onInput(entry.key);
-          onCommit();
-        });
-        return btn;
-      };
-
-      const renderList = () => {
-        listWrap.textContent = "";
-        if (this.extraKeyLoading) {
-          listWrap.appendChild(
-            createHtmlElement(this.doc, "div", {
-              className: "ai-tpl-col-empty",
-              textContent: getString("settings-templates-v2-extra-loading"),
-            }),
-          );
-          return;
-        }
-        if (this.extraKeyLoadError) {
-          listWrap.appendChild(
-            createHtmlElement(this.doc, "div", {
-              className: "ai-tpl-col-empty ai-tpl-extra-picker__error",
-              textContent: getString("settings-templates-v2-extra-error"),
-            }),
-          );
-        }
-
-        const configured = input.value.trim() ? [input.value.trim()] : [];
-        const { pinned, others } = mergeExtraKeyCandidates(
-          this.extraKeyOptionsCache || [],
-          configured,
-          getPinnedKeys(),
-        );
-        const filteredPinned = pinned.filter((entry) =>
-          matchesSearchQuery(query, entry.key),
-        );
-        const filteredOthers = others.filter((entry) =>
-          matchesSearchQuery(query, entry.key),
-        );
-
-        if (filteredPinned.length === 0 && filteredOthers.length === 0) {
-          listWrap.appendChild(
-            createHtmlElement(this.doc, "div", {
-              className: "ai-tpl-col-empty",
-              textContent: getString(
-                pinned.length === 0 && others.length === 0
-                  ? "settings-templates-v2-extra-empty"
-                  : "settings-templates-v2-extra-no-match",
-              ),
-            }),
-          );
-          return;
-        }
-
-        if (filteredPinned.length > 0) {
-          listWrap.appendChild(
-            createHtmlElement(this.doc, "div", {
-              className: "ai-tpl-float-picker__group-label",
-              textContent: getString(
-                "settings-templates-v2-extra-group-pinned",
-              ),
-            }),
-          );
-          filteredPinned.forEach((entry) =>
-            listWrap.appendChild(renderOptionBtn(entry, true)),
-          );
-        }
-        if (filteredOthers.length > 0) {
-          if (filteredPinned.length > 0) {
-            listWrap.appendChild(
-              createHtmlElement(this.doc, "div", {
-                className: "ai-tpl-float-picker__group-label",
-                textContent: getString(
-                  "settings-templates-v2-extra-group-library",
-                ),
-              }),
-            );
-          }
-          filteredOthers.forEach((entry) =>
-            listWrap.appendChild(renderOptionBtn(entry, false)),
-          );
-        }
-      };
-
-      const listener = () => renderList();
-      this.extraKeyListeners.add(listener);
-
-      const closePanel = this.openFloatingPanel(wrap, panelBody, {
-        minWidth: 230,
-        maxWidth: 340,
-        matchAnchorWidth: true,
-        ariaTarget: toggleBtn,
-        focusTarget: toggleBtn,
-        onClose: () => {
-          this.extraKeyListeners.delete(listener);
-        },
-      });
-
-      panelBody.append(header, listWrap);
-      void this.ensureLibraryExtraKeysLoaded(false);
-      renderList();
-      searchHandle.input.focus?.();
-    });
-
-    wrap.append(input, toggleBtn);
-    return wrap;
-  }
-
-  private openFieldInsertPanel(
-    anchor: HTMLElement,
-    draft: ProcessingTemplate,
-    textarea: HTMLTextAreaElement,
-    onInserted: (nextValue: string) => void,
-  ): void {
-    if (anchor.getAttribute("aria-expanded") === "true") {
-      this.closeActiveFloatingPanel();
-      return;
-    }
-
-    let query = "";
-    const standardOptions = listStandardFieldOptions();
-    const fieldLabelMap = buildStandardFieldLabelMap(standardOptions);
-    const panelBody = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-float-picker ai-tpl-insert-panel",
-    });
-
-    const searchHandle = createSearchInput({
-      placeholder: getString("settings-templates-v2-field-search-placeholder"),
-      doc: this.doc,
-      onInput: (val) => {
-        query = val;
-        renderContent();
-      },
-    });
-
-    const customExtraInput = createInput(
-      "tpl-insert-custom-extra",
-      "text",
-      "",
-      getString("settings-templates-v2-extra-input-placeholder"),
-      this.doc,
-    );
-    customExtraInput.classList.add("ai-tpl-extra-picker__input");
-
-    const insertExtraKey = (rawKey: string) => {
-      const key = rawKey.trim();
-      if (!key) return;
-      closePanel();
-      this.ensureInputsInclude(draft, { extraKeys: [key] }, { skipSave: true });
-      insertTextAtCursor(textarea, `{{extra.${key}}}`, onInserted);
-    };
-
-    customExtraInput.addEventListener("keydown", (e: KeyboardEvent) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        insertExtraKey(customExtraInput.value);
-      }
-    });
-
-    const customExtraBtn = createButton({
-      label: getString("settings-templates-v2-vars-insert-btn"),
-      variant: "secondary",
-      size: "sm",
-      doc: this.doc,
-      onClick: () => insertExtraKey(customExtraInput.value),
-    });
-
-    const refreshBtn = createButton({
-      label: getString("settings-templates-v2-extra-refresh"),
-      icon: "refresh",
-      variant: "subtle",
-      size: "sm",
-      doc: this.doc,
-      onClick: () => {
-        void this.ensureLibraryExtraKeysLoaded(true);
-      },
-    });
-
-    const listWrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-float-picker__list ai-tpl-insert-panel__list",
-    });
-    const fieldsListWrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-insert-panel__fields-list",
-    });
-    const extraHeader = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-float-picker__group-header",
-      children: [
-        createHtmlElement(this.doc, "span", {
-          className: "ai-tpl-float-picker__group-label",
-          textContent: getString("settings-templates-v2-vars-group-extra"),
-        }),
-        refreshBtn,
-      ],
-    });
-    const customExtraRow = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-insert-panel__custom-extra",
-      children: [customExtraInput, customExtraBtn],
-    });
-    const extraListWrap = createHtmlElement(this.doc, "div", {
-      className: "ai-tpl-insert-panel__extra-list",
-    });
-    listWrap.append(fieldsListWrap, extraHeader, customExtraRow, extraListWrap);
-
-    const renderContent = () => {
-      fieldsListWrap.textContent = "";
-      extraListWrap.textContent = "";
-
-      // Group 1: Standard fields
-      const matchedFields = standardOptions.filter((opt) =>
-        matchesSearchQuery(query, opt.label, opt.name, opt.shortVariable),
-      );
-      if (matchedFields.length > 0) {
-        fieldsListWrap.appendChild(
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-float-picker__group-label",
-            textContent: getString("settings-templates-v2-vars-group-fields"),
-          }),
-        );
-        for (const opt of matchedFields) {
-          const shortVar = getShortVariableForField(opt.name);
-          const token = shortVar ? `{{${shortVar}}}` : `{{field.${opt.name}}}`;
-          const displayLabel = formatStandardFieldLabel(opt);
-          const btn = createHtmlElement(this.doc, "button", {
-            className: "ai-tpl-float-picker__option",
-            title: resolveVariableTooltip(token, {
-              steps: draft.steps,
-              fieldLabelMap,
-            }),
-            attributes: {
-              type: "button",
-              "data-insert-field": opt.name,
-              "data-insert-token": token,
-            },
-            children: [
-              createHtmlElement(this.doc, "span", {
-                className: "ai-tpl-float-picker__label",
-                textContent: displayLabel,
-              }),
-              createHtmlElement(this.doc, "span", {
-                className: "ai-tpl-float-picker__token",
-                textContent: token,
-              }),
-            ],
-          });
-          btn.addEventListener("click", (ev) => {
-            ev.stopPropagation();
-            closePanel();
-            const enabledMetadata =
-              METADATA_DEPENDENT_FIELDS.has(opt.name) &&
-              !draft.inputs.metadataAndAbstract;
-            if (!shortVar || enabledMetadata) {
-              this.ensureInputsInclude(
-                draft,
-                {
-                  itemFields: shortVar ? undefined : [opt.name],
-                  metadataAndAbstract: enabledMetadata,
-                },
-                { skipSave: true },
-              );
-            }
-            insertTextAtCursor(textarea, token, onInserted);
-          });
-          fieldsListWrap.appendChild(btn);
-        }
-      }
-
-      // Group 2: Extra keys
-      if (this.extraKeyLoading) {
-        extraListWrap.appendChild(
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-col-empty",
-            textContent: getString("settings-templates-v2-extra-loading"),
-          }),
-        );
-        return;
-      }
-
-      if (this.extraKeyLoadError) {
-        extraListWrap.appendChild(
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-col-empty ai-tpl-extra-picker__error",
-            textContent: getString("settings-templates-v2-extra-error"),
-          }),
-        );
-      }
-
-      const { pinned, others } = mergeExtraKeyCandidates(
-        this.extraKeyOptionsCache || [],
-        [],
-        draft.inputs.extraKeys,
-      );
-      const extraCandidates = [...pinned, ...others].filter((entry) =>
-        matchesSearchQuery(query, entry.key),
-      );
-
-      for (const entry of extraCandidates) {
-        const token = `{{extra.${entry.key}}}`;
-        const btn = createHtmlElement(this.doc, "button", {
-          className: "ai-tpl-float-picker__option",
-          title: resolveVariableTooltip(token, {
-            steps: draft.steps,
-            fieldLabelMap,
-          }),
-          attributes: {
-            type: "button",
-            "data-insert-extra": entry.key,
-            "data-insert-token": token,
-          },
-          children: [
-            createHtmlElement(this.doc, "span", {
-              className: "ai-tpl-float-picker__label",
-              textContent:
-                entry.count > 0 ? `${entry.key} · ${entry.count}` : entry.key,
-            }),
-            createHtmlElement(this.doc, "span", {
-              className: "ai-tpl-float-picker__token",
-              textContent: token,
-            }),
-          ],
-        });
-        btn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          insertExtraKey(entry.key);
-        });
-        extraListWrap.appendChild(btn);
-      }
-
-      if (extraCandidates.length === 0 && !this.extraKeyLoadError) {
-        extraListWrap.appendChild(
-          createHtmlElement(this.doc, "div", {
-            className: "ai-tpl-col-empty",
-            textContent: getString(
-              pinned.length === 0 && others.length === 0
-                ? "settings-templates-v2-extra-empty"
-                : "settings-templates-v2-extra-no-match",
-            ),
-          }),
-        );
-      }
-    };
-
-    const listener = () => renderContent();
-    this.extraKeyListeners.add(listener);
-
-    const closePanel = this.openFloatingPanel(anchor, panelBody, {
-      minWidth: 320,
-      maxWidth: 420,
-      onClose: () => {
-        this.extraKeyListeners.delete(listener);
-      },
-    });
-
-    panelBody.append(searchHandle.container, listWrap);
-    void this.ensureLibraryExtraKeysLoaded(false);
-    renderContent();
-    searchHandle.input.focus?.();
   }
 
   /* =====================================================================
