@@ -534,7 +534,11 @@ export class PDFExtractor {
             throw normalizeAbortError(error, options.abortSignal);
           }
           failure = error instanceof Error ? error.message : String(error);
-          if (error instanceof MineruConfigurationError) break;
+          if (
+            error instanceof MineruConfigurationError ||
+            (error as { suppressMineruRetry?: boolean })?.suppressMineruRetry
+          )
+            break;
           const detail = `MinerU: ${failure} (${attempt}/${retries})`;
           progressCallback?.(detail, 20, {
             stage: "pdf-extracting",

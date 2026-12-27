@@ -1,5 +1,7 @@
 import { expect } from "chai";
 import JSZip from "jszip";
+import { PDFDocument } from "@cantoo/pdf-lib";
+import { mergeMineruChunkDocuments } from "../src/modules/mineruPdfSplitter";
 import { MineruClient } from "../src/modules/mineruIntegration";
 import { getMineruServiceConfig } from "../src/modules/mineruConfig";
 import { PDFExtractor } from "../src/modules/pdfExtractor";
@@ -1710,5 +1712,398 @@ describe("MinerU service selection and extraction", function () {
         "image",
       ]);
     }
+  });
+
+  it("submits split PDFs together and merges results in file order", async function () {
+    values.mineruCustomApiFormat = "v4";
+    const pdf = await PDFDocument.create();
+    for (let i = 0; i < 201; i++) pdf.addPage();
+    (globals.IOUtils as any).read = async () => await pdf.save();
+    let saved = "";
+    MineruMarkdownSaver.save = async (_item, content, assets) => {
+      saved = content;
+      savedAssets = assets || [];
+      return {};
+    };
+    const zip = async (name: string) => {
+      const z = new JSZip();
+      z.file("result.md", `${name} ![a](images/a.png)`);
+      z.file("images/a.png", imageBytes);
+      return await z.generateAsync({ type: "uint8array" });
+    };
+    mockFetch(async (url, options) => {
+      if (url.endsWith("/file-urls/batch")) {
+        expect(JSON.parse(String(options.body)).files).to.deep.equal([
+          { name: "part-001.pdf" },
+          { name: "part-002.pdf" },
+        ]);
+        return json({
+          data: { batch_id: "batch", file_urls: ["/put1", "/put2"] },
+        });
+      }
+      if (url.endsWith("/put1") || url.endsWith("/put2"))
+        return new Response("ok");
+      if (url.endsWith("/extract-results/batch/batch"))
+        return json({
+          data: {
+            extract_result: [
+              {
+                file_name: "part-002.pdf",
+                state: "done",
+                full_zip_url: "/zip2",
+              },
+              {
+                file_name: "part-001.pdf",
+                state: "done",
+                full_zip_url: "/zip1",
+              },
+            ],
+          },
+        });
+      if (url.endsWith("/zip1")) return new Response(await zip("one"));
+      if (url.endsWith("/zip2")) return new Response(await zip("two"));
+      throw new Error(url);
+    });
+    const result = await MineruClient.extractDocument(paper);
+    expect(result.markdown).to.equal(
+      "one ![a](part-1/images/a.png)\n\ntwo ![a](part-2/images/a.png)",
+    );
+    expect(saved).to.equal(result.markdown);
+    expect(savedAssets.map((asset) => asset.relativePath)).to.deep.equal([
+      "part-1/images/a.png",
+      "part-2/images/a.png",
+    ]);
+    MineruMarkdownSaver.readCachedDocument = async () => result;
+    const n = requests.length;
+    expect(await MineruClient.extractDocument(paper)).to.equal(result);
+    expect(requests.length).to.equal(n);
+  });
+
+  it("reports the server error for a failed split", async function () {
+    values.mineruCustomApiFormat = "v4";
+    const pdf = await PDFDocument.create();
+    for (let i = 0; i < 201; i++) pdf.addPage();
+    (globals.IOUtils as any).read = async () => await pdf.save();
+    mockFetch((url) => {
+      if (url.endsWith("/file-urls/batch"))
+        return json({ data: { batch_id: "b", file_urls: ["/p1", "/p2"] } });
+      if (url.endsWith("/p1") || url.endsWith("/p2")) return new Response("ok");
+      return json({
+        data: {
+          extract_result: [
+            {
+              file_name: "part-001.pdf",
+              state: "failed",
+              err_msg: "page limit",
+            },
+          ],
+        },
+      });
+    });
+    try {
+      await MineruClient.extractDocument(paper);
+      expect.fail("expected failure");
+    } catch (error) {
+      expect(String(error))
+        .to.contain("part-001.pdf")
+        .and.contain("page limit");
+    }
+  });
+
+  it("falls back to serial uploads when a proxy returns one URL", async function () {
+    values.mineruCustomApiFormat = "v4";
+    const pdf = await PDFDocument.create();
+    for (let i = 0; i < 201; i++) pdf.addPage();
+    (globals.IOUtils as any).read = async () => await pdf.save();
+    let batchCount = 0;
+    mockFetch((url) => {
+      if (url.endsWith("/file-urls/batch")) {
+        batchCount++;
+        return json({
+          data: { batch_id: `b${batchCount}`, file_urls: ["/put"] },
+        });
+      }
+      if (url.endsWith("/put")) return new Response("ok");
+      if (url.includes("/extract-results/batch/"))
+        return json({
+          data: { extract_result: [{ state: "done", full_zip_url: "/zip" }] },
+        });
+      if (url.endsWith("/zip")) return new Response(archive);
+      throw new Error(url);
+    });
+    const result = await MineruClient.extractDocument(paper);
+    expect(batchCount).to.equal(3);
+    expect(result.assets.map((asset) => asset.relativePath)).to.deep.equal([
+      "part-1/images/figure.png",
+      "part-2/images/figure.png",
+    ]);
+  });
+
+  it("stops uploading split PDFs when cancelled", async function () {
+    values.mineruCustomApiFormat = "v4";
+    const pdf = await PDFDocument.create();
+    for (let i = 0; i < 201; i++) pdf.addPage();
+    (globals.IOUtils as any).read = async () => await pdf.save();
+    const controller = new AbortController();
+    mockFetch((url) => {
+      if (url.endsWith("/file-urls/batch"))
+        return json({ data: { batch_id: "b", file_urls: ["/p1", "/p2"] } });
+      if (url.endsWith("/p1")) {
+        controller.abort();
+        return new Response("ok");
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    try {
+      await MineruClient.extractDocument(paper, undefined, {
+        abortSignal: controller.signal,
+      });
+      expect.fail("expected cancellation");
+    } catch (error) {
+      expect((error as Error).name).to.equal("LLMRequestAbortError");
+    }
+    expect(requests.some((request) => request.url.endsWith("/p2"))).to.equal(
+      false,
+    );
+  });
+  for (const [description, payload] of [
+    [
+      "object file_urls",
+      { file_urls: { "part-001.pdf": "/p1", "part-002.pdf": "/p2" } },
+    ],
+    ["empty file_urls and urls", { file_urls: [], urls: ["/p1", "/p2"] }],
+    [
+      "empty file_urls and items",
+      { file_urls: {}, items: [{ url: "/p1" }, { url: "/p2" }] },
+    ],
+  ] as const) {
+    it(`accepts ${description} for split uploads`, async function () {
+      values.mineruCustomApiFormat = "v4";
+      const pdf = await PDFDocument.create();
+      for (let i = 0; i < 201; i++) pdf.addPage();
+      (globals.IOUtils as any).read = async () => await pdf.save();
+      mockFetch((url) => {
+        if (url.endsWith("/file-urls/batch"))
+          return json({ data: { batch_id: "b", ...payload } });
+        if (url.endsWith("/p1") || url.endsWith("/p2"))
+          return new Response("ok");
+        if (url.includes("/extract-results/"))
+          return json({
+            data: {
+              extract_result: [
+                { state: "done", full_zip_url: "/zip" },
+                { state: "done", full_zip_url: "/zip" },
+              ],
+            },
+          });
+        if (url.endsWith("/zip")) return new Response(archive);
+        throw new Error(url);
+      });
+      expect((await MineruClient.extractDocument(paper)).assets).to.have.length(
+        2,
+      );
+    });
+  }
+
+  for (const [description, results, expected] of [
+    [
+      "unmatched failure",
+      [
+        {
+          file_name: "unknown.pdf",
+          state: "failed",
+          err_msg: "bad pages",
+          err_code: "E42",
+        },
+      ],
+      ["unknown.pdf", "bad pages", "E42"],
+    ],
+    [
+      "missing zip URL",
+      [
+        { file_name: "part-001.pdf", state: "done" },
+        { file_name: "part-002.pdf", state: "done", full_zip_url: "/zip" },
+      ],
+      ["part-001.pdf", "mineru-error-missing-result-url"],
+    ],
+  ] as const) {
+    it(`reports ${description} immediately`, async function () {
+      values.mineruCustomApiFormat = "v4";
+      const pdf = await PDFDocument.create();
+      for (let i = 0; i < 201; i++) pdf.addPage();
+      (globals.IOUtils as any).read = async () => await pdf.save();
+      mockFetch((url) => {
+        if (url.endsWith("/file-urls/batch"))
+          return json({ data: { batch_id: "b", file_urls: ["/p1", "/p2"] } });
+        if (url.endsWith("/p1") || url.endsWith("/p2"))
+          return new Response("ok");
+        return json({ data: { extract_result: results } });
+      });
+      let caught = "";
+      try {
+        await MineruClient.extractDocument(paper);
+      } catch (error) {
+        caught = String(error);
+      }
+      for (const text of expected) expect(caught).to.contain(text);
+    });
+  }
+
+  it("rejects incomplete split URL lists without serial retry", async function () {
+    values.mineruCustomApiFormat = "v4";
+    const pdf = await PDFDocument.create();
+    for (let i = 0; i < 201; i++) pdf.addPage();
+    (globals.IOUtils as any).read = async () => await pdf.save();
+    mockFetch(() => json({ data: { batch_id: "b", file_urls: ["/p1", ""] } }));
+    let caught = "";
+    try {
+      await MineruClient.extractDocument(paper);
+    } catch (error) {
+      caught = String(error);
+    }
+    expect(caught).to.contain("mineru-error-invalid-response");
+    expect(requests).to.have.length(1);
+  });
+
+  it("cancels split polling", async function () {
+    values.mineruCustomApiFormat = "v4";
+    const pdf = await PDFDocument.create();
+    for (let i = 0; i < 201; i++) pdf.addPage();
+    (globals.IOUtils as any).read = async () => await pdf.save();
+    const controller = new AbortController();
+    mockFetch((url) => {
+      if (url.endsWith("/file-urls/batch"))
+        return json({ data: { batch_id: "b", file_urls: ["/p1", "/p2"] } });
+      if (url.endsWith("/p1") || url.endsWith("/p2")) return new Response("ok");
+      controller.abort();
+      return json({ data: { extract_result: [] } });
+    });
+    let caught: unknown;
+    try {
+      await MineruClient.extractDocument(paper, undefined, {
+        abortSignal: controller.signal,
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as Error).name).to.equal("LLMRequestAbortError");
+  });
+
+  it("round trips merged image paths through real save, cache and multimodal processing", async function () {
+    const { files, pdf, item } = attachmentFixture();
+    MineruMarkdownSaver.readCachedDocument = readCache;
+    const png = new Uint8Array(24);
+    png.set([137, 80, 78, 71, 13, 10, 26, 10]);
+    png.set([73, 72, 68, 82], 12);
+    png.set([0, 0, 1, 0, 0, 0, 1, 0], 16);
+    const doc = {
+      markdown:
+        '![a](images/a%20b.png "title")\n![b](<images/c.png> "title")\n```\n![x](images/missing.png)\n```',
+      assets: [
+        { relativePath: "images/a b.png", data: png },
+        { relativePath: "images/c.png", data: png },
+      ],
+    };
+    const merged = mergeMineruChunkDocuments([doc, doc]);
+    const saved = await MineruMarkdownSaver.save(
+      item,
+      merged.markdown,
+      merged.assets,
+      pdf,
+    );
+    const attachment = {
+      getField: () => "MinerU Markdown",
+      getTags: () => [],
+      getFilePathAsync: async () => `/storage/${saved.attachmentId}/result.md`,
+    };
+    (item as any).getAttachments = () => [saved.attachmentId];
+    (globals.Zotero as any).Items = { getAsync: async () => attachment };
+    const read = (globals.IOUtils as any).read;
+    (globals.IOUtils as any).read = async (path: string) =>
+      path === "/paper.pdf"
+        ? new Uint8Array([1])
+        : (files.get(path) ?? read(path));
+    const cached = await MineruMarkdownSaver.readCachedDocument(item, pdf);
+    expect(cached?.missingAssetPaths).to.deep.equal([]);
+    expect(cached?.assets.map((a) => a.relativePath)).to.have.members(
+      merged.assets.map((a) => a.relativePath),
+    );
+    const parts = await buildMineruMultimodalParts(
+      cached!.markdown,
+      cached!.assets,
+    );
+    expect(parts.stats).to.include({
+      totalReferenced: 4,
+      includedImages: 4,
+      skippedMissing: 0,
+    });
+  });
+
+  it("maps explicit upload_url serial progress monotonically and identifies a failed part", async function () {
+    values.mineruCustomApiFormat = "v4";
+    const pdf = await PDFDocument.create();
+    for (let i = 0; i < 201; i++) pdf.addPage();
+    (globals.IOUtils as any).read = async () => await pdf.save();
+    let batches = 0;
+    const progress: number[] = [];
+    mockFetch((url) => {
+      if (url.endsWith("/file-urls/batch")) {
+        batches++;
+        return json({ data: { batch_id: `b${batches}`, upload_url: "/put" } });
+      }
+      if (url.endsWith("/put")) return new Response("ok");
+      if (url.endsWith("/extract-results/batch/b2"))
+        return json({
+          data: { extract_result: [{ state: "done", full_zip_url: "/zip" }] },
+        });
+      if (url.endsWith("/extract-results/batch/b3"))
+        return json({
+          data: { extract_result: [{ state: "failed", err_msg: "broken" }] },
+        });
+      if (url.endsWith("/zip")) return new Response(archive);
+      throw new Error(url);
+    });
+    const error = await rejects(
+      MineruClient.extractDocument(paper, (_message, percent) =>
+        progress.push(percent),
+      ),
+      "broken",
+    );
+    expect(error.message).to.contain("part-002.pdf");
+    expect(
+      progress.every((value, i) => i === 0 || value >= progress[i - 1]),
+    ).to.equal(true);
+  });
+
+  it("reports the expanded timeout budget for split PDFs", async function () {
+    values.mineruCustomApiFormat = "v4";
+    values.requestTimeout = "30000";
+    MineruMarkdownSaver.isSaveEnabled = () => false;
+    const pdf = await PDFDocument.create();
+    for (let i = 0; i < 201; i++) pdf.addPage();
+    (globals.IOUtils as any).read = async () => await pdf.save();
+    (globals.addon as any).data.locale = {
+      current: {
+        formatMessagesSync: (messages: any[]) =>
+          messages.map(({ id, args }: any) => ({
+            value: `${id} ${args?.timeoutMs ?? ""}`,
+          })),
+      },
+    };
+    const originalTimeout = setTimeout;
+    globals.setTimeout = (callback: () => void, delay: number) =>
+      originalTimeout(callback, delay > 30000 ? 0 : delay);
+    mockFetch(
+      (_url, options) =>
+        new Promise((_resolve, reject) => {
+          options.signal?.addEventListener(
+            "abort",
+            () => reject(new Error("aborted")),
+            { once: true },
+          );
+        }),
+    );
+    const error = await rejects(MineruClient.extractDocument(paper), "60000");
+    expect(error.message).to.contain("mineru-error-task-timeout");
   });
 });

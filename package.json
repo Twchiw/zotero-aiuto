@@ -49,6 +49,7 @@
     "test:templates": "node ./scripts/test-templates.mjs"
   },
   "dependencies": {
+    "@cantoo/pdf-lib": "^2.11.1",
     "jszip": "^3.10.1",
     "marked": "^18.0.7",
     "zotero-plugin-toolkit": "^5.2.0"

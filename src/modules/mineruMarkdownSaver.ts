@@ -1,3 +1,4 @@
+import { scanMineruImages } from "./mineruMarkdownImages";
 import type { MineruExtractedDocument } from "./mineruIntegration";
 import { getString } from "../utils/locale";
 import { getPref } from "../utils/prefs";
@@ -145,15 +146,8 @@ export class MineruMarkdownSaver {
           } catch {
             /* Older or malformed manifests can still use Markdown references. */
           }
-          for (const match of content.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)) {
-            const ref = match[1].trim().replace(/^<|>$/g, "").split(/[?#]/)[0];
-            if (!ref || /^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(ref)) continue;
-            try {
-              paths.add(decodeURIComponent(ref));
-            } catch {
-              paths.add(ref);
-            }
-          }
+          for (const ref of scanMineruImages(content.split(/\r?\n/).join("\n")))
+            paths.add(ref.path);
           const assets: MineruMarkdownAsset[] = [];
           const missingAssetPaths: string[] = [];
           const baseDir = paths.size ? PathUtils.parent(path) : undefined;

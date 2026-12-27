@@ -1,3 +1,4 @@
+import { scanMineruImages } from "./mineruMarkdownImages";
 /**
  * ================================================================
  * MinerU OCR 交互模块
@@ -29,6 +30,10 @@ import {
   type MineruMarkdownAsset,
 } from "./mineruMarkdownSaver";
 import JSZip from "jszip";
+import {
+  splitPdfForMineru,
+  mergeMineruChunkDocuments,
+} from "./mineruPdfSplitter";
 import type { PdfExtractionProgressCallback } from "./pdfExtractor";
 import type { LLMAbortSignal } from "./llmproviders/types";
 import {
@@ -37,6 +42,14 @@ import {
   normalizeAbortError,
   throwIfAborted,
 } from "./llmproviders/shared/requestAbort";
+
+function toUploadBody(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  return bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength
+    ? (bytes as Uint8Array<ArrayBuffer>)
+    : new Uint8Array(bytes);
+}
 
 type MineruModelVersion = "pipeline" | "vlm";
 const MINERU_POLL_INTERVAL_MS = 5000;
@@ -53,7 +66,7 @@ type MineruExtractedResult = MineruExtractedDocument;
 interface MineruV4BatchResponse {
   data?: {
     batch_id?: string;
-    file_urls?: string[];
+    file_urls?: string[] | Record<string, string>;
     urls?: string[] | Record<string, string>;
     items?: Array<{ url?: string }>;
     upload_url?: string;
@@ -72,7 +85,9 @@ interface MineruV1Upload {
 interface MineruV1Job {
   job_id?: string;
   status?: string;
+  error?: { message?: string; code?: string };
   files?: Array<{
+    error?: { message?: string; code?: string };
     status?: string;
     output_files?: { zip?: { file_id?: string } };
   }>;
@@ -93,6 +108,18 @@ interface MineruTaskResponse {
   status?: string;
   progress?: { completed?: number; failed?: number; total?: number };
   files?: MineruTaskFile[];
+}
+
+function taskFailure(message?: unknown, code?: unknown): string {
+  const base = getString("mineru-error-task-failed");
+  const detail = typeof message === "string" ? message.trim() : "";
+  const errorCode =
+    typeof code === "string" || typeof code === "number"
+      ? String(code).trim()
+      : "";
+  const text =
+    detail && errorCode ? `${detail} (${errorCode})` : detail || errorCode;
+  return text ? `${base}: ${text}` : base;
 }
 
 function getMineruModelVersion(): MineruModelVersion {
@@ -153,22 +180,37 @@ export class MineruClient {
     const controller = new AbortController();
     const abort = () => controller.abort(signal?.reason);
     const timeoutMs = getMineruTimeoutMs();
+    let budgetMs = timeoutMs;
+    const startedAt = Date.now();
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, timeoutMs);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const setBudget = (count: number) => {
+      clearTimeout(timer);
+      budgetMs = Math.min(timeoutMs * Math.max(1, count), 2_147_483_647);
+      timer = setTimeout(
+        () => {
+          timedOut = true;
+          controller.abort();
+        },
+        Math.max(0, budgetMs - (Date.now() - startedAt)),
+      );
+    };
+    setBudget(1);
     signal?.addEventListener?.("abort", abort, { once: true });
     try {
       throwIfAborted(signal);
       return await this.extractMarkdownWithSignal(item, progressCallback, {
         persist: options.persist,
         abortSignal: controller.signal,
+        setBudget,
+        timeoutMs,
       });
     } catch (error) {
       if (timedOut && !signal?.aborted) {
         throw new Error(
-          getString("mineru-error-task-timeout", { args: { timeoutMs } }),
+          getString("mineru-error-task-timeout", {
+            args: { timeoutMs: budgetMs },
+          }),
           { cause: error },
         );
       }
@@ -185,7 +227,12 @@ export class MineruClient {
   private static async extractMarkdownWithSignal(
     item: Zotero.Item,
     progressCallback: PdfExtractionProgressCallback | undefined,
-    options: { persist?: boolean; abortSignal: AbortSignal },
+    options: {
+      persist?: boolean;
+      abortSignal: AbortSignal;
+      setBudget: (count: number) => void;
+      timeoutMs: number;
+    },
   ): Promise<MineruExtractedDocument> {
     const signal = options.abortSignal;
     throwIfAborted(signal);
@@ -232,7 +279,7 @@ export class MineruClient {
     });
 
     // Read PDF binary
-    const fileData = await IOUtils.read(filePath);
+    let fileData: Uint8Array | undefined = await IOUtils.read(filePath);
     const shouldPersist =
       options.persist !== false && MineruMarkdownSaver.isSaveEnabled();
     let sourceDigest: string | undefined;
@@ -250,29 +297,37 @@ export class MineruClient {
     }
     throwIfAborted(signal);
 
-    const result =
+    const pending =
       service.apiFormat === "file-parse"
-        ? await this.extractViaFileParse(
-            fileData,
-            service,
-            progressCallback,
-            signal,
-          )
+        ? this.extractViaFileParse(fileData, service, progressCallback, signal)
         : service.apiFormat === "v1"
-          ? await this.extractViaV1(fileData, service, progressCallback, signal)
+          ? this.extractViaV1(
+              fileData,
+              service,
+              progressCallback,
+              signal,
+              options.timeoutMs,
+            )
           : service.apiFormat === "v4.1.7"
-            ? await this.extractViaTaskApi(
+            ? this.extractViaTaskApi(
                 fileData,
                 service,
                 progressCallback,
                 signal,
+                options.timeoutMs,
               )
-            : await this.extractViaV4(
+            : this.extractViaV4(
                 fileData,
                 service,
                 progressCallback,
                 signal,
+                options.setBudget,
+                options.timeoutMs,
               );
+    // Release the caller’s reference while the upload is in flight.
+    // eslint-disable-next-line no-useless-assignment
+    fileData = undefined;
+    const result = await pending;
     throwIfAborted(signal);
     if (shouldPersist && sourceDigest) {
       progressCallback?.(getString("progress-mineru-save-cache-message"), 39, {
@@ -371,6 +426,38 @@ export class MineruClient {
     service: MineruServiceConfig,
     progressCallback: PdfExtractionProgressCallback | undefined,
     signal: AbortSignal,
+    setBudget: (count: number) => void,
+    timeoutMs: number,
+  ): Promise<MineruExtractedResult> {
+    const split = await splitPdfForMineru(fileData, signal);
+    // Release the original PDF before uploading split chunks.
+    // eslint-disable-next-line no-useless-assignment
+    fileData = new Uint8Array(0);
+    if (split.wasSplit) {
+      setBudget(split.chunks.length);
+      return this.extractV4Chunks(
+        split.chunks,
+        service,
+        progressCallback,
+        signal,
+        timeoutMs,
+      );
+    }
+    return this.extractV4Single(
+      split.chunks[0].data,
+      service,
+      progressCallback,
+      signal,
+      timeoutMs,
+    );
+  }
+
+  private static async extractV4Single(
+    fileData: Uint8Array,
+    service: MineruServiceConfig,
+    progressCallback: PdfExtractionProgressCallback | undefined,
+    signal: AbortSignal,
+    timeoutMs: number,
   ): Promise<MineruExtractedResult> {
     const modelVersion = getMineruModelVersion();
 
@@ -409,12 +496,29 @@ export class MineruClient {
     const batchId = batchData?.data?.batch_id;
 
     // Dynamic property search, crash if not found
-    if (batchData?.data?.file_urls?.[0]) putUrl = batchData.data.file_urls[0];
-    else if (Array.isArray(batchData?.data?.urls))
-      putUrl = batchData.data.urls[0] || "";
-    else if (batchData?.data?.urls?.[fileName])
+    if (
+      Array.isArray(batchData?.data?.file_urls) &&
+      batchData.data.file_urls[0]
+    )
+      putUrl = batchData.data.file_urls[0];
+    else if (
+      batchData?.data?.file_urls &&
+      !Array.isArray(batchData.data.file_urls) &&
+      batchData.data.file_urls[fileName]
+    )
+      putUrl = batchData.data.file_urls[fileName];
+    else if (Array.isArray(batchData?.data?.urls) && batchData.data.urls[0])
+      putUrl = batchData.data.urls[0];
+    else if (
+      batchData?.data?.urls &&
+      !Array.isArray(batchData.data.urls) &&
+      batchData.data.urls[fileName]
+    )
       putUrl = batchData.data.urls[fileName];
-    else if (batchData?.data?.items?.[0]?.url)
+    else if (
+      Array.isArray(batchData?.data?.items) &&
+      batchData.data.items[0]?.url
+    )
       putUrl = batchData.data.items[0].url;
     else if (batchData?.data?.upload_url) putUrl = batchData.data.upload_url;
 
@@ -443,9 +547,11 @@ export class MineruClient {
       signal,
       method: "PUT",
       headers: getMineruRequestHeaders(service, putUrl),
-      body: new Uint8Array(fileData),
+      body: toUploadBody(fileData),
     });
 
+    // eslint-disable-next-line no-useless-assignment
+    fileData = new Uint8Array(0);
     if (!putRes.ok) {
       const errText = await putRes.text();
       throw new Error(
@@ -456,7 +562,6 @@ export class MineruClient {
     }
 
     // Poll for task completion
-    const timeoutMs = getMineruTimeoutMs();
     ztoolkit.log(
       `[MineruIntegration] Polling for task completion... Batch ID: ${batchId}, timeout: ${timeoutMs}ms`,
     );
@@ -466,6 +571,189 @@ export class MineruClient {
       timeoutMs,
       progressCallback,
       signal,
+    );
+  }
+
+  private static async extractV4Chunks(
+    chunks: Awaited<ReturnType<typeof splitPdfForMineru>>["chunks"],
+    service: MineruServiceConfig,
+    progressCallback: PdfExtractionProgressCallback | undefined,
+    signal: AbortSignal,
+    timeoutMs: number,
+  ): Promise<MineruExtractedResult> {
+    const batch = await this.requestJson<MineruV4BatchResponse>(
+      service,
+      "/file-urls/batch",
+      signal,
+      {
+        files: chunks.map((chunk) => ({ name: chunk.fileName })),
+        model_version: getMineruModelVersion(),
+      },
+    );
+    const data = batch.data;
+    if (typeof data?.batch_id !== "string" || !data.batch_id)
+      throw new Error(getString("mineru-error-invalid-response"));
+    const fileNames = chunks.map((chunk) => chunk.fileName);
+    const nonempty = (value: unknown) =>
+      value && typeof value === "object" && Object.keys(value).length > 0;
+    const source = nonempty(data.file_urls)
+      ? data.file_urls
+      : nonempty(data.urls)
+        ? data.urls
+        : undefined;
+    const items = Array.isArray(data.items) ? data.items : undefined;
+    const urls = Array.isArray(source)
+      ? Array.from(source)
+      : source
+        ? fileNames.map((name) => source[name])
+        : items?.some((item) => typeof item?.url === "string" && !!item.url)
+          ? Array.from(items, (item) => item?.url)
+          : data.upload_url
+            ? [data.upload_url]
+            : [];
+    const explicitSingle =
+      (!source &&
+        !items?.some((item) => typeof item?.url === "string" && !!item.url) &&
+        typeof data.upload_url === "string" &&
+        !!data.upload_url) ||
+      ((Array.isArray(source) || (!source && items)) &&
+        urls.length === 1 &&
+        typeof urls[0] === "string" &&
+        !!urls[0]);
+    if (explicitSingle && chunks.length > 1) {
+      const docs = [];
+      for (const [index, chunk] of chunks.entries()) {
+        throwIfAborted(signal);
+        try {
+          docs.push(
+            await this.extractV4Single(
+              chunk.data,
+              service,
+              (message, percent, details) => {
+                const mapped =
+                  14 +
+                  (25 *
+                    (index + Math.max(0, Math.min(1, (percent - 14) / 25)))) /
+                    chunks.length;
+                progressCallback?.(message, mapped, details);
+              },
+              signal,
+              timeoutMs,
+            ),
+          );
+        } catch (error) {
+          if (isAbortError(error, signal)) throw error;
+          throw new Error(
+            `${chunk.fileName}: ${error instanceof Error ? error.message : String(error)}`,
+            { cause: error },
+          );
+        } finally {
+          chunk.data = new Uint8Array(0);
+        }
+      }
+      return mergeMineruChunkDocuments(docs);
+    }
+    if (
+      urls.length !== chunks.length ||
+      urls.some((url) => typeof url !== "string" || !url)
+    )
+      throw new Error(getString("mineru-error-invalid-response"));
+    for (const [index, chunk] of chunks.entries()) {
+      throwIfAborted(signal);
+      progressCallback?.(getString("progress-mineru-uploading-message"), 16, {
+        stage: "mineru-uploading",
+        label: getString("progress-mineru-uploading"),
+        detail: `${index + 1}/${chunks.length}`,
+      });
+      const url = resolveMineruResultUrl(service, urls[index]!);
+      const response = await fetch(url, {
+        signal,
+        method: "PUT",
+        headers: getMineruRequestHeaders(service, url),
+        body: toUploadBody(chunk.data),
+      });
+      chunk.data = new Uint8Array(0);
+      if (!response.ok)
+        throw new Error(
+          getString("mineru-error-upload-file-failed", {
+            args: { status: response.status, message: await response.text() },
+          }),
+        );
+    }
+    timeoutMs = Math.min(timeoutMs * chunks.length, 2_147_483_647);
+    const startedAt = Date.now();
+    let attempt = 0;
+    while (Date.now() - startedAt < timeoutMs) {
+      throwIfAborted(signal);
+      if (attempt++)
+        await this.waitForPoll(
+          Math.min(
+            MINERU_POLL_INTERVAL_MS,
+            Math.max(0, timeoutMs - (Date.now() - startedAt)),
+          ),
+          signal,
+        );
+      const response = await this.requestJson<{
+        data?: {
+          extract_result?: Array<{
+            file_name?: string;
+            state?: string;
+            err_msg?: string;
+            err_code?: string;
+            full_zip_url?: string;
+          }>;
+        };
+      }>(
+        service,
+        `/extract-results/batch/${encodeURIComponent(data.batch_id)}`,
+        signal,
+      );
+      const results = response.data?.extract_result ?? [];
+      for (const [index, result] of results.entries()) {
+        if (["failed", "error", "canceled"].includes(result.state ?? ""))
+          throw new Error(
+            `${result.file_name || fileNames[index] || `part-${index + 1}`}: ${taskFailure(result.err_msg, result.err_code)}`,
+          );
+      }
+      const matched = fileNames.map(
+        (name, index) =>
+          results.find((result) => result.file_name === name) ??
+          (results[index]?.file_name ? undefined : results[index]),
+      );
+      const completed = matched.filter(
+        (result) => result?.state === "done",
+      ).length;
+      progressCallback?.(
+        getString("progress-mineru-processing-message"),
+        20 + Math.floor((15 * completed) / chunks.length),
+        {
+          stage: "mineru-processing",
+          label: getString("progress-mineru-processing"),
+          detail: `${completed}/${chunks.length}`,
+        },
+      );
+      if (completed === chunks.length) {
+        const docs = [];
+        for (const [index, result] of matched.entries()) {
+          throwIfAborted(signal);
+          if (typeof result?.full_zip_url !== "string" || !result.full_zip_url)
+            throw new Error(
+              `${fileNames[index]}: ${getString("mineru-error-missing-result-url")}`,
+            );
+          docs.push(
+            await this.downloadAndExtractMarkdown(
+              resolveMineruResultUrl(service, result.full_zip_url),
+              progressCallback,
+              signal,
+              service,
+            ),
+          );
+        }
+        return mergeMineruChunkDocuments(docs);
+      }
+    }
+    throw new Error(
+      getString("mineru-error-task-timeout", { args: { timeoutMs } }),
     );
   }
 
@@ -551,6 +839,7 @@ export class MineruClient {
     service: MineruServiceConfig,
     progressCallback: PdfExtractionProgressCallback | undefined,
     signal: AbortSignal,
+    timeoutMs: number,
   ): Promise<MineruExtractedResult> {
     progressCallback?.(getString("progress-mineru-uploading-message"), 16, {
       stage: "mineru-uploading",
@@ -594,7 +883,7 @@ export class MineruClient {
         signal,
         method: "PUT",
         headers: uploadHeaders,
-        body: new Uint8Array(fileData),
+        body: toUploadBody(fileData),
       });
       if (!res.ok) {
         throw new Error(
@@ -631,7 +920,6 @@ export class MineruClient {
       throw new Error(getString("mineru-error-invalid-response"));
     }
     const startedAt = Date.now();
-    const timeoutMs = getMineruTimeoutMs();
     let attempt = 0;
     while (Date.now() - startedAt < timeoutMs) {
       if (attempt > 0) await this.waitForPoll(MINERU_POLL_INTERVAL_MS, signal);
@@ -654,10 +942,20 @@ export class MineruClient {
         }),
         attempt,
       });
+      const firstValue = (primary: unknown, fallback: unknown) => {
+        if (typeof primary === "string" && primary.trim()) return primary;
+        if (typeof primary === "number") return primary;
+        return fallback;
+      };
       if (result.status === "completed" || result.status === "partial") {
         const file = result.files?.[0];
         if (file?.status !== "completed") {
-          throw new Error(getString("mineru-error-task-failed"));
+          throw new Error(
+            taskFailure(
+              firstValue(file?.error?.message, result.error?.message),
+              firstValue(file?.error?.code, result.error?.code),
+            ),
+          );
         }
         const zipId = file.output_files?.zip?.file_id;
         if (typeof zipId !== "string" || !zipId) {
@@ -670,8 +968,20 @@ export class MineruClient {
           service,
         );
       }
-      if (result.status === "failed" || result.status === "canceled") {
-        throw new Error(getString("mineru-error-task-failed"));
+      if (
+        result.status === "failed" ||
+        result.status === "error" ||
+        result.status === "canceled"
+      ) {
+        throw new Error(
+          taskFailure(
+            firstValue(
+              result.files?.[0]?.error?.message,
+              result.error?.message,
+            ),
+            firstValue(result.files?.[0]?.error?.code, result.error?.code),
+          ),
+        );
       }
       if (result.status !== "queued" && result.status !== "running") {
         throw new Error(getString("mineru-error-invalid-response"));
@@ -694,6 +1004,7 @@ export class MineruClient {
     service: MineruServiceConfig,
     progressCallback: PdfExtractionProgressCallback | undefined,
     signal: AbortSignal,
+    timeoutMs: number,
   ): Promise<MineruExtractedResult> {
     progressCallback?.(getString("progress-mineru-uploading-message"), 16, {
       stage: "mineru-uploading",
@@ -740,7 +1051,7 @@ export class MineruClient {
       signal,
       method: "PUT",
       headers: uploadHeaders,
-      body: new Uint8Array(fileData),
+      body: toUploadBody(fileData),
     });
     if (!putRes.ok) {
       throw new Error(
@@ -750,7 +1061,6 @@ export class MineruClient {
       );
     }
 
-    const timeoutMs = getMineruTimeoutMs();
     const startedAt = Date.now();
     let attempt = 0;
     while (Date.now() - startedAt < timeoutMs) {
@@ -816,10 +1126,14 @@ export class MineruClient {
       if (
         state === "failed" ||
         state === "canceled" ||
+        state === "error" ||
         detail.status === "failed" ||
-        detail.status === "canceled"
+        detail.status === "canceled" ||
+        detail.status === "error"
       ) {
-        throw new Error(getString("mineru-error-task-failed"));
+        throw new Error(
+          taskFailure(target?.error?.message, target?.error?.code),
+        );
       }
     }
     throw new Error(
@@ -911,8 +1225,12 @@ export class MineruClient {
           signal,
           service,
         );
-      } else if (state === "error" || state === "failed") {
-        throw new Error(getString("mineru-error-task-failed"));
+      } else if (
+        state === "error" ||
+        state === "failed" ||
+        state === "canceled"
+      ) {
+        throw new Error(taskFailure(result?.err_msg, result?.err_code));
       }
 
       // continue polling...
@@ -1040,28 +1358,11 @@ export class MineruClient {
   }
 
   private static extractImagePathsFromMarkdown(markdown: string): Set<string> {
-    const paths = new Set<string>();
-    const imagePattern = /!\[[^\]]*\]\(([^)]+)\)/g;
-    let match: RegExpExecArray | null;
-    while ((match = imagePattern.exec(markdown)) !== null) {
-      const raw = match[1].trim().replace(/^<|>$/g, "");
-      if (!raw || /^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith("#")) {
-        continue;
-      }
-      const withoutQuery = raw.split(/[?#]/)[0];
-      try {
-        paths.add(
-          decodeURIComponent(withoutQuery)
-            .replace(/\\/g, "/")
-            .replace(/^(?:\.\/|\/)+/, ""),
-        );
-      } catch (_error) {
-        paths.add(
-          withoutQuery.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, ""),
-        );
-      }
-    }
-    return paths;
+    return new Set(
+      scanMineruImages(markdown.split(/\r?\n/).join("\n")).map(
+        (ref) => ref.path,
+      ),
+    );
   }
 
   private static findZipFileByRelativePath(

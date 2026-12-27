@@ -1,3 +1,4 @@
+import { scanMineruImages } from "./mineruMarkdownImages";
 import { getPref } from "../utils/prefs";
 import { PDFExtractor } from "./pdfExtractor";
 import type { MineruMarkdownAsset } from "./mineruMarkdownSaver";
@@ -285,19 +286,6 @@ type BuildOptions = {
 function normalizeAssetPath(value: string): string {
   return value.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "");
 }
-function normalizeUrlPath(value: string): string {
-  let path = value
-    .trim()
-    .replace(/^<|>$/g, "")
-    .split(/[?#]/)[0]
-    .replace(/\\/g, "/");
-  try {
-    path = decodeURIComponent(path);
-  } catch {
-    /* Keep malformed escapes literal. */
-  }
-  return normalizeAssetPath(path);
-}
 function base64(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 8192)
@@ -324,7 +312,7 @@ export async function buildMineruMultimodalParts(
     PDFExtractor.cleanMarkdownText(markdown),
     options.maxTextChars,
   );
-  const text = truncated.text;
+  const text = truncated.text.split(/\r?\n/).join("\n");
   const stats = {
     totalReferenced: 0,
     includedImages: 0,
@@ -352,41 +340,20 @@ export async function buildMineruMultimodalParts(
     tiny?: boolean;
   };
   const refs: Ref[] = [];
-  let offset = 0;
-  let fence: string | undefined;
-  for (const line of text.split(/(?<=\n)/)) {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})/);
-    if (marker) {
-      if (!fence) fence = marker[1];
-      else if (
-        marker[1][0] === fence[0] &&
-        marker[1].length >= fence.length &&
-        /^\s*$/.test(line.slice(marker[0].length))
-      )
-        fence = undefined;
-      offset += line.length;
-      continue;
-    }
-    if (!fence)
-      for (const match of line.matchAll(/!\[([^\]]*)\]\(([^)]+)\)/g)) {
-        const raw = match[2].trim().replace(/^<|>$/g, "");
-        if (/^(?:[a-z][a-z0-9+.-]*:|#|\/\/)/i.test(raw)) continue;
-        const asset = assetMap.get(normalizeUrlPath(raw));
-        const meta =
-          asset && inspectImageMetadata(asset.data, asset.relativePath);
-        const minimum = options.minDimensionPx ?? MIN_IMAGE_DIMENSION_PX;
-        refs.push({
-          start: offset + (match.index || 0),
-          end: offset + (match.index || 0) + match[0].length,
-          label: match[1] || raw,
-          asset,
-          tiny:
-            !!meta &&
-            ((meta.width !== undefined && meta.width < minimum) ||
-              (meta.height !== undefined && meta.height < minimum)),
-        });
-      }
-    offset += line.length;
+  for (const ref of scanMineruImages(text)) {
+    const asset = assetMap.get(normalizeAssetPath(ref.path));
+    const meta = asset && inspectImageMetadata(asset.data, asset.relativePath);
+    const minimum = options.minDimensionPx ?? MIN_IMAGE_DIMENSION_PX;
+    refs.push({
+      start: ref.start,
+      end: ref.end,
+      label: ref.label || ref.rawPath,
+      asset,
+      tiny:
+        !!meta &&
+        ((meta.width !== undefined && meta.width < minimum) ||
+          (meta.height !== undefined && meta.height < minimum)),
+    });
   }
   stats.totalReferenced = refs.length;
   const candidates = refs.filter((ref) => ref.asset && !ref.tiny);

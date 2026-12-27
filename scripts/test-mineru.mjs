@@ -9,7 +9,7 @@ const outfile = path.join(directory, "mineru-suite.cjs");
 await build({
   stdin: {
     contents:
-      'import "./test/mineruIntegration.test.ts"; import "./test/mineruImageProcessor.test.ts";',
+      'import "./test/mineruIntegration.test.ts"; import "./test/mineruImageProcessor.test.ts"; import "./test/mineruPdfSplitter.test.ts";',
     resolveDir: process.cwd(),
     loader: "ts",
   },
