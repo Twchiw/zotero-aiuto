@@ -1,3 +1,9 @@
+import type { NoteTag } from "../aiNoteClassifier";
+import {
+  getCompletedTemplateIdsFromNotes,
+  type TemplateCompletionNote,
+} from "../templates/templateCompletion";
+import { toSafeDOMText } from "./LibraryText";
 import { getString } from "../../utils/locale";
 import type { TreeNode } from "./LibraryTreeSelection";
 
@@ -5,128 +11,454 @@ interface ScanHost {
   hasScanResult(): boolean;
   isCurrentScan(id: number): boolean;
   log(message: string, error?: unknown): void;
-  toSafeDOMText(value: unknown, fallback?: string): string;
   setInfo(message: string): void;
   yieldToUI(): Promise<void>;
-  getLibraryTopLevelItemIDs(id: number): Promise<number[]>;
-  collectUnprocessedItems(
-    ids: number[],
-    label: string,
-    scanId: number,
-  ): Promise<Map<number, Zotero.Item>>;
-  buildCollectionNode(
-    collection: Zotero.Collection,
-    items: Map<number, Zotero.Item>,
-  ): TreeNode | null;
-  getUnfiledItems(items: Map<number, Zotero.Item>): Zotero.Item[];
-  buildItemNode(item: Zotero.Item): TreeNode | null;
 }
 
-export async function scanLibraries(
-  scanId: number,
-  host: ScanHost,
-): Promise<{ tree: TreeNode[]; total: number }> {
-  const tree: TreeNode[] = [];
-  let total = 0;
+export class LibraryScan {
+  constructor(
+    private readonly host: ScanHost,
+    private readonly completedTaskTemplateIdsByItem: ReadonlyMap<
+      number,
+      Set<string>
+    >,
+  ) {}
 
-  const libraries = Zotero.Libraries.getAll().filter(
-    (library) => library.libraryType !== "feed",
-  );
-  host.log(`[LibraryScanner] 待扫描库数量: ${libraries.length}`);
+  async run(scanId: number): Promise<{ tree: TreeNode[]; total: number }> {
+    const { host } = this;
+    const tree: TreeNode[] = [];
+    let total = 0;
 
-  for (const library of libraries) {
-    if (!host.isCurrentScan(scanId)) return { tree, total };
+    const libraries = Zotero.Libraries.getAll().filter(
+      (library) => library.libraryType !== "feed",
+    );
+    host.log(`[LibraryScanner] 待扫描库数量: ${libraries.length}`);
 
-    try {
-      const libraryStartedAt = Date.now();
-      const libraryID = library.libraryID;
-      const libraryLabel = host.toSafeDOMText(
-        library.name,
-        `Library ${libraryID}`,
-      );
-      if (!host.hasScanResult())
-        host.setInfo(
-          getString("library-scanner-scanning-library", {
-            args: { library: libraryLabel },
-          }),
-        );
-      await host.yieldToUI();
-
-      const libraryNode: TreeNode = {
-        id: `lib-${libraryID}`,
-        type: "collection",
-        name: libraryLabel,
-        children: [],
-        checked: false,
-        indeterminate: false,
-        expanded: true,
-      };
-
-      const collections = Zotero.Collections.getByLibrary(libraryID);
-      const itemIDs = await host.getLibraryTopLevelItemIDs(libraryID);
-      host.log(
-        `[LibraryScanner] 扫描库: id=${libraryID}, name="${libraryLabel}", collections=${collections.length}, topLevelItemIDs=${itemIDs.length}`,
-      );
-
-      const unprocessedItems = await host.collectUnprocessedItems(
-        itemIDs,
-        libraryLabel,
-        scanId,
-      );
+    for (const library of libraries) {
       if (!host.isCurrentScan(scanId)) return { tree, total };
 
-      total += unprocessedItems.size;
+      try {
+        const libraryStartedAt = Date.now();
+        const libraryID = library.libraryID;
+        const libraryLabel = toSafeDOMText(
+          library.name,
+          `Library ${libraryID}`,
+        );
+        if (!host.hasScanResult())
+          host.setInfo(
+            getString("library-scanner-scanning-library", {
+              args: { library: libraryLabel },
+            }),
+          );
+        await host.yieldToUI();
 
-      for (const collection of collections) {
-        if (!collection.parentID) {
-          const node = host.buildCollectionNode(collection, unprocessedItems);
-          if (node) {
-            node.parentNode = libraryNode;
-            libraryNode.children.push(node);
-          }
-        }
-      }
-
-      const unfiledItems = host.getUnfiledItems(unprocessedItems);
-      if (unfiledItems.length > 0) {
-        const unfiledNode: TreeNode = {
-          id: `unfiled-${libraryID}`,
+        const libraryNode: TreeNode = {
+          id: `lib-${libraryID}`,
           type: "collection",
-          name: getString("library-scanner-unfiled-items"),
+          name: libraryLabel,
           children: [],
           checked: false,
           indeterminate: false,
-          expanded: false,
-          parentNode: libraryNode,
+          expanded: true,
         };
 
-        for (const item of unfiledItems) {
-          const itemNode = host.buildItemNode(item);
-          if (itemNode) {
-            itemNode.parentNode = unfiledNode;
-            unfiledNode.children.push(itemNode);
+        const collections = Zotero.Collections.getByLibrary(libraryID);
+        const itemIDs = await this.getLibraryTopLevelItemIDs(libraryID);
+        host.log(
+          `[LibraryScanner] 扫描库: id=${libraryID}, name="${libraryLabel}", collections=${collections.length}, topLevelItemIDs=${itemIDs.length}`,
+        );
+
+        const unprocessedItems = await this.collectUnprocessedItems(
+          itemIDs,
+          libraryLabel,
+          scanId,
+        );
+        if (!host.isCurrentScan(scanId)) return { tree, total };
+
+        total += unprocessedItems.size;
+
+        for (const collection of collections) {
+          if (!collection.parentID) {
+            const node = this.buildCollectionNode(collection, unprocessedItems);
+            if (node) {
+              node.parentNode = libraryNode;
+              libraryNode.children.push(node);
+            }
           }
         }
 
-        if (unfiledNode.children.length > 0) {
-          libraryNode.children.push(unfiledNode);
+        const unfiledItems = this.getUnfiledItems(unprocessedItems);
+        if (unfiledItems.length > 0) {
+          const unfiledNode: TreeNode = {
+            id: `unfiled-${libraryID}`,
+            type: "collection",
+            name: getString("library-scanner-unfiled-items"),
+            children: [],
+            checked: false,
+            indeterminate: false,
+            expanded: false,
+            parentNode: libraryNode,
+          };
+
+          for (const item of unfiledItems) {
+            const itemNode = this.buildItemNode(item);
+            if (itemNode) {
+              itemNode.parentNode = unfiledNode;
+              unfiledNode.children.push(itemNode);
+            }
+          }
+
+          if (unfiledNode.children.length > 0) {
+            libraryNode.children.push(unfiledNode);
+          }
+        }
+
+        if (libraryNode.children.length > 0) {
+          tree.push(libraryNode);
+        }
+
+        host.log(
+          `[LibraryScanner] 库扫描完成: id=${libraryID}, unprocessed=${unprocessedItems.size}, unfiled=${unfiledItems.length}, elapsedMs=${Date.now() - libraryStartedAt}`,
+        );
+      } catch (error) {
+        host.log(
+          `[LibraryScanner] 扫描库失败: id=${library.libraryID}, name="${library.name}"`,
+          error,
+        );
+        throw error;
+      }
+    }
+    return { tree, total };
+  }
+  /**
+   * 构建收藏夹节点(递归)
+   */
+  private buildCollectionNode(
+    collection: Zotero.Collection,
+    unprocessedItems: Map<number, Zotero.Item>,
+    visitedCollections: Set<number> = new Set(),
+  ): TreeNode | null {
+    if (visitedCollections.has(collection.id)) {
+      this.host.log(
+        `[LibraryScanner] 检测到重复收藏夹引用，已跳过: collectionID=${collection.id}, name="${collection.name}"`,
+      );
+      return null;
+    }
+    visitedCollections.add(collection.id);
+
+    const node: TreeNode = {
+      id: `col-${collection.id}`,
+      type: "collection",
+      name: toSafeDOMText(collection.name, `Collection ${collection.id}`),
+      collection,
+      children: [],
+      checked: false,
+      indeterminate: false,
+      expanded: false,
+    };
+
+    const childCollections = this.getChildCollections(collection);
+    for (const child of childCollections) {
+      const childNode = this.buildCollectionNode(
+        child,
+        unprocessedItems,
+        visitedCollections,
+      );
+      if (childNode) {
+        childNode.parentNode = node;
+        node.children.push(childNode);
+      }
+    }
+
+    const itemIDs = this.getCollectionChildItemIDs(collection);
+    for (const itemID of itemIDs) {
+      const unprocessedItem = unprocessedItems.get(itemID);
+      if (!unprocessedItem) continue;
+
+      const itemNode = this.buildItemNode(unprocessedItem);
+      if (itemNode) {
+        itemNode.parentNode = node;
+        node.children.push(itemNode);
+      }
+    }
+
+    if (node.children.length === 0) {
+      return null;
+    }
+
+    return node;
+  }
+
+  private readCompletedTemplateIds(item: Zotero.Item): Set<string> {
+    try {
+      const noteIDs: number[] = (item as any).getNotes?.() || [];
+      const notes: TemplateCompletionNote[] = [];
+      const seenNoteIds = new Set<number>();
+      for (const noteID of noteIDs) {
+        if (seenNoteIds.has(noteID)) continue;
+        seenNoteIds.add(noteID);
+        try {
+          const note = Zotero.Items.get?.(noteID);
+          if (!note || note.deleted || !(note as any).isNote?.()) continue;
+          notes.push({
+            id: noteID,
+            deleted: Boolean(note.deleted),
+            tags: ((note as any).getTags?.() || []) as NoteTag[],
+            html: String((note as any).getNote?.() || ""),
+          });
+        } catch {
+          continue;
         }
       }
+      return getCompletedTemplateIdsFromNotes(notes);
+    } catch {
+      return new Set();
+    }
+  }
 
-      if (libraryNode.children.length > 0) {
-        tree.push(libraryNode);
+  /**
+   * 构建条目节点
+   */
+  private buildItemNode(item: Zotero.Item): TreeNode | null {
+    if (!this.shouldScanItem(item)) {
+      return null;
+    }
+
+    const completedTemplateIds = this.readCompletedTemplateIds(item);
+    const completedTaskTemplateIds =
+      this.completedTaskTemplateIdsByItem.get(item.id) || new Set();
+    return {
+      id: `item-${item.id}`,
+      type: "item",
+      name: this.getItemTitle(item),
+      item,
+      children: [],
+      checked: false,
+      indeterminate: false,
+      expanded: false,
+      completedTemplateIds,
+      completedTaskTemplateIds,
+    };
+  }
+
+  /**
+   * 获取未归类的条目
+   */
+  private getUnfiledItems(
+    unprocessedItems: Map<number, Zotero.Item>,
+  ): Zotero.Item[] {
+    const items: Zotero.Item[] = [];
+    for (const item of unprocessedItems.values()) {
+      try {
+        const collectionIDs: number[] = (item as any).getCollections?.() || [];
+        if (collectionIDs.length === 0) {
+          items.push(item);
+        }
+      } catch (error) {
+        this.host.log(
+          `[LibraryScanner] 读取条目分类失败: item=${this.getItemDebugID(item)}`,
+          error,
+        );
+        throw error;
+      }
+    }
+
+    return items;
+  }
+
+  private async collectUnprocessedItems(
+    itemIDs: number[],
+    libraryLabel: string,
+    scanId: number,
+  ): Promise<Map<number, Zotero.Item>> {
+    const result = new Map<number, Zotero.Item>();
+    let checkedCount = 0;
+    let skippedCount = 0;
+
+    for (const itemID of itemIDs) {
+      if (!this.host.isCurrentScan(scanId)) return result;
+
+      checkedCount++;
+      if (checkedCount === 1 || checkedCount % 100 === 0) {
+        if (!this.host.hasScanResult())
+          this.host.setInfo(
+            getString("library-scanner-scanning-library-progress", {
+              args: {
+                library: libraryLabel,
+                current: checkedCount,
+                total: itemIDs.length,
+              },
+            }),
+          );
+        await this.host.yieldToUI();
       }
 
-      host.log(
-        `[LibraryScanner] 库扫描完成: id=${libraryID}, unprocessed=${unprocessedItems.size}, unfiled=${unfiledItems.length}, elapsedMs=${Date.now() - libraryStartedAt}`,
+      const item = await this.getLoadedItem(itemID);
+      if (!item || !this.shouldScanItem(item)) {
+        skippedCount++;
+        continue;
+      }
+
+      result.set(itemID, item);
+    }
+
+    this.host.log(
+      `[LibraryScanner] 条目检查完成: library="${libraryLabel}", checked=${checkedCount}, skipped=${skippedCount}, candidates=${result.size}`,
+    );
+    return result;
+  }
+
+  private shouldScanItem(item: Zotero.Item): boolean {
+    try {
+      const isRegularItem = (item as any).isRegularItem;
+      if (typeof isRegularItem === "function") {
+        return Boolean(isRegularItem.call(item)) && this.isTopLevelItem(item);
+      }
+
+      return (
+        !item.isNote() && !item.isAttachment() && this.isTopLevelItem(item)
       );
     } catch (error) {
-      host.log(
-        `[LibraryScanner] 扫描库失败: id=${library.libraryID}, name="${library.name}"`,
+      this.host.log(
+        `[LibraryScanner] 条目基础信息不可用: item=${this.getItemDebugID(item)}`,
         error,
       );
       throw error;
     }
   }
-  return { tree, total };
+
+  private async getLibraryTopLevelItemIDs(
+    libraryID: number,
+  ): Promise<number[]> {
+    try {
+      return await Zotero.Items.getAll(libraryID, true, false, true);
+    } catch (error) {
+      this.host.log(
+        `[LibraryScanner] 获取库条目 ID 失败: libraryID=${libraryID}`,
+        error,
+      );
+      throw error;
+    }
+  }
+
+  private async getLoadedItem(itemID: number): Promise<Zotero.Item | null> {
+    let item: Zotero.Item | null;
+
+    try {
+      item = (await Zotero.Items.getAsync(itemID)) || null;
+    } catch (error) {
+      this.host.log(`[LibraryScanner] 获取条目失败: itemID=${itemID}`, error);
+      throw error;
+    }
+
+    if (!item) {
+      this.host.log(`[LibraryScanner] 条目不存在，跳过: itemID=${itemID}`);
+      return null;
+    }
+
+    if (!this.shouldScanItem(item)) {
+      return null;
+    }
+
+    try {
+      await item.loadAllData();
+    } catch (error) {
+      this.host.log(
+        `[LibraryScanner] 条目完整数据加载失败: itemID=${itemID}, item=${this.getItemDebugID(item)}`,
+        error,
+      );
+      throw error;
+    }
+
+    if (!this.shouldScanItem(item)) {
+      return null;
+    }
+
+    return item;
+  }
+
+  private getChildCollections(
+    collection: Zotero.Collection,
+  ): Zotero.Collection[] {
+    try {
+      return Zotero.Collections.getByParent(collection.id) || [];
+    } catch (error) {
+      this.host.log(
+        `[LibraryScanner] 读取子分类失败: collectionID=${collection.id}, name="${collection.name}"`,
+        error,
+      );
+      throw error;
+    }
+  }
+
+  private getCollectionChildItemIDs(collection: Zotero.Collection): number[] {
+    try {
+      return collection.getChildItems(true);
+    } catch (error) {
+      this.host.log(
+        `[LibraryScanner] 读取分类条目 ID 失败: collectionID=${collection.id}, name="${collection.name}"`,
+        error,
+      );
+      throw error;
+    }
+  }
+
+  private getItemTitle(item: Zotero.Item): string {
+    const fallback = getString("library-scanner-unnamed-item", {
+      args: { id: this.getItemDebugID(item) },
+    });
+
+    try {
+      const displayTitle = item.getDisplayTitle?.();
+      if (displayTitle?.trim()) {
+        return toSafeDOMText(displayTitle, fallback);
+      }
+    } catch {
+      // Fall back to raw title field or item id below.
+    }
+
+    try {
+      const title = item.getField("title") as string;
+      if (title?.trim()) {
+        return toSafeDOMText(title, fallback);
+      }
+    } catch (error) {
+      this.host.log(
+        `[LibraryScanner] 读取条目标题失败，使用占位标题: item=${this.getItemDebugID(item)}`,
+        error,
+      );
+    }
+
+    return fallback;
+  }
+
+  private getItemDebugID(item: Zotero.Item): string {
+    const libraryID = this.getSafeItemValue(item, "libraryID") || "?";
+    const key = this.getSafeItemValue(item, "key");
+    const id = this.getSafeItemValue(item, "id") || "?";
+    return key ? `${libraryID}/${key}` : `${libraryID}/#${id}`;
+  }
+
+  private getSafeItemValue(
+    item: Zotero.Item,
+    key: "id" | "key" | "libraryID",
+  ): string {
+    try {
+      const value = item[key];
+      return value === undefined || value === null ? "" : String(value);
+    } catch {
+      return "";
+    }
+  }
+
+  private isTopLevelItem(item: Zotero.Item): boolean {
+    const isTopLevelItem = (item as any).isTopLevelItem;
+    if (typeof isTopLevelItem === "function") {
+      return Boolean(isTopLevelItem.call(item));
+    }
+
+    const parentItemID = (item as any).parentItemID;
+    const parentID = (item as any).parentID;
+    return !parentItemID && !parentID;
+  }
 }

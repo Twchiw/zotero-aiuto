@@ -6,20 +6,13 @@ import { test } from "node:test";
 import vm from "node:vm";
 import { transformSync } from "esbuild";
 
-const source = readFileSync(
-  new URL("../src/modules/views/LibraryScannerView.ts", import.meta.url),
-  "utf8",
-);
-const compiled = transformSync(source, { loader: "ts", format: "cjs" }).code;
-const selectionSource = readFileSync(
-  new URL("../src/modules/views/LibraryTreeSelection.ts", import.meta.url),
-  "utf8",
-);
-const selectionModule = { exports: {} };
-vm.runInNewContext(
-  transformSync(selectionSource, { loader: "ts", format: "cjs" }).code,
-  { module: selectionModule, exports: selectionModule.exports, Set },
-);
+function compile(name) {
+  const source = readFileSync(
+    new URL(`../src/modules/views/${name}.ts`, import.meta.url),
+    "utf8",
+  );
+  return transformSync(source, { loader: "ts", format: "cjs" }).code;
+}
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((yes, no) => {
@@ -65,49 +58,40 @@ function setup() {
     Libraries: { getAll: () => [] },
     Promise: { delay: async () => {} },
   };
-  const scanModule = { exports: {} };
-  const scanSource = readFileSync(
-    new URL("../src/modules/views/LibraryScan.ts", import.meta.url),
-    "utf8",
-  );
-  vm.runInNewContext(
-    transformSync(scanSource, { loader: "ts", format: "cjs" }).code,
-    {
-      module: scanModule,
-      exports: scanModule.exports,
-      require: () => ({ getString: (key) => key }),
-      Zotero,
-      Map,
-      Set,
-      Date,
-    },
-  );
   const imports = {
     "./BaseView": { BaseView },
-    "./LibraryTreeSelection": selectionModule.exports,
-    "./LibraryScan": scanModule.exports,
     "../taskQueue": { TaskQueueManager: { getInstance: () => taskQueue } },
     "../templates/templateCompletion": {
-      getCompletedTemplateTaskMap: () => new Map(),
+      getCompletedTemplateTaskMap: () => new Map([[1, new Set(["task"])]]),
+      getCompletedTemplateIdsFromNotes: (notes) =>
+        new Set(notes.map((note) => note.html)),
     },
     "../../utils/locale": { getString: (key) => key },
   };
-  const module = { exports: {} };
-  vm.runInNewContext(
-    compiled,
-    {
-      module,
-      exports: module.exports,
-      require: (name) => imports[name] || {},
-      Zotero,
-      console,
-      Error,
-      Map,
-      Set,
-    },
-    { filename: "LibraryScannerView.ts" },
-  );
-  const view = new module.exports.LibraryScannerView();
+  for (const name of [
+    "LibraryText",
+    "LibraryTreeSelection",
+    "LibraryScan",
+    "LibraryScannerView",
+  ]) {
+    const module = { exports: {} };
+    vm.runInNewContext(
+      compile(name),
+      {
+        module,
+        exports: module.exports,
+        require: (name) => imports[name] || {},
+        Zotero,
+        console,
+        Error,
+        Map,
+        Set,
+      },
+      { filename: name + ".ts" },
+    );
+    imports["./" + name] = module.exports;
+  }
+  const view = new imports["./LibraryScannerView"].LibraryScannerView();
   view.getActiveWorkflowTemplates = () => [];
   view.getScanTargetLabel = () => "test";
   view.syncConfigPanel = () => {};
@@ -351,4 +335,66 @@ test("stale selections cannot be enqueued while refreshing or after failure", as
     throw new Error("stale selection was read");
   };
   await view.handleConfirm();
+});
+
+test("scan loads regular papers and builds nested, shared and unfiled nodes", async () => {
+  const { view, Zotero } = setup();
+  view.setInfo = () => {};
+  Zotero.Libraries.getAll = () => [
+    { libraryType: "user", libraryID: 9, name: "Library" },
+    { libraryType: "feed", libraryID: 10 },
+  ];
+  const folder = (id, parentID, ids) => ({
+    id,
+    parentID,
+    name: "Folder " + id,
+    getChildItems: () => ids,
+  });
+  const root = folder(10, null, [1, 3]);
+  const child = folder(11, 10, [1]);
+  const empty = folder(12, null, [4]);
+  Zotero.Collections = {
+    getByLibrary: () => [root, child, empty],
+    getByParent: (id) => (id === 10 ? [child] : []),
+  };
+  const loaded = [],
+    libraries = [];
+  Zotero.Items = {
+    getAll: async (id) => {
+      libraries.push(id);
+      return [1, 2, 3, 4];
+    },
+    getAsync: async (id) => ({
+      id,
+      isRegularItem: () => id !== 3,
+      parentItemID: id === 4 ? 1 : null,
+      loadAllData: async () => loaded.push(id),
+      getCollections: () => (id === 1 ? [10, 11] : []),
+      getDisplayTitle: () => (id === 1 ? "A\u0000B" : ""),
+      getField: () => "Fallback",
+      getNotes: () => [7],
+    }),
+    get: () => ({ isNote: () => true, getNote: () => "note" }),
+  };
+  await view.runScan();
+  assert.ifError(view.lastError);
+  assert.deepEqual(libraries, [9]);
+  assert.deepEqual(loaded, [1, 2]);
+  assert.equal(view.totalUnprocessed, 2);
+  const [library] = view.treeRoot;
+  assert.deepEqual(
+    Array.from(library.children, (n) => n.id),
+    ["col-10", "unfiled-9"],
+  );
+  const [parent, unfiled] = library.children;
+  const [nested, copy] = parent.children;
+  assert.equal(nested.parentNode, parent);
+  assert.equal(nested.children[0].parentNode, nested);
+  assert.equal(nested.children[0].item, copy.item);
+  assert.notEqual(nested.children[0], copy);
+  assert.equal(copy.name, "A B");
+  assert.deepEqual([...copy.completedTemplateIds], ["note"]);
+  assert.deepEqual([...copy.completedTaskTemplateIds], ["task"]);
+  assert.equal(unfiled.children[0].name, "Fallback");
+  assert.equal(unfiled.children[0].parentNode, unfiled);
 });

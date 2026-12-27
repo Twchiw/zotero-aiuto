@@ -18,16 +18,14 @@
 
 import { BaseView } from "./BaseView";
 import { TreeSelection, type TreeNode } from "./LibraryTreeSelection";
-import { scanLibraries } from "./LibraryScan";
-import type { NoteTag } from "../aiNoteClassifier";
+import { toSafeDOMText } from "./LibraryText";
+import { LibraryScan } from "./LibraryScan";
 import { LLMEndpointManager } from "../llmEndpointManager";
 import { TaskQueueManager } from "../taskQueue";
 import { TemplateStore } from "../templates/templateStore";
 import {
-  getCompletedTemplateIdsFromNotes,
   getCompletedTemplateTaskMap,
   getTemplateCompletionStatus,
-  type TemplateCompletionNote,
   type TemplateCompletionTask,
 } from "../templates/templateCompletion";
 import {
@@ -46,10 +44,6 @@ import {
 } from "./ui/components";
 import { createIcon } from "./ui/icons";
 import { getString } from "../../utils/locale";
-
-/**
- * 树节点接口
- */
 
 export type ScannerRunMode = "auto" | "custom";
 
@@ -84,7 +78,6 @@ export class LibraryScannerView extends BaseView {
   private activeScanId: number = 0;
   private runMode: ScannerRunMode = "auto";
   private customTemplateDrafts: ScannerTemplateDraft[] = [];
-  private completedTaskTemplateIdsByItem = new Map<number, Set<string>>();
   private forceOverwrite = false;
   private preselectedCollectionId: number | null = null;
   private isEnqueuing = false;
@@ -655,7 +648,6 @@ export class LibraryScannerView extends BaseView {
     this.hasScanResult = false;
     this.scanResultIsFresh = false;
     this.preselectedCollectionId = null;
-    this.completedTaskTemplateIdsByItem.clear();
     this.totalUnprocessed = 0;
     this.selectedCount = 0;
     this.currentVisibleIds = null;
@@ -678,9 +670,6 @@ export class LibraryScannerView extends BaseView {
   private async runScan(): Promise<void> {
     const scanId = ++this.activeScanId;
     if (this.runMode === "custom") this.ensureCustomTemplateDrafts();
-    this.completedTaskTemplateIdsByItem = getCompletedTemplateTaskMap(
-      this.taskQueueManager.getAllTasks() as TemplateCompletionTask[],
-    );
     this.isScanning = true;
     this.scanResultIsFresh = false;
     this.prepareScanUI();
@@ -796,107 +785,19 @@ export class LibraryScannerView extends BaseView {
   private async scanLibrary(
     scanId: number,
   ): Promise<{ tree: TreeNode[]; total: number }> {
-    return scanLibraries(scanId, {
-      hasScanResult: () => this.hasScanResult,
-      isCurrentScan: (id) => this.isCurrentScan(id),
-      log: (message, error) => this.log(message, error),
-      toSafeDOMText: (value, fallback) => this.toSafeDOMText(value, fallback),
-      setInfo: (message) => this.setInfo(message),
-      yieldToUI: () => this.yieldToUI(),
-      getLibraryTopLevelItemIDs: (id) => this.getLibraryTopLevelItemIDs(id),
-      collectUnprocessedItems: (ids, label, id) =>
-        this.collectUnprocessedItems(ids, label, id),
-      buildCollectionNode: (collection, items) =>
-        this.buildCollectionNode(collection, items),
-      getUnfiledItems: (items) => this.getUnfiledItems(items),
-      buildItemNode: (item) => this.buildItemNode(item),
-    });
-  }
-
-  /**
-   * 构建收藏夹节点(递归)
-   */
-  private buildCollectionNode(
-    collection: Zotero.Collection,
-    unprocessedItems: Map<number, Zotero.Item>,
-    visitedCollections: Set<number> = new Set(),
-  ): TreeNode | null {
-    if (visitedCollections.has(collection.id)) {
-      this.log(
-        `[LibraryScanner] 检测到重复收藏夹引用，已跳过: collectionID=${collection.id}, name="${collection.name}"`,
-      );
-      return null;
-    }
-    visitedCollections.add(collection.id);
-
-    const node: TreeNode = {
-      id: `col-${collection.id}`,
-      type: "collection",
-      name: this.toSafeDOMText(collection.name, `Collection ${collection.id}`),
-      collection,
-      children: [],
-      checked: false,
-      indeterminate: false,
-      expanded: false,
-    };
-
-    const childCollections = this.getChildCollections(collection);
-    for (const child of childCollections) {
-      const childNode = this.buildCollectionNode(
-        child,
-        unprocessedItems,
-        visitedCollections,
-      );
-      if (childNode) {
-        childNode.parentNode = node;
-        node.children.push(childNode);
-      }
-    }
-
-    const itemIDs = this.getCollectionChildItemIDs(collection);
-    for (const itemID of itemIDs) {
-      const unprocessedItem = unprocessedItems.get(itemID);
-      if (!unprocessedItem) continue;
-
-      const itemNode = this.buildItemNode(unprocessedItem);
-      if (itemNode) {
-        itemNode.parentNode = node;
-        node.children.push(itemNode);
-      }
-    }
-
-    if (node.children.length === 0) {
-      return null;
-    }
-
-    return node;
-  }
-
-  private readCompletedTemplateIds(item: Zotero.Item): Set<string> {
-    try {
-      const noteIDs: number[] = (item as any).getNotes?.() || [];
-      const notes: TemplateCompletionNote[] = [];
-      const seenNoteIds = new Set<number>();
-      for (const noteID of noteIDs) {
-        if (seenNoteIds.has(noteID)) continue;
-        seenNoteIds.add(noteID);
-        try {
-          const note = Zotero.Items.get?.(noteID);
-          if (!note || note.deleted || !(note as any).isNote?.()) continue;
-          notes.push({
-            id: noteID,
-            deleted: Boolean(note.deleted),
-            tags: ((note as any).getTags?.() || []) as NoteTag[],
-            html: String((note as any).getNote?.() || ""),
-          });
-        } catch {
-          continue;
-        }
-      }
-      return getCompletedTemplateIdsFromNotes(notes);
-    } catch {
-      return new Set();
-    }
+    const completedTasks = getCompletedTemplateTaskMap(
+      this.taskQueueManager.getAllTasks() as TemplateCompletionTask[],
+    );
+    return new LibraryScan(
+      {
+        hasScanResult: () => this.hasScanResult,
+        isCurrentScan: (id) => this.isCurrentScan(id),
+        log: (message, error) => this.log(message, error),
+        setInfo: (message) => this.setInfo(message),
+        yieldToUI: () => this.yieldToUI(),
+      },
+      completedTasks,
+    ).run(scanId);
   }
 
   private computeItemStatusPill(
@@ -952,292 +853,6 @@ export class LibraryScannerView extends BaseView {
       title,
       tone: "info",
     };
-  }
-
-  /**
-   * 构建条目节点
-   */
-  private buildItemNode(item: Zotero.Item): TreeNode | null {
-    if (!this.shouldScanItem(item)) {
-      return null;
-    }
-
-    const completedTemplateIds = this.readCompletedTemplateIds(item);
-    const completedTaskTemplateIds =
-      this.completedTaskTemplateIdsByItem.get(item.id) || new Set();
-    return {
-      id: `item-${item.id}`,
-      type: "item",
-      name: this.getItemTitle(item),
-      item,
-      children: [],
-      checked: false,
-      indeterminate: false,
-      expanded: false,
-      completedTemplateIds,
-      completedTaskTemplateIds,
-    };
-  }
-
-  /**
-   * 获取未归类的条目
-   */
-  private getUnfiledItems(
-    unprocessedItems: Map<number, Zotero.Item>,
-  ): Zotero.Item[] {
-    const items: Zotero.Item[] = [];
-    for (const item of unprocessedItems.values()) {
-      try {
-        const collectionIDs: number[] = (item as any).getCollections?.() || [];
-        if (collectionIDs.length === 0) {
-          items.push(item);
-        }
-      } catch (error) {
-        this.log(
-          `[LibraryScanner] 读取条目分类失败: item=${this.getItemDebugID(item)}`,
-          error,
-        );
-        throw error;
-      }
-    }
-
-    return items;
-  }
-
-  private async collectUnprocessedItems(
-    itemIDs: number[],
-    libraryLabel: string,
-    scanId: number,
-  ): Promise<Map<number, Zotero.Item>> {
-    const result = new Map<number, Zotero.Item>();
-    let checkedCount = 0;
-    let skippedCount = 0;
-
-    for (const itemID of itemIDs) {
-      if (!this.isCurrentScan(scanId)) return result;
-
-      checkedCount++;
-      if (checkedCount === 1 || checkedCount % 100 === 0) {
-        if (!this.hasScanResult)
-          this.setInfo(
-            getString("library-scanner-scanning-library-progress", {
-              args: {
-                library: libraryLabel,
-                current: checkedCount,
-                total: itemIDs.length,
-              },
-            }),
-          );
-        await this.yieldToUI();
-      }
-
-      const item = await this.getLoadedItem(itemID);
-      if (!item || !this.shouldScanItem(item)) {
-        skippedCount++;
-        continue;
-      }
-
-      result.set(itemID, item);
-    }
-
-    this.log(
-      `[LibraryScanner] 条目检查完成: library="${libraryLabel}", checked=${checkedCount}, skipped=${skippedCount}, candidates=${result.size}`,
-    );
-    return result;
-  }
-
-  private shouldScanItem(item: Zotero.Item): boolean {
-    try {
-      const isRegularItem = (item as any).isRegularItem;
-      if (typeof isRegularItem === "function") {
-        return Boolean(isRegularItem.call(item)) && this.isTopLevelItem(item);
-      }
-
-      return (
-        !item.isNote() && !item.isAttachment() && this.isTopLevelItem(item)
-      );
-    } catch (error) {
-      this.log(
-        `[LibraryScanner] 条目基础信息不可用: item=${this.getItemDebugID(item)}`,
-        error,
-      );
-      throw error;
-    }
-  }
-
-  private async getLibraryTopLevelItemIDs(
-    libraryID: number,
-  ): Promise<number[]> {
-    try {
-      return await Zotero.Items.getAll(libraryID, true, false, true);
-    } catch (error) {
-      this.log(
-        `[LibraryScanner] 获取库条目 ID 失败: libraryID=${libraryID}`,
-        error,
-      );
-      throw error;
-    }
-  }
-
-  private async getLoadedItem(itemID: number): Promise<Zotero.Item | null> {
-    let item: Zotero.Item | null;
-
-    try {
-      item = (await Zotero.Items.getAsync(itemID)) || null;
-    } catch (error) {
-      this.log(`[LibraryScanner] 获取条目失败: itemID=${itemID}`, error);
-      throw error;
-    }
-
-    if (!item) {
-      this.log(`[LibraryScanner] 条目不存在，跳过: itemID=${itemID}`);
-      return null;
-    }
-
-    if (!this.shouldScanItem(item)) {
-      return null;
-    }
-
-    try {
-      await item.loadAllData();
-    } catch (error) {
-      this.log(
-        `[LibraryScanner] 条目完整数据加载失败: itemID=${itemID}, item=${this.getItemDebugID(item)}`,
-        error,
-      );
-      throw error;
-    }
-
-    if (!this.shouldScanItem(item)) {
-      return null;
-    }
-
-    return item;
-  }
-
-  private getChildCollections(
-    collection: Zotero.Collection,
-  ): Zotero.Collection[] {
-    try {
-      return Zotero.Collections.getByParent(collection.id) || [];
-    } catch (error) {
-      this.log(
-        `[LibraryScanner] 读取子分类失败: collectionID=${collection.id}, name="${collection.name}"`,
-        error,
-      );
-      throw error;
-    }
-  }
-
-  private getCollectionChildItemIDs(collection: Zotero.Collection): number[] {
-    try {
-      return collection.getChildItems(true);
-    } catch (error) {
-      this.log(
-        `[LibraryScanner] 读取分类条目 ID 失败: collectionID=${collection.id}, name="${collection.name}"`,
-        error,
-      );
-      throw error;
-    }
-  }
-
-  private getItemTitle(item: Zotero.Item): string {
-    const fallback = getString("library-scanner-unnamed-item", {
-      args: { id: this.getItemDebugID(item) },
-    });
-
-    try {
-      const displayTitle = item.getDisplayTitle?.();
-      if (displayTitle?.trim()) {
-        return this.toSafeDOMText(displayTitle, fallback);
-      }
-    } catch {
-      // Fall back to raw title field or item id below.
-    }
-
-    try {
-      const title = item.getField("title") as string;
-      if (title?.trim()) {
-        return this.toSafeDOMText(title, fallback);
-      }
-    } catch (error) {
-      this.log(
-        `[LibraryScanner] 读取条目标题失败，使用占位标题: item=${this.getItemDebugID(item)}`,
-        error,
-      );
-    }
-
-    return fallback;
-  }
-
-  private getItemDebugID(item: Zotero.Item): string {
-    const libraryID = this.getSafeItemValue(item, "libraryID") || "?";
-    const key = this.getSafeItemValue(item, "key");
-    const id = this.getSafeItemValue(item, "id") || "?";
-    return key ? `${libraryID}/${key}` : `${libraryID}/#${id}`;
-  }
-
-  private getSafeItemValue(
-    item: Zotero.Item,
-    key: "id" | "key" | "libraryID",
-  ): string {
-    try {
-      const value = item[key];
-      return value === undefined || value === null ? "" : String(value);
-    } catch {
-      return "";
-    }
-  }
-
-  private isTopLevelItem(item: Zotero.Item): boolean {
-    const isTopLevelItem = (item as any).isTopLevelItem;
-    if (typeof isTopLevelItem === "function") {
-      return Boolean(isTopLevelItem.call(item));
-    }
-
-    const parentItemID = (item as any).parentItemID;
-    const parentID = (item as any).parentID;
-    return !parentItemID && !parentID;
-  }
-
-  private toSafeDOMText(value: unknown, fallback = ""): string {
-    const raw =
-      value === undefined || value === null ? fallback : String(value);
-    let safe = "";
-
-    for (let i = 0; i < raw.length; i++) {
-      const code = raw.charCodeAt(i);
-
-      if (code >= 0xd800 && code <= 0xdbff) {
-        const next = raw.charCodeAt(i + 1);
-        if (next >= 0xdc00 && next <= 0xdfff) {
-          safe += raw[i] + raw[i + 1];
-          i++;
-        } else {
-          safe += " ";
-        }
-        continue;
-      }
-
-      if (code >= 0xdc00 && code <= 0xdfff) {
-        safe += " ";
-        continue;
-      }
-
-      if (
-        code === 0x9 ||
-        code === 0xa ||
-        code === 0xd ||
-        (code >= 0x20 && code <= 0xd7ff) ||
-        (code >= 0xe000 && code <= 0xfffd)
-      ) {
-        safe += raw[i];
-      } else {
-        safe += " ";
-      }
-    }
-
-    return safe.trim() ? safe : fallback;
   }
 
   private updateHeadingAndSummary(): void {
@@ -1331,7 +946,7 @@ export class LibraryScannerView extends BaseView {
 
       const msgEl = this.createElement("div", {
         className: "ai-scanner-error__message",
-        textContent: this.toSafeDOMText(message, "Unknown error"),
+        textContent: toSafeDOMText(message, "Unknown error"),
       });
 
       const actions = this.createElement("div", {
@@ -1365,7 +980,7 @@ export class LibraryScannerView extends BaseView {
 
       const pre = this.createElement("pre", {
         className: "ai-scanner-error__details",
-        textContent: this.toSafeDOMText(errorDetails),
+        textContent: toSafeDOMText(errorDetails),
       });
 
       card.appendChild(header);
@@ -1410,7 +1025,7 @@ export class LibraryScannerView extends BaseView {
       lines.push(this.formatUnknownError(error));
     }
 
-    return this.toSafeDOMText(lines.join("\n"));
+    return toSafeDOMText(lines.join("\n"));
   }
 
   private formatUnknownError(error: unknown): string {
@@ -1520,7 +1135,7 @@ export class LibraryScannerView extends BaseView {
         infoElement.hidden = true;
         return;
       }
-      infoElement.textContent = this.toSafeDOMText(trimmed);
+      infoElement.textContent = toSafeDOMText(trimmed);
       infoElement.hidden = false;
     }
   }
@@ -1849,9 +1464,9 @@ export class LibraryScannerView extends BaseView {
     // 名称
     const label = this.createElement("span", {
       className: "ai-tree-row__label",
-      textContent: this.toSafeDOMText(node.name),
+      textContent: toSafeDOMText(node.name),
     });
-    label.title = this.toSafeDOMText(node.name);
+    label.title = toSafeDOMText(node.name);
     row.appendChild(label);
 
     // 合集子项数量胶囊 / 文献状态胶囊
