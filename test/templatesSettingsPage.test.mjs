@@ -2650,13 +2650,13 @@ test("Switching templates and deleting a step clear planningPreference expansion
   );
   assert.ok(trigger);
   trigger.click();
-  assert.equal(page.touchedPlanPrefStepIds.has(stepId), true);
-  assert.equal(page.expandedPlanPrefStepIds.has(stepId), true);
+  assert.equal(page.analysis.touchedPlanPrefStepIds.has(stepId), true);
+  assert.equal(page.analysis.expandedPlanPrefStepIds.has(stepId), true);
 
   // Switching template resets both expansion sets
   page.selectTemplate("builtin-summary");
-  assert.equal(page.touchedPlanPrefStepIds.size, 0);
-  assert.equal(page.expandedPlanPrefStepIds.size, 0);
+  assert.equal(page.analysis.touchedPlanPrefStepIds.size, 0);
+  assert.equal(page.analysis.expandedPlanPrefStepIds.size, 0);
 
   // Switching back and toggling again, then deleting the step removes its id
   page.selectTemplate("builtin-deep-read");
@@ -2665,8 +2665,8 @@ test("Switching templates and deleting a step clear planningPreference expansion
   );
   assert.ok(triggerAgain);
   triggerAgain.click();
-  assert.equal(page.touchedPlanPrefStepIds.has(stepId), true);
-  assert.equal(page.expandedPlanPrefStepIds.has(stepId), true);
+  assert.equal(page.analysis.touchedPlanPrefStepIds.has(stepId), true);
+  assert.equal(page.analysis.expandedPlanPrefStepIds.has(stepId), true);
 
   const stepCards = container.querySelectorAll(".ai-tpl-v2-step-card");
   assert.ok(stepCards[1]);
@@ -2682,8 +2682,8 @@ test("Switching templates and deleting a step clear planningPreference expansion
     ) || rightButtons.at(-1);
   assert.ok(targetDelete);
   targetDelete.click();
-  assert.equal(page.touchedPlanPrefStepIds.has(stepId), false);
-  assert.equal(page.expandedPlanPrefStepIds.has(stepId), false);
+  assert.equal(page.analysis.touchedPlanPrefStepIds.has(stepId), false);
+  assert.equal(page.analysis.expandedPlanPrefStepIds.has(stepId), false);
 });
 
 test("template system prompt modes and MinerU images persist and track visibility", async () => {
