@@ -11,6 +11,15 @@ const source = readFileSync(
   "utf8",
 );
 const compiled = transformSync(source, { loader: "ts", format: "cjs" }).code;
+const selectionSource = readFileSync(
+  new URL("../src/modules/views/LibraryTreeSelection.ts", import.meta.url),
+  "utf8",
+);
+const selectionModule = { exports: {} };
+vm.runInNewContext(
+  transformSync(selectionSource, { loader: "ts", format: "cjs" }).code,
+  { module: selectionModule, exports: selectionModule.exports, Set },
+);
 const deferred = () => {
   let resolve, reject;
   const promise = new Promise((yes, no) => {
@@ -56,8 +65,27 @@ function setup() {
     Libraries: { getAll: () => [] },
     Promise: { delay: async () => {} },
   };
+  const scanModule = { exports: {} };
+  const scanSource = readFileSync(
+    new URL("../src/modules/views/LibraryScan.ts", import.meta.url),
+    "utf8",
+  );
+  vm.runInNewContext(
+    transformSync(scanSource, { loader: "ts", format: "cjs" }).code,
+    {
+      module: scanModule,
+      exports: scanModule.exports,
+      require: () => ({ getString: (key) => key }),
+      Zotero,
+      Map,
+      Set,
+      Date,
+    },
+  );
   const imports = {
     "./BaseView": { BaseView },
+    "./LibraryTreeSelection": selectionModule.exports,
+    "./LibraryScan": scanModule.exports,
     "../taskQueue": { TaskQueueManager: { getInstance: () => taskQueue } },
     "../templates/templateCompletion": {
       getCompletedTemplateTaskMap: () => new Map(),

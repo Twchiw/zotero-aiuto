@@ -17,6 +17,8 @@
  */
 
 import { BaseView } from "./BaseView";
+import { TreeSelection, type TreeNode } from "./LibraryTreeSelection";
+import { scanLibraries } from "./LibraryScan";
 import type { NoteTag } from "../aiNoteClassifier";
 import { LLMEndpointManager } from "../llmEndpointManager";
 import { TaskQueueManager } from "../taskQueue";
@@ -48,33 +50,6 @@ import { getString } from "../../utils/locale";
 /**
  * 树节点接口
  */
-interface TreeNode {
-  id: string;
-  type: "collection" | "item";
-  name: string;
-  item?: Zotero.Item;
-  collection?: Zotero.Collection;
-  children: TreeNode[];
-  checked: boolean;
-  indeterminate?: boolean;
-  parentNode?: TreeNode;
-  expanded: boolean;
-  statusPill?: {
-    label: string;
-    title: string;
-    tone: "info" | "warn" | "success";
-  };
-  element?: HTMLElement;
-  rowElement?: HTMLElement;
-  childrenContainer?: HTMLElement;
-  checkboxElement?: HTMLInputElement;
-  expandButtonElement?: HTMLButtonElement;
-  iconElement?: HTMLElement;
-  childrenRendered?: boolean;
-  completedTemplateIds?: Set<string>;
-  completedTaskTemplateIds?: Set<string>;
-  statusElement?: HTMLElement;
-}
 
 export type ScannerRunMode = "auto" | "custom";
 
@@ -821,109 +796,21 @@ export class LibraryScannerView extends BaseView {
   private async scanLibrary(
     scanId: number,
   ): Promise<{ tree: TreeNode[]; total: number }> {
-    const tree: TreeNode[] = [];
-    let total = 0;
-
-    const libraries = Zotero.Libraries.getAll().filter(
-      (library) => library.libraryType !== "feed",
-    );
-    this.log(`[LibraryScanner] 待扫描库数量: ${libraries.length}`);
-
-    for (const library of libraries) {
-      if (!this.isCurrentScan(scanId)) return { tree, total };
-
-      try {
-        const libraryStartedAt = Date.now();
-        const libraryID = library.libraryID;
-        const libraryLabel = this.toSafeDOMText(
-          library.name,
-          `Library ${libraryID}`,
-        );
-        if (!this.hasScanResult)
-          this.setInfo(
-            getString("library-scanner-scanning-library", {
-              args: { library: libraryLabel },
-            }),
-          );
-        await this.yieldToUI();
-
-        const libraryNode: TreeNode = {
-          id: `lib-${libraryID}`,
-          type: "collection",
-          name: libraryLabel,
-          children: [],
-          checked: false,
-          indeterminate: false,
-          expanded: true,
-        };
-
-        const collections = Zotero.Collections.getByLibrary(libraryID);
-        const itemIDs = await this.getLibraryTopLevelItemIDs(libraryID);
-        this.log(
-          `[LibraryScanner] 扫描库: id=${libraryID}, name="${libraryLabel}", collections=${collections.length}, topLevelItemIDs=${itemIDs.length}`,
-        );
-
-        const unprocessedItems = await this.collectUnprocessedItems(
-          itemIDs,
-          libraryLabel,
-          scanId,
-        );
-        if (!this.isCurrentScan(scanId)) return { tree, total };
-
-        total += unprocessedItems.size;
-
-        for (const collection of collections) {
-          if (!collection.parentID) {
-            const node = this.buildCollectionNode(collection, unprocessedItems);
-            if (node) {
-              node.parentNode = libraryNode;
-              libraryNode.children.push(node);
-            }
-          }
-        }
-
-        const unfiledItems = this.getUnfiledItems(unprocessedItems);
-        if (unfiledItems.length > 0) {
-          const unfiledNode: TreeNode = {
-            id: `unfiled-${libraryID}`,
-            type: "collection",
-            name: getString("library-scanner-unfiled-items"),
-            children: [],
-            checked: false,
-            indeterminate: false,
-            expanded: false,
-            parentNode: libraryNode,
-          };
-
-          for (const item of unfiledItems) {
-            const itemNode = this.buildItemNode(item);
-            if (itemNode) {
-              itemNode.parentNode = unfiledNode;
-              unfiledNode.children.push(itemNode);
-            }
-          }
-
-          if (unfiledNode.children.length > 0) {
-            libraryNode.children.push(unfiledNode);
-          }
-        }
-
-        if (libraryNode.children.length > 0) {
-          tree.push(libraryNode);
-        }
-
-        this.log(
-          `[LibraryScanner] 库扫描完成: id=${libraryID}, unprocessed=${unprocessedItems.size}, unfiled=${unfiledItems.length}, elapsedMs=${Date.now() - libraryStartedAt}`,
-        );
-      } catch (error) {
-        this.log(
-          `[LibraryScanner] 扫描库失败: id=${library.libraryID}, name="${library.name}"`,
-          error,
-        );
-        throw error;
-      }
-    }
-    return { tree, total };
+    return scanLibraries(scanId, {
+      hasScanResult: () => this.hasScanResult,
+      isCurrentScan: (id) => this.isCurrentScan(id),
+      log: (message, error) => this.log(message, error),
+      toSafeDOMText: (value, fallback) => this.toSafeDOMText(value, fallback),
+      setInfo: (message) => this.setInfo(message),
+      yieldToUI: () => this.yieldToUI(),
+      getLibraryTopLevelItemIDs: (id) => this.getLibraryTopLevelItemIDs(id),
+      collectUnprocessedItems: (ids, label, id) =>
+        this.collectUnprocessedItems(ids, label, id),
+      buildCollectionNode: (collection, items) =>
+        this.buildCollectionNode(collection, items),
+      getUnfiledItems: (items) => this.getUnfiledItems(items),
+      buildItemNode: (item) => this.buildItemNode(item),
+    });
   }
 
   /**
@@ -2211,123 +2098,39 @@ export class LibraryScannerView extends BaseView {
    * - 搜索过滤激活时，仅切换当前匹配的文献条目（绝不误选被搜索隐藏的条目）
    * - 非搜索状态下，切换全库所有节点（不强制展开大树）
    */
+  private get selection(): TreeSelection {
+    return new TreeSelection(
+      this.treeRoot,
+      this.searchQuery,
+      this.currentVisibleIds,
+      this.currentMatchItemIds,
+    );
+  }
+
   private toggleAllNodes(checked: boolean): void {
-    if (this.searchQuery.length > 0 && this.currentVisibleIds) {
-      if (this.currentMatchItemIds.size === 0) return;
-      this.applyItemCheckedState(new Set(this.currentMatchItemIds), checked);
-      return;
-    }
-    for (const node of this.treeRoot) {
-      this.updateCheckedStateRecursive(node, checked);
-    }
+    this.selection.toggleAllNodes(checked);
   }
-
-  /**
-   * 递归更新节点的 checked / indeterminate 数据模型并同步已渲染的 checkbox DOM
-   */
   private updateCheckedStateRecursive(node: TreeNode, checked: boolean): void {
-    node.checked = checked;
-    node.indeterminate = false;
-    if (node.checkboxElement) {
-      node.checkboxElement.checked = checked;
-      node.checkboxElement.indeterminate = false;
-    }
-    if (node.rowElement && node.type === "item") {
-      node.rowElement.classList.toggle("is-selected", checked);
-    }
-    for (const child of node.children) {
-      this.updateCheckedStateRecursive(child, checked);
-    }
+    this.selection.updateCheckedStateRecursive(node, checked);
   }
-
   private collectSubtreeItemIds(
     node: TreeNode,
     visibleIds: Set<string> | null,
     target: Set<number>,
   ): void {
-    if (visibleIds && !visibleIds.has(node.id)) return;
-    if (node.type === "item" && node.item) {
-      target.add(node.item.id);
-      return;
-    }
-    for (const child of node.children) {
-      this.collectSubtreeItemIds(child, visibleIds, target);
-    }
+    this.selection.collectSubtreeItemIds(node, visibleIds, target);
   }
-
-  /**
-   * 按文献 ID 同步整棵树中同一文献的所有副本节点，并更新所有受影响父合集的三态复选框。
-   */
   private applyItemCheckedState(itemIds: Set<number>, checked: boolean): void {
-    if (itemIds.size === 0) return;
-    const dirtyParents = new Set<TreeNode>();
-    const visit = (nodes: TreeNode[]) => {
-      for (const n of nodes) {
-        if (n.type === "item" && n.item && itemIds.has(n.item.id)) {
-          n.checked = checked;
-          n.indeterminate = false;
-          if (n.checkboxElement) {
-            n.checkboxElement.checked = checked;
-            n.checkboxElement.indeterminate = false;
-          }
-          if (n.rowElement) {
-            n.rowElement.classList.toggle("is-selected", checked);
-          }
-          if (n.parentNode) {
-            dirtyParents.add(n.parentNode);
-          }
-        } else if (n.children.length > 0) {
-          visit(n.children);
-        }
-      }
-    };
-    visit(this.treeRoot);
-    for (const parent of dirtyParents) {
-      this.updateParentCheckState(parent);
-    }
+    this.selection.applyItemCheckedState(itemIds, checked);
   }
-
-  /**
-   * 切换节点选中状态（同步多合集重复文献节点，搜索模式下仅作用于可见子项，向上精确计算三态）
-   */
   private toggleNodeSelection(node: TreeNode, checked: boolean): void {
-    const affectedItemIds = new Set<number>();
-    const visibleScope =
-      this.searchQuery.length > 0 ? this.currentVisibleIds : null;
-    this.collectSubtreeItemIds(node, visibleScope, affectedItemIds);
-    if (affectedItemIds.size > 0) {
-      this.applyItemCheckedState(affectedItemIds, checked);
-      return;
-    }
-    this.updateCheckedStateRecursive(node, checked);
-    if (node.parentNode) {
-      this.updateParentCheckState(node.parentNode);
-    }
+    this.selection.toggleNodeSelection(node, checked);
   }
-
-  /**
-   * 精确向上同步父节点三态：全选 / 半选 / 未选
-   */
-  private updateParentCheckState(node: TreeNode): void {
-    if (node.children.length === 0) return;
-    const allChecked = node.children.every(
-      (child) => child.checked && !child.indeterminate,
-    );
-    const anySelected = node.children.some(
-      (child) => child.checked || Boolean(child.indeterminate),
-    );
-
-    node.checked = allChecked;
-    node.indeterminate = anySelected && !allChecked;
-
-    if (node.checkboxElement) {
-      node.checkboxElement.checked = node.checked;
-      node.checkboxElement.indeterminate = node.indeterminate;
-    }
-
-    if (node.parentNode) {
-      this.updateParentCheckState(node.parentNode);
-    }
+  private countSelectedItems(
+    nodes: TreeNode[],
+    seenItemIDs: Set<number> = new Set(),
+  ): number {
+    return this.selection.countSelectedItems(nodes, seenItemIDs);
   }
 
   /**
@@ -2393,26 +2196,6 @@ export class LibraryScannerView extends BaseView {
   /**
    * 统计选中的条目数量
    */
-  private countSelectedItems(
-    nodes: TreeNode[],
-    seenItemIDs: Set<number> = new Set(),
-  ): number {
-    let count = 0;
-    for (const node of nodes) {
-      if (
-        node.type === "item" &&
-        node.checked &&
-        node.item &&
-        !seenItemIDs.has(node.item.id)
-      ) {
-        seenItemIDs.add(node.item.id);
-        count++;
-      }
-      count += this.countSelectedItems(node.children, seenItemIDs);
-    }
-    return count;
-  }
-
   private hasUsableEndpointsForTemplates(
     templates: ProcessingTemplate[],
   ): boolean {
