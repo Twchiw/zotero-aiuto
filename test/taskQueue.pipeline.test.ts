@@ -7,6 +7,8 @@ import {
   TaskStatus,
   type TaskItem,
 } from "../src/modules/taskQueue";
+import { isTaskPipelineEligible } from "../src/modules/taskQueueDependencies";
+import { applyRetryPolicy } from "../src/modules/taskQueueRetry";
 import {
   BUILTIN_DEEP_READ_TEMPLATE_ID,
   BUILTIN_SUMMARY_TEMPLATE_ID,
@@ -184,6 +186,50 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     }
     return manager;
   }
+
+  it("keeps priority tasks from running when their dependency has failed", function () {
+    const predecessor = {
+      id: "a",
+      itemId: 1,
+      pipelineRunId: "run",
+      templateId: "tpl-a",
+      status: TaskStatus.FAILED,
+    } as TaskItem;
+    const dependent = {
+      id: "b",
+      itemId: 1,
+      pipelineRunId: "run",
+      templateId: "tpl-b",
+      dependsOnTemplateIds: ["tpl-a"],
+      status: TaskStatus.PRIORITY,
+    } as TaskItem;
+    expect(
+      isTaskPipelineEligible(dependent, [predecessor, dependent]),
+    ).to.equal(false);
+    predecessor.status = TaskStatus.COMPLETED;
+    expect(
+      isTaskPipelineEligible(dependent, [predecessor, dependent]),
+    ).to.equal(true);
+  });
+
+  it("preserves retry limits and does not increment suppressed failures", function () {
+    const task = {
+      status: TaskStatus.PROCESSING,
+      retryCount: 0,
+      maxRetries: 2,
+      progress: 10,
+    } as TaskItem;
+    expect(applyRetryPolicy(task, false)).to.equal("retry");
+    expect(task).to.include({
+      status: TaskStatus.PENDING,
+      retryCount: 1,
+      progress: 0,
+    });
+    expect(applyRetryPolicy(task, false)).to.equal("failed");
+    expect(task).to.include({ status: TaskStatus.FAILED, retryCount: 2 });
+    expect(applyRetryPolicy(task, true)).to.equal("suppressed");
+    expect(task.retryCount).to.equal(2);
+  });
 
   it("executes tasks for the same item strictly serially in pipelineOrder", async function () {
     const manager = createQueue();

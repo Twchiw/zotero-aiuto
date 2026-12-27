@@ -1,3 +1,16 @@
+import { selectTaskBatch } from "./taskQueueScheduler";
+import { TaskQueueStorage } from "./taskQueueStorage";
+import {
+  applyRetryPolicy,
+  getTaskErrorMessage,
+  isLikelyApiFailure,
+  shouldSuppressTaskRetry,
+} from "./taskQueueRetry";
+import {
+  isTaskPipelineEligible,
+  propagatePipelineBlocking,
+  unblockPipelineDependents,
+} from "./taskQueueDependencies";
 import { LLMIncompleteError } from "./llmproviders/shared/completion";
 /**
  * ================================================================
@@ -27,7 +40,7 @@ import { LLMIncompleteError } from "./llmproviders/shared/completion";
  */
 
 import { getString } from "../utils/locale";
-import { getPref, setPref } from "../utils/prefs";
+import { getPref } from "../utils/prefs";
 import { ContentExtractor } from "./contentExtractor";
 import { PDFTextExtractionError } from "./pdfExtractor";
 import type {
@@ -395,7 +408,7 @@ export class TaskQueueManager {
   } | null = null;
 
   /** 最近一次加载到的持久化快照时间 */
-  private lastLoadedSnapshotAt: string | null = null;
+  private storage = new TaskQueueStorage(logTaskQueue);
 
   /** 最大并发数 */
   private maxConcurrency: number = 1;
@@ -460,7 +473,7 @@ export class TaskQueueManager {
       if (
         task &&
         !this.isItemProcessing(task.itemId) &&
-        this.isTaskPipelineEligible(task)
+        isTaskPipelineEligible(task, this.tasks.values())
       ) {
         this.executeTask(taskId).catch((error) => {
           logTaskQueue(`优先任务立即执行失败: ${error}`);
@@ -482,28 +495,6 @@ export class TaskQueueManager {
       }
     }
     return false;
-  }
-
-  private isTaskPipelineEligible(task: TaskItem): boolean {
-    if (!task.pipelineRunId) {
-      return true;
-    }
-    const taskOrder = task.pipelineOrder ?? 0;
-    for (const sibling of this.tasks.values()) {
-      if (sibling.id === task.id) continue;
-      if (sibling.pipelineRunId !== task.pipelineRunId) continue;
-      if (sibling.itemId !== task.itemId) continue;
-      const siblingOrder = sibling.pipelineOrder ?? 0;
-      if (
-        siblingOrder < taskOrder &&
-        (sibling.status === TaskStatus.PENDING ||
-          sibling.status === TaskStatus.PRIORITY ||
-          sibling.status === TaskStatus.PROCESSING)
-      ) {
-        return false;
-      }
-    }
-    return true;
   }
 
   private getTemplateOrThrow(templateId: string): ProcessingTemplate {
@@ -566,7 +557,7 @@ export class TaskQueueManager {
         return false;
       }
     }
-    return this.isTaskPipelineEligible(task);
+    return isTaskPipelineEligible(task, this.tasks.values());
   }
 
   private cleanupPipelineContext(itemId: number, pipelineRunId?: string): void {
@@ -834,151 +825,6 @@ export class TaskQueueManager {
     return actionCount > 0
       ? `${actionCount} actions completed`
       : result.templateName;
-  }
-
-  private propagatePipelineBlocking(
-    pipelineRunId?: string,
-    itemId?: number,
-  ): TaskItem[] {
-    const targetTasks = Array.from(this.tasks.values())
-      .filter(
-        (t) =>
-          Boolean(t.pipelineRunId) &&
-          (!pipelineRunId || t.pipelineRunId === pipelineRunId) &&
-          (itemId === undefined || t.itemId === itemId),
-      )
-      .sort((a, b) => (a.pipelineOrder ?? 0) - (b.pipelineOrder ?? 0));
-
-    if (targetTasks.length === 0) return [];
-
-    const byRun = new Map<string, TaskItem[]>();
-    for (const task of targetTasks) {
-      const key = `${task.itemId}::${task.pipelineRunId}`;
-      const list = byRun.get(key) || [];
-      list.push(task);
-      byRun.set(key, list);
-    }
-
-    const newlyBlocked: TaskItem[] = [];
-    for (const pipelineTasks of byRun.values()) {
-      const failedOrBlockedIds = new Set<string>();
-      for (const task of pipelineTasks) {
-        if (
-          (task.status === TaskStatus.FAILED ||
-            task.status === TaskStatus.BLOCKED) &&
-          task.templateId
-        ) {
-          failedOrBlockedIds.add(task.templateId);
-        }
-      }
-
-      if (failedOrBlockedIds.size === 0) continue;
-
-      let changed = true;
-      while (changed) {
-        changed = false;
-        for (const task of pipelineTasks) {
-          if (
-            task.status !== TaskStatus.PENDING &&
-            task.status !== TaskStatus.PRIORITY
-          ) {
-            continue;
-          }
-          const deps = task.dependsOnTemplateIds || [];
-          const hit = deps.filter((depId) => failedOrBlockedIds.has(depId));
-          if (hit.length > 0) {
-            const now = new Date();
-            const message = getString("task-error-blocked-by-dependencies", {
-              args: { deps: hit.join(", ") },
-            });
-            task.status = TaskStatus.BLOCKED;
-            task.blockedByTemplateIds = hit;
-            task.error = message;
-            task.workflowStage = getString("task-queue-status-blocked");
-            task.stage = "blocked";
-            task.stageLabel = getString("task-queue-status-blocked");
-            task.stageDetail = message;
-            task.stageUpdatedAt = now;
-            task.completedAt = now;
-            if (task.templateId) {
-              failedOrBlockedIds.add(task.templateId);
-            }
-            newlyBlocked.push(task);
-            changed = true;
-          }
-        }
-      }
-    }
-
-    return newlyBlocked;
-  }
-
-  /**
-   * 当流水线中失败的前置任务被重试时，重新计算并解除下游 BLOCKED 任务的阻断状态。
-   */
-  private unblockPipelineDependents(
-    pipelineRunId: string,
-    itemId: number,
-  ): TaskItem[] {
-    const pipelineTasks = Array.from(this.tasks.values())
-      .filter((t) => t.pipelineRunId === pipelineRunId && t.itemId === itemId)
-      .sort((a, b) => (a.pipelineOrder ?? 0) - (b.pipelineOrder ?? 0));
-
-    const blockedTasks = pipelineTasks.filter(
-      (t) => t.status === TaskStatus.BLOCKED,
-    );
-    if (blockedTasks.length === 0) return [];
-
-    // 从当前仍处于 FAILED 状态的任务出发，计算仍被真正阻断的集合
-    const stillBlockedIds = new Set<string>();
-    for (const t of pipelineTasks) {
-      if (t.status === TaskStatus.FAILED && t.templateId) {
-        stillBlockedIds.add(t.templateId);
-      }
-    }
-
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const t of blockedTasks) {
-        if (!t.templateId || stillBlockedIds.has(t.templateId)) continue;
-        const deps = t.dependsOnTemplateIds || [];
-        if (deps.some((depId) => stillBlockedIds.has(depId))) {
-          stillBlockedIds.add(t.templateId);
-          changed = true;
-        }
-      }
-    }
-
-    const unblocked: TaskItem[] = [];
-    const now = new Date();
-    for (const t of blockedTasks) {
-      const deps = t.dependsOnTemplateIds || [];
-      const remainingBlockers = deps.filter((depId) =>
-        stillBlockedIds.has(depId),
-      );
-      if (remainingBlockers.length > 0) {
-        t.blockedByTemplateIds = remainingBlockers;
-        continue;
-      }
-      t.status = TaskStatus.PENDING;
-      t.progress = 0;
-      t.blockedByTemplateIds = undefined;
-      t.error = undefined;
-      t.errorDetails = undefined;
-      t.completedAt = undefined;
-      t.duration = undefined;
-      t.workflowStage = getString("task-stage-waiting-template", {
-        args: { name: t.templateName || t.templateId || "" },
-      });
-      t.stage = undefined;
-      t.stageLabel = undefined;
-      t.stageDetail = undefined;
-      t.stageUpdatedAt = now;
-      unblocked.push(t);
-    }
-
-    return unblocked;
   }
 
   private notifyBlockedTasks(blockedTasks: TaskItem[]): void {
@@ -1418,7 +1264,11 @@ export class TaskQueueManager {
     this.abortingTasks.delete(taskId);
 
     const unblockedTasks = task.pipelineRunId
-      ? this.unblockPipelineDependents(task.pipelineRunId, task.itemId)
+      ? unblockPipelineDependents(
+          this.tasks.values(),
+          task.pipelineRunId,
+          task.itemId,
+        )
       : [];
 
     await this.saveToStorage();
@@ -1659,85 +1509,27 @@ export class TaskQueueManager {
 
     try {
       // 先推进已失败/被阻断前置依赖的阻断传播
-      const preBlocked = this.propagatePipelineBlocking();
+      const preBlocked = propagatePipelineBlocking(this.tasks.values());
       if (preBlocked.length > 0) {
         await this.saveToStorage();
         this.notifyBlockedTasks(preBlocked);
       }
 
-      const processingItemIds = new Set<number>();
-      for (const task of this.tasks.values()) {
-        if (task.status === TaskStatus.PROCESSING) {
-          processingItemIds.add(task.itemId);
-        }
-      }
-      for (const processingId of this.processingTasks) {
-        const task = this.tasks.get(processingId);
-        if (task) processingItemIds.add(task.itemId);
-      }
-
-      // 获取待处理任务（按优先级、pipelineOrder、同纯元数据模板聚合、创建时间排序）
-      const preferredMetaTemplateId =
-        getPref("enablePromptCacheOptimization") === true &&
-        this.lastCompletedStandaloneMeta
-          ? this.lastCompletedStandaloneMeta.templateId
-          : undefined;
-      const pendingTasks = this.getAllTasks()
-        .filter(
-          (task) =>
-            (task.status === TaskStatus.PRIORITY ||
-              task.status === TaskStatus.PENDING) &&
-            this.isTaskPipelineEligible(task),
-        )
-        .sort((a, b) => {
-          if (
-            a.status === TaskStatus.PRIORITY &&
-            b.status !== TaskStatus.PRIORITY
-          ) {
-            return -1;
-          }
-          if (
-            a.status !== TaskStatus.PRIORITY &&
-            b.status === TaskStatus.PRIORITY
-          ) {
-            return 1;
-          }
-          if (
-            a.pipelineRunId &&
-            a.pipelineRunId === b.pipelineRunId &&
-            a.itemId === b.itemId
-          ) {
-            const orderDiff = (a.pipelineOrder ?? 0) - (b.pipelineOrder ?? 0);
-            if (orderDiff !== 0) return orderDiff;
-          }
-          if (preferredMetaTemplateId) {
-            const aMatch =
-              a.templateId === preferredMetaTemplateId &&
-              this.isStandalonePureMetadataTask(a);
-            const bMatch =
-              b.templateId === preferredMetaTemplateId &&
-              this.isStandalonePureMetadataTask(b);
-            if (aMatch !== bMatch) return aMatch ? -1 : 1;
-          }
-          return a.createdAt.getTime() - b.createdAt.getTime();
-        });
-
-      if (pendingTasks.length === 0) {
+      const {
+        tasksToExecute,
+        pendingCount,
+        progressedPipelineIds: selectedPipelineIds,
+      } = selectTaskBatch(
+        this.tasks,
+        this.processingTasks,
+        this.batchSize,
+        this.lastCompletedStandaloneMeta,
+        (task) => this.isStandalonePureMetadataTask(task),
+      );
+      for (const id of selectedPipelineIds) progressedPipelineIds.add(id);
+      if (pendingCount === 0) {
         logTaskQueue("没有待处理的任务");
         return;
-      }
-
-      // 选取本批次要执行的任务：同一 itemId 最多 1 个，跨条目并发上限 batchSize
-      const tasksToExecute: TaskItem[] = [];
-      const selectedItemIds = new Set<number>(processingItemIds);
-      for (const candidate of pendingTasks) {
-        if (tasksToExecute.length >= this.batchSize) break;
-        if (selectedItemIds.has(candidate.itemId)) continue;
-        selectedItemIds.add(candidate.itemId);
-        tasksToExecute.push(candidate);
-        if (candidate.pipelineRunId) {
-          progressedPipelineIds.add(candidate.pipelineRunId);
-        }
       }
 
       if (tasksToExecute.length === 0) {
@@ -1829,7 +1621,7 @@ export class TaskQueueManager {
             (task) =>
               (task.status === TaskStatus.PRIORITY ||
                 task.status === TaskStatus.PENDING) &&
-              this.isTaskPipelineEligible(task) &&
+              isTaskPipelineEligible(task, this.tasks.values()) &&
               !this.isItemProcessing(task.itemId),
           );
         if (
@@ -1871,7 +1663,8 @@ export class TaskQueueManager {
 
     // 执行前检查串联前置依赖是否已失败/阻断
     if (task.pipelineRunId) {
-      const blockedList = this.propagatePipelineBlocking(
+      const blockedList = propagatePipelineBlocking(
+        this.tasks.values(),
         task.pipelineRunId,
         task.itemId,
       );
@@ -2115,8 +1908,8 @@ export class TaskQueueManager {
         : "";
       task.error = isTaskAborted
         ? customCancelMessage || getString("provider-error-aborted")
-        : this.getTaskErrorMessage(error);
-      const suppressTaskRetry = this.shouldSuppressTaskRetry(error, task);
+        : getTaskErrorMessage(error);
+      const suppressTaskRetry = shouldSuppressTaskRetry(error, task);
 
       // 无 PDF 附件错误直接标记失败，不重试（用户需要手动添加 PDF）
       const isNoPdfError = task.error === getNoPdfErrorMessage();
@@ -2126,14 +1919,14 @@ export class TaskQueueManager {
           getString("task-error-template-not-found", {
             args: { templateId: task.templateId || "" },
           });
-      if (
+      const retryDecision = applyRetryPolicy(
+        task,
         isTaskAborted ||
-        isNoPdfError ||
-        isTemplateNotFound ||
-        suppressTaskRetry
-      ) {
-        task.status = TaskStatus.FAILED;
-        task.completedAt = new Date();
+          isNoPdfError ||
+          isTemplateNotFound ||
+          suppressTaskRetry,
+      );
+      if (retryDecision === "suppressed") {
         logTaskQueue(
           isTaskAborted
             ? `任务已终止: ${task.title}`
@@ -2141,22 +1934,12 @@ export class TaskQueueManager {
               ? `任务失败（无 PDF 附件）: ${task.title}`
               : `任务失败（错误不适合自动重试）: ${task.title}`,
         );
+      } else if (retryDecision === "retry") {
+        logTaskQueue(
+          `任务失败,将重试 (${task.retryCount}/${task.maxRetries}): ${task.title}`,
+        );
       } else {
-        task.retryCount++;
-        // 检查是否需要重试
-        if (task.retryCount < task.maxRetries) {
-          // 重置为待处理状态,等待重试
-          task.status = TaskStatus.PENDING;
-          task.progress = 0;
-          logTaskQueue(
-            `任务失败,将重试 (${task.retryCount}/${task.maxRetries}): ${task.title}`,
-          );
-        } else {
-          // 超过最大重试次数,标记为失败
-          task.status = TaskStatus.FAILED;
-          task.completedAt = new Date();
-          logTaskQueue(`任务最终失败: ${task.title} - ${task.error}`);
-        }
+        logTaskQueue(`任务最终失败: ${task.title} - ${task.error}`);
       }
 
       task.workflowStage = isTaskAborted
@@ -2186,8 +1969,12 @@ export class TaskQueueManager {
       );
       this.notifyComplete(taskId, false, task.error);
 
-      if (task.status === TaskStatus.FAILED && task.pipelineRunId) {
-        const newlyBlocked = this.propagatePipelineBlocking(
+      if (
+        (task as TaskItem).status === TaskStatus.FAILED &&
+        task.pipelineRunId
+      ) {
+        const newlyBlocked = propagatePipelineBlocking(
+          this.tasks.values(),
           task.pipelineRunId,
           task.itemId,
         );
@@ -2205,76 +1992,6 @@ export class TaskQueueManager {
       this.cleanupPipelineContext(task.itemId, task.pipelineRunId);
       await this.saveToStorage();
     }
-  }
-
-  private getTaskErrorMessage(error: unknown): string {
-    const withDetails = error as
-      | {
-          details?: { errorMessage?: string };
-          message?: string;
-        }
-      | undefined;
-    return (
-      withDetails?.details?.errorMessage ||
-      withDetails?.message ||
-      String(error || getString("common-unknown-error"))
-    );
-  }
-
-  private shouldSuppressTaskRetry(error: unknown, task?: TaskItem): boolean {
-    if (PDFTextExtractionError.find(error)) return true;
-    const value = error as
-      | {
-          name?: string;
-          suppressTaskRetry?: boolean;
-        }
-      | undefined;
-    return (
-      value?.suppressTaskRetry === true ||
-      value?.name === "LLMApiCallError" ||
-      value?.name === "LLMApiExhaustedError" ||
-      this.isLikelyApiFailure(error, task)
-    );
-  }
-
-  private isLikelyApiFailure(error: unknown, task?: TaskItem): boolean {
-    if (PDFTextExtractionError.find(error)) return false;
-    const message = this.getTaskErrorMessage(error);
-    const stack =
-      typeof (error as { stack?: unknown })?.stack === "string"
-        ? String((error as { stack?: string }).stack)
-        : "";
-    const text = `${message}\n${stack}`.toLowerCase();
-
-    if (
-      /\bhttp\s*(4\d\d|5\d\d)\b/.test(text) ||
-      /\b(400|401|403|404|408|409|429|500|502|503|504)\b/.test(text)
-    ) {
-      return true;
-    }
-
-    if (
-      text.includes("api") ||
-      text.includes("responses") ||
-      text.includes("chat/completions") ||
-      text.includes("openai") ||
-      text.includes("gemini") ||
-      text.includes("anthropic") ||
-      text.includes("openrouter") ||
-      text.includes("volcano") ||
-      text.includes("networkerror") ||
-      text.includes("timeout") ||
-      text.includes("xhr") ||
-      text.includes("fetch") ||
-      text.includes("request failed") ||
-      text.includes(getString("task-api-failure-keyword-request-failed")) ||
-      text.includes(getString("task-api-failure-keyword-connection-failed")) ||
-      text.includes(getString("task-api-failure-keyword-timeout"))
-    ) {
-      return true;
-    }
-
-    return (task?.progress || 0) >= 40;
   }
 
   private buildTaskErrorDetails(
@@ -2318,9 +2035,9 @@ export class TaskQueueManager {
       `platform: ${runtime.platform || unknownValue}`,
       `userAgent: ${runtime.userAgent || unknownValue}`,
       `errorName: ${errorInfo?.name || unknownValue}`,
-      `errorMessage: ${this.getTaskErrorMessage(error)}`,
-      `suppressTaskRetry: ${this.shouldSuppressTaskRetry(error, task)}`,
-      `likelyApiFailure: ${this.isLikelyApiFailure(error, task)}`,
+      `errorMessage: ${getTaskErrorMessage(error)}`,
+      `suppressTaskRetry: ${shouldSuppressTaskRetry(error, task)}`,
+      `likelyApiFailure: ${isLikelyApiFailure(error, task)}`,
     ];
 
     if (errorInfo?.attempts !== undefined) {
@@ -2515,60 +2232,7 @@ export class TaskQueueManager {
    * @param resetProcessingTasks 是否将处理中任务重置为待处理
    */
   private loadFromStorage(resetProcessingTasks: boolean): void {
-    try {
-      const stored = getPref("taskQueue");
-      if (!stored) {
-        return;
-      }
-
-      const data = JSON.parse(stored);
-      const snapshotAt =
-        typeof data?.savedAt === "string" ? data.savedAt : undefined;
-
-      // 快照未变化时无需重复覆盖内存状态
-      if (
-        snapshotAt &&
-        this.lastLoadedSnapshotAt &&
-        snapshotAt === this.lastLoadedSnapshotAt
-      ) {
-        return;
-      }
-
-      // 只恢复当前模板任务格式。
-      this.tasks.clear();
-      for (const taskData of data.tasks || []) {
-        if (taskData?.taskType !== "template" || !taskData?.templateId) {
-          continue;
-        }
-        const task: TaskItem = {
-          ...taskData,
-          taskType: "template",
-          createdAt: new Date(taskData.createdAt),
-          startedAt: taskData.startedAt
-            ? new Date(taskData.startedAt)
-            : undefined,
-          completedAt: taskData.completedAt
-            ? new Date(taskData.completedAt)
-            : undefined,
-          stageUpdatedAt: taskData.stageUpdatedAt
-            ? new Date(taskData.stageUpdatedAt)
-            : undefined,
-        };
-
-        if (resetProcessingTasks && task.status === TaskStatus.PROCESSING) {
-          task.status = TaskStatus.PENDING;
-          task.progress = 0;
-        }
-
-        this.tasks.set(task.id, task);
-      }
-
-      this.lastLoadedSnapshotAt = snapshotAt || null;
-
-      logTaskQueue(`从存储加载 ${this.tasks.size} 个任务`);
-    } catch (error) {
-      logTaskQueue(`加载任务队列失败: ${error}`);
-    }
+    this.storage.load(this.tasks, resetProcessingTasks);
   }
 
   /**
@@ -2587,19 +2251,7 @@ export class TaskQueueManager {
    * 保存任务队列到 localStorage
    */
   private async saveToStorage(): Promise<void> {
-    if (this.isShutDown) return;
-    try {
-      const savedAt = new Date().toISOString();
-      const data = {
-        tasks: Array.from(this.tasks.values()),
-        savedAt,
-      };
-
-      setPref("taskQueue", JSON.stringify(data));
-      this.lastLoadedSnapshotAt = savedAt;
-    } catch (error) {
-      logTaskQueue(`保存任务队列失败: ${error}`);
-    }
+    if (!this.isShutDown) await this.storage.save(this.tasks);
   }
 
   /**
