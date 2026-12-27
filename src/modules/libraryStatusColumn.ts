@@ -1,6 +1,7 @@
 import { config } from "../../package.json";
 import { getString } from "../utils/locale";
 import {
+  TEMPLATE_NOTE_TAG_PREFIX,
   getTemplateIdsFromNoteTags,
   hasNoteTag,
   isTemplateNote,
@@ -17,6 +18,12 @@ import {
   evaluateSkipRulesPure,
   extractNoteTitle,
 } from "./templates/skipRuleEngine";
+import { readItemCitationKey } from "./templates/templateContext";
+import {
+  checkTemplateMarkdownArtifactsExist,
+  hasOnlyAttachmentWriteMarkdownActions,
+  hasTemplateMarkdownAttachmentsSync,
+} from "./templates/templateMarkdownWriter";
 import {
   buildEmptyContextSnapshot,
   formatIsoDate,
@@ -25,6 +32,7 @@ import {
 import { TemplateStore } from "./templates/templateStore";
 import {
   getTemplateNoteTag,
+  templateHasWriteMarkdownAction,
   templateHasWriteNoteAction,
   type ProcessingTemplate,
   type SkipCondition,
@@ -108,6 +116,35 @@ const DEFAULT_REFRESH_DELAY_MS = 1500;
 const pendingRefreshItemIDs = new Set<number>();
 let forceRefreshAll = false;
 const templateArtifactCache = new Map<string, boolean>();
+const templateArtifactCacheTimestamps = new Map<string, number>();
+const inFlightMarkdownChecks = new Set<string>();
+const MARKDOWN_CACHE_REVALIDATE_MS = 5000;
+
+function scheduleMarkdownArtifactCheck(
+  cacheKey: string,
+  itemId: number,
+  template: ProcessingTemplate,
+  item: Zotero.Item,
+  templateContext: TemplateContextSnapshot,
+): void {
+  if (inFlightMarkdownChecks.has(cacheKey)) return;
+  inFlightMarkdownChecks.add(cacheKey);
+  void checkTemplateMarkdownArtifactsExist(template, item, templateContext)
+    .then((exists) => {
+      const prev = templateArtifactCache.get(cacheKey);
+      templateArtifactCache.set(cacheKey, exists);
+      templateArtifactCacheTimestamps.set(cacheKey, Date.now());
+      if (prev !== exists) {
+        scheduleItemRefresh(itemId);
+      }
+    })
+    .catch(() => {
+      // ignore async check errors
+    })
+    .finally(() => {
+      inFlightMarkdownChecks.delete(cacheKey);
+    });
+}
 
 function logLibraryStatusColumn(...args: Parameters<ZToolkit["log"]>): void {
   try {
@@ -240,10 +277,11 @@ export function resolveTemplateStatusFromTasks(
     };
   }
 
-  // 对纯标签/合集类（无 writeNote 动作）的模板，若最近任务已完成则视为已完成
+  // 对纯标签/合集类（无 writeNote / writeMarkdown 动作）的模板，若最近任务已完成则视为已完成
   if (
     latestTerminal?.status === TaskStatus.COMPLETED &&
-    !templateHasWriteNoteAction(template)
+    !templateHasWriteNoteAction(template) &&
+    !templateHasWriteMarkdownAction(template)
   ) {
     return {
       status: "completed",
@@ -841,9 +879,41 @@ function buildSyncTemplateContext(
   );
   snapshot.title = readItemFieldValue(item, "standardField", "title");
   snapshot.shortTitle = readItemFieldValue(item, "standardField", "shortTitle");
+  snapshot.citationKey = readItemCitationKey(item);
   const dateField = readItemFieldValue(item, "standardField", "date");
   const yearMatch = dateField.match(/\b(1[5-9]\d{2}|20\d{2}|21\d{2})\b/);
   snapshot.year = yearMatch ? yearMatch[1] : "";
+  try {
+    const creators = (item.getCreators?.() || []) as Array<{
+      creatorType?: string;
+      firstName?: string;
+      lastName?: string;
+      name?: string;
+    }>;
+    const authorNames = creators
+      .filter((c) => !c.creatorType || c.creatorType === "author")
+      .map(
+        (c) =>
+          c.name?.trim() ||
+          [c.firstName?.trim(), c.lastName?.trim()].filter(Boolean).join(" "),
+      )
+      .filter(Boolean);
+    const list = authorNames.length
+      ? authorNames
+      : creators
+          .map(
+            (c) =>
+              c.name?.trim() ||
+              [c.firstName?.trim(), c.lastName?.trim()]
+                .filter(Boolean)
+                .join(" "),
+          )
+          .filter(Boolean);
+    snapshot.authors = list.join(", ");
+    snapshot.firstAuthor = list[0] || "";
+  } catch {
+    // ignore
+  }
   return snapshot;
 }
 
@@ -879,6 +949,22 @@ function hasTemplateArtifactSync(
   const cacheKey = getCacheKey(itemId, template.id);
   const cached = templateArtifactCache.get(cacheKey);
   if (cached !== undefined) {
+    if (
+      templateHasWriteMarkdownAction(template) &&
+      !hasOnlyAttachmentWriteMarkdownActions(template)
+    ) {
+      const lastChecked = templateArtifactCacheTimestamps.get(cacheKey) || 0;
+      if (Date.now() - lastChecked > MARKDOWN_CACHE_REVALIDATE_MS) {
+        const templateContext = buildSyncTemplateContext(item, template);
+        scheduleMarkdownArtifactCheck(
+          cacheKey,
+          itemId,
+          template,
+          item,
+          templateContext,
+        );
+      }
+    }
     return cached;
   }
 
@@ -945,6 +1031,14 @@ function hasTemplateArtifactSync(
         ? listLibraryCollections(item.libraryID)
         : [];
 
+      const hasMarkdownCond = activeConditions.some(
+        (c) => c.type === "markdownExists",
+      );
+      const syncMarkdownArtifactsExist =
+        hasMarkdownCond && hasOnlyAttachmentWriteMarkdownActions(template)
+          ? hasTemplateMarkdownAttachmentsSync(template, item, templateContext)
+          : undefined;
+
       const skipResult = evaluateSkipRulesPure(template.skipRules, {
         fields,
         extra,
@@ -953,6 +1047,9 @@ function hasTemplateArtifactSync(
         collectionIds,
         collectionNodes,
         templateContext,
+        ...(syncMarkdownArtifactsExist !== undefined
+          ? { markdownArtifactsExist: syncMarkdownArtifactsExist }
+          : {}),
       });
       if (skipResult.shouldSkip) {
         templateArtifactCache.set(cacheKey, true);
@@ -961,7 +1058,31 @@ function hasTemplateArtifactSync(
     }
   }
 
-  // 2. 产物存在判定（针对 writeNote 类模板：命中模板标签或渲染标题）
+  // 2. 产物存在判定（针对 writeMarkdown 类模板）
+  if (templateHasWriteMarkdownAction(template)) {
+    if (hasOnlyAttachmentWriteMarkdownActions(template)) {
+      const matched = hasTemplateMarkdownAttachmentsSync(
+        template,
+        item,
+        templateContext,
+      );
+      templateArtifactCache.set(cacheKey, matched);
+      return matched;
+    }
+
+    scheduleMarkdownArtifactCheck(
+      cacheKey,
+      itemId,
+      template,
+      item,
+      templateContext,
+    );
+    templateArtifactCache.set(cacheKey, false);
+    templateArtifactCacheTimestamps.set(cacheKey, Date.now());
+    return false;
+  }
+
+  // 3. 产物存在判定（针对 writeNote 类模板：命中模板标签或渲染标题）
   const writeNoteActions = [
     ...template.finalActions.filter((a) => a.type === "writeNote"),
     ...template.steps.flatMap((s) =>
@@ -1125,7 +1246,9 @@ async function refreshItemsAndParents(
   }
 }
 
-function shouldRefreshParentForChildItem(item: Zotero.Item | false): boolean {
+export function shouldRefreshParentForChildItem(
+  item: Zotero.Item | false,
+): boolean {
   if (!item) {
     return true;
   }
@@ -1137,6 +1260,32 @@ function shouldRefreshParentForChildItem(item: Zotero.Item | false): boolean {
       (item as { getNote?: () => string }).getNote?.() || "",
     );
     return isAiStatusTrackedNote(tags, noteHtml);
+  }
+
+  if (item.isAttachment?.()) {
+    const fileName = String(
+      (item as { attachmentFilename?: unknown }).attachmentFilename ?? "",
+    ).trim();
+    const title = String(item.getField?.("title") ?? "").trim();
+    const contentType = String(
+      (item as { attachmentContentType?: unknown }).attachmentContentType ?? "",
+    )
+      .trim()
+      .toLowerCase();
+    if (
+      /\.md$/i.test(fileName) ||
+      /\.md$/i.test(title) ||
+      contentType === "text/markdown"
+    ) {
+      return true;
+    }
+    const tags = ((item as { getTags?: () => NoteTag[] }).getTags?.() ||
+      []) as NoteTag[];
+    return tags.some((entry) =>
+      String(entry?.tag || "")
+        .trim()
+        .startsWith(TEMPLATE_NOTE_TAG_PREFIX),
+    );
   }
 
   return false;

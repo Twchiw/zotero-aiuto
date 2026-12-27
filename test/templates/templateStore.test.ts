@@ -13,6 +13,7 @@ import {
   exportTemplateJson,
   importTemplatesFromJson,
   TemplateStore,
+  validateProcessingTemplate,
 } from "../../src/modules/templates/templateStore";
 import { getString } from "../../src/utils/locale";
 import { getPref, setPref } from "../../src/utils/prefs";
@@ -966,5 +967,67 @@ describe("templateStore & builtinTemplates", function () {
     )[0];
     expect(invalidMode.systemPromptMode).to.equal(undefined);
     expect(invalidMode.systemPrompt).to.equal(undefined);
+  });
+
+  it("normalizes and validates writeMarkdown actions and markdownExists skip condition", function () {
+    const imported = importTemplatesFromJson(
+      JSON.stringify({
+        id: "tpl-md-store",
+        name: "MD Export",
+        enabled: true,
+        skipRules: {
+          enabled: true,
+          logic: "OR",
+          conditions: [{ type: "markdownExists", enabled: true }],
+        },
+        steps: [
+          {
+            id: "s1",
+            name: "Step 1",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "Summarize {{title}}",
+          },
+        ],
+        finalActions: [
+          {
+            type: "writeMarkdown",
+            destination: "localFolder",
+            folderPath: "/tmp/md",
+            fileNameTemplate: "{{citationKey}} - {{title}}.md",
+            writeMode: "append",
+            contentSource: "merged",
+          },
+        ],
+      }),
+    )[0];
+
+    expect(imported.skipRules.conditions).to.deep.equal([
+      { type: "markdownExists", enabled: true },
+    ]);
+    expect(imported.finalActions[0]).to.deep.equal({
+      type: "writeMarkdown",
+      destination: "localFolder",
+      folderPath: "/tmp/md",
+      fileNameTemplate: "{{citationKey}} - {{title}}.md",
+      writeMode: "append",
+      contentSource: "merged",
+    });
+    expect(validateProcessingTemplate(imported)).to.deep.equal([]);
+
+    const missingFolderErrors = validateProcessingTemplate({
+      ...imported,
+      finalActions: [
+        {
+          type: "writeMarkdown",
+          destination: "localFolder",
+          folderPath: "",
+          fileNameTemplate: "",
+          writeMode: "overwrite",
+          contentSource: "merged",
+        },
+      ],
+    });
+    expect(missingFolderErrors).to.have.lengthOf(2);
   });
 });

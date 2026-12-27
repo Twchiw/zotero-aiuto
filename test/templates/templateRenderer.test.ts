@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { buildTemplateContextSnapshot } from "../../src/modules/templates/templateContext";
 import {
   assembleMergedOutput,
   buildChapterSectionTitle,
@@ -643,5 +644,63 @@ describe("templateRenderer", function () {
     expect(Array.from(result.updatedLargeVars)).to.deep.equal([
       "existingNotes",
     ]);
+  });
+
+  it("renders {{citationKey}} from context snapshot", function () {
+    const context = {
+      ...buildEmptyContextSnapshot("tpl-ck", "CK", "2026-12-27"),
+      citationKey: "vaswani2017attention",
+      title: "Attention Is All You Need",
+    };
+    expect(
+      renderTemplateString("{{citationKey}} - {{title}}", context),
+    ).to.equal("vaswani2017attention - Attention Is All You Need");
+  });
+
+  it("populates firstAuthor and authors in snapshot even when metadataAndAbstract is false without leaking into ItemMetadata", async function () {
+    const item = {
+      id: 99,
+      getField: (name: string) => {
+        if (name === "title") return "Meta Design";
+        if (name === "date") return "2026";
+        return "";
+      },
+      getCreators: () => [
+        { firstName: "Qingyu", lastName: "Duan", creatorType: "author" },
+      ],
+      getTags: () => [],
+      getNotes: () => [],
+      getAttachments: () => [],
+    } as unknown as Zotero.Item;
+
+    const template = {
+      id: "tpl-no-meta",
+      name: "No Meta",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: false,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR" as const, conditions: [] },
+      steps: [],
+      finalActions: [],
+    };
+
+    const snapshot = await buildTemplateContextSnapshot(template, item, {
+      date: "2026-12-27",
+    });
+    expect(snapshot.firstAuthor).to.equal("Qingyu Duan");
+    expect(snapshot.authors).to.equal("Qingyu Duan");
+    expect(
+      renderTemplateString("{{firstAuthor}} - {{title}}", snapshot),
+    ).to.equal("Qingyu Duan - Meta Design");
+    expect(buildItemMetadataBlock(snapshot, template.inputs).block).to.equal(
+      "",
+    );
   });
 });

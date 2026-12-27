@@ -16,6 +16,8 @@ export type FieldTargetType = "standardField" | "extraKey";
 export type FieldWriteMode = "overwrite" | "append";
 export type WriteFieldActionMode = "text" | "json";
 export type NoteWriteMode = "overwrite" | "append" | "createNew";
+export type MarkdownSaveDestination = "localFolder" | "attachment";
+export type MarkdownWriteMode = "overwrite" | "append" | "createNew";
 export type ActionContentSource = "merged" | "step";
 export type ChapterContextPolicy = "full_history" | "none";
 export type TemplateSystemPromptMode = "inherit" | "append" | "override";
@@ -76,6 +78,10 @@ export type SkipCondition =
       /** 或位于指定基准父合集子树下时命中 */
       rootCollectionId?: number;
       enabled: boolean;
+    }
+  | {
+      type: "markdownExists";
+      enabled: boolean;
     };
 
 export interface TemplateSkipRules {
@@ -106,6 +112,17 @@ export interface WriteNoteAction {
   contentSource: ActionContentSource;
   stepId?: string;
   enableSlotResume?: boolean;
+}
+
+export interface WriteMarkdownAction {
+  type: "writeMarkdown";
+  destination: MarkdownSaveDestination;
+  folderPath?: string;
+  fileNameTemplate: string;
+  attachmentTags?: string[];
+  writeMode: MarkdownWriteMode;
+  contentSource: ActionContentSource;
+  stepId?: string;
 }
 
 export interface WriteFieldMapping {
@@ -148,7 +165,11 @@ export interface AssignCollectionsAction {
 }
 
 export type TemplateAction =
-  WriteNoteAction | WriteFieldAction | AddTagsAction | AssignCollectionsAction;
+  | WriteNoteAction
+  | WriteMarkdownAction
+  | WriteFieldAction
+  | AddTagsAction
+  | AssignCollectionsAction;
 
 export interface TemplateStep {
   id: string;
@@ -215,6 +236,7 @@ export interface TemplateContextSnapshot {
   date: string;
   title: string;
   shortTitle: string;
+  citationKey: string;
   authors: string;
   firstAuthor: string;
   year: string;
@@ -251,6 +273,7 @@ export interface SkipEvaluationContext {
   collectionIds: number[];
   collectionNodes: CollectionNode[];
   templateContext: TemplateContextSnapshot;
+  markdownArtifactsExist?: boolean;
 }
 
 export interface SkipEvaluationResult {
@@ -439,5 +462,16 @@ export function templateHasWriteNoteAction(
   }
   return template.steps.some((step) =>
     (step.actions || []).some((action) => action.type === "writeNote"),
+  );
+}
+
+export function templateHasWriteMarkdownAction(
+  template: Pick<ProcessingTemplate, "steps" | "finalActions">,
+): boolean {
+  if (template.finalActions.some((action) => action.type === "writeMarkdown")) {
+    return true;
+  }
+  return template.steps.some((step) =>
+    (step.actions || []).some((action) => action.type === "writeMarkdown"),
   );
 }

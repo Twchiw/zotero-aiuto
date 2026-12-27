@@ -30,6 +30,7 @@ import {
   type TemplateCompletionTask,
 } from "../templates/templateCompletion";
 import {
+  templateHasWriteMarkdownAction,
   templateHasWriteNoteAction,
   type ProcessingTemplate,
 } from "../templates/types";
@@ -810,7 +811,8 @@ export class LibraryScannerView extends BaseView {
     for (const template of activeTemplates) {
       if (
         completedTaskTemplateIds.has(template.id) &&
-        !templateHasWriteNoteAction(template)
+        !templateHasWriteNoteAction(template) &&
+        !templateHasWriteMarkdownAction(template)
       ) {
         completedIds.add(template.id);
       }

@@ -157,6 +157,12 @@ function normalizeSkipCondition(raw: unknown): SkipCondition | null {
         enabled,
       };
     }
+    case "markdownExists": {
+      return {
+        type: "markdownExists",
+        enabled,
+      };
+    }
     default:
       return null;
   }
@@ -199,6 +205,31 @@ function normalizeAction(raw: unknown): TemplateAction | null {
           : {}),
         ...(typeof raw.enableSlotResume === "boolean"
           ? { enableSlotResume: raw.enableSlotResume }
+          : {}),
+      };
+    }
+    case "writeMarkdown": {
+      const destination =
+        raw.destination === "attachment" ? "attachment" : "localFolder";
+      const writeMode =
+        raw.writeMode === "append" || raw.writeMode === "createNew"
+          ? raw.writeMode
+          : "overwrite";
+      const contentSource = raw.contentSource === "step" ? "step" : "merged";
+      const attachmentTags = normalizeStringArray(raw.attachmentTags);
+      const folderPath =
+        typeof raw.folderPath === "string" ? raw.folderPath.trim() : "";
+      return {
+        type: "writeMarkdown",
+        destination,
+        ...(folderPath ? { folderPath } : {}),
+        fileNameTemplate:
+          typeof raw.fileNameTemplate === "string" ? raw.fileNameTemplate : "",
+        ...(attachmentTags.length ? { attachmentTags } : {}),
+        writeMode,
+        contentSource,
+        ...(typeof raw.stepId === "string" && raw.stepId.trim()
+          ? { stepId: raw.stepId.trim() }
           : {}),
       };
     }
@@ -404,6 +435,24 @@ export function validateProcessingTemplate(
             `invalid skip rule regex "${condition.pattern}": ${error instanceof Error ? error.message : String(error)}`,
           );
         }
+      }
+    }
+  }
+  const allActions: TemplateAction[] = [
+    ...(Array.isArray(template.finalActions) ? template.finalActions : []),
+    ...(Array.isArray(template.steps)
+      ? template.steps.flatMap((step) => step.actions || [])
+      : []),
+  ];
+  for (const action of allActions) {
+    if (action.type === "writeMarkdown") {
+      if (!action.fileNameTemplate?.trim()) {
+        errors.push("writeMarkdown fileNameTemplate is required");
+      }
+      if (action.destination === "localFolder" && !action.folderPath?.trim()) {
+        errors.push(
+          "writeMarkdown folderPath is required for localFolder destination",
+        );
       }
     }
   }

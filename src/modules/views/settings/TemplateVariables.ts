@@ -77,6 +77,8 @@ export function resolveVariableTooltip(
       return getString("settings-templates-v2-var-tip-title");
     case "shortTitle":
       return getString("settings-templates-v2-var-tip-short-title");
+    case "citationKey":
+      return getString("settings-templates-v2-var-tip-citation-key");
     case "authors":
       return getString("settings-templates-v2-var-tip-authors");
     case "firstAuthor":

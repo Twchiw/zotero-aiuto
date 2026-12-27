@@ -30,6 +30,17 @@ import {
 } from "./TemplateEditorControls";
 
 const NOTE_TITLE_TEMPLATE_CHIPS: string[] = [
+  "{{citationKey}}",
+  "{{title}}",
+  "{{shortTitle}}",
+  "{{firstAuthor}}",
+  "{{year}}",
+  "{{date}}",
+  "{{templateName}}",
+];
+
+const MARKDOWN_FILE_TEMPLATE_CHIPS: string[] = [
+  "{{citationKey}}",
   "{{title}}",
   "{{shortTitle}}",
   "{{firstAuthor}}",
@@ -40,6 +51,8 @@ const NOTE_TITLE_TEMPLATE_CHIPS: string[] = [
 
 export class TemplateOutputState {
   expandedActionMoreKeys = new Set<string>();
+  markdownFolderErrorEls = new Map<number, HTMLElement>();
+  markdownFileNameErrorEls = new Map<number, HTMLElement>();
 }
 
 interface OutputContext extends TemplateEditorContext {
@@ -247,6 +260,323 @@ export function renderOutputCard(
 
         const srcSelect = createSelect(
           `act-note-src-final-${idx}`,
+          [
+            {
+              value: "merged",
+              label: getString("settings-templates-source-merged"),
+            },
+            {
+              value: "step",
+              label: getString("settings-templates-source-step"),
+            },
+          ],
+          action.contentSource,
+          (val) => {
+            action.contentSource = val === "step" ? "step" : "merged";
+            if (
+              action.contentSource === "step" &&
+              !action.stepId &&
+              stepOptions.length > 0
+            ) {
+              action.stepId = stepOptions[0].value;
+              stepSelect.setValue(action.stepId);
+            }
+            stepSelect.hidden = action.contentSource !== "step";
+            ctx.saveImmediately();
+          },
+          doc,
+        );
+
+        card.appendChild(
+          createHtmlElement(doc, "div", {
+            className: "ai-tpl-v2-action-subrow",
+            children: [
+              createHtmlElement(doc, "span", {
+                className: "ai-tpl-v2-action-subrow__label",
+                textContent: getString(
+                  "settings-templates-action-content-source",
+                ),
+              }),
+              createHtmlElement(doc, "div", {
+                className: "ai-tpl-v2-action-inline-left",
+                children: [srcSelect, stepSelect],
+              }),
+            ],
+          }),
+        );
+      }
+    } else if (action.type === "writeMarkdown") {
+      const cardHeader = createHtmlElement(doc, "div", {
+        className: "ai-tpl-v2-action-subrow",
+        children: [
+          createPill(
+            doc,
+            getString("settings-templates-v2-action-md-pill"),
+            "info",
+          ),
+          makeDeleteBtn(),
+        ],
+      });
+      card.appendChild(cardHeader);
+
+      const destSegment = createSegmentedControl({
+        options: [
+          {
+            value: "localFolder",
+            label: getString("settings-templates-v2-action-md-dest-local"),
+          },
+          {
+            value: "attachment",
+            label: getString("settings-templates-v2-action-md-dest-attachment"),
+          },
+        ],
+        value: action.destination,
+        doc: doc,
+        onChange: (val) => {
+          action.destination =
+            val === "attachment" ? "attachment" : "localFolder";
+          if (
+            action.destination === "attachment" &&
+            (!action.attachmentTags || action.attachmentTags.length === 0)
+          ) {
+            action.attachmentTags = [getTemplateNoteTag(draft.id)];
+          }
+          ctx.saveImmediately();
+          ctx.render();
+        },
+      });
+      card.appendChild(
+        createHtmlElement(doc, "div", {
+          className: "ai-tpl-v2-action-subrow",
+          children: [
+            createHtmlElement(doc, "span", {
+              className: "ai-tpl-v2-action-subrow__label",
+              textContent: getString(
+                "settings-templates-v2-action-md-dest-label",
+              ),
+            }),
+            destSegment.element,
+          ],
+        }),
+      );
+
+      if (action.destination === "localFolder") {
+        const folderInput = createInput(
+          `act-md-folder-final-${idx}`,
+          "text",
+          action.folderPath || "",
+          getString("settings-templates-v2-action-md-folder-placeholder"),
+          doc,
+        );
+        folderInput.addEventListener("input", () => {
+          action.folderPath = folderInput.value.trim();
+          ctx.scheduleDebouncedSave();
+        });
+
+        const folderErrorEl = createHtmlElement(doc, "div", {
+          className: "ai-tpl-v2-inline-error",
+          attributes: { role: "alert" },
+        });
+        folderErrorEl.hidden = true;
+        state.markdownFolderErrorEls.set(idx, folderErrorEl);
+
+        const pickFolderBtn = createButton({
+          label: getString("settings-templates-v2-action-md-folder-pick"),
+          variant: "secondary",
+          size: "sm",
+          doc: doc,
+          onClick: async () => {
+            try {
+              if (
+                typeof ChromeUtils !== "undefined" &&
+                typeof ChromeUtils.importESModule === "function"
+              ) {
+                const { FilePicker } = ChromeUtils.importESModule(
+                  "chrome://zotero/content/modules/filePicker.mjs",
+                );
+                const fp = new FilePicker();
+                const parentWin = doc.defaultView || Zotero.getMainWindow();
+                fp.init(
+                  parentWin,
+                  getString(
+                    "settings-templates-v2-action-md-folder-picker-title",
+                  ),
+                  fp.modeGetFolder,
+                );
+                const result = await fp.show();
+                if (result === fp.returnOK) {
+                  const picked =
+                    typeof fp.file === "string" ? fp.file : fp.file?.path;
+                  if (picked) {
+                    action.folderPath = picked;
+                    folderInput.value = picked;
+                    ctx.saveImmediately();
+                  }
+                }
+              }
+            } catch {
+              // ignore picker failure in headless/test environments
+            }
+          },
+        });
+
+        card.appendChild(
+          createHtmlElement(doc, "div", {
+            className: "ai-tpl-v2-action-subrow",
+            children: [
+              createHtmlElement(doc, "label", {
+                className: "ai-tpl-v2-action-subrow__label",
+                textContent: getString(
+                  "settings-templates-v2-action-md-folder-label",
+                ),
+                attributes: { for: folderInput.id },
+              }),
+              createHtmlElement(doc, "div", {
+                className: "ai-tpl-v2-action-inline-left",
+                children: [folderInput, pickFolderBtn],
+              }),
+            ],
+          }),
+        );
+        card.appendChild(folderErrorEl);
+      }
+
+      const fileInput = createInput(
+        `act-md-file-final-${idx}`,
+        "text",
+        action.fileNameTemplate || "",
+        getString(
+          action.destination === "localFolder"
+            ? "settings-templates-v2-action-md-file-placeholder-local"
+            : "settings-templates-v2-action-md-file-placeholder-attachment",
+        ),
+        doc,
+      );
+      fileInput.addEventListener("input", () => {
+        action.fileNameTemplate = fileInput.value;
+        ctx.scheduleDebouncedSave();
+      });
+
+      const fileErrorEl = createHtmlElement(doc, "div", {
+        className: "ai-tpl-v2-inline-error",
+        attributes: { role: "alert" },
+      });
+      fileErrorEl.hidden = true;
+      state.markdownFileNameErrorEls.set(idx, fileErrorEl);
+
+      const modeSelect = createSelect(
+        `act-md-mode-final-${idx}`,
+        [
+          {
+            value: "overwrite",
+            label: getString("settings-templates-v2-mode-overwrite"),
+          },
+          {
+            value: "append",
+            label: getString("settings-templates-v2-mode-append"),
+          },
+          {
+            value: "createNew",
+            label: getString("settings-templates-v2-mode-create-new"),
+          },
+        ],
+        action.writeMode,
+        (val) => {
+          action.writeMode =
+            val === "append" || val === "createNew" ? val : "overwrite";
+          ctx.saveImmediately();
+        },
+        doc,
+      );
+
+      card.appendChild(
+        createHtmlElement(doc, "div", {
+          className: "ai-tpl-v2-action-subrow",
+          children: [
+            createHtmlElement(doc, "label", {
+              className: "ai-tpl-v2-action-subrow__label",
+              textContent: getString(
+                "settings-templates-v2-action-md-file-label",
+              ),
+              attributes: { for: fileInput.id },
+            }),
+            createHtmlElement(doc, "div", {
+              className: "ai-tpl-v2-action-inline-left",
+              children: [fileInput, modeSelect],
+            }),
+          ],
+        }),
+      );
+      card.appendChild(fileErrorEl);
+
+      if (action.destination === "localFolder") {
+        card.appendChild(
+          createHtmlElement(doc, "div", {
+            className: "ai-tpl-v2-hint",
+            textContent: getString(
+              "settings-templates-v2-action-md-subdir-hint",
+            ),
+          }),
+        );
+      }
+
+      card.appendChild(
+        renderTitleTemplateVariableRow(
+          doc,
+          draft,
+          fileInput,
+          MARKDOWN_FILE_TEMPLATE_CHIPS,
+          (val) => {
+            action.fileNameTemplate = val;
+            ctx.saveImmediately();
+          },
+        ),
+      );
+
+      if (action.destination === "attachment") {
+        const tagsInput = createInput(
+          `act-md-tags-final-${idx}`,
+          "text",
+          (action.attachmentTags || [getTemplateNoteTag(draft.id)]).join(", "),
+          getString("settings-templates-v2-action-md-tags-placeholder"),
+          doc,
+        );
+        tagsInput.addEventListener("input", () => {
+          action.attachmentTags = parseCommaList(tagsInput.value);
+          ctx.scheduleDebouncedSave();
+        });
+        card.appendChild(
+          createHtmlElement(doc, "div", {
+            className: "ai-tpl-v2-action-subrow",
+            children: [
+              createHtmlElement(doc, "label", {
+                className: "ai-tpl-v2-action-subrow__label",
+                textContent: getString(
+                  "settings-templates-v2-action-md-tags-label",
+                ),
+                attributes: { for: tagsInput.id },
+              }),
+              tagsInput,
+            ],
+          }),
+        );
+      }
+
+      if (draft.steps.length > 1 || action.contentSource === "step") {
+        const stepSelect = createSelect(
+          `act-md-step-final-${idx}`,
+          buildStepSelectOptions(action.stepId, false),
+          action.stepId || stepOptions[0]?.value || "",
+          (val) => {
+            action.stepId = val;
+            ctx.saveImmediately();
+          },
+          doc,
+        );
+        stepSelect.hidden = action.contentSource !== "step";
+
+        const srcSelect = createSelect(
+          `act-md-src-final-${idx}`,
           [
             {
               value: "merged",
@@ -1030,6 +1360,38 @@ export function renderOutputCard(
           });
           ctx.saveImmediately();
           ctx.render();
+        },
+      }),
+      createButton({
+        label: getString("settings-templates-action-add-markdown"),
+        variant: "secondary",
+        size: "sm",
+        doc: doc,
+        onClick: () => {
+          draft.finalActions.push({
+            type: "writeMarkdown",
+            destination: "localFolder",
+            folderPath: "",
+            fileNameTemplate: "{{citationKey}} - {{title}}.md",
+            attachmentTags: [getTemplateNoteTag(draft.id)],
+            writeMode: "overwrite",
+            contentSource: "merged",
+          });
+          const hasMarkdownSkip = draft.skipRules.conditions.some(
+            (c) => c.type === "markdownExists",
+          );
+          if (!hasMarkdownSkip) {
+            const wasEmpty = draft.skipRules.conditions.length === 0;
+            draft.skipRules.conditions.push({
+              type: "markdownExists",
+              enabled: true,
+            });
+            if (wasEmpty) {
+              draft.skipRules.enabled = true;
+            }
+          }
+          ctx.render();
+          ctx.saveImmediately();
         },
       }),
       createButton({

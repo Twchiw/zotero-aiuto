@@ -61,6 +61,7 @@ function isPureStructuredJsonStep(
   const consumedByTextOutput = allActions.some(({ ownerStepId, action }) => {
     if (
       action.type !== "writeNote" &&
+      action.type !== "writeMarkdown" &&
       !(action.type === "writeField" && action.mode !== "json")
     ) {
       return false;

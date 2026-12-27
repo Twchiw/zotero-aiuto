@@ -3,6 +3,19 @@ import {
   getCompletedTemplateIdsFromNotes,
   type TemplateCompletionNote,
 } from "../templates/templateCompletion";
+import { readItemFieldValue } from "../templates/itemFieldService";
+import { readItemCitationKey } from "../templates/templateContext";
+import { checkTemplateMarkdownArtifactsExist } from "../templates/templateMarkdownWriter";
+import {
+  buildEmptyContextSnapshot,
+  formatIsoDate,
+} from "../templates/templateRenderer";
+import { TemplateStore } from "../templates/templateStore";
+import {
+  templateHasWriteMarkdownAction,
+  type ProcessingTemplate,
+  type TemplateContextSnapshot,
+} from "../templates/types";
 import { toSafeDOMText } from "./LibraryText";
 import { getString } from "../../utils/locale";
 import type { TreeNode } from "./LibraryTreeSelection";
@@ -16,12 +29,18 @@ interface ScanHost {
 }
 
 export class LibraryScan {
+  private readonly markdownCompletedTemplateIdsByItem = new Map<
+    number,
+    Set<string>
+  >();
+
   constructor(
     private readonly host: ScanHost,
     private readonly completedTaskTemplateIdsByItem: ReadonlyMap<
       number,
       Set<string>
     >,
+    private readonly markdownTemplates?: ProcessingTemplate[],
   ) {}
 
   async run(scanId: number): Promise<{ tree: TreeNode[]; total: number }> {
@@ -73,6 +92,9 @@ export class LibraryScan {
           libraryLabel,
           scanId,
         );
+        if (!host.isCurrentScan(scanId)) return { tree, total };
+
+        await this.collectMarkdownCompletedTemplates(unprocessedItems, scanId);
         if (!host.isCurrentScan(scanId)) return { tree, total };
 
         total += unprocessedItems.size;
@@ -225,6 +247,14 @@ export class LibraryScan {
     }
 
     const completedTemplateIds = this.readCompletedTemplateIds(item);
+    const markdownCompletedIds = this.markdownCompletedTemplateIdsByItem.get(
+      item.id,
+    );
+    if (markdownCompletedIds) {
+      for (const id of markdownCompletedIds) {
+        completedTemplateIds.add(id);
+      }
+    }
     const completedTaskTemplateIds =
       this.completedTaskTemplateIdsByItem.get(item.id) || new Set();
     return {
@@ -239,6 +269,116 @@ export class LibraryScan {
       completedTemplateIds,
       completedTaskTemplateIds,
     };
+  }
+
+  /**
+   * 预检含 writeMarkdown 动作的模板产物是否存在且非空
+   */
+  private resolveActiveMarkdownTemplates(): ProcessingTemplate[] {
+    if (this.markdownTemplates) {
+      return this.markdownTemplates.filter(
+        (tpl) => tpl.enabled && templateHasWriteMarkdownAction(tpl),
+      );
+    }
+    try {
+      return TemplateStore.listTemplates().filter(
+        (tpl) => tpl.enabled && templateHasWriteMarkdownAction(tpl),
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  private buildLightweightTemplateContext(
+    item: Zotero.Item,
+    template: ProcessingTemplate,
+    date: string,
+  ): TemplateContextSnapshot {
+    const snapshot = buildEmptyContextSnapshot(
+      template.id,
+      template.name,
+      date,
+    );
+    snapshot.title = readItemFieldValue(item, "standardField", "title");
+    snapshot.shortTitle = readItemFieldValue(
+      item,
+      "standardField",
+      "shortTitle",
+    );
+    snapshot.citationKey = readItemCitationKey(item);
+    const dateField = readItemFieldValue(item, "standardField", "date");
+    const yearMatch = dateField.match(/\b(1[5-9]\d{2}|20\d{2}|21\d{2})\b/);
+    snapshot.year = yearMatch ? yearMatch[1] : "";
+    try {
+      const creators = (item.getCreators?.() || []) as Array<{
+        creatorType?: string;
+        firstName?: string;
+        lastName?: string;
+        name?: string;
+      }>;
+      const authorNames = creators
+        .filter((c) => !c.creatorType || c.creatorType === "author")
+        .map(
+          (c) =>
+            c.name?.trim() ||
+            [c.firstName?.trim(), c.lastName?.trim()].filter(Boolean).join(" "),
+        )
+        .filter(Boolean);
+      const list = authorNames.length
+        ? authorNames
+        : creators
+            .map(
+              (c) =>
+                c.name?.trim() ||
+                [c.firstName?.trim(), c.lastName?.trim()]
+                  .filter(Boolean)
+                  .join(" "),
+            )
+            .filter(Boolean);
+      snapshot.authors = list.join(", ");
+      snapshot.firstAuthor = list[0] || "";
+    } catch {
+      // ignore
+    }
+    return snapshot;
+  }
+
+  private async collectMarkdownCompletedTemplates(
+    unprocessedItems: Map<number, Zotero.Item>,
+    scanId: number,
+  ): Promise<void> {
+    const templates = this.resolveActiveMarkdownTemplates();
+    if (templates.length === 0 || unprocessedItems.size === 0) return;
+
+    const today = formatIsoDate();
+    let count = 0;
+    for (const item of unprocessedItems.values()) {
+      if (!this.host.isCurrentScan(scanId)) return;
+      for (const template of templates) {
+        const context = this.buildLightweightTemplateContext(
+          item,
+          template,
+          today,
+        );
+        const exists = await checkTemplateMarkdownArtifactsExist(
+          template,
+          item,
+          context,
+        );
+        if (exists) {
+          let set = this.markdownCompletedTemplateIdsByItem.get(item.id);
+          if (!set) {
+            set = new Set<string>();
+            this.markdownCompletedTemplateIdsByItem.set(item.id, set);
+          }
+          set.add(template.id);
+        }
+      }
+      count++;
+      if (count % 20 === 0) {
+        await this.host.yieldToUI();
+      }
+    }
   }
 
   /**

@@ -249,4 +249,24 @@ describe("skipRuleEngine", function () {
         .shouldSkip,
     ).to.equal(false);
   });
+
+  it("evaluates markdownExists condition from markdownArtifactsExist flag", function () {
+    const skipRules = {
+      enabled: true,
+      logic: "OR" as const,
+      conditions: [{ type: "markdownExists" as const, enabled: true }],
+    };
+    expect(
+      evaluateSkipRulesPure(
+        skipRules,
+        makeContext({ markdownArtifactsExist: true }),
+      ).shouldSkip,
+    ).to.equal(true);
+    expect(
+      evaluateSkipRulesPure(
+        skipRules,
+        makeContext({ markdownArtifactsExist: false }),
+      ).shouldSkip,
+    ).to.equal(false);
+  });
 });

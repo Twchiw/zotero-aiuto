@@ -10,6 +10,7 @@ import {
   executeAddTagsAction,
   executeAssignCollectionsAction,
 } from "./taxonomyActionExecutor";
+import { writeTemplateMarkdown } from "./templateMarkdownWriter";
 import { writeTemplateNote } from "./templateNoteWriter";
 import type {
   ActionContentSource,
@@ -112,6 +113,53 @@ export async function executeActionList(params: {
         type: "writeNote",
         status: "completed",
         noteId: writeResult.noteId,
+        detail: writeResult.mode,
+        data: writeResult,
+      });
+      continue;
+    }
+
+    if (action.type === "writeMarkdown") {
+      if (params.actionHandlers?.writeMarkdown) {
+        results.push(
+          await params.actionHandlers.writeMarkdown({
+            template: params.template,
+            item: params.item,
+            action,
+            contextSnapshot: params.contextSnapshot,
+            step: params.step,
+            stepOutputs: params.stepOutputs,
+            mergedOutput: params.mergedOutput,
+            response: params.response,
+            abortSignal: params.abortSignal,
+          }),
+        );
+        continue;
+      }
+      const content = resolveActionContent(
+        action.contentSource,
+        action.stepId ?? params.step?.id,
+        params.mergedOutput,
+        params.stepOutputs,
+        params.step?.name || params.template.name,
+      );
+      const attachmentMarkdownActionCount = (
+        params.template.finalActions || []
+      ).filter(
+        (act) =>
+          act.type === "writeMarkdown" && act.destination === "attachment",
+      ).length;
+      const writeResult = await writeTemplateMarkdown({
+        item: params.item,
+        templateId: params.template.id,
+        action,
+        context: params.contextSnapshot,
+        markdown: content,
+        allowTagFallback: attachmentMarkdownActionCount <= 1,
+      });
+      results.push({
+        type: "writeMarkdown",
+        status: "completed",
         detail: writeResult.mode,
         data: writeResult,
       });

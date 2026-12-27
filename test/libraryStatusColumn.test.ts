@@ -8,6 +8,7 @@ import {
   registerLibraryStatusColumn,
   resolveOverallStatusFromTemplates,
   resolveTemplateStatusFromTasks,
+  shouldRefreshParentForChildItem,
   syncTemplateStatusColumns,
   unregisterLibraryStatusColumn,
   type StatusTaskLike,
@@ -527,5 +528,53 @@ describe("library status column (Phase 4A)", function () {
     const third = syncTemplateStatusColumns();
     expect(third.unregistered).to.deep.equal([first.registered[0]]);
     expect(prefixedCols.size).to.equal(0);
+  });
+
+  it("refreshes parent row when a markdown attachment is added or trashed", function () {
+    const mdAttachment = {
+      deleted: true,
+      attachmentFilename: "duan2026 - Summary.md",
+      attachmentContentType: "text/plain",
+      isNote: () => false,
+      isAttachment: () => true,
+      getField: () => "duan2026 - Summary.md",
+      getTags: () => [],
+    } as unknown as Zotero.Item;
+    expect(shouldRefreshParentForChildItem(mdAttachment)).to.equal(true);
+
+    const taggedAttachment = {
+      deleted: true,
+      attachmentFilename: "notes.txt",
+      attachmentContentType: "text/plain",
+      isNote: () => false,
+      isAttachment: () => true,
+      getField: () => "notes.txt",
+      getTags: () => [{ tag: "AI-Template:tpl-1" }],
+    } as unknown as Zotero.Item;
+    expect(shouldRefreshParentForChildItem(taggedAttachment)).to.equal(true);
+
+    const contentTypeAttachment = {
+      deleted: false,
+      attachmentFilename: "summary",
+      attachmentContentType: "text/markdown",
+      isNote: () => false,
+      isAttachment: () => true,
+      getField: () => "summary",
+      getTags: () => [],
+    } as unknown as Zotero.Item;
+    expect(shouldRefreshParentForChildItem(contentTypeAttachment)).to.equal(
+      true,
+    );
+
+    const pdfAttachment = {
+      deleted: true,
+      attachmentFilename: "paper.pdf",
+      attachmentContentType: "application/pdf",
+      isNote: () => false,
+      isAttachment: () => true,
+      getField: () => "paper.pdf",
+      getTags: () => [],
+    } as unknown as Zotero.Item;
+    expect(shouldRefreshParentForChildItem(pdfAttachment)).to.equal(false);
   });
 });

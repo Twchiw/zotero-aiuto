@@ -14,6 +14,7 @@ await build({
       "templateCompletion",
       "skipRuleEngine",
       "templateStore",
+      "templateMarkdownWriter",
       "zoteroItemTaxonomy",
       "taxonomyActionExecutor",
       "templateEngine",

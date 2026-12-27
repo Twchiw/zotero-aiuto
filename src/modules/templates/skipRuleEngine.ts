@@ -18,6 +18,7 @@ import {
   type CollectionNode,
 } from "../zoteroItemTaxonomy";
 import { readExtraKeyValue, readItemFieldValue } from "./itemFieldService";
+import { checkTemplateMarkdownArtifactsExist } from "./templateMarkdownWriter";
 import { renderTemplateString } from "./templateRenderer";
 import type {
   ProcessingTemplate,
@@ -194,6 +195,14 @@ function evaluateCondition(
         label: getString("template-skip-condition-collections"),
       };
     }
+
+    case "markdownExists": {
+      const matched = Boolean(context.markdownArtifactsExist);
+      return {
+        matched,
+        label: getString("template-skip-condition-markdown"),
+      };
+    }
   }
 }
 
@@ -326,6 +335,13 @@ export async function evaluateSkipRules(
     ? listLibraryCollections(item.libraryID)
     : [];
 
+  const needMarkdown = activeConditions.some(
+    (c) => c.type === "markdownExists",
+  );
+  const markdownArtifactsExist = needMarkdown
+    ? await checkTemplateMarkdownArtifactsExist(template, item, templateContext)
+    : undefined;
+
   return evaluateSkipRulesPure(template.skipRules, {
     fields,
     extra,
@@ -334,5 +350,6 @@ export async function evaluateSkipRules(
     collectionIds,
     collectionNodes,
     templateContext,
+    ...(markdownArtifactsExist !== undefined ? { markdownArtifactsExist } : {}),
   });
 }

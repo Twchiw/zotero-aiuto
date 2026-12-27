@@ -238,6 +238,8 @@ export class TemplatesSettingsPage {
     this.nameErrorEl = null;
     this.input.existingNotesErrorEl = null;
     this.input.skipErrorEls.clear();
+    this.output.markdownFolderErrorEls.clear();
+    this.output.markdownFileNameErrorEls.clear();
     this.analysis.promptErrorEls.clear();
     this.analysis.generationErrorEls.clear();
     this.analysis.advancedBarHandle = null;
@@ -394,6 +396,30 @@ export class TemplatesSettingsPage {
       }
     }
 
+    draft.finalActions.forEach((action, idx) => {
+      if (action.type !== "writeMarkdown") return;
+      const folderErrEl = this.output.markdownFolderErrorEls.get(idx);
+      if (action.destination === "localFolder" && !action.folderPath?.trim()) {
+        this.setInlineError(
+          folderErrEl,
+          getString("settings-templates-v2-error-empty-markdown-folder"),
+        );
+        valid = false;
+      } else {
+        this.setInlineError(folderErrEl, null);
+      }
+      const fileErrEl = this.output.markdownFileNameErrorEls.get(idx);
+      if (!action.fileNameTemplate?.trim()) {
+        this.setInlineError(
+          fileErrEl,
+          getString("settings-templates-v2-error-empty-markdown-filename"),
+        );
+        valid = false;
+      } else {
+        this.setInlineError(fileErrEl, null);
+      }
+    });
+
     if (valid) {
       const errors = validateProcessingTemplate(draft);
       if (errors.length > 0) {
@@ -536,6 +562,9 @@ export class TemplatesSettingsPage {
       }
       if (cond.type === "hasNonEmptyTags") {
         return getString("settings-templates-v2-skip-summary-tags");
+      }
+      if (cond.type === "markdownExists") {
+        return getString("settings-templates-v2-skip-summary-markdown");
       }
       return getString("settings-templates-v2-skip-summary-collections");
     }
@@ -829,6 +858,13 @@ export class TemplatesSettingsPage {
       for (const action of actions) {
         if (action.type === "writeNote" && Array.isArray(action.noteTags)) {
           action.noteTags = action.noteTags.map((tag) =>
+            tag === oldNoteTag ? newNoteTag : tag,
+          );
+        } else if (
+          action.type === "writeMarkdown" &&
+          Array.isArray(action.attachmentTags)
+        ) {
+          action.attachmentTags = action.attachmentTags.map((tag) =>
             tag === oldNoteTag ? newNoteTag : tag,
           );
         }

@@ -2461,6 +2461,7 @@ test("Chapter loop card hides planningPrompt, labels prompts, folds preferences,
   assert.deepEqual(
     noteChips.map((b) => b.textContent),
     [
+      "{{citationKey}}",
       "{{title}}",
       "{{shortTitle}}",
       "{{firstAuthor}}",
@@ -2469,7 +2470,7 @@ test("Chapter loop card hides planningPrompt, labels prompts, folds preferences,
       "{{templateName}}",
     ],
   );
-  noteChips[2].click();
+  noteChips[3].click();
   assert.equal(noteTitleInput.value, "[AI] {{firstAuthor}}");
   assert.equal(
     savedTemplates.at(-1).finalActions[0].titleTemplate,
@@ -2774,4 +2775,64 @@ test("Switching during an Extra scan saves the outgoing prompt and detaches its 
   container.querySelector(".ai-tpl-v2-vars-insert-btn").click();
   assert.ok(body.querySelector('[data-insert-extra="LateKey"]'));
   await page.canLeave();
+});
+
+test("Step 3 writeMarkdown adds markdownExists skip rule, validates folderPath, and switches destination", async () => {
+  const { TemplatesSettingsPage, document, body, savedTemplates } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  const addMdBtn = container
+    .querySelectorAll(".ai-tpl-v2-out-add .ai-btn")
+    .find(
+      (btn) =>
+        btn.querySelector("span")?.textContent ===
+        "settings-templates-action-add-markdown",
+    );
+  assert.ok(addMdBtn);
+  addMdBtn.click();
+
+  assert.equal(savedTemplates.length, 0);
+  const folderInput = container.querySelector("#setting-act-md-folder-final-1");
+  const fileInput = container.querySelector("#setting-act-md-file-final-1");
+  const folderErrEl = container
+    .querySelectorAll(".ai-tpl-v2-inline-error")
+    .find(
+      (el) =>
+        el.textContent === "settings-templates-v2-error-empty-markdown-folder",
+    );
+  assert.ok(folderInput);
+  assert.ok(fileInput);
+  assert.ok(folderErrEl);
+  assert.equal(folderErrEl.hidden, false);
+  assert.equal(fileInput.value, "{{citationKey}} - {{title}}.md");
+
+  folderInput.value = "/tmp/md-out";
+  folderInput.dispatchEvent(new Event("input"));
+  page.flushPendingSave();
+
+  const saved = savedTemplates.at(-1);
+  assert.ok(saved);
+  assert.equal(saved.skipRules.enabled, true);
+  assert.ok(
+    saved.skipRules.conditions.some((c) => c.type === "markdownExists"),
+  );
+  const mdAction = saved.finalActions.find((a) => a.type === "writeMarkdown");
+  assert.ok(mdAction);
+  assert.equal(mdAction.destination, "localFolder");
+  assert.equal(mdAction.folderPath, "/tmp/md-out");
+
+  const destBtns = container.querySelectorAll(".ai-segmented__item");
+  const attDestBtn = destBtns.find(
+    (b) =>
+      b.textContent === "settings-templates-v2-action-md-dest-attachment" ||
+      b.querySelector("span")?.textContent ===
+        "settings-templates-v2-action-md-dest-attachment",
+  );
+  assert.ok(attDestBtn);
+  attDestBtn.click();
+  assert.equal(container.querySelector("#setting-act-md-folder-final-1"), null);
+  assert.ok(container.querySelector("#setting-act-md-tags-final-1"));
 });

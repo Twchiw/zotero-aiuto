@@ -68,6 +68,7 @@ const STEP_TITLE_TEMPLATE_CHIPS: string[] = [
 const BLANK_TEMPLATE_DEFAULT_PROMPT = "{{title}}\n\n{{abstract}}";
 
 const EXTRA_VARIABLE_CHIPS: string[] = [
+  "{{citationKey}}",
   "{{shortTitle}}",
   "{{firstAuthor}}",
   "{{year}}",
@@ -937,7 +938,9 @@ export function renderAnalyzeCard(
               if (!list) return;
               for (const act of list) {
                 if (
-                  (act.type === "writeNote" || act.type === "writeField") &&
+                  (act.type === "writeNote" ||
+                    act.type === "writeMarkdown" ||
+                    act.type === "writeField") &&
                   act.contentSource === "step" &&
                   act.stepId === removedId
                 ) {

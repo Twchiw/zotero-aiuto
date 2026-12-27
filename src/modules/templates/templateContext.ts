@@ -59,6 +59,21 @@ function extractYear(rawDate: string): string {
   return match ? match[1] : "";
 }
 
+export function readItemCitationKey(item: Zotero.Item): string {
+  const fieldValue = readItemFieldValue(item, "standardField", "citationKey");
+  if (fieldValue) return fieldValue;
+
+  const directValue = String(
+    (item as { citationKey?: unknown }).citationKey ?? "",
+  ).trim();
+  if (directValue) return directValue;
+
+  const extra = readItemFieldValue(item, "standardField", "extra");
+  if (!extra) return "";
+  const match = extra.match(/^Citation Key:\s*(.+)$/im);
+  return match ? match[1].trim() : "";
+}
+
 export function collectExcludeTagPrefixes(
   template: ProcessingTemplate,
 ): string[] {
@@ -330,16 +345,17 @@ export async function buildTemplateContextSnapshot(
     options.date || formatIsoDate(),
   );
 
-  // 基础标题字段用于 skip rule 变量展开和笔记标题模板，始终安全读取
+  // 基础标题与作者字段用于 skip rule 变量展开和笔记/文件名模板，始终安全读取
   snapshot.title = readItemFieldValue(item, "standardField", "title");
   snapshot.shortTitle = readItemFieldValue(item, "standardField", "shortTitle");
+  snapshot.citationKey = readItemCitationKey(item);
   const dateField = readItemFieldValue(item, "standardField", "date");
   snapshot.year = extractYear(dateField);
+  const { authors, firstAuthor } = formatCreators(item);
+  snapshot.authors = authors;
+  snapshot.firstAuthor = firstAuthor;
 
   if (inputs.metadataAndAbstract) {
-    const { authors, firstAuthor } = formatCreators(item);
-    snapshot.authors = authors;
-    snapshot.firstAuthor = firstAuthor;
     snapshot.publicationTitle =
       readItemFieldValue(item, "standardField", "publicationTitle") ||
       readItemFieldValue(item, "standardField", "bookTitle") ||

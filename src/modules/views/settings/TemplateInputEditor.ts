@@ -462,6 +462,14 @@ export function renderInputCard(
                   enabled: true,
                 }),
             },
+            {
+              label: getString("settings-templates-skip-type-markdown"),
+              onClick: () =>
+                addCondition({
+                  type: "markdownExists",
+                  enabled: true,
+                }),
+            },
           ],
           doc,
         );
@@ -634,6 +642,13 @@ export function renderInputCard(
           },
           doc,
         ),
+      );
+    } else if (cond.type === "markdownExists") {
+      fieldsWrap.appendChild(
+        createHtmlElement(doc, "span", {
+          className: "ai-tpl-v2-subrow__label",
+          textContent: getString("settings-templates-skip-markdown-desc"),
+        }),
       );
     }
 

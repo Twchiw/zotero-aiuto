@@ -36,6 +36,7 @@ export function buildEmptyContextSnapshot(
     date,
     title: "",
     shortTitle: "",
+    citationKey: "",
     authors: "",
     firstAuthor: "",
     year: "",
@@ -85,6 +86,8 @@ function resolveVariableValue(
       return context.title;
     case "shortTitle":
       return context.shortTitle;
+    case "citationKey":
+      return context.citationKey;
     case "authors":
       return context.authors;
     case "firstAuthor":
