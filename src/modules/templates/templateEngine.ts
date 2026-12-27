@@ -19,11 +19,7 @@ import {
 } from "../../utils/prompts";
 import { AiNoteService } from "../aiNoteService";
 import { type ResolvedAnalyzableContent } from "../contentExtractor";
-import {
-  extractDoneDeepReadSlotHtml,
-  isDeepReadSlotDone,
-  type DeepReadSlot,
-} from "../deepReadEngine";
+import { isDeepReadSlotDone, type DeepReadSlot } from "../deepReadEngine";
 import { type LLMPdfProcessMode } from "../llmEndpointManager";
 import {
   computeCacheHitRate,
@@ -44,7 +40,6 @@ import LLMService, {
   type LLMGenerateRequest,
 } from "../llmService";
 import { getConfiguredMineruMaxImages } from "../mineruImageProcessor";
-import { decodeMathHtmlEntities } from "../noteMarkdown";
 import { getConfiguredMaxTextChars } from "../pdfExtractor";
 import {
   buildChapterPlanningSystemPrompt,
@@ -100,7 +95,6 @@ import type {
   TemplateUsageSummary,
   WriteNoteAction,
 } from "./types";
-
 import { executeActionList } from "./templateActionRunner";
 import {
   buildTemplateContextSnapshot,
@@ -117,6 +111,21 @@ import {
   isResolvedRawAttachment,
   type LoadedAttachmentPayload,
 } from "./templateInput";
+import {
+  type SlotResumeNoteBinding,
+  isStepManagedBySlotResume,
+  normalizeSlotId,
+  extractSlotInnerMarkdown,
+  resolveSingleStepSlotId,
+} from "./templateStepSlots";
+import {
+  type StepExecutionContext,
+  type StepExecutionState,
+  type ResolvedPrefixPlan,
+  withDynamicHeader,
+} from "./templateStepExecution";
+import { executeSingleStep } from "./executeSingleStep";
+
 export {
   buildTemplateContextSnapshot,
   collectCollectionFilter,
@@ -124,16 +133,7 @@ export {
   resolveSharedLibraryFilterPolicy,
 } from "./templateContext";
 
-interface ResolvedPrefixPlan {
-  systemPrompt: string;
-  staticPrefixBlocks?: string[];
-  postDocumentPrefix?: string;
-  outputLanguagePlacement: "system" | "postDocument";
-  promptCacheKey: string;
-  dynamicHeader: string;
-  injectedLargeVars: Map<string, LargeVarSource>;
-}
-
+export { extractSlotInnerMarkdown } from "./templateStepSlots";
 function fnv1aHex(input: string): string {
   let hash = 0x811c9dc5;
   for (let i = 0; i < input.length; i++) {
@@ -354,12 +354,6 @@ function buildPrefixPlan(params: {
     dynamicHeader: "",
     injectedLargeVars,
   };
-}
-
-function withDynamicHeader(header: string, prompt: string): string {
-  if (!header) return prompt;
-  if (!prompt) return header;
-  return `${header}\n\n${prompt}`;
 }
 
 interface SessionEndpointState {
@@ -672,11 +666,6 @@ async function callModelChat(
   return response;
 }
 
-interface SlotResumeNoteBinding {
-  action: WriteNoteAction;
-  ownerStepId?: string;
-}
-
 function findSlotResumeNoteBinding(
   template: ProcessingTemplate,
 ): SlotResumeNoteBinding | null {
@@ -703,26 +692,6 @@ function findSlotResumeNoteBinding(
   return null;
 }
 
-function isStepManagedBySlotResume(
-  step: TemplateStep,
-  binding: SlotResumeNoteBinding | null,
-): boolean {
-  if (!binding) return false;
-  if (binding.action.contentSource === "step") {
-    const targetStepId = (
-      binding.action.stepId ||
-      binding.ownerStepId ||
-      ""
-    ).trim();
-    return Boolean(targetStepId && step.id === targetStepId);
-  }
-  return step.includeInMergedOutput === true;
-}
-
-function normalizeSlotId(raw: string): string {
-  return raw.replace(/[^A-Za-z0-9_-]+/g, "_");
-}
-
 function resolveChapterSlotId(
   stepId: string,
   chapterId: string,
@@ -741,267 +710,6 @@ function resolveChapterSlotId(
     }
   }
   return candidates[0];
-}
-
-function htmlInlineToMarkdown(html: string): string {
-  let text = String(html ?? "");
-  text = text.replace(
-    /<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi,
-    (_m, href: string, label: string) => {
-      const cleanLabel = htmlInlineToMarkdown(label).trim();
-      const cleanHref = decodeMathHtmlEntities(href).trim();
-      return cleanHref
-        ? `[${cleanLabel || cleanHref}](${cleanHref})`
-        : cleanLabel;
-    },
-  );
-  text = text.replace(
-    /<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi,
-    (_m, inner: string) => {
-      const content = htmlInlineToMarkdown(inner).trim();
-      return content ? `**${content}**` : "";
-    },
-  );
-  text = text.replace(
-    /<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi,
-    (_m, inner: string) => {
-      const content = htmlInlineToMarkdown(inner).trim();
-      return content ? `*${content}*` : "";
-    },
-  );
-  text = text.replace(/<br\s*\/?>/gi, "\n");
-  text = text.replace(/<\/(?:p|div)>/gi, "\n\n");
-  text = text.replace(/<[^>]+>/g, "");
-  return decodeMathHtmlEntities(text);
-}
-
-function htmlBlockToMarkdown(html: string): string {
-  const placeholders: string[] = [];
-  const stash = (value: string): string => {
-    const token = `__ZAB_MD_TOKEN_${placeholders.length}__`;
-    placeholders.push(value);
-    return token;
-  };
-
-  let text = String(html ?? "").replace(/\r\n?/g, "\n");
-  text = text.replace(/<!--[\s\S]*?-->/g, "");
-
-  // 保护块级/行内数学公式
-  text = text.replace(
-    /<pre\b[^>]*class="[^"]*\bmath\b[^"]*"[^>]*>([\s\S]*?)<\/pre>/gi,
-    (_m, inner: string) => {
-      const formula = decodeMathHtmlEntities(inner.replace(/<[^>]+>/g, ""))
-        .trim()
-        .replace(/^\$\$\s*/, "")
-        .replace(/\s*\$\$$/, "");
-      return stash(`\n\n$$\n${formula}\n$$\n\n`);
-    },
-  );
-  text = text.replace(
-    /<span\b[^>]*class="[^"]*\bmath\b[^"]*"[^>]*>([\s\S]*?)<\/span>/gi,
-    (_m, inner: string) => {
-      const formula = decodeMathHtmlEntities(inner.replace(/<[^>]+>/g, ""))
-        .trim()
-        .replace(/^\$+\s*/, "")
-        .replace(/\s*\$+$/, "");
-      return stash(`$${formula}$`);
-    },
-  );
-
-  // 保护代码块与行内代码
-  text = text.replace(
-    /<pre\b[^>]*>\s*<code\b([^>]*)>([\s\S]*?)<\/code>\s*<\/pre>/gi,
-    (_m, attrs: string, inner: string) => {
-      const langMatch = attrs.match(/language-([A-Za-z0-9_+-]+)/i);
-      const lang = langMatch ? langMatch[1] : "";
-      const code = decodeMathHtmlEntities(
-        inner.replace(/<[^>]+>/g, ""),
-      ).replace(/\n$/, "");
-      return stash(`\n\n\`\`\`${lang}\n${code}\n\`\`\`\n\n`);
-    },
-  );
-  text = text.replace(
-    /<code\b[^>]*>([\s\S]*?)<\/code>/gi,
-    (_m, inner: string) => {
-      const code = decodeMathHtmlEntities(inner.replace(/<[^>]+>/g, ""));
-      const fence = code.includes("`") ? "``" : "`";
-      return stash(`${fence}${code}${fence}`);
-    },
-  );
-
-  // 还原 GFM 表格
-  text = text.replace(
-    /<table\b[^>]*>([\s\S]*?)<\/table>/gi,
-    (_m, tableHtml: string) => {
-      const rows: string[][] = [];
-      const rowMatches = tableHtml.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) || [];
-      for (const rowHtml of rowMatches) {
-        const cells: string[] = [];
-        const cellMatches =
-          rowHtml.match(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi) || [];
-        for (const cellHtml of cellMatches) {
-          const inner = cellHtml
-            .replace(/^<t[hd]\b[^>]*>/i, "")
-            .replace(/<\/t[hd]>$/i, "");
-          const cellText = htmlInlineToMarkdown(inner)
-            .replace(/\n+/g, " ")
-            .replace(/\|/g, "\\|")
-            .trim();
-          cells.push(cellText);
-        }
-        if (cells.length) rows.push(cells);
-      }
-      if (!rows.length) return "";
-      const colCount = Math.max(...rows.map((r) => r.length));
-      const padRow = (r: string[]) =>
-        `| ${Array.from({ length: colCount }, (_, i) => r[i] ?? "").join(" | ")} |`;
-      const sep = `| ${Array.from({ length: colCount }, () => "---").join(" | ")} |`;
-      const lines = [padRow(rows[0]), sep, ...rows.slice(1).map(padRow)];
-      return stash(`\n\n${lines.join("\n")}\n\n`);
-    },
-  );
-
-  // 标题
-  text = text.replace(
-    /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi,
-    (_m, levelStr: string, inner: string) => {
-      const level = Math.max(1, Math.min(6, Number(levelStr) || 3));
-      const content = htmlInlineToMarkdown(inner).replace(/\s+/g, " ").trim();
-      return `\n\n${"#".repeat(level)} ${content}\n\n`;
-    },
-  );
-
-  // 引用块
-  text = text.replace(
-    /<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi,
-    (_m, inner: string) => {
-      const innerMd = htmlBlockToMarkdown(inner);
-      const quoted = innerMd
-        .split("\n")
-        .map((line) => (line.trim() ? `> ${line}` : ">"))
-        .join("\n");
-      return `\n\n${quoted}\n\n`;
-    },
-  );
-
-  // 有序与无序列表
-  text = text.replace(/<ol\b[^>]*>([\s\S]*?)<\/ol>/gi, (_m, inner: string) => {
-    let idx = 0;
-    const items = inner.replace(
-      /<li\b[^>]*>([\s\S]*?)<\/li>/gi,
-      (_liMatch, liInner: string) => {
-        idx++;
-        const itemText = htmlInlineToMarkdown(liInner)
-          .replace(/\n+/g, "\n   ")
-          .trim();
-        return `${idx}. ${itemText}\n`;
-      },
-    );
-    return `\n\n${items.replace(/<[^>]+>/g, "").trim()}\n\n`;
-  });
-  text = text.replace(/<ul\b[^>]*>([\s\S]*?)<\/ul>/gi, (_m, inner: string) => {
-    const items = inner.replace(
-      /<li\b[^>]*>([\s\S]*?)<\/li>/gi,
-      (_liMatch, liInner: string) => {
-        const itemText = htmlInlineToMarkdown(liInner)
-          .replace(/\n+/g, "\n  ")
-          .trim();
-        return `- ${itemText}\n`;
-      },
-    );
-    return `\n\n${items.replace(/<[^>]+>/g, "").trim()}\n\n`;
-  });
-
-  text = text.replace(/<hr\s*\/?>/gi, "\n\n---\n\n");
-  text = htmlInlineToMarkdown(text);
-
-  for (let i = placeholders.length - 1; i >= 0; i--) {
-    text = text.replace(`__ZAB_MD_TOKEN_${i}__`, () => placeholders[i]);
-  }
-
-  return text
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-export function extractSlotInnerMarkdown(
-  noteHtml: string,
-  slotId: string,
-): string {
-  const innerHtml = extractDoneDeepReadSlotHtml(noteHtml, slotId);
-  if (!innerHtml) return "";
-  const withoutSlotHeading = innerHtml.replace(
-    /^\s*<h[23]\b[^>]*>[\s\S]*?<\/h[23]>\s*/i,
-    "",
-  );
-  return htmlBlockToMarkdown(withoutSlotHeading);
-}
-
-function isPureStructuredJsonStep(
-  template: ProcessingTemplate,
-  step: TemplateStep,
-  stepIndex: number,
-): boolean {
-  const stepOwnedActions = template.steps.flatMap((owner) =>
-    (owner.actions || []).map((action) => ({ ownerStepId: owner.id, action })),
-  );
-  const finalActions = (template.finalActions || []).map((action) => ({
-    ownerStepId: undefined as string | undefined,
-    action,
-  }));
-  const allActions = [...stepOwnedActions, ...finalActions];
-
-  const consumedByStructuredJson = allActions.some(
-    ({ ownerStepId, action }) => {
-      if (action.type === "addTags" || action.type === "assignCollections") {
-        return action.sourceStepId === step.id;
-      }
-      if (action.type === "writeField" && action.mode === "json") {
-        return (
-          (action.sourceStepId || action.stepId || ownerStepId) === step.id
-        );
-      }
-      return false;
-    },
-  );
-  if (!consumedByStructuredJson) return false;
-
-  const consumedByTextOutput = allActions.some(({ ownerStepId, action }) => {
-    if (
-      action.type !== "writeNote" &&
-      !(action.type === "writeField" && action.mode !== "json")
-    ) {
-      return false;
-    }
-    if (action.contentSource === "merged") {
-      return step.includeInMergedOutput;
-    }
-    return (action.stepId || ownerStepId) === step.id;
-  });
-  if (consumedByTextOutput) return false;
-
-  const laterSteps = template.steps.slice(stepIndex + 1);
-  const referencedLater = laterSteps.some((later) => {
-    const sources = [
-      later.promptTemplate,
-      later.sectionTitleTemplate || "",
-      later.chapterConfig?.planningPreference || "",
-      later.chapterConfig?.chapterTitleTemplate || "",
-    ];
-    return sources.some(
-      (tpl) =>
-        tpl.includes(`steps.${step.id}.output`) ||
-        (later === template.steps[stepIndex + 1] &&
-          tpl.includes("previousOutput")),
-    );
-  });
-
-  return !referencedLater;
-}
-
-function isSlotDoneInHtml(noteHtml: string, slotId: string): boolean {
-  return isDeepReadSlotDone(noteHtml, slotId);
 }
 
 /**
@@ -1522,13 +1230,15 @@ export async function executeTemplate(
     content: string;
     sectionTitle?: string;
   }> = [];
-  let lastResponse: LLMResponse | undefined;
-  let activeResumeNote: Zotero.Item | null = resumableNote?.note || null;
-  let activeResumeHtml = resumableNote?.html || "";
-  let slotNoteFinalized = false;
+
+  const state: StepExecutionState = {
+    activeResumeNote: resumableNote?.note || null,
+    activeResumeHtml: resumableNote?.html || "",
+    slotNoteFinalized: false,
+  };
   const stepPlans: Record<string, ChapterInfo[]> = {};
-  const existingPlanMeta = activeResumeHtml
-    ? extractTemplatePlanMetadata(activeResumeHtml)
+  const existingPlanMeta = state.activeResumeHtml
+    ? extractTemplatePlanMetadata(state.activeResumeHtml)
     : null;
   if (existingPlanMeta?.stepPlans) {
     Object.assign(stepPlans, existingPlanMeta.stepPlans);
@@ -1544,7 +1254,7 @@ export async function executeTemplate(
   const isSlotResumeContentReady = (
     binding: SlotResumeNoteBinding | null,
   ): boolean => {
-    if (!binding || !activeResumeNote) return false;
+    if (!binding || !state.activeResumeNote) return false;
     if (binding.action.contentSource === "step") {
       const targetStepId = (
         binding.action.stepId ||
@@ -1560,21 +1270,6 @@ export async function executeTemplate(
       mergedSteps.length > 0 &&
       mergedSteps.every((step) => slotManagedStepIds.has(step.id))
     );
-  };
-
-  const resolveSingleStepSlotId = (
-    stepId: string,
-    noteHtml: string,
-  ): string => {
-    const prefixed = normalizeSlotId(`step_${stepId}`);
-    if (noteHtml && getDeepReadSlotStatus(noteHtml, prefixed) !== null) {
-      return prefixed;
-    }
-    const raw = normalizeSlotId(stepId);
-    if (noteHtml && getDeepReadSlotStatus(noteHtml, raw) !== null) {
-      return raw;
-    }
-    return prefixed;
   };
 
   const buildUpcomingSingleSlots = (
@@ -1632,8 +1327,8 @@ export async function executeTemplate(
       // 6a. 读取或规划章节结构 JSON
       let chapters: ChapterInfo[] = [];
       let restoredFromPlanMeta = false;
-      if (activeResumeHtml) {
-        const planMeta = extractTemplatePlanMetadata(activeResumeHtml);
+      if (state.activeResumeHtml) {
+        const planMeta = extractTemplatePlanMetadata(state.activeResumeHtml);
         if (planMeta?.stepPlans?.[step.id]?.length) {
           chapters = planMeta.stepPlans[step.id];
           restoredFromPlanMeta = true;
@@ -1784,7 +1479,7 @@ export async function executeTemplate(
           }
         }
 
-        lastResponse = attempt.response;
+        state.lastResponse = attempt.response;
         const parsed = attempt.parsed;
 
         if (parsed.status === "empty") {
@@ -1888,7 +1583,7 @@ export async function executeTemplate(
         const slotId = resolveChapterSlotId(
           step.id,
           chapterId,
-          chapterManagedBySlot ? activeResumeHtml : "",
+          chapterManagedBySlot ? state.activeResumeHtml : "",
         );
         const sectionTitle = buildChapterSectionTitle(
           step,
@@ -1925,7 +1620,7 @@ export async function executeTemplate(
           template.name;
         const upcomingSingleSlots = buildUpcomingSingleSlots(
           stepIndex,
-          activeResumeHtml,
+          state.activeResumeHtml,
         );
         const priorSingleSlots: AppendTemplateSlotItem[] =
           pendingSingleStepSlots.map((entry) => ({
@@ -1948,7 +1643,10 @@ export async function executeTemplate(
           session.consumedPinnedEndpointId ||
           existingPlanMeta?.restrictedEndpointId;
 
-        if (!activeResumeNote || !hasDeepReadV2Slots(activeResumeHtml)) {
+        if (
+          !state.activeResumeNote ||
+          !hasDeepReadV2Slots(state.activeResumeHtml)
+        ) {
           let skeletonHtml = buildTemplateChapterSkeletonHtml({
             title: noteTitle,
             templateId: template.id,
@@ -1971,7 +1669,7 @@ export async function executeTemplate(
           }
           pendingSingleStepSlots.length = 0;
           const overwriteTarget =
-            activeResumeNote ||
+            state.activeResumeNote ||
             (slotResumeAction.writeMode === "overwrite"
               ? await findMatchingTemplateNoteForOverwrite({
                   item: parentItem,
@@ -1980,7 +1678,7 @@ export async function executeTemplate(
                   context: contextSnapshot,
                 })
               : null);
-          activeResumeNote = await saveTemplateSkeletonNote({
+          state.activeResumeNote = await saveTemplateSkeletonNote({
             item: parentItem,
             templateId: template.id,
             title: noteTitle,
@@ -1988,12 +1686,12 @@ export async function executeTemplate(
             noteTags: slotResumeAction.noteTags,
             existingNote: overwriteTarget,
           });
-          activeResumeHtml = skeletonHtml;
+          state.activeResumeHtml = skeletonHtml;
         } else {
-          activeResumeHtml = await updateTemplateSlotNote({
+          state.activeResumeHtml = await updateTemplateSlotNote({
             parentItem,
             templateId: template.id,
-            note: activeResumeNote,
+            note: state.activeResumeNote,
             updater: (html) => {
               const withSlots = appendTemplateSlotsToNoteHtml(
                 html,
@@ -2062,12 +1760,12 @@ export async function executeTemplate(
 
           if (
             chapterManagedBySlot &&
-            activeResumeNote &&
-            activeResumeHtml &&
-            isSlotDoneInHtml(activeResumeHtml, slot.id)
+            state.activeResumeNote &&
+            state.activeResumeHtml &&
+            isDeepReadSlotDone(state.activeResumeHtml, slot.id)
           ) {
             const existingContent = extractSlotInnerMarkdown(
-              activeResumeHtml,
+              state.activeResumeHtml,
               slot.id,
             );
             if (existingContent && isFullHistory) {
@@ -2114,13 +1812,13 @@ export async function executeTemplate(
             chapterTitle: chapter.chapter_title_zh || chapter.chapter_title_en,
           });
 
-          if (chapterManagedBySlot && activeResumeNote) {
+          if (chapterManagedBySlot && state.activeResumeNote) {
             throwIfAborted(effectiveSignal);
             try {
-              activeResumeHtml = await updateTemplateSlotNote({
+              state.activeResumeHtml = await updateTemplateSlotNote({
                 parentItem,
                 templateId: template.id,
-                note: activeResumeNote,
+                note: state.activeResumeNote,
                 updater: (html) =>
                   markDeepReadSlotRunning(
                     html,
@@ -2165,7 +1863,7 @@ export async function executeTemplate(
           });
           throwIfAborted(effectiveSignal);
           recordResponse(response);
-          lastResponse = response;
+          state.lastResponse = response;
           const chapterOutput = response.text.trim();
 
           if (isFullHistory) {
@@ -2175,13 +1873,13 @@ export async function executeTemplate(
             );
           }
 
-          if (chapterManagedBySlot && activeResumeNote) {
+          if (chapterManagedBySlot && state.activeResumeNote) {
             throwIfAborted(effectiveSignal);
             try {
-              activeResumeHtml = await updateTemplateSlotNote({
+              state.activeResumeHtml = await updateTemplateSlotNote({
                 parentItem,
                 templateId: template.id,
-                note: activeResumeNote,
+                note: state.activeResumeNote,
                 updater: (html) => {
                   const filled = fillDeepReadSlot(
                     html,
@@ -2232,17 +1930,17 @@ export async function executeTemplate(
             }
             if (
               chapterManagedBySlot &&
-              activeResumeNote &&
+              state.activeResumeNote &&
               markedRunning &&
               !slotWriteFailed
             ) {
               const message =
                 error instanceof Error ? error.message : String(error);
               try {
-                activeResumeHtml = await updateTemplateSlotNote({
+                state.activeResumeHtml = await updateTemplateSlotNote({
                   parentItem,
                   templateId: template.id,
-                  note: activeResumeNote,
+                  note: state.activeResumeNote,
                   updater: (html) =>
                     fillDeepReadSlot(
                       html,
@@ -2260,13 +1958,13 @@ export async function executeTemplate(
             throw error;
           }
 
-          if (chapterManagedBySlot && activeResumeNote && markedRunning) {
+          if (chapterManagedBySlot && state.activeResumeNote && markedRunning) {
             if (isAbortError(error, options.abortSignal) || slotWriteFailed) {
               try {
-                activeResumeHtml = await updateTemplateSlotNote({
+                state.activeResumeHtml = await updateTemplateSlotNote({
                   parentItem,
                   templateId: template.id,
-                  note: activeResumeNote,
+                  note: state.activeResumeNote,
                   updater: (html) => resetRunningDeepReadSlots(html),
                 });
               } catch {
@@ -2276,10 +1974,10 @@ export async function executeTemplate(
               const message =
                 error instanceof Error ? error.message : String(error);
               try {
-                activeResumeHtml = await updateTemplateSlotNote({
+                state.activeResumeHtml = await updateTemplateSlotNote({
                   parentItem,
                   templateId: template.id,
-                  note: activeResumeNote,
+                  note: state.activeResumeNote,
                   updater: (html) =>
                     fillDeepReadSlot(
                       html,
@@ -2293,10 +1991,10 @@ export async function executeTemplate(
               } catch {
                 // 写入 error 槽位失败时降级重置 running 状态，避免残留运行中标记，同时保持原始模型错误。
                 try {
-                  activeResumeHtml = await updateTemplateSlotNote({
+                  state.activeResumeHtml = await updateTemplateSlotNote({
                     parentItem,
                     templateId: template.id,
-                    note: activeResumeNote,
+                    note: state.activeResumeNote,
                     updater: (html) => resetRunningDeepReadSlots(html),
                   });
                 } catch {
@@ -2320,9 +2018,9 @@ export async function executeTemplate(
           const slot = plannedSlots[idx];
           if (
             chapterManagedBySlot &&
-            activeResumeNote &&
-            activeResumeHtml &&
-            isSlotDoneInHtml(activeResumeHtml, slot.id)
+            state.activeResumeNote &&
+            state.activeResumeHtml &&
+            isDeepReadSlotDone(state.activeResumeHtml, slot.id)
           ) {
             await runSingleChapter(idx);
           } else {
@@ -2423,12 +2121,12 @@ export async function executeTemplate(
             (item): item is PromiseRejectedResult => item.status === "rejected",
           );
           if (hasError || rejected) {
-            if (chapterManagedBySlot && activeResumeNote) {
+            if (chapterManagedBySlot && state.activeResumeNote) {
               try {
-                activeResumeHtml = await updateTemplateSlotNote({
+                state.activeResumeHtml = await updateTemplateSlotNote({
                   parentItem,
                   templateId: template.id,
-                  note: activeResumeNote,
+                  note: state.activeResumeNote,
                   updater: (html) => resetRunningDeepReadSlots(html),
                 });
               } catch {
@@ -2466,25 +2164,25 @@ export async function executeTemplate(
         Boolean(
           slotResumeBinding &&
           slotResumeAction &&
-          activeResumeNote &&
+          state.activeResumeNote &&
           slotResumeBinding.ownerStepId === step.id &&
           step.actions?.includes(slotResumeAction),
         ) && isSlotResumeContentReady(slotResumeBinding);
 
       if (
         shouldFinalizeStepOwnedSlot &&
-        !slotNoteFinalized &&
+        !state.slotNoteFinalized &&
         slotResumeAction &&
-        activeResumeNote
+        state.activeResumeNote
       ) {
-        activeResumeHtml = await finalizeTemplateSlotNote({
+        state.activeResumeHtml = await finalizeTemplateSlotNote({
           parentItem,
           templateId: template.id,
-          note: activeResumeNote,
+          note: state.activeResumeNote,
           noteTags: slotResumeAction.noteTags,
-          response: lastResponse,
+          response: state.lastResponse,
         });
-        slotNoteFinalized = true;
+        state.slotNoteFinalized = true;
       }
 
       const stepActionResults = await executeActionList({
@@ -2495,13 +2193,13 @@ export async function executeTemplate(
         step,
         stepOutputs: contextSnapshot.stepOutputs,
         mergedOutput: currentMerged,
-        response: lastResponse,
+        response: state.lastResponse,
         abortSignal: options.abortSignal,
         actionHandlers: options.actionHandlers,
         skipWriteNoteAction: shouldFinalizeStepOwnedSlot
           ? slotResumeAction
           : null,
-        existingNoteOverride: activeResumeNote,
+        existingNoteOverride: state.activeResumeNote,
         existingNoteOverrideTarget: slotResumeAction,
       });
 
@@ -2516,291 +2214,40 @@ export async function executeTemplate(
         includedInMergedOutput: step.includeInMergedOutput,
         chapters: chapterResults,
         actionResults: stepActionResults,
-        response: lastResponse,
+        response: state.lastResponse,
       });
     };
 
-    const executeSingleStep = async () => {
-      const renderedSectionTitle = buildStepSectionTitle(step, contextSnapshot);
-      const singleSlotTitle =
-        renderedSectionTitle.replace(/^#+\s*/, "").trim() || step.name;
-      const managedBySlot = isStepManagedBySlotResume(step, slotResumeBinding);
-      const singleSlotId = managedBySlot
-        ? resolveSingleStepSlotId(step.id, activeResumeHtml)
-        : "";
-
-      const runSingleStepActions = async (
-        currentMerged: string,
-        stepResponse: LLMResponse | undefined,
-      ) => {
-        const shouldFinalizeStepOwnedSlot =
-          Boolean(
-            slotResumeBinding &&
-            slotResumeAction &&
-            activeResumeNote &&
-            slotResumeBinding.ownerStepId === step.id &&
-            step.actions?.includes(slotResumeAction),
-          ) && isSlotResumeContentReady(slotResumeBinding);
-
-        if (
-          shouldFinalizeStepOwnedSlot &&
-          !slotNoteFinalized &&
-          slotResumeAction &&
-          activeResumeNote
-        ) {
-          activeResumeHtml = await finalizeTemplateSlotNote({
-            parentItem,
-            templateId: template.id,
-            note: activeResumeNote,
-            noteTags: slotResumeAction.noteTags,
-            response: stepResponse,
-          });
-          slotNoteFinalized = true;
-        }
-
-        return executeActionList({
-          template,
-          item: parentItem,
-          actions: step.actions || [],
-          contextSnapshot,
-          step,
-          stepOutputs: contextSnapshot.stepOutputs,
-          mergedOutput: currentMerged,
-          response: stepResponse,
-          abortSignal: options.abortSignal,
-          actionHandlers: options.actionHandlers,
-          skipWriteNoteAction: shouldFinalizeStepOwnedSlot
-            ? slotResumeAction
-            : null,
-          existingNoteOverride: activeResumeNote,
-          existingNoteOverrideTarget: slotResumeAction,
-        });
-      };
-
-      if (
-        managedBySlot &&
-        activeResumeNote &&
-        activeResumeHtml &&
-        isSlotDoneInHtml(activeResumeHtml, singleSlotId)
-      ) {
-        const resumedOutput = extractSlotInnerMarkdown(
-          activeResumeHtml,
-          singleSlotId,
-        );
-        slotManagedStepIds.add(step.id);
-        contextSnapshot.stepOutputs[step.id] = resumedOutput;
-        contextSnapshot.previousOutput = resumedOutput;
-        mergedEntries.push({
-          step,
-          content: resumedOutput,
-          sectionTitle: renderedSectionTitle || undefined,
-        });
-        const currentMerged = assembleMergedOutput(mergedEntries);
-        contextSnapshot.mergedOutput = currentMerged;
-        const stepActionResults = await runSingleStepActions(
-          currentMerged,
-          lastResponse,
-        );
-        stepResults.push({
-          stepId: step.id,
-          stepName: step.name,
-          mode: step.mode,
-          output: resumedOutput,
-          sectionTitle: renderedSectionTitle || undefined,
-          includedInMergedOutput: step.includeInMergedOutput,
-          actionResults: stepActionResults,
-        });
-        return;
-      }
-
-      options.onProgress?.({
-        stage: "step",
-        progress: stepBaseProgress,
-        message: getString("template-progress-step", {
-          args: { step: step.name },
-        }),
-        stepId: step.id,
-        stepName: step.name,
-      });
-
-      if (managedBySlot && activeResumeNote) {
-        activeResumeHtml = await updateTemplateSlotNote({
-          parentItem,
-          templateId: template.id,
-          note: activeResumeNote,
-          updater: (html) => {
-            const withSlot = appendTemplateSlotsToNoteHtml(html, [
-              { id: singleSlotId, title: singleSlotTitle, headingLevel: 2 },
-            ]);
-            return markDeepReadSlotRunning(
-              withSlot,
-              singleSlotId,
-              singleSlotTitle,
-              2,
-            );
-          },
-        });
-      }
-
-      let response: LLMResponse;
-      let outputText: string;
-      try {
-        response = await callModelGenerateIsolated(() => ({
-          task: "custom",
-          skipOutputLanguage: isPureStructuredJsonStep(
-            template,
-            step,
-            stepIndex,
-          ),
-          outputLanguage: template.outputLanguage,
-          prompt: withDynamicHeader(
-            prefixPlan.dynamicHeader,
-            renderTemplateStringWithDedup(
-              step.promptTemplate,
-              contextSnapshot,
-              undefined,
-              prefixPlan.injectedLargeVars,
-            ),
-          ),
-          content: buildContentInput(attachmentPayload),
-          generation: {
-            ...template.generationOverrides,
-            systemPrompt: prefixPlan.systemPrompt,
-            ...(prefixPlan.staticPrefixBlocks
-              ? { staticPrefixBlocks: prefixPlan.staticPrefixBlocks }
-              : {}),
-            ...(prefixPlan.postDocumentPrefix
-              ? { postDocumentPrefix: prefixPlan.postDocumentPrefix }
-              : {}),
-            outputLanguagePlacement: prefixPlan.outputLanguagePlacement,
-            promptCacheKey: prefixPlan.promptCacheKey,
-          },
-          transport: { abortSignal: options.abortSignal },
-          onProgress: (chunk) => options.onStreamChunk?.(chunk, step.id),
-        }));
-        recordResponse(response);
-        lastResponse = response;
-        outputText = response.text.trim();
-
-        if (managedBySlot && activeResumeNote) {
-          activeResumeHtml = await updateTemplateSlotNote({
-            parentItem,
-            templateId: template.id,
-            note: activeResumeNote,
-            updater: (html) => {
-              const filled = fillDeepReadSlot(
-                html,
-                singleSlotId,
-                outputText,
-                singleSlotTitle,
-                "done",
-                2,
-              );
-              if (session.consumedPinnedEndpointId) {
-                const currentMeta = extractTemplatePlanMetadata(filled);
-                if (
-                  currentMeta &&
-                  currentMeta.restrictedEndpointId !==
-                    session.consumedPinnedEndpointId
-                ) {
-                  return upsertTemplatePlanMetadataComment(filled, {
-                    ...currentMeta,
-                    restrictedEndpointId: session.consumedPinnedEndpointId,
-                  });
-                }
-              }
-              return filled;
-            },
-          });
-          slotManagedStepIds.add(step.id);
-        } else if (managedBySlot) {
-          pendingSingleStepSlots.push({
-            step,
-            slotId: singleSlotId,
-            title: singleSlotTitle,
-            output: outputText,
-          });
-        }
-      } catch (error) {
-        if (managedBySlot && activeResumeNote) {
-          if (isAbortError(error, options.abortSignal)) {
-            try {
-              activeResumeHtml = await updateTemplateSlotNote({
-                parentItem,
-                templateId: template.id,
-                note: activeResumeNote,
-                updater: (html) => resetRunningDeepReadSlots(html),
-              });
-            } catch {
-              // 保持原始中止错误。
-            }
-          } else {
-            const message =
-              error instanceof Error ? error.message : String(error);
-            try {
-              activeResumeHtml = await updateTemplateSlotNote({
-                parentItem,
-                templateId: template.id,
-                note: activeResumeNote,
-                updater: (html) =>
-                  fillDeepReadSlot(
-                    html,
-                    singleSlotId,
-                    message,
-                    singleSlotTitle,
-                    "error",
-                    2,
-                  ),
-              });
-            } catch {
-              try {
-                activeResumeHtml = await updateTemplateSlotNote({
-                  parentItem,
-                  templateId: template.id,
-                  note: activeResumeNote,
-                  updater: (html) => resetRunningDeepReadSlots(html),
-                });
-              } catch {
-                // 保持原始错误。
-              }
-            }
-          }
-        }
-        throw error;
-      }
-
-      contextSnapshot.stepOutputs[step.id] = outputText;
-      contextSnapshot.previousOutput = outputText;
-      mergedEntries.push({
-        step,
-        content: outputText,
-        sectionTitle: renderedSectionTitle || undefined,
-      });
-
-      const currentMerged = assembleMergedOutput(mergedEntries);
-      contextSnapshot.mergedOutput = currentMerged;
-
-      const stepActionResults = await runSingleStepActions(
-        currentMerged,
-        response,
-      );
-
-      stepResults.push({
-        stepId: step.id,
-        stepName: step.name,
-        mode: step.mode,
-        output: outputText,
-        sectionTitle: renderedSectionTitle || undefined,
-        includedInMergedOutput: step.includeInMergedOutput,
-        actionResults: stepActionResults,
-        response,
-      });
+    const ctx: StepExecutionContext = {
+      template,
+      parentItem,
+      contextSnapshot,
+      options,
+      session,
+      slotResumeBinding,
+      state,
+      stepResults,
+      mergedEntries,
+      slotManagedStepIds,
+      pendingSingleStepSlots,
+      recordResponse,
+      step,
+      stepIndex,
+      stepBaseProgress,
+      slotResumeAction,
+      isSlotResumeContentReady,
+      callModelGenerateIsolated,
+      get prefixPlan() {
+        return prefixPlan;
+      },
+      get attachmentPayload() {
+        return attachmentPayload;
+      },
     };
-
     if (step.mode === "chapter_loop") {
       await executeChapterLoopStep();
     } else {
-      await executeSingleStep();
+      await executeSingleStep(ctx);
     }
   }
 
@@ -2820,23 +2267,23 @@ export async function executeTemplate(
     Boolean(
       slotResumeBinding &&
       slotResumeBinding.ownerStepId === undefined &&
-      activeResumeNote,
+      state.activeResumeNote,
     ) && isSlotResumeContentReady(slotResumeBinding);
 
   if (
     shouldFinalizeFinalSlotNote &&
-    !slotNoteFinalized &&
+    !state.slotNoteFinalized &&
     slotResumeAction &&
-    activeResumeNote
+    state.activeResumeNote
   ) {
-    activeResumeHtml = await finalizeTemplateSlotNote({
+    state.activeResumeHtml = await finalizeTemplateSlotNote({
       parentItem,
       templateId: template.id,
-      note: activeResumeNote,
+      note: state.activeResumeNote,
       noteTags: slotResumeAction.noteTags,
-      response: lastResponse,
+      response: state.lastResponse,
     });
-    slotNoteFinalized = true;
+    state.slotNoteFinalized = true;
   }
 
   const finalActionResults = await executeActionList({
@@ -2846,11 +2293,11 @@ export async function executeTemplate(
     contextSnapshot,
     stepOutputs: contextSnapshot.stepOutputs,
     mergedOutput,
-    response: lastResponse,
+    response: state.lastResponse,
     abortSignal: options.abortSignal,
     actionHandlers: options.actionHandlers,
     skipWriteNoteAction: shouldFinalizeFinalSlotNote ? slotResumeAction : null,
-    existingNoteOverride: activeResumeNote,
+    existingNoteOverride: state.activeResumeNote,
     existingNoteOverrideTarget: slotResumeAction,
   });
 
@@ -2881,7 +2328,7 @@ export async function executeTemplate(
     stepResults,
     actionResults: finalActionResults,
     contextSnapshot,
-    lastResponse,
+    lastResponse: state.lastResponse,
     ...(usageSummary ? { usageSummary } : {}),
     ...(collectedWarnings.length > 0 ? { warnings: collectedWarnings } : {}),
   };
