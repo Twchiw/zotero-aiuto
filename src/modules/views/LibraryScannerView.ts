@@ -16,6 +16,7 @@
  * @module LibraryScannerView
  */
 
+import { LibraryTreeRenderer } from "./LibraryTreeRenderer";
 import { BaseView } from "./BaseView";
 import { TreeSelection, type TreeNode } from "./LibraryTreeSelection";
 import { toSafeDOMText } from "./LibraryText";
@@ -1238,293 +1239,36 @@ export class LibraryScannerView extends BaseView {
     this.updateSelectedCount();
   }
 
-  private resetNodeDomRefs(node: TreeNode): void {
-    node.element = undefined;
-    node.rowElement = undefined;
-    node.childrenContainer = undefined;
-    node.checkboxElement = undefined;
-    node.expandButtonElement = undefined;
-    node.iconElement = undefined;
-    node.statusElement = undefined;
-    node.childrenRendered = false;
-    for (const child of node.children) {
-      this.resetNodeDomRefs(child);
-    }
-  }
+  private readonly treeRenderer = new LibraryTreeRenderer({
+    getDoc: () => this.getDoc(),
+    onSelectionChange: (node, checked) => {
+      this.toggleNodeSelection(node, checked);
+      this.updateSelectedCount();
+    },
+    onExpansionChange: () => this.syncExpandAllButton(),
+  });
 
   private renderTreeView(): void {
     if (!this.treeContainer) return;
-    const doc = this.getDoc();
-
-    for (const node of this.treeRoot) {
-      this.resetNodeDomRefs(node);
-    }
-
-    if (this.totalUnprocessed === 0) {
-      this.currentVisibleIds = null;
-      this.currentMatchItemIds.clear();
-      if (this.searchMetaElement) {
-        this.searchMetaElement.hidden = true;
-      }
-      const emptyIcon = this.createElement("div", {
-        className: "ai-empty-state__icon",
-        attributes: { "aria-hidden": "true" },
-      });
-      emptyIcon.appendChild(createIcon("check-circle", { size: 22, doc }));
-      const empty = this.createElement("div", {
-        className: "ai-empty-state",
-        children: [
-          emptyIcon,
-          this.createElement("p", {
-            className: "ai-empty-state__desc",
-            textContent: getString("library-scanner-template-empty-message"),
-          }),
-        ],
-      });
-      this.treeContainer.replaceChildren(empty);
-      this.syncExpandAllButton();
-      this.updateSelectedCount();
-      return;
-    }
-
-    const query = this.searchQuery.toLowerCase();
-    const isSearching = query.length > 0;
-    const visibleIds = new Set<string>();
-    const matchItemIds = new Set<number>();
-
-    if (isSearching) {
-      const evaluate = (node: TreeNode, ancestorMatched: boolean): boolean => {
-        const selfMatch = node.name.toLowerCase().includes(query);
-        const effectiveAncestor = ancestorMatched || selfMatch;
-        let childMatch = false;
-        for (const child of node.children) {
-          if (evaluate(child, effectiveAncestor)) {
-            childMatch = true;
-          }
-        }
-        const visible = ancestorMatched || selfMatch || childMatch;
-        if (visible) {
-          visibleIds.add(node.id);
-          if (node.type === "item" && node.item) {
-            matchItemIds.add(node.item.id);
-          }
-        }
-        return visible;
-      };
-      for (const root of this.treeRoot) {
-        evaluate(root, false);
-      }
-
-      this.currentVisibleIds = visibleIds;
-      this.currentMatchItemIds = matchItemIds;
-
-      if (this.searchMetaElement) {
-        this.searchMetaElement.hidden = false;
+    const { element, visibleIds, matchItemIds } = this.treeRenderer.render(
+      this.treeRoot,
+      this.totalUnprocessed,
+      this.searchQuery,
+    );
+    this.currentVisibleIds = visibleIds;
+    this.currentMatchItemIds = matchItemIds;
+    if (this.searchMetaElement) {
+      this.searchMetaElement.hidden = !visibleIds;
+      if (visibleIds) {
         this.searchMetaElement.textContent = getString(
           "library-scanner-search-matches",
           { args: { count: matchItemIds.size } },
         );
       }
-
-      if (visibleIds.size === 0) {
-        const searchIcon = this.createElement("div", {
-          className: "ai-empty-state__icon",
-          attributes: { "aria-hidden": "true" },
-        });
-        searchIcon.appendChild(createIcon("search", { size: 20, doc }));
-        const empty = this.createElement("div", {
-          className: "ai-empty-state",
-          children: [
-            searchIcon,
-            this.createElement("p", {
-              className: "ai-empty-state__title",
-              textContent: getString("library-scanner-search-empty"),
-            }),
-          ],
-        });
-        this.treeContainer.replaceChildren(empty);
-        this.syncExpandAllButton();
-        this.updateSelectedCount();
-        return;
-      }
-    } else {
-      this.currentVisibleIds = null;
-      this.currentMatchItemIds.clear();
-      if (this.searchMetaElement) {
-        this.searchMetaElement.hidden = true;
-      }
     }
-
-    const treeWrap = this.createElement("div", {
-      className: "ai-scanner-tree",
-      attributes: { role: "tree" },
-    });
-
-    for (const root of this.treeRoot) {
-      if (isSearching && !visibleIds.has(root.id)) continue;
-      treeWrap.appendChild(
-        this.createTreeNode(
-          root,
-          0,
-          isSearching ? visibleIds : null,
-          isSearching,
-        ),
-      );
-    }
-
-    this.treeContainer.replaceChildren(treeWrap);
+    this.treeContainer.replaceChildren(element);
     this.syncExpandAllButton();
     this.updateSelectedCount();
-  }
-
-  private createTreeNode(
-    node: TreeNode,
-    level: number,
-    visibleIds: Set<string> | null,
-    isSearching: boolean,
-  ): HTMLElement {
-    const doc = this.getDoc();
-    const isCollection = node.type === "collection";
-    const visibleChildren = visibleIds
-      ? node.children.filter((c) => visibleIds.has(c.id))
-      : node.children;
-    const hasChildren = visibleChildren.length > 0;
-    const expanded = isSearching ? hasChildren : node.expanded;
-
-    const wrapper = this.createElement("div", {
-      className: "ai-tree-node",
-      attributes: { role: "treeitem" },
-    });
-    node.element = wrapper;
-
-    const row = this.createElement("div", {
-      className: `ai-tree-row ${isCollection ? "ai-tree-row--collection" : "ai-tree-row--item"}${!isCollection && node.checked ? " is-selected" : ""}`,
-    });
-    row.style.setProperty("--ai-tree-level", String(level));
-    node.rowElement = row;
-
-    // 展开箭头（仅合集且有子节点）
-    if (isCollection && hasChildren) {
-      const expandBtn = this.createElement("button", {
-        className: `ai-tree-row__chevron${expanded ? " is-expanded" : ""}`,
-        attributes: {
-          type: "button",
-          "aria-label": getString("library-scanner-toggle-collection"),
-          "aria-expanded": expanded ? "true" : "false",
-        },
-      });
-      expandBtn.appendChild(createIcon("chevron-right", { size: 13, doc }));
-      node.expandButtonElement = expandBtn;
-
-      expandBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        this.toggleCollectionExpand(node, level, visibleIds, isSearching);
-      });
-      row.appendChild(expandBtn);
-    } else {
-      row.appendChild(
-        this.createElement("span", {
-          className: "ai-tree-row__spacer",
-          attributes: { "aria-hidden": "true" },
-        }),
-      );
-    }
-
-    // 三态复选框
-    const checkbox = this.createCheckboxElement("ai-tree-row__checkbox");
-    checkbox.checked = node.checked;
-    checkbox.indeterminate = Boolean(node.indeterminate);
-    node.checkboxElement = checkbox;
-
-    checkbox.addEventListener("click", (e) => {
-      e.stopPropagation();
-    });
-    checkbox.addEventListener("change", (e) => {
-      e.stopPropagation();
-      // 点击合集复选框仅更新数据模型和已渲染 DOM，绝不强制展开未展开子合集
-      this.toggleNodeSelection(node, checkbox.checked);
-      this.updateSelectedCount();
-    });
-    row.appendChild(checkbox);
-
-    // 线性 SVG 图标
-    const iconWrap = this.createElement("span", {
-      className: "ai-tree-row__icon",
-      attributes: { "aria-hidden": "true" },
-    });
-    iconWrap.appendChild(
-      createIcon(
-        isCollection ? (expanded ? "folder-open" : "folder") : "file-text",
-        { size: 15, doc },
-      ),
-    );
-    node.iconElement = iconWrap;
-    row.appendChild(iconWrap);
-
-    // 名称
-    const label = this.createElement("span", {
-      className: "ai-tree-row__label",
-      textContent: toSafeDOMText(node.name),
-    });
-    label.title = toSafeDOMText(node.name);
-    row.appendChild(label);
-
-    // 合集子项数量胶囊 / 文献状态胶囊
-    if (isCollection && hasChildren) {
-      row.appendChild(
-        this.createElement("span", {
-          className: "ai-tree-row__count",
-          textContent: String(visibleChildren.length),
-        }),
-      );
-    } else if (!isCollection && node.statusPill) {
-      const toneClass =
-        node.statusPill.tone === "warn"
-          ? "ai-pill--warn"
-          : node.statusPill.tone === "success"
-            ? "ai-pill--success"
-            : "ai-pill--info";
-      node.statusElement = this.createElement("span", {
-        className: `ai-pill ${toneClass} ai-tree-row__status`,
-        textContent: node.statusPill.label,
-      });
-      node.statusElement.title = node.statusPill.title;
-      row.appendChild(node.statusElement);
-    }
-
-    // 严格分离点击与勾选：
-    // - 点击合集行（非复选框）：仅展开/折叠，绝不改变勾选状态
-    // - 点击条目行（非复选框）：切换该条目勾选状态
-    row.addEventListener("click", (e) => {
-      if (e.target === checkbox) return;
-      if (isCollection) {
-        if (hasChildren) {
-          this.toggleCollectionExpand(node, level, visibleIds, isSearching);
-        }
-      } else {
-        checkbox.checked = !checkbox.checked;
-        this.toggleNodeSelection(node, checkbox.checked);
-        this.updateSelectedCount();
-      }
-    });
-
-    wrapper.appendChild(row);
-
-    // 懒渲染子节点容器
-    if (hasChildren) {
-      const childrenContainer = this.createElement("div", {
-        className: `ai-tree-children${expanded ? " is-expanded" : ""}`,
-        attributes: { role: "group" },
-      });
-      node.childrenContainer = childrenContainer;
-      wrapper.appendChild(childrenContainer);
-
-      if (expanded) {
-        this.renderChildren(node, level + 1, visibleIds, isSearching);
-      }
-    }
-
-    return wrapper;
   }
 
   private refreshItemStatusPills(
@@ -1539,122 +1283,12 @@ export class LibraryScannerView extends BaseView {
           node.completedTaskTemplateIds || new Set(),
           activeTemplates,
         );
-
-        if (!node.statusPill) {
-          node.statusElement?.remove();
-          node.statusElement = undefined;
-        } else {
-          const toneClass =
-            node.statusPill.tone === "warn"
-              ? "ai-pill--warn"
-              : node.statusPill.tone === "success"
-                ? "ai-pill--success"
-                : "ai-pill--info";
-          if (!node.statusElement && node.rowElement) {
-            node.statusElement = this.createElement("span", {
-              className: `ai-pill ${toneClass} ai-tree-row__status`,
-            });
-            node.rowElement.appendChild(node.statusElement);
-          }
-          if (node.statusElement) {
-            node.statusElement.className = `ai-pill ${toneClass} ai-tree-row__status`;
-            node.statusElement.textContent = node.statusPill.label;
-            node.statusElement.title = node.statusPill.title;
-          }
-        }
+        this.treeRenderer.syncStatusPill(node);
       }
       for (const child of node.children) updateNode(child);
     };
 
     for (const node of this.treeRoot) updateNode(node);
-  }
-
-  private toggleCollectionExpand(
-    node: TreeNode,
-    level: number,
-    visibleIds: Set<string> | null,
-    isSearching: boolean,
-  ): void {
-    if (isSearching && node.childrenContainer) {
-      const nowExpanded =
-        !node.childrenContainer.classList.contains("is-expanded");
-      node.childrenContainer.classList.toggle("is-expanded", nowExpanded);
-      node.expandButtonElement?.classList.toggle("is-expanded", nowExpanded);
-      node.expandButtonElement?.setAttribute(
-        "aria-expanded",
-        nowExpanded ? "true" : "false",
-      );
-      this.syncCollectionIcon(node, nowExpanded);
-      if (nowExpanded) {
-        this.renderChildren(node, level + 1, visibleIds, isSearching);
-      }
-      return;
-    }
-
-    node.expanded = !node.expanded;
-    this.updateNodeExpandVisual(node, level);
-    this.syncExpandAllButton();
-  }
-
-  private syncCollectionIcon(node: TreeNode, expanded: boolean): void {
-    if (!node.iconElement || node.type !== "collection") return;
-    const doc = this.getDoc();
-    node.iconElement.replaceChildren(
-      createIcon(expanded ? "folder-open" : "folder", { size: 15, doc }),
-    );
-  }
-
-  private updateNodeExpandVisual(node: TreeNode, level?: number): void {
-    if (node.expandButtonElement) {
-      node.expandButtonElement.classList.toggle("is-expanded", node.expanded);
-      node.expandButtonElement.setAttribute(
-        "aria-expanded",
-        node.expanded ? "true" : "false",
-      );
-    }
-    this.syncCollectionIcon(node, node.expanded);
-    if (node.childrenContainer) {
-      node.childrenContainer.classList.toggle("is-expanded", node.expanded);
-      if (node.expanded) {
-        this.renderChildren(
-          node,
-          level !== undefined ? level + 1 : this.getNodeDepth(node),
-          null,
-          false,
-        );
-      }
-    }
-  }
-
-  private renderChildren(
-    node: TreeNode,
-    level: number,
-    visibleIds: Set<string> | null,
-    isSearching: boolean,
-  ): void {
-    if (!node.childrenContainer || node.childrenRendered) return;
-    const doc = this.getDoc();
-    const frag = doc.createDocumentFragment();
-    const children = visibleIds
-      ? node.children.filter((c) => visibleIds.has(c.id))
-      : node.children;
-    for (const child of children) {
-      frag.appendChild(
-        this.createTreeNode(child, level, visibleIds, isSearching),
-      );
-    }
-    node.childrenContainer.appendChild(frag);
-    node.childrenRendered = true;
-  }
-
-  private getNodeDepth(node: TreeNode): number {
-    let depth = 0;
-    let current = node.parentNode;
-    while (current) {
-      depth++;
-      current = current.parentNode;
-    }
-    return depth + 1;
   }
 
   private areAllCollectionsExpanded(): boolean {
@@ -1699,7 +1333,7 @@ export class LibraryScannerView extends BaseView {
       for (const node of nodes) {
         if (node.type === "collection" && node.children.length > 0) {
           node.expanded = targetExpanded;
-          this.updateNodeExpandVisual(node);
+          this.treeRenderer.updateNodeExpandVisual(node);
           visit(node.children);
         }
       }

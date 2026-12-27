@@ -60,6 +60,9 @@ function setup() {
   };
   const imports = {
     "./BaseView": { BaseView },
+    "./ui/icons": {
+      createIcon: (name, { doc }) => doc.createElementNS(null, name),
+    },
     "../taskQueue": { TaskQueueManager: { getInstance: () => taskQueue } },
     "../templates/templateCompletion": {
       getCompletedTemplateTaskMap: () => new Map([[1, new Set(["task"])]]),
@@ -69,7 +72,9 @@ function setup() {
     "../../utils/locale": { getString: (key) => key },
   };
   for (const name of [
+    "ui/theme",
     "LibraryText",
+    "LibraryTreeRenderer",
     "LibraryTreeSelection",
     "LibraryScan",
     "LibraryScannerView",
@@ -397,4 +402,95 @@ test("scan loads regular papers and builds nested, shared and unfiled nodes", as
   assert.deepEqual([...copy.completedTaskTemplateIds], ["task"]);
   assert.equal(unfiled.children[0].name, "Fallback");
   assert.equal(unfiled.children[0].parentNode, unfiled);
+});
+
+function renderFixture() {
+  const { view } = setup();
+  const doc = {
+    createDocumentFragment: () => doc.createElementNS(null, "fragment"),
+    createElementNS() {
+      const children = [],
+        listeners = new Map(),
+        attributes = new Map();
+      const element = {
+        children,
+        style: { setProperty() {} },
+        className: "",
+        classList: {
+          contains: (name) => element.className.split(" ").includes(name),
+          toggle(name, value) {
+            const classes = new Set(element.className.split(" "));
+            if (value) classes.add(name);
+            else classes.delete(name);
+            element.className = [...classes].join(" ");
+          },
+        },
+        setAttribute: (key, value) => attributes.set(key, value),
+        getAttribute: (key) => attributes.get(key),
+        appendChild: (child) => children.push(child),
+        replaceChildren: (...nodes) =>
+          children.splice(0, children.length, ...nodes),
+        addEventListener: (name, handler) => listeners.set(name, handler),
+        fire: (name) =>
+          listeners.get(name)({ target: element, stopPropagation() {} }),
+      };
+      return element;
+    },
+  };
+  view.getDoc = () => doc;
+  view.treeContainer = doc.createElementNS(null, "div");
+  const first = collection(1, [item(1)]);
+  const second = collection(2, [item(1), item(2)], true);
+  view.treeRoot = [first, second];
+  view.totalUnprocessed = 2;
+  view.updateSelectedCount = () => {
+    view.selectedCount = view.countSelectedItems(view.treeRoot);
+  };
+  view.renderTreeView();
+  return { view, first, second };
+}
+
+test("checking a collapsed folder syncs duplicates and lazy rows without expanding", () => {
+  const { view, first, second } = renderFixture();
+  first.checkboxElement.checked = true;
+  first.checkboxElement.fire("change");
+  assert.equal(first.expanded, false);
+  assert.equal(first.children[0].rowElement, undefined);
+  assert.equal(second.checkboxElement.indeterminate, true);
+  assert.equal(second.children[0].checkboxElement.checked, true);
+  assert.ok(second.children[0].rowElement.classList.contains("is-selected"));
+  assert.equal(view.selectedCount, 1);
+
+  first.rowElement.fire("click");
+  assert.equal(first.expandButtonElement.getAttribute("aria-expanded"), "true");
+  assert.equal(first.children[0].checkboxElement.checked, true);
+  assert.ok(first.children[0].rowElement.classList.contains("is-selected"));
+  first.children[0].rowElement.fire("click");
+  assert.equal(second.children[0].checkboxElement.checked, false);
+  assert.equal(second.checkboxElement.indeterminate, false);
+  assert.equal(view.selectedCount, 0);
+});
+
+test("search renders only matches and keeps filtered expansion and selection scoped", () => {
+  const { view, first, second } = renderFixture();
+  view.searchQuery = "item 1";
+  view.renderTreeView();
+  assert.equal(first.expanded, false);
+  assert.equal(first.expandButtonElement.getAttribute("aria-expanded"), "true");
+  assert.equal(second.children[1].rowElement, undefined);
+  second.checkboxElement.checked = true;
+  second.checkboxElement.fire("change");
+  assert.equal(first.children[0].checkboxElement.checked, true);
+  assert.equal(second.children[1].checked, false);
+  second.expandButtonElement.fire("click");
+  assert.equal(
+    second.expandButtonElement.getAttribute("aria-expanded"),
+    "false",
+  );
+  assert.equal(second.expanded, true);
+  view.searchQuery = "";
+  view.renderTreeView();
+  assert.equal(first.children[0].rowElement, undefined);
+  assert.equal(second.children[1].checkboxElement.checked, false);
+  assert.equal(second.checkboxElement.indeterminate, true);
 });
