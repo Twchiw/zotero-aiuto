@@ -15,6 +15,7 @@ import {
   normalizeOutputLanguage,
 } from "../../../utils/outputLanguage";
 import { getPref, setPref } from "../../../utils/prefs";
+import { DEFAULT_SYSTEM_ROLE_PROMPT } from "../../../utils/prompts";
 import {
   LLMEndpointManager,
   type LLMEndpoint,
@@ -1186,16 +1187,23 @@ export class EndpointSettingsPanel {
       className: "ai-v2-adv-group",
     });
     this.appendOutputLanguageRows(doc, languageGroup);
+    const savedSystemPrompt = getPref("globalSystemPrompt");
     const systemPrompt = createTextarea(
       "globalSystemPrompt",
-      String(getPref("globalSystemPrompt") || ""),
+      typeof savedSystemPrompt === "string" && savedSystemPrompt.trim()
+        ? savedSystemPrompt
+        : DEFAULT_SYSTEM_ROLE_PROMPT,
       5,
       t("settings-global-system-prompt-placeholder"),
       doc,
     );
     systemPrompt.classList.add("ai-v2-prompt-textarea");
+    const promptPrefValue = () =>
+      systemPrompt.value.trim() === DEFAULT_SYSTEM_ROLE_PROMPT
+        ? ""
+        : systemPrompt.value;
     const commitSystemPrompt = () =>
-      this.commitGlobalPref("globalSystemPrompt", systemPrompt.value);
+      this.commitGlobalPref("globalSystemPrompt", promptPrefValue());
     const resetSystemPrompt = createButton({
       label: t("settings-global-system-prompt-reset"),
       variant: "subtle",
@@ -1203,21 +1211,29 @@ export class EndpointSettingsPanel {
       className: "ai-v2-field__action",
       doc,
       onClick: () => {
-        systemPrompt.value = "";
-        commitSystemPrompt();
+        this.commitGlobalPref("globalSystemPrompt", "");
+        systemPrompt.value = DEFAULT_SYSTEM_ROLE_PROMPT;
         syncResetState();
       },
     });
     const syncResetState = () => {
-      resetSystemPrompt.disabled = systemPrompt.value.trim() === "";
+      const value = systemPrompt.value.trim();
+      resetSystemPrompt.disabled =
+        !value || value === DEFAULT_SYSTEM_ROLE_PROMPT;
     };
     syncResetState();
     systemPrompt.addEventListener("input", () => {
-      this.scheduleGlobalPref("globalSystemPrompt", systemPrompt.value);
+      this.scheduleGlobalPref("globalSystemPrompt", promptPrefValue());
       syncResetState();
     });
     systemPrompt.addEventListener("change", commitSystemPrompt);
-    systemPrompt.addEventListener("blur", commitSystemPrompt);
+    systemPrompt.addEventListener("blur", () => {
+      commitSystemPrompt();
+      if (!systemPrompt.value.trim()) {
+        systemPrompt.value = DEFAULT_SYSTEM_ROLE_PROMPT;
+      }
+      syncResetState();
+    });
     languageGroup.appendChild(
       createSettingRow({
         label: t("settings-global-system-prompt"),

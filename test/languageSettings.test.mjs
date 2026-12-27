@@ -190,6 +190,7 @@ function settingsFixture(initialPrefs, globalAdvanced = false) {
     "modules/views/ui/EndpointSettingsPanel",
     {
       "../../../utils/prefs": preferences,
+      "../../../utils/prompts": prompts,
       "../../../utils/locale": locale,
       "../../../utils/outputLanguage": outputLanguage,
       "./components": components,
@@ -283,10 +284,60 @@ test("global prompt reset and text limit persist valid values", () => {
   );
   reset.click();
   assert.equal(fixture.prefs.get("globalSystemPrompt"), "");
+  const prompt = fixture.elements.find(
+    (el) => el.id === "setting-globalSystemPrompt",
+  );
+  assert.equal(prompt.value, fixture.prompts.DEFAULT_SYSTEM_ROLE_PROMPT);
+  assert.equal(reset.disabled, true);
   fixture.change("maxTextChars", "0");
   assert.equal(fixture.prefs.get("maxTextChars"), 0);
   fixture.change("maxTextChars", "123.9");
   assert.equal(fixture.prefs.get("maxTextChars"), 123);
   fixture.change("maxTextChars", "-5");
   assert.equal(fixture.prefs.get("maxTextChars"), 123);
+});
+
+test("global prompt displays the effective default and retains custom edits", () => {
+  for (const saved of [undefined, "", "   "]) {
+    const fixture = settingsFixture({ globalSystemPrompt: saved }, true);
+    const prompt = fixture.elements.find(
+      (el) => el.id === "setting-globalSystemPrompt",
+    );
+    assert.equal(prompt.value, fixture.prompts.DEFAULT_SYSTEM_ROLE_PROMPT);
+    assert.equal(fixture.prefs.get("globalSystemPrompt"), saved);
+    prompt.dispatchEvent(new Event("blur"));
+    assert.equal(fixture.prefs.get("globalSystemPrompt"), "");
+    fixture.change("globalSystemPrompt", "custom", "input");
+    fixture.panel.flushPendingPersist();
+    assert.equal(fixture.prefs.get("globalSystemPrompt"), "custom");
+    fixture.change("globalSystemPrompt", "  ", "blur");
+    assert.equal(prompt.value, fixture.prompts.DEFAULT_SYSTEM_ROLE_PROMPT);
+    assert.equal(fixture.prompts.getGlobalSystemPrompt(), prompt.value);
+  }
+  const custom = settingsFixture({ globalSystemPrompt: "custom" }, true);
+  assert.equal(
+    custom.elements.find((el) => el.id === "setting-globalSystemPrompt").value,
+    "custom",
+  );
+});
+
+test("resetting a pending global prompt edit keeps the default after reopening", async () => {
+  const fixture = settingsFixture({ globalSystemPrompt: "custom" }, true);
+  fixture.change("globalSystemPrompt", "pending edit", "input");
+  const reset = fixture.elements.find(
+    (el) =>
+      el.tag === "button" &&
+      el.childNodes.some(
+        (node) => node.textContent === "settings-global-system-prompt-reset",
+      ),
+  );
+  reset.click();
+  await new Promise((resolve) => globalThis.setTimeout(resolve, 500));
+  assert.equal(fixture.prefs.get("globalSystemPrompt"), "");
+  const reopened = settingsFixture(Object.fromEntries(fixture.prefs), true);
+  assert.equal(
+    reopened.elements.find((el) => el.id === "setting-globalSystemPrompt")
+      .value,
+    reopened.prompts.DEFAULT_SYSTEM_ROLE_PROMPT,
+  );
 });
