@@ -1123,7 +1123,7 @@ describe("templateEngine", function () {
             promptTemplate: "Read {{chapter_title_zh}}",
             chapterConfig: {
               maxChapters: 12,
-              contextPolicy: "last_round",
+              contextPolicy: "full_history",
             },
           },
         ],
@@ -1574,10 +1574,10 @@ describe("templateEngine", function () {
     };
 
     const paper = env.createPaperItem({});
-    let confirmInfo: {
+    const confirmInfos: Array<{
       usedHeadingTree: boolean;
       charCounts: Array<number | undefined>;
-    } | null = null;
+    }> = [];
     const template: ProcessingTemplate = {
       id: "tpl-mineru-tree",
       name: "MinerU Tree",
@@ -1614,10 +1614,10 @@ describe("templateEngine", function () {
       paper as unknown as Zotero.Item,
       {
         confirmChapters: async (req) => {
-          confirmInfo = {
+          confirmInfos.push({
             usedHeadingTree: req.usedHeadingTree,
             charCounts: req.chapters.map((c) => c.charCount),
-          };
+          });
           return req.chapters;
         },
       },
@@ -1627,9 +1627,10 @@ describe("templateEngine", function () {
     expect(seenPlans[0].contentText).to.equal("");
     expect(seenPlans[0].userMsg).to.include("[h2]");
     expect(seenPlans[0].sysPrompt).to.include("sourceHeadingIds");
-    expect(confirmInfo?.usedHeadingTree).to.equal(true);
-    expect(confirmInfo?.charCounts[0]).to.be.greaterThan(0);
-    expect(confirmInfo?.charCounts[1]).to.be.greaterThan(0);
+    expect(confirmInfos).to.have.lengthOf(1);
+    expect(confirmInfos[0].usedHeadingTree).to.equal(true);
+    expect(confirmInfos[0].charCounts[0]).to.be.greaterThan(0);
+    expect(confirmInfos[0].charCounts[1]).to.be.greaterThan(0);
 
     // Fallback to full text when heading tree planning returns empty
     let fallbackCall = 0;
@@ -2085,7 +2086,11 @@ describe("templateEngine", function () {
       "chapter_title_en",
       "sourceHeadingIds",
     ]);
-    expect(buildChapterPlanResponseFormat(true).strict).to.equal(true);
+    const responseFormat = buildChapterPlanResponseFormat(true);
+    expect(responseFormat.type).to.equal("json_schema");
+    if (responseFormat.type === "json_schema") {
+      expect(responseFormat.strict).to.equal(true);
+    }
   });
 
   it("unwraps LLMApiExhaustedError.lastError without swallowing unrelated 400s and keeps failover enabled on structured-output probe", async function () {
@@ -2590,7 +2595,7 @@ describe("templateEngine", function () {
           mode: "chapter_loop",
           includeInMergedOutput: true,
           promptTemplate: "Read {{chapter_title_zh}}",
-          chapterConfig: { maxChapters: 12, contextPolicy: "last_round" },
+          chapterConfig: { maxChapters: 12, contextPolicy: "full_history" },
         },
       ],
       finalActions: [
@@ -2755,7 +2760,7 @@ describe("templateEngine", function () {
 
   it("shares byte-identical Layer 1 and Layer 2 prefixes across pure-metadata templates and appends ItemUpdates delta", async function () {
     const paper = env.createPaperItem({
-      extra: "Citation Key: vaswani2017",
+      fields: { extra: "Citation Key: vaswani2017" },
     });
 
     const tplA: ProcessingTemplate = {
@@ -3241,7 +3246,7 @@ describe("templateEngine", function () {
       if (prompt.includes("章3")) {
         return new Promise((_resolve, reject) => {
           const timer = setTimeout(() => reject(new Error("ch3-late")), 200);
-          req.transport?.abortSignal?.addEventListener("abort", () => {
+          req.transport?.abortSignal?.addEventListener?.("abort", () => {
             clearTimeout(timer);
             ch3Aborted = true;
             reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
@@ -3787,7 +3792,7 @@ describe("templateEngine", function () {
       if (prompt.includes("章3")) {
         return new Promise((_resolve, reject) => {
           const timer = setTimeout(() => reject(new Error("ch3-late")), 200);
-          req.transport?.abortSignal?.addEventListener("abort", () => {
+          req.transport?.abortSignal?.addEventListener?.("abort", () => {
             clearTimeout(timer);
             ch3Aborted = true;
             reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
@@ -3887,7 +3892,9 @@ describe("templateEngine", function () {
   });
 
   it("does not read all notes when non-empty dynamic titlePattern renders to empty (P0-A)", async function () {
-    const paper = env.createPaperItem({ title: "No DOI Paper", DOI: "" });
+    const paper = env.createPaperItem({
+      fields: { title: "No DOI Paper", DOI: "" },
+    });
     paper._addExistingNote("<h1>PRIVATE</h1><p>ULTRA_PRIVATE_CONTENT</p>", []);
     paper._addExistingNote("<h1>B</h1><p>SAFE_CONTENT_OF_B</p>", []);
 
@@ -4014,7 +4021,9 @@ describe("templateEngine", function () {
 
     // Case 1: saveTx fails while marking chapter 1 warmup running
     {
-      const paper = env.createPaperItem({ title: "Warmup Running Fail" });
+      const paper = env.createPaperItem({
+        fields: { title: "Warmup Running Fail" },
+      });
       let call = 0;
       LLMService.chat = async () => {
         call += 1;
@@ -4075,7 +4084,9 @@ describe("templateEngine", function () {
 
     // Case 2: saveTx fails once while writing chapter 1 warmup done slot
     {
-      const paper = env.createPaperItem({ title: "Warmup Done Fail" });
+      const paper = env.createPaperItem({
+        fields: { title: "Warmup Done Fail" },
+      });
       let call = 0;
       LLMService.chat = async () => {
         call += 1;
@@ -4137,7 +4148,7 @@ describe("templateEngine", function () {
     // Case 3 (Wave 9 P1-2): chapter 1 warmup model fails AND writing error slot fails once -> resets running slot and preserves original error
     {
       const paper = env.createPaperItem({
-        title: "Warmup Model And Error Write Fail",
+        fields: { title: "Warmup Model And Error Write Fail" },
       });
       let call = 0;
       LLMService.chat = async () => {

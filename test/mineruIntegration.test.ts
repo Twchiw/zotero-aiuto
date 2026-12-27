@@ -381,8 +381,11 @@ describe("MinerU service selection and extraction", function () {
 
   it("retries and reports fallback to extracted text", async function () {
     values.mineruRetryCount = 1;
-    const original = PDFExtractor.extractTextFromPDF;
-    PDFExtractor.extractTextFromPDF = async () => "recovered text";
+    const pdfExtractor = PDFExtractor as unknown as {
+      extractTextFromPDF: () => Promise<string>;
+    };
+    const original = pdfExtractor.extractTextFromPDF;
+    pdfExtractor.extractTextFromPDF = async () => "recovered text";
     const progress: string[] = [];
     try {
       mockFetch(() => new Response("service unavailable", { status: 503 }));
@@ -417,15 +420,18 @@ describe("MinerU service selection and extraction", function () {
         source: "zotero-pdf-text",
       });
     } finally {
-      PDFExtractor.extractTextFromPDF = original;
+      pdfExtractor.extractTextFromPDF = original;
     }
   });
 
   it("applies the same retry and fallback policy to the official service", async function () {
     values.mineruServiceMode = "official";
     values.mineruRetryCount = 1;
-    const original = PDFExtractor.extractTextFromPDF;
-    PDFExtractor.extractTextFromPDF = async () => "official recovery";
+    const pdfExtractor = PDFExtractor as unknown as {
+      extractTextFromPDF: () => Promise<string>;
+    };
+    const original = pdfExtractor.extractTextFromPDF;
+    pdfExtractor.extractTextFromPDF = async () => "official recovery";
     try {
       mockFetch(() => new Response("service unavailable", { status: 503 }));
       expect(await PDFExtractor.extractTextFromItem(paper, "mineru")).to.equal(
@@ -433,7 +439,7 @@ describe("MinerU service selection and extraction", function () {
       );
       expect(requests).to.have.length(2);
     } finally {
-      PDFExtractor.extractTextFromPDF = original;
+      pdfExtractor.extractTextFromPDF = original;
     }
   });
 
@@ -458,8 +464,11 @@ describe("MinerU service selection and extraction", function () {
 
   it("preserves both failures when fallback extraction fails", async function () {
     values.mineruRetryCount = 0;
-    const original = PDFExtractor.extractTextFromPDF;
-    PDFExtractor.extractTextFromPDF = async () => {
+    const pdfExtractor = PDFExtractor as unknown as {
+      extractTextFromPDF: () => Promise<string>;
+    };
+    const original = pdfExtractor.extractTextFromPDF;
+    pdfExtractor.extractTextFromPDF = async () => {
       throw new Error("index failure");
     };
     try {
@@ -470,7 +479,7 @@ describe("MinerU service selection and extraction", function () {
       );
       expect(error.message).to.contain("mineru-error-parse-failed");
     } finally {
-      PDFExtractor.extractTextFromPDF = original;
+      pdfExtractor.extractTextFromPDF = original;
     }
   });
 

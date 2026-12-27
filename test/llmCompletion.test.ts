@@ -708,7 +708,7 @@ describe("LLM completion", function () {
         return {
           status: 200,
           response: events("chat", "from-b", "complete").join(""),
-        };
+        } as unknown as XMLHttpRequest;
       };
 
       const genRes = await LLMService.generateWithPreferredEndpoint(epA.id, {
@@ -866,7 +866,7 @@ describe("LLM completion", function () {
               { message: { content: "ok-from-b" }, finish_reason: "stop" },
             ],
           }),
-        };
+        } as unknown as XMLHttpRequest;
       };
 
       const res = await LLMService.generate({

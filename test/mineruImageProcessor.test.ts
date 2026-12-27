@@ -290,7 +290,10 @@ describe("MinerU markdown and image processing", function () {
       "before [图片过大或压缩失败未发送: large] after",
     );
     const noDecoder = await compressImageForLlm(large, "image/png");
-    if (typeof globalThis.createImageBitmap === "undefined") {
+    if (
+      typeof (globalThis as unknown as { createImageBitmap?: unknown })
+        .createImageBitmap === "undefined"
+    ) {
       expect(noDecoder.withinLimits).to.equal(false);
       const noDecoderBuild = await buildMineruMultimodalParts(
         "before ![large](large.png) after",

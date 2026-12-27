@@ -20,7 +20,7 @@ import type {
   TemplateExecutionResult,
 } from "../src/modules/templates/types";
 
-type PipelineQueue = TaskQueueManager & {
+type PipelineQueue = Omit<TaskQueueManager, never> & {
   tasks: Map<string, TaskItem>;
   batchSize: number;
   maxConcurrency: number;

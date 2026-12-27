@@ -160,6 +160,8 @@ describe("Structured output responseFormat and custom systemPrompt", function ()
       name: "OpenAI",
       providerType: "openai" as const,
       enabled: true,
+      createdAt: "",
+      updatedAt: "",
       apiUrl: "https://api.openai.com/v1/responses",
       apiKey: "sk-test",
       model: "gpt-6-luna",

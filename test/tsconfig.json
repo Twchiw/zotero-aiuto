@@ -1,9 +1,10 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
+    "composite": false,
     "noEmit": true,
     // 避免把 src 整个项目也纳入当前测试项目的严格检查，减少误报
     "skipLibCheck": true
   },
-  "include": ["**/*.ts", "../typings/global.d.ts"]
+  "include": ["**/*.ts", "../typings/**/*.d.ts"]
 }

@@ -17,8 +17,16 @@ import { TemplateStore } from "../../src/modules/templates/templateStore";
 import {
   getTemplateNoteTag,
   type ProcessingTemplate,
+  type TemplatePipelineSharedContext,
 } from "../../src/modules/templates/types";
 import { setPref } from "../../src/utils/prefs";
+
+type PipelineQueue = Omit<TaskQueueManager, never> & {
+  isRunning: boolean;
+  executeNextBatch(): Promise<void>;
+  tasks: Map<string, TaskItem>;
+  pipelineGroupContexts: Map<string, TemplatePipelineSharedContext>;
+};
 
 interface FakeNote {
   id: number;
@@ -349,13 +357,9 @@ describe("end-to-end cross-template pipeline integration", function () {
       outputLanguagePlacement?: string;
     }> = [];
     LLMService.generate = async (request: LLMGenerateRequest) => {
-      const prompt = String(
-        request.contents?.[0] &&
-          typeof request.contents[0] === "object" &&
-          "text" in request.contents[0]
-          ? request.contents[0].text
-          : request.prompt || "",
-      );
+      const prompt =
+        request.prompt ||
+        (request.content.kind === "text" ? request.content.text : "");
       seenRequests.push({
         prompt,
         staticPrefixBlocks: request.generation?.staticPrefixBlocks,
@@ -364,8 +368,10 @@ describe("end-to-end cross-template pipeline integration", function () {
       if (seenRequests.length === 1) {
         return {
           text: "Neural Attention & Transformers",
-          provider: "openai-compat",
+          providerId: "openai-compat",
+          providerName: "Mock",
           model: "mock-model",
+          generatedAt: "2026-12-26T00:00:00.000Z",
         };
       }
       return {
@@ -373,16 +379,13 @@ describe("end-to-end cross-template pipeline integration", function () {
           tags: ["Transformer", "HallucinatedTag"],
           collections: ["NLP / Transformers"],
         }),
-        provider: "openai-compat",
+        providerId: "openai-compat",
+        providerName: "Mock",
         model: "mock-model",
+        generatedAt: "2026-12-26T00:00:00.000Z",
       };
     };
 
-    type PipelineQueue = TaskQueueManager & {
-      isRunning: boolean;
-      executeNextBatch(): Promise<void>;
-      tasks: Map<string, TaskItem>;
-    };
     const QueueCtor = TaskQueueManager as unknown as new () => PipelineQueue;
     const manager = new QueueCtor();
     manager.start = () => {
@@ -598,10 +601,6 @@ describe("end-to-end cross-template pipeline integration", function () {
       };
     };
 
-    type PipelineQueue = TaskQueueManager & {
-      isRunning: boolean;
-      executeNextBatch(): Promise<void>;
-    };
     const QueueCtor = TaskQueueManager as unknown as new () => PipelineQueue;
     const manager = new QueueCtor();
     manager.start = () => {
@@ -812,10 +811,6 @@ describe("end-to-end cross-template pipeline integration", function () {
       TemplateStore.saveTemplate(tplGlobal);
       TemplateStore.saveTemplate(tplExplicitA);
 
-      type PipelineQueue = TaskQueueManager & {
-        isRunning: boolean;
-        executeNextBatch(): Promise<void>;
-      };
       const QueueCtor = TaskQueueManager as unknown as new () => PipelineQueue;
       const manager = new QueueCtor();
       manager.start = () => {
@@ -1100,10 +1095,6 @@ describe("end-to-end cross-template pipeline integration", function () {
       TemplateStore.saveTemplate(tplGlobal2);
       TemplateStore.saveTemplate(tplExplicitA);
 
-      type PipelineQueue = TaskQueueManager & {
-        isRunning: boolean;
-        executeNextBatch(): Promise<void>;
-      };
       const QueueCtor = TaskQueueManager as unknown as new () => PipelineQueue;
       const manager = new QueueCtor();
       manager.start = () => {
@@ -1440,10 +1431,7 @@ describe("end-to-end cross-template pipeline integration", function () {
           TemplateStore.saveTemplate(tplExplicitA);
 
           const QueueCtor =
-            TaskQueueManager as unknown as new () => TaskQueueManager & {
-              isRunning: boolean;
-              executeNextBatch(): Promise<void>;
-            };
+            TaskQueueManager as unknown as new () => PipelineQueue;
           const manager = new QueueCtor();
           manager.start = () => {
             manager.isRunning = true;
@@ -1554,10 +1542,7 @@ describe("end-to-end cross-template pipeline integration", function () {
           TemplateStore.saveTemplate(tplExplicitA);
 
           const QueueCtor =
-            TaskQueueManager as unknown as new () => TaskQueueManager & {
-              isRunning: boolean;
-              executeNextBatch(): Promise<void>;
-            };
+            TaskQueueManager as unknown as new () => PipelineQueue;
           const manager = new QueueCtor();
           manager.start = () => {
             manager.isRunning = true;
@@ -1926,11 +1911,7 @@ describe("end-to-end cross-template pipeline integration", function () {
           TemplateStore.saveTemplate(tplExplicitA);
 
           const QueueCtor =
-            TaskQueueManager as unknown as new () => TaskQueueManager & {
-              isRunning: boolean;
-              pipelineGroupContexts: Map<string, unknown>;
-              executeNextBatch(): Promise<void>;
-            };
+            TaskQueueManager as unknown as new () => PipelineQueue;
           const manager = new QueueCtor();
           manager.start = () => {
             manager.isRunning = true;
@@ -2149,10 +2130,7 @@ describe("end-to-end cross-template pipeline integration", function () {
             TemplateStore.saveTemplate(tplG2);
 
             const QueueCtor =
-              TaskQueueManager as unknown as new () => TaskQueueManager & {
-                isRunning: boolean;
-                executeNextBatch(): Promise<void>;
-              };
+              TaskQueueManager as unknown as new () => PipelineQueue;
             const manager = new QueueCtor();
             manager.start = () => {
               manager.isRunning = true;
@@ -2434,11 +2412,7 @@ describe("end-to-end cross-template pipeline integration", function () {
           TemplateStore.saveTemplate(tplExplicitBRR);
 
           const QueueCtor =
-            TaskQueueManager as unknown as new () => TaskQueueManager & {
-              isRunning: boolean;
-              pipelineGroupContexts: Map<string, unknown>;
-              executeNextBatch(): Promise<void>;
-            };
+            TaskQueueManager as unknown as new () => PipelineQueue;
           const manager = new QueueCtor();
           manager.start = () => {
             manager.isRunning = true;
@@ -2640,10 +2614,7 @@ describe("end-to-end cross-template pipeline integration", function () {
           TemplateStore.saveTemplate(tplExplicitA);
 
           const QueueCtor =
-            TaskQueueManager as unknown as new () => TaskQueueManager & {
-              isRunning: boolean;
-              executeNextBatch(): Promise<void>;
-            };
+            TaskQueueManager as unknown as new () => PipelineQueue;
           const manager = new QueueCtor();
           manager.start = () => {
             manager.isRunning = true;
@@ -2828,10 +2799,7 @@ describe("end-to-end cross-template pipeline integration", function () {
             TemplateStore.saveTemplate(tplG);
 
             const QueueCtor =
-              TaskQueueManager as unknown as new () => TaskQueueManager & {
-                isRunning: boolean;
-                executeNextBatch(): Promise<void>;
-              };
+              TaskQueueManager as unknown as new () => PipelineQueue;
             const manager = new QueueCtor();
             manager.start = () => {
               manager.isRunning = true;
@@ -3043,10 +3011,7 @@ describe("end-to-end cross-template pipeline integration", function () {
           TemplateStore.saveTemplate(tplDeriv);
 
           const QueueCtor =
-            TaskQueueManager as unknown as new () => TaskQueueManager & {
-              isRunning: boolean;
-              executeNextBatch(): Promise<void>;
-            };
+            TaskQueueManager as unknown as new () => PipelineQueue;
           const manager = new QueueCtor();
           manager.start = () => {
             manager.isRunning = true;
