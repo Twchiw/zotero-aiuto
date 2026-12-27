@@ -143,4 +143,101 @@ describe("startup", function () {
       assert.notInclude(value, `${config.addonRef}-${key}`);
     }
   });
+
+  it("mounts library toolbar button per Zotero 11 library-view and keeps views isolated", async function () {
+    const win = Zotero.getMainWindow();
+    const doc = win.document;
+    const addonInstance = (Zotero as unknown as Record<string, any>)[
+      config.addonInstance
+    ];
+    const hooks = addonInstance.hooks;
+    const expectedTooltip = getString("library-toolbar-zotero-aiuto");
+    assert.notEqual(expectedTooltip, "library-toolbar-zotero-aiuto");
+
+    const rawViews = Array.from(
+      ((win as unknown as Record<string, any>).ZoteroPane?.libraryViews ||
+        []) as Iterable<Element>,
+    );
+    const primaryView = rawViews[0] as
+      | (Element & {
+          tabID?: string;
+          getElement?: (id: string) => Element | null;
+        })
+      | undefined;
+    assert.isDefined(primaryView, "expected a loaded Zotero 11 library-view");
+
+    const btnSelector = '[data-zotero-aiuto-library-toolbar-btn="true"]';
+    const primaryToolbar =
+      primaryView!.getElement?.("zotero-items-toolbar") ||
+      primaryView!.querySelector(".zotero-items-toolbar");
+    assert.isNotNull(primaryToolbar, "expected library-view items toolbar");
+
+    const initialButtons = primaryToolbar!.querySelectorAll(btnSelector);
+    assert.equal(initialButtons.length, 1);
+    assert.equal(
+      initialButtons[0]
+        .querySelector("toolbarbutton")
+        ?.getAttribute("tooltiptext"),
+      expectedTooltip,
+    );
+
+    await hooks.onLibraryViewLoad(win, primaryView);
+    const afterReloadButtons = primaryToolbar!.querySelectorAll(btnSelector);
+    assert.equal(afterReloadButtons.length, 1);
+    assert.equal(
+      afterReloadButtons[0]
+        .querySelector("toolbarbutton")
+        ?.getAttribute("tooltiptext"),
+      expectedTooltip,
+    );
+
+    const secondView = doc.createElement("library-view") as Element & {
+      tabID?: string;
+      getElement?: (id: string) => Element | null;
+    };
+    const secondTabId = "test-tab-2";
+    const secondToolbarId = `zotero-items-toolbar-${secondTabId}`;
+    secondView.setAttribute("hidden", "true");
+    secondView.tabID = secondTabId;
+    const secondToolbar = doc.createXULElement("hbox");
+    secondToolbar.setAttribute("id", secondToolbarId);
+    secondToolbar.setAttribute("class", "zotero-items-toolbar");
+    secondView.appendChild(secondToolbar);
+    secondView.getElement = (id: string) =>
+      id === "zotero-items-toolbar" ? secondToolbar : null;
+
+    const mountRoot = doc.documentElement;
+    assert.isNotNull(mountRoot, "expected main window documentElement");
+    mountRoot.appendChild(secondView);
+
+    try {
+      await hooks.onLibraryViewLoad(win, secondView);
+
+      const primaryAfterSecond = primaryToolbar!.querySelectorAll(btnSelector);
+      const secondButtons = secondToolbar.querySelectorAll(btnSelector);
+      assert.equal(primaryAfterSecond.length, 1);
+      assert.equal(secondButtons.length, 1);
+      assert.notEqual(
+        primaryAfterSecond[0].getAttribute("id"),
+        secondButtons[0].getAttribute("id"),
+      );
+      assert.equal(
+        secondButtons[0].getAttribute("id"),
+        `zotero-aiuto-library-toolbar-btn-${secondTabId}`,
+      );
+      assert.equal(
+        secondButtons[0]
+          .querySelector("toolbarbutton")
+          ?.getAttribute("tooltiptext"),
+        expectedTooltip,
+      );
+
+      await hooks.onLibraryViewUnload(win, secondView);
+      assert.equal(secondToolbar.querySelectorAll(btnSelector).length, 0);
+      assert.equal(primaryToolbar!.querySelectorAll(btnSelector).length, 1);
+    } finally {
+      await hooks.onLibraryViewUnload(win, secondView);
+      secondView.remove();
+    }
+  });
 });

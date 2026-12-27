@@ -132,6 +132,22 @@ async function onMainWindowUnload(data, reason) {
     await Zotero.__addonInstance__.hooks.onMainWindowUnload(data.window);
 }
 
+async function onLibraryViewLoad(data, reason) {
+  if (Zotero.__addonInstance__)
+    await Zotero.__addonInstance__.hooks.onLibraryViewLoad(
+      data.window,
+      data.libraryView,
+    );
+}
+
+async function onLibraryViewUnload(data, reason) {
+  if (Zotero.__addonInstance__)
+    await Zotero.__addonInstance__.hooks.onLibraryViewUnload(
+      data.window,
+      data.libraryView,
+    );
+}
+
 async function shutdown(data, reason) {
   if (reason === APP_SHUTDOWN) return;
   try {

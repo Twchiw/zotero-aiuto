@@ -87,7 +87,9 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   );
 
   registerContextMenuItem(win);
-  registerLibraryToolbarButton(win);
+  for (const libraryView of getLoadedLibraryViews(win)) {
+    registerLibraryToolbarButton(win, libraryView);
+  }
 
   if (!(addon.data as any).startupPopupShown) {
     (addon.data as any).startupPopupShown = true;
@@ -161,7 +163,20 @@ async function openMainWindowTasks(): Promise<void> {
   await mainWin.open("tasks");
 }
 
+type ZoteroLibraryViewLike = Element & {
+  ownerDocument: Document;
+  tabID?: string;
+  loaded?: boolean;
+  getElement?: (id: string) => Element | null;
+};
+
+const LIBRARY_TOOLBAR_BUTTON_ID = "zotero-aiuto-library-toolbar-btn";
+const LIBRARY_TOOLBAR_BUTTON_ATTR = "data-zotero-aiuto-library-toolbar-btn";
+const LIBRARY_TOOLBAR_BUTTON_SELECTOR = `[${LIBRARY_TOOLBAR_BUTTON_ATTR}="true"]`;
+const LIBRARY_TOOLBAR_BUTTON_FALLBACK_SELECTOR = `${LIBRARY_TOOLBAR_BUTTON_SELECTOR}, [id^="${LIBRARY_TOOLBAR_BUTTON_ID}"]`;
+
 const windowListenerCleanups = new Map<Window, (() => void)[]>();
+const libraryViewCleanups = new Map<Element, () => void>();
 
 const CONTEXT_MENU_DOM_IDS = {
   runAutoPipeline: "zotero-itemmenu-zotero-aiuto-auto-pipeline",
@@ -956,24 +971,92 @@ function registerContextMenuItem(win?: Window) {
   }
 }
 
-function registerLibraryToolbarButton(win: Window) {
-  try {
-    const doc = win.document;
-    const buttonId = "zotero-aiuto-library-toolbar-btn";
+function getLoadedLibraryViews(win: Window): ZoteroLibraryViewLike[] {
+  const views = new Set<ZoteroLibraryViewLike>();
+  const addIfLoaded = (candidate: unknown) => {
+    if (!candidate || typeof candidate !== "object") return;
+    const view = candidate as ZoteroLibraryViewLike;
+    if (!view.ownerDocument || view.loaded === false) return;
+    views.add(view);
+  };
+  const rawPaneViews = (win as any).ZoteroPane?.libraryViews;
+  if (rawPaneViews && typeof rawPaneViews[Symbol.iterator] === "function") {
+    for (const view of rawPaneViews) {
+      addIfLoaded(view);
+    }
+  }
+  const domViews = win.document?.querySelectorAll?.("library-view") || [];
+  for (const view of Array.from(domViews) as Element[]) {
+    addIfLoaded(view);
+  }
+  return Array.from(views);
+}
 
-    const existing = doc.getElementById(buttonId);
-    if (existing) {
-      existing.remove();
+function unregisterLibraryToolbarButton(libraryView: Element): void {
+  const cleanup = libraryViewCleanups.get(libraryView);
+  if (cleanup) {
+    libraryViewCleanups.delete(libraryView);
+    try {
+      cleanup();
+    } catch {
+      // 忽略已销毁视图的清理错误
+    }
+  }
+  try {
+    libraryView
+      .querySelectorAll?.(LIBRARY_TOOLBAR_BUTTON_SELECTOR)
+      ?.forEach((el: Element) => el.remove());
+  } catch {
+    // 忽略已销毁视图的查询错误
+  }
+}
+
+function registerLibraryToolbarButton(
+  win: Window,
+  libraryView: ZoteroLibraryViewLike,
+) {
+  try {
+    if (!libraryView) return;
+
+    if (!addon.data.locale?.current) {
+      try {
+        initLocale();
+      } catch (error) {
+        ztoolkit.log("[zotero-aiuto] 初始化文献库工具栏本地化失败:", error);
+      }
     }
 
-    const toolbar = doc.getElementById("zotero-items-toolbar");
+    const doc = libraryView.ownerDocument || win.document;
+
+    unregisterLibraryToolbarButton(libraryView);
+
+    const toolbar =
+      libraryView.getElement?.("zotero-items-toolbar") ||
+      libraryView.querySelector?.(".zotero-items-toolbar");
     if (!toolbar) {
-      ztoolkit.log("[zotero-aiuto] 找不到文献库工具栏");
+      if (libraryView.isConnected) {
+        ztoolkit.log("[zotero-aiuto] 找不到文献库工具栏");
+      }
       return;
     }
 
+    toolbar
+      .querySelectorAll?.(LIBRARY_TOOLBAR_BUTTON_SELECTOR)
+      ?.forEach((el: Element) => el.remove());
+
+    const rawSuffix =
+      libraryView.tabID ||
+      toolbar.id?.replace(/^zotero-items-toolbar-?/, "") ||
+      "";
+    const suffix = rawSuffix.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const buttonId =
+      toolbar.id === "zotero-items-toolbar" || !suffix
+        ? LIBRARY_TOOLBAR_BUTTON_ID
+        : `${LIBRARY_TOOLBAR_BUTTON_ID}-${suffix}`;
+
     const buttonContainer = doc.createXULElement("hbox") as XULElement;
     buttonContainer.id = buttonId;
+    buttonContainer.setAttribute(LIBRARY_TOOLBAR_BUTTON_ATTR, "true");
     buttonContainer.setAttribute("align", "center");
     (buttonContainer as any).style.cssText = `
       margin-left: 4px;
@@ -1014,12 +1097,28 @@ function registerLibraryToolbarButton(win: Window) {
 
     buttonContainer.appendChild(button);
     toolbar.appendChild(buttonContainer);
-    windowListenerCleanups.get(win)?.push(() => buttonContainer.remove());
+    libraryViewCleanups.set(libraryView, () => buttonContainer.remove());
 
     ztoolkit.log("[zotero-aiuto] 文献库工具栏按钮已添加");
   } catch (error) {
     ztoolkit.log("[zotero-aiuto] 注册文献库工具栏按钮失败:", error);
   }
+}
+
+async function onLibraryViewLoad(
+  win: _ZoteroTypes.MainWindow,
+  libraryView: ZoteroLibraryViewLike,
+): Promise<void> {
+  if (!win || !libraryView) return;
+  registerLibraryToolbarButton(win, libraryView);
+}
+
+async function onLibraryViewUnload(
+  _win: Window,
+  libraryView: ZoteroLibraryViewLike,
+): Promise<void> {
+  if (!libraryView) return;
+  unregisterLibraryToolbarButton(libraryView);
 }
 
 function ensureUsableEndpointForMenu(): boolean {
@@ -1191,13 +1290,15 @@ async function handleScanCollectionTemplates(): Promise<void> {
 
 async function onMainWindowUnload(win: Window): Promise<void> {
   unregisterWindowListeners(win);
-  try {
-    const button = win.document.getElementById(
-      "zotero-aiuto-library-toolbar-btn",
-    );
-    if (button) {
-      button.remove();
+  for (const [view] of Array.from(libraryViewCleanups.entries())) {
+    if (view.ownerDocument === win.document) {
+      unregisterLibraryToolbarButton(view);
     }
+  }
+  try {
+    win.document
+      .querySelectorAll(LIBRARY_TOOLBAR_BUTTON_FALLBACK_SELECTOR)
+      .forEach((el: Element) => el.remove());
   } catch {
     // 忽略清理错误
   }
@@ -1214,6 +1315,19 @@ async function onMainWindowUnload(win: Window): Promise<void> {
 function onShutdown(): void {
   for (const win of windowListenerCleanups.keys())
     unregisterWindowListeners(win);
+  for (const view of Array.from(libraryViewCleanups.keys())) {
+    unregisterLibraryToolbarButton(view);
+  }
+  libraryViewCleanups.clear();
+  for (const win of Zotero.getMainWindows?.() || []) {
+    try {
+      win.document
+        .querySelectorAll(LIBRARY_TOOLBAR_BUTTON_FALLBACK_SELECTOR)
+        .forEach((el: Element) => el.remove());
+    } catch {
+      // 忽略清理错误
+    }
+  }
   AutoScanManager.getInstance().stop();
   TaskQueueManager.getInstance().shutdown();
   MainWindow.getInstance().close();
@@ -1346,5 +1460,7 @@ export default {
   onShutdown,
   onMainWindowLoad,
   onMainWindowUnload,
+  onLibraryViewLoad,
+  onLibraryViewUnload,
   onPrefsEvent,
 };
