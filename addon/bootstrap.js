@@ -73,6 +73,8 @@ async function startup(data, reason) {
     pluginScope.Components = Components;
     pluginScope.ChromeUtils = ChromeUtils;
     pluginScope.rootURI = rootURI;
+    pluginScope.addonVersion =
+      typeof data.version === "string" ? data.version.trim() : "";
     pluginScope._globalThis = pluginScope;
     pluginScope.globalThis = pluginScope;
     pluginScope.console = Zotero.getMainWindow()

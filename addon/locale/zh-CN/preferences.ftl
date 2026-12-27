@@ -54,32 +54,6 @@ settings-data-clear-empty-done = ✅ 已扫描 { $scanned } 篇论文，删除 {
 settings-data-operation-failed = ❌ 操作失败：{ $message }
 
 # About settings page
-settings-about-title = ℹ️ 关于
-settings-about-open-tutorial = 🎓 打开新手教程
-settings-about-quote-line-1 = 文献下载一时爽，打开阅读火葬场。
-settings-about-quote-line-2 = 天书难啃骨头硬，助手嚼碎再喂粮。
-settings-about-intro-line-1 = 想着稍后阅读的论文，最后却变成了永不阅读？
-settings-about-intro-line-2 = 长篇大论的学术论文，有翻译却也抓不住重点？
-settings-about-intro-line-3-prefix = 别慌！您的文献助手
-settings-about-intro-line-3-suffix = 已闪亮登场！
-settings-about-intro-line-4 = TA 是您 7x24 小时待命、不知疲倦且绝对忠诚的研究助手。
-settings-about-intro-line-5 = 您只管像往常一样把文献丢进 Zotero，剩下的体力活全交给 TA！
-settings-about-intro-line-6 = 助手会自动帮您精读论文，将文章揉碎了总结为笔记，让您“十分钟完全了解”这篇论文！
-settings-about-features-title = 核心功能
-settings-about-feature-auto-scan-title = 自动扫描与流水线
-settings-about-feature-auto-scan-desc = 后台监听新导入或归入目标合集的文献，按自定义顺序串联执行多份处理模板，无需手动逐篇操作。
-settings-about-feature-deep-analysis-title = 统一多模板引擎
-settings-about-feature-deep-analysis-desc = 内置论文总结、逐章精读（支持断点续跑）与自动标签/合集归类，并支持自定义多步骤提示词、字段写入与跳过规则。
-settings-about-feature-context-menu-title = 随时待命（右键与批量扫描）
-settings-about-feature-context-menu-desc = 既可在右键菜单对单篇/多篇文献一键运行指定模板或组合重跑，也可在批量扫描视图按合集树筛选全库文献统一入队。
-settings-about-feature-lossless-reading-title = 多模型与三模式解析
-settings-about-feature-lossless-reading-desc = 支持多平台模型路由与模板级独立模型绑定，灵活切换多模态 PDF Base64、本地文本提取或 MinerU 高精度公式/表格解析。
-settings-about-slogan = 您只负责思考，zotero-aiuto 负责为您的阅读扫清障碍
-settings-about-info-title = 项目信息
-settings-about-info-name = 名称
-settings-about-info-version = 版本
-settings-about-info-author = 作者
-settings-about-info-feedback = 问题反馈
 
 # Prompt settings page
 settings-prompts-title-summary = 📝 AI 总结提示词

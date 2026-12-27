@@ -25,6 +25,7 @@ interface SettingsPageLike {
   flushPendingSave?: () => void;
   isDirty?: () => boolean;
   canLeave?: () => Promise<boolean> | boolean;
+  destroy?: () => void;
 }
 
 export class SettingsView extends BaseView {
@@ -158,6 +159,9 @@ export class SettingsView extends BaseView {
   private renderSettings(category: SettingCategory): void {
     if (!this.settingsContainer) return;
     this.flushAllPendingSaves();
+    if (this.renderedCategory && this.renderedCategory !== category) {
+      this.pages.get(this.renderedCategory)?.destroy?.();
+    }
     this.settingsContainer.innerHTML = "";
 
     let page = this.pages.get(category);
@@ -208,9 +212,15 @@ export class SettingsView extends BaseView {
     this.applyTheme();
   }
 
+  protected onHide(): void {
+    super.onHide();
+    this.pages.get("about")?.destroy?.();
+  }
+
   protected onDestroy(): void {
     this.flushAllPendingSaves();
     this.isLeavingCategory = false;
+    for (const page of this.pages.values()) page.destroy?.();
     this.pages.clear();
     this.pendingTemplateId = null;
     this.renderedCategory = null;

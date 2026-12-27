@@ -11,7 +11,8 @@
  * @module MainWindow
  */
 
-import { config, version } from "../../../package.json";
+import { config } from "../../../package.json";
+import { getInstalledAddonVersion } from "../updateChecker";
 import { TaskQueueView } from "./TaskQueueView";
 import { SettingsView, type SettingCategory } from "./SettingsView";
 import { LibraryScannerView } from "./LibraryScannerView";
@@ -585,8 +586,9 @@ export class MainWindow {
       title: getString("settings-about-clean-title"),
       body: contentHost,
       footer: [closeBtn],
-      width: "680px",
+      width: "520px",
       doc,
+      onClose: () => aboutPage.destroy(),
     });
   }
 
@@ -920,7 +922,7 @@ export class MainWindow {
           brandLabel: "Aiuto",
           brandIconSrc: `chrome://${config.addonRef}/content/icons/logo.png`,
           footer: {
-            label: `${config.addonName} v${version}`,
+            label: `${config.addonName} v${getInstalledAddonVersion()}`,
             icon: "about",
             title: getString("sidebar-footer-about-title", {
               args: { name: config.addonName },

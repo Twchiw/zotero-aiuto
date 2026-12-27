@@ -88,18 +88,16 @@ describe("startup", function () {
 
     const renderedText = host.textContent || "";
     const expectedTexts = [
-      getString("settings-about-clean-title"),
+      "Aiuto",
       getString("settings-about-subtitle"),
-      getString("settings-about-intro-title"),
-      getString("settings-about-features-title"),
-      getString("settings-about-info-title"),
+      getString("settings-about-check-updates"),
+      getString("settings-about-project"),
+      getString("settings-about-license"),
+      "AGPL-3.0-or-later",
     ];
 
-    for (const text of expectedTexts) {
-      assert.include(renderedText, text);
-    }
-    assert.notInclude(renderedText, "settings-about-clean-title");
-    assert.notInclude(renderedText, "settings-about-intro-title");
+    for (const text of expectedTexts) assert.include(renderedText, text);
+    assert.equal(host.querySelectorAll("button").length, 3);
   });
 
   it("loads task queue runtime strings from bundled Fluent resources", function () {

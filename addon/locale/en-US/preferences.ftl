@@ -54,32 +54,6 @@ settings-data-clear-empty-done = ✅ Scanned { $scanned } papers and deleted { $
 settings-data-operation-failed = ❌ Operation failed: { $message }
 
 # About settings page
-settings-about-title = ℹ️ About
-settings-about-open-tutorial = 🎓 Open Onboarding Tutorial
-settings-about-quote-line-1 = Papers are easy to collect; reading them is the real challenge.
-settings-about-quote-line-2 = When academic prose gets dense, zotero-aiuto digests it into something usable.
-settings-about-intro-line-1 = Do papers saved for “later reading” keep turning into “never reading”?
-settings-about-intro-line-2 = Do long academic articles still feel hard to grasp even after translation?
-settings-about-intro-line-3-prefix = Meet your dedicated AI research assistant,
-settings-about-intro-line-3-suffix = ready to help.
-settings-about-intro-line-4 = It is your tireless private assistant, on call 24/7.
-settings-about-intro-line-5 = Keep adding papers to Zotero as usual, and let it handle the heavy lifting.
-settings-about-intro-line-6 = zotero-aiuto can read papers deeply, break them down into structured notes, and help you understand the article quickly.
-settings-about-features-title = Core Features
-settings-about-feature-auto-scan-title = Auto-Scan & Pipelines
-settings-about-feature-auto-scan-desc = Watch newly added items or target collections in the background and run ordered multi-template pipelines automatically.
-settings-about-feature-deep-analysis-title = Unified Multi-Template Engine
-settings-about-feature-deep-analysis-desc = Includes paper summaries, resumable chapter-by-chapter deep reading, and auto tagging/collections, plus custom multi-step prompts, field writes, and skip rules.
-settings-about-feature-context-menu-title = On-Demand Menus & Batch Scan
-settings-about-feature-context-menu-desc = Run single templates or custom combinations from the right-click menu at any time, or filter your whole library by collection tree in the Batch Scan view.
-settings-about-feature-lossless-reading-title = Multi-Provider & 3 PDF Modes
-settings-about-feature-lossless-reading-desc = Route across multiple model providers or bind a dedicated endpoint per template, switching smoothly among multimodal PDF Base64, local text extraction, and MinerU parsing.
-settings-about-slogan = You focus on thinking; zotero-aiuto clears the way for your reading.
-settings-about-info-title = Project Information
-settings-about-info-name = Name
-settings-about-info-version = Version
-settings-about-info-author = Author
-settings-about-info-feedback = Feedback
 
 # Prompt settings page
 settings-prompts-title-summary = 📝 AI Summary Prompt

@@ -565,12 +565,6 @@ settings-data-import-empty = 请先选择文件或粘贴 JSON 配置内容。
 settings-data-import-object-required = 配置内容必须为 JSON 对象。
 settings-data-import-confirm = 确认导入
 
-settings-about-clean-title = 关于
-settings-about-subtitle = 您的 Zotero AI 文献阅读与知识整理助手
-settings-about-intro-title = 项目简介
-settings-about-version-pill = v{ $version }
-settings-about-github-label = GitHub 仓库
-settings-about-open-link-title = 在外部浏览器中打开
 
 settings-templates-switcher-empty = 暂无模板，请新建或导入。
 settings-templates-skip-logic-label = 多条件匹配逻辑
@@ -1033,3 +1027,15 @@ settings-template-system-prompt-cache-help = 保持提示词稳定有助于复�
 task-queue-cache-badge = 缓存命中 { $rate }%
 task-queue-cache-summary = 缓存命中 { $rate }%（{ $cached }/{ $input } tokens）
 task-queue-cache-details = 输入 { $input } tokens · 缓存命中 { $cached } tokens · 缓存写入 { $written } tokens · 调用 { $calls } 次
+
+settings-about-clean-title = 关于
+settings-about-subtitle = 您的 Zotero AI 文献阅读与知识整理助手
+settings-about-check-updates = 检查更新
+settings-about-checking = 正在检查更新…
+settings-about-up-to-date = Aiuto 已是最新版本（{ $version }）。
+settings-about-update-available = 发现新版本 { $version }。
+settings-about-update-failed = 检查更新失败，请重试。
+settings-about-open-release = 前往发布页
+settings-about-links-label = 项目链接
+settings-about-project = 项目地址
+settings-about-license = 开源许可

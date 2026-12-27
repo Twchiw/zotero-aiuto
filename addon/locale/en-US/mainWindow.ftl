@@ -565,12 +565,6 @@ settings-data-import-empty = Choose a file or paste JSON content first.
 settings-data-import-object-required = Configuration JSON must be an object.
 settings-data-import-confirm = Import Config
 
-settings-about-clean-title = About
-settings-about-subtitle = Your AI reading and knowledge assistant for Zotero
-settings-about-intro-title = Overview
-settings-about-version-pill = v{ $version }
-settings-about-github-label = GitHub Repository
-settings-about-open-link-title = Open in external browser
 
 settings-templates-switcher-empty = No templates yet. Create or import one.
 settings-templates-skip-logic-label = Match Logic
@@ -1033,3 +1027,15 @@ settings-template-system-prompt-cache-help = Keeping the prompt stable helps reu
 task-queue-cache-badge = Cache { $rate }%
 task-queue-cache-summary = Cache { $rate }% ({ $cached }/{ $input } tokens)
 task-queue-cache-details = Input { $input } tokens · Cache hits { $cached } tokens · Cache writes { $written } tokens · Calls { $calls }
+
+settings-about-clean-title = About
+settings-about-subtitle = Your AI reading and knowledge assistant for Zotero
+settings-about-check-updates = Check for Updates
+settings-about-checking = Checking for updates…
+settings-about-up-to-date = Aiuto is up to date ({ $version }).
+settings-about-update-available = Version { $version } is available.
+settings-about-update-failed = Could not check for updates. Try again.
+settings-about-open-release = View Release
+settings-about-links-label = Project links
+settings-about-project = Project
+settings-about-license = Open Source License

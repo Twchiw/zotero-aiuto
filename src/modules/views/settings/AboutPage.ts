@@ -1,14 +1,25 @@
-/**
- * 关于页面（macOS Sequoia 设计系统）
- */
-
-import { author, config, repository, version } from "../../../../package.json";
+import { config, license } from "../../../../package.json";
 import { getString } from "../../../utils/locale";
-import { createInsetGroup, createSettingRow } from "../ui/components";
-import { createIcon, type IconName } from "../ui/icons";
+import {
+  checkForPluginUpdate,
+  getInstalledAddonVersion,
+  getPluginRepoLinks,
+} from "../../updateChecker";
+import { createButton } from "../ui/components";
+import { createIcon } from "../ui/icons";
 import { createHtmlElement } from "../ui/theme";
 
-function openExternalUrl(url: string, win?: Window | null): void {
+type UpdateResult = Awaited<ReturnType<typeof checkForPluginUpdate>>;
+interface AboutDependencies {
+  checkUpdate?: (options: {
+    currentVersion: string;
+    signal: AbortSignal;
+  }) => Promise<UpdateResult>;
+  openUrl?: (url: string, win?: Window | null) => void;
+  getVersion?: () => string;
+}
+
+export function openExternalUrl(url: string, win?: Window | null): void {
   try {
     if (
       typeof Zotero !== "undefined" &&
@@ -18,293 +29,253 @@ function openExternalUrl(url: string, win?: Window | null): void {
       return;
     }
   } catch {
-    // Fallback below
+    /* use window fallback */
   }
   try {
-    const targetWin =
+    const target =
       win || (typeof Zotero !== "undefined" ? Zotero.getMainWindow() : null);
-    targetWin?.open?.(url, "_blank", "noopener,noreferrer");
+    target?.open?.(url, "_blank", "noopener,noreferrer");
   } catch {
-    // Ignore if unavailable in headless test
+    /* unavailable in headless environments */
   }
 }
 
 export class AboutPage {
   private container: HTMLElement;
+  private dependencies: Required<AboutDependencies>;
+  private controller: AbortController | null = null;
+  private generation = 0;
+  private destroyed = false;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, dependencies: AboutDependencies = {}) {
     this.container = container;
+    this.dependencies = {
+      checkUpdate:
+        dependencies.checkUpdate ||
+        ((options) => checkForPluginUpdate(options)),
+      openUrl: dependencies.openUrl || openExternalUrl,
+      getVersion: dependencies.getVersion || getInstalledAddonVersion,
+    };
   }
 
   public render(): void {
+    this.controller?.abort();
+    this.controller = null;
+    this.generation++;
+    this.destroyed = false;
     const doc = this.container.ownerDocument || Zotero.getMainWindow().document;
     const win = doc.defaultView;
     this.container.textContent = "";
-
-    const appVersion = version || "1.0.0";
-    const repoUrl =
-      repository?.url?.replace(/^git\+/, "").replace(/\.git$/, "") ||
-      "https://github.com/Twchiw/zotero-aiuto";
-
-    const isEmbeddedModal =
-      this.container.classList?.contains("ai-about-modal-host") ?? false;
-
-    const header = isEmbeddedModal
-      ? null
-      : createHtmlElement(doc, "header", {
-          className: "ai-page__header",
-          children: [
-            createHtmlElement(doc, "div", {
-              className: "ai-page__header-main",
-              children: [
-                createHtmlElement(doc, "h2", {
-                  className: "ai-page__title",
-                  textContent: getString("settings-about-clean-title"),
-                }),
-                createHtmlElement(doc, "p", {
-                  className: "ai-page__subtitle",
-                  textContent: getString("settings-about-subtitle"),
-                }),
-              ],
-            }),
-          ],
-        });
-
-    const body = createHtmlElement(doc, "div", {
-      className: "ai-page__body",
+    const version = this.dependencies.getVersion();
+    const page = createHtmlElement(doc, "div", {
+      className: "ai-page ai-settings-page ai-about-page",
     });
-
-    // 1. 顶部 App 身份卡
     const hero = createHtmlElement(doc, "section", {
       className: "ai-about-hero",
-      children: [
-        createHtmlElement(doc, "img", {
-          className: "ai-about-hero__logo",
-          attributes: {
-            src: `chrome://${config.addonRef}/content/icons/logo.png`,
-            alt: config.addonName,
-          },
-        }),
-        createHtmlElement(doc, "div", {
-          className: "ai-about-hero__title-row",
-          children: [
-            createHtmlElement(doc, "h3", {
-              className: "ai-about-hero__name",
-              textContent: config.addonName,
-            }),
-            createHtmlElement(doc, "span", {
-              className: "ai-pill ai-pill--info",
-              textContent: getString("settings-about-version-pill", {
-                args: { version: appVersion },
-              }),
-            }),
-          ],
-        }),
-        createHtmlElement(doc, "p", {
-          className: "ai-about-hero__slogan",
-          children: [
-            createIcon("sparkles", { size: 14, doc }),
-            createHtmlElement(doc, "span", {
-              textContent: getString("settings-about-slogan"),
-            }),
-          ],
-        }),
-      ],
     });
-    body.appendChild(hero);
+    hero.appendChild(
+      createHtmlElement(doc, "img", {
+        className: "ai-about-hero__logo",
+        attributes: {
+          src: `chrome://${config.addonRef}/content/icons/logo.png`,
+          alt: "Aiuto",
+        },
+      }),
+    );
+    hero.appendChild(
+      createHtmlElement(doc, "h2", {
+        className: "ai-about-hero__name",
+        textContent: "Aiuto",
+      }),
+    );
+    const badges = createHtmlElement(doc, "div", {
+      className: "ai-about-hero__badges",
+    });
+    badges.append(
+      createHtmlElement(doc, "span", {
+        className: "ai-pill ai-pill--info",
+        textContent: `v${version}`,
+      }),
+      createHtmlElement(doc, "span", {
+        className: "ai-pill",
+        textContent: license,
+      }),
+    );
+    hero.appendChild(badges);
+    hero.appendChild(
+      createHtmlElement(doc, "p", {
+        className: "ai-about-hero__subtitle",
+        textContent: getString("settings-about-subtitle"),
+      }),
+    );
 
-    // 2. 项目简介
-    const introGroup = createInsetGroup({
-      title: getString("settings-about-intro-title"),
+    const updateArea = createHtmlElement(doc, "div", {
+      className: "ai-about-update",
+    });
+    const status = createHtmlElement(doc, "div", {
+      className: "ai-about-update__status",
+      attributes: { role: "status", "aria-live": "polite" },
+    });
+    const checkButton = createButton({
+      label: getString("settings-about-check-updates"),
+      icon: "refresh",
+      variant: "secondary",
+      className: "ai-about-update__button",
       doc,
     });
-    const introContent = createHtmlElement(doc, "div", {
-      className: "ai-about-intro",
-      children: [
-        createHtmlElement(doc, "blockquote", {
-          className: "ai-about-intro__quote",
-          children: [
-            createHtmlElement(doc, "p", {
-              textContent: getString("settings-about-quote-line-1"),
-            }),
-            createHtmlElement(doc, "p", {
-              textContent: getString("settings-about-quote-line-2"),
-            }),
-          ],
-        }),
-        createHtmlElement(doc, "p", {
-          textContent: getString("settings-about-intro-line-1"),
-        }),
-        createHtmlElement(doc, "p", {
-          textContent: getString("settings-about-intro-line-2"),
-        }),
-        createHtmlElement(doc, "p", {
-          children: [
-            createHtmlElement(doc, "span", {
-              textContent: `${getString("settings-about-intro-line-3-prefix")} `,
-            }),
-            createHtmlElement(doc, "strong", {
-              textContent: config.addonName,
-            }),
-            createHtmlElement(doc, "span", {
-              textContent: ` ${getString("settings-about-intro-line-3-suffix")}`,
-            }),
-          ],
-        }),
-        createHtmlElement(doc, "p", {
-          textContent: getString("settings-about-intro-line-4"),
-        }),
-        createHtmlElement(doc, "p", {
-          textContent: getString("settings-about-intro-line-5"),
-        }),
-        createHtmlElement(doc, "p", {
-          textContent: getString("settings-about-intro-line-6"),
-        }),
-      ],
-    });
-    introGroup.card.appendChild(introContent);
-    body.appendChild(introGroup.root);
+    checkButton.addEventListener(
+      "click",
+      () => void this.checkUpdate(status, checkButton, win),
+    );
+    updateArea.append(checkButton, status);
+    hero.appendChild(updateArea);
+    page.appendChild(hero);
 
-    // 3. 核心功能 2x2 网格
-    const featuresSection = createHtmlElement(doc, "section", {
-      className: "ai-group",
-      children: [
-        createHtmlElement(doc, "div", {
-          className: "ai-group__header",
-          children: [
-            createHtmlElement(doc, "h3", {
-              className: "ai-group__title",
-              textContent: getString("settings-about-features-title"),
-            }),
-          ],
-        }),
-      ],
-    });
-
-    const features: Array<{ icon: IconName; title: string; desc: string }> = [
-      {
-        icon: "autoscan",
-        title: getString("settings-about-feature-auto-scan-title"),
-        desc: getString("settings-about-feature-auto-scan-desc"),
+    const links = createHtmlElement(doc, "div", {
+      className: "ai-about-links",
+      attributes: {
+        role: "group",
+        "aria-label": getString("settings-about-links-label"),
       },
-      {
-        icon: "file-text",
-        title: getString("settings-about-feature-deep-analysis-title"),
-        desc: getString("settings-about-feature-deep-analysis-desc"),
-      },
-      {
-        icon: "layers",
-        title: getString("settings-about-feature-context-menu-title"),
-        desc: getString("settings-about-feature-context-menu-desc"),
-      },
-      {
-        icon: "sparkles",
-        title: getString("settings-about-feature-lossless-reading-title"),
-        desc: getString("settings-about-feature-lossless-reading-desc"),
-      },
-    ];
-
-    const grid = createHtmlElement(doc, "div", {
-      className: "ai-about-features-grid",
     });
-    for (const feature of features) {
-      grid.appendChild(
-        createHtmlElement(doc, "article", {
-          className: "ai-about-feature-card",
-          children: [
-            createHtmlElement(doc, "div", {
-              className: "ai-about-feature-card__icon",
-              children: [createIcon(feature.icon, { size: 17, doc })],
-            }),
-            createHtmlElement(doc, "h4", {
-              className: "ai-about-feature-card__title",
-              textContent: feature.title,
-            }),
-            createHtmlElement(doc, "p", {
-              className: "ai-about-feature-card__desc",
-              textContent: feature.desc,
-            }),
-          ],
-        }),
-      );
-    }
-    featuresSection.appendChild(grid);
-    body.appendChild(featuresSection);
-
-    // 4. 项目信息
-    const infoGroup = createInsetGroup({
-      title: getString("settings-about-info-title"),
-      doc,
-    });
-
-    infoGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-about-info-name"),
-        control: createHtmlElement(doc, "span", {
-          className: "ai-about-info-value",
-          textContent: config.addonName,
-        }),
+    const repoLinks = getPluginRepoLinks();
+    links.append(
+      this.makeLinkRow(
         doc,
-      }),
-    );
-    infoGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-about-info-version"),
-        control: createHtmlElement(doc, "span", {
-          className: "ai-about-info-value",
-          textContent: appVersion,
-        }),
+        "github",
+        getString("settings-about-project"),
+        repoLinks.displayRepoPath,
+        repoLinks.repoUrl,
+        win,
+      ),
+      this.makeLinkRow(
         doc,
-      }),
+        "scale",
+        getString("settings-about-license"),
+        license,
+        repoLinks.licenseUrl,
+        win,
+      ),
     );
-    infoGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-about-info-author"),
-        control: createHtmlElement(doc, "span", {
-          className: "ai-about-info-value",
-          textContent: author,
-        }),
-        doc,
-      }),
-    );
-
-    const makeExternalLinkButton = (url: string) => {
-      const btn = createHtmlElement(doc, "button", {
-        className: "ai-about-link-btn",
-        title: getString("settings-about-open-link-title"),
-        attributes: { type: "button" },
-        children: [
-          createHtmlElement(doc, "span", { textContent: url }),
-          createIcon("external-link", { size: 13, doc }),
-        ],
-      });
-      btn.addEventListener("click", () => openExternalUrl(url, win));
-      return btn;
-    };
-
-    infoGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-about-github-label"),
-        control: makeExternalLinkButton(repoUrl),
-        doc,
-      }),
-    );
-    infoGroup.appendRow(
-      createSettingRow({
-        label: getString("settings-about-info-feedback"),
-        control: makeExternalLinkButton(`${repoUrl}/issues`),
-        doc,
-      }),
-    );
-
-    body.appendChild(infoGroup.root);
-
-    const page = createHtmlElement(doc, "div", {
-      className: isEmbeddedModal
-        ? "ai-page ai-settings-page ai-about-page--modal"
-        : "ai-page ai-settings-page",
-      children: header ? [header, body] : [body],
-    });
+    page.appendChild(links);
     this.container.appendChild(page);
+  }
+
+  private makeLinkRow(
+    doc: Document,
+    icon: "github" | "scale",
+    label: string,
+    value: string,
+    url: string,
+    win?: Window | null,
+  ): HTMLButtonElement {
+    const button = createHtmlElement(doc, "button", {
+      className: "ai-about-link",
+      attributes: { type: "button", "aria-label": `${label}: ${value}` },
+      children: [
+        createHtmlElement(doc, "span", {
+          className: "ai-about-link__icon",
+          children: [createIcon(icon, { size: 19, doc })],
+        }),
+        createHtmlElement(doc, "span", {
+          className: "ai-about-link__copy",
+          children: [
+            createHtmlElement(doc, "span", {
+              className: "ai-about-link__label",
+              textContent: label,
+            }),
+            createHtmlElement(doc, "span", {
+              className: "ai-about-link__value",
+              textContent: value,
+            }),
+          ],
+        }),
+        createIcon("external-link", {
+          size: 15,
+          className: "ai-about-link__external",
+          doc,
+        }),
+      ],
+    });
+    button.addEventListener("click", () => this.dependencies.openUrl(url, win));
+    return button;
+  }
+
+  private async checkUpdate(
+    status: HTMLElement,
+    button: HTMLButtonElement,
+    win?: Window | null,
+  ): Promise<void> {
+    if (this.controller || this.destroyed) return;
+    const controller = new AbortController();
+    this.controller = controller;
+    const generation = ++this.generation;
+    const doc =
+      status.ownerDocument ||
+      this.container.ownerDocument ||
+      Zotero.getMainWindow().document;
+    button.disabled = true;
+    button.classList.add("is-checking");
+    button.querySelector(".ai-icon")?.classList.add("ai-about-spin");
+    status.textContent = getString("settings-about-checking");
+    status.className = "ai-about-update__status is-checking";
+    const valid = () =>
+      !this.destroyed &&
+      generation === this.generation &&
+      this.container.isConnected;
+    try {
+      const result = await this.dependencies.checkUpdate({
+        currentVersion: this.dependencies.getVersion(),
+        signal: controller.signal,
+      });
+      if (!valid()) return;
+      status.textContent = "";
+      if (result.status === "up-to-date") {
+        status.classList.add("is-success");
+        status.append(
+          createIcon("check-circle", { size: 15, doc: doc }),
+          doc.createTextNode(
+            getString("settings-about-up-to-date", {
+              args: { version: result.currentVersion },
+            }),
+          ),
+        );
+      } else {
+        status.classList.add("is-update");
+        status.append(
+          doc.createTextNode(
+            getString("settings-about-update-available", {
+              args: { version: result.latestVersion },
+            }),
+          ),
+        );
+        const release = createButton({
+          label: getString("settings-about-open-release"),
+          icon: "external-link",
+          size: "sm",
+          doc: doc,
+          onClick: () => this.dependencies.openUrl(result.releaseUrl, win),
+        });
+        status.appendChild(release);
+      }
+    } catch (error) {
+      if (!valid() || controller.signal.aborted) return;
+      status.textContent = getString("settings-about-update-failed");
+      status.className = "ai-about-update__status is-error";
+    } finally {
+      if (valid()) {
+        button.disabled = false;
+        button.classList.remove("is-checking");
+        button.querySelector(".ai-icon")?.classList.remove("ai-about-spin");
+        this.controller = null;
+      }
+    }
+  }
+
+  public destroy(): void {
+    this.destroyed = true;
+    this.generation++;
+    this.controller?.abort();
+    this.controller = null;
   }
 }

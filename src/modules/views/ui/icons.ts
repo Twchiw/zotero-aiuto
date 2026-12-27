@@ -48,7 +48,9 @@ export type IconName =
   | "more-horizontal"
   | "wand"
   | "sliders"
-  | "layers";
+  | "layers"
+  | "github"
+  | "scale";
 
 export interface IconOptions {
   size?: number;
@@ -63,6 +65,20 @@ type SvgNodeSpec = {
 };
 
 const ICON_PATHS: Record<IconName, SvgNodeSpec[]> = {
+  github: [
+    {
+      tag: "path",
+      attrs: {
+        d: "M9 19c-4.2 1.3-4.2-2.1-5.9-2.5M15 21v-3.4a3 3 0 0 0-.8-2.3c2.7-.3 5.5-1.3 5.5-6A4.7 4.7 0 0 0 18.4 6a4.4 4.4 0 0 0-.1-3.3S17.2 2.4 15 4a12.8 12.8 0 0 0-6 0C6.8 2.4 5.7 2.7 5.7 2.7A4.4 4.4 0 0 0 5.6 6a4.7 4.7 0 0 0-1.3 3.3c0 4.7 2.8 5.7 5.5 6A3 3 0 0 0 9 17.6V21",
+      },
+    },
+  ],
+  scale: [
+    {
+      tag: "path",
+      attrs: { d: "M12 3v18M5 6h14M7 6l-4 7h8L7 6zM17 6l-4 7h8l-4-7zM8 21h8" },
+    },
+  ],
   tasks: [
     {
       tag: "rect",

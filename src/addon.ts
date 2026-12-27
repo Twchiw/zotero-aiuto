@@ -20,7 +20,7 @@
  * @author AI-Butler Team
  */
 
-import { config } from "../package.json";
+import { config, version as packageVersion } from "../package.json";
 import { ColumnOptions, DialogHelper } from "zotero-plugin-toolkit";
 import hooks from "./hooks";
 import { createZToolkit } from "./utils/ztoolkit";
@@ -42,6 +42,7 @@ class Addon {
      * 用于判断插件是否处于活动状态,在插件卸载时会设置为 false
      */
     alive: boolean;
+    version: string;
 
     /**
      * 插件配置信息
@@ -136,6 +137,10 @@ class Addon {
     // 初始化数据对象
     this.data = {
       alive: true, // 插件处于活动状态
+      version:
+        (typeof _globalThis?.addonVersion === "string" &&
+          _globalThis.addonVersion.trim()) ||
+        packageVersion,
       config, // 加载插件配置
       env: __env__, // 设置运行环境(由构建系统注入)
       initialized: false, // 初始化状态标志

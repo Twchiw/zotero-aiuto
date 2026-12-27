@@ -3,6 +3,7 @@ declare const _globalThis: {
   Zotero: _ZoteroTypes.Zotero;
   ztoolkit: ZToolkit;
   addon: typeof addon;
+  addonVersion?: string;
 };
 
 declare type ZToolkit = ReturnType<
