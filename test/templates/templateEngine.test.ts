@@ -1870,7 +1870,7 @@ describe("templateEngine", function () {
           mode: "single",
           sectionTitleTemplate: "## 局限与疑问",
           includeInMergedOutput: true,
-          promptTemplate: "Evaluate limitations",
+          promptTemplate: "Evaluate limitations: {{previousOutput}}",
         },
       ],
       finalActions: [
@@ -1950,8 +1950,10 @@ describe("templateEngine", function () {
     // Second run resumes directly at q_limits without re-running chat or q_core
     chatCalls = 0;
     genCalls = 0;
-    LLMService.generate = async () => {
+    let resumedPrompt = "";
+    LLMService.generate = async (request) => {
       genCalls++;
+      resumedPrompt = request.prompt;
       return {
         text: "### 局限\n\nLimited dataset.",
         providerId: "openai",
@@ -1970,6 +1972,14 @@ describe("templateEngine", function () {
     expect(resumedRes.resumed).to.equal(true);
     expect(chatCalls).to.equal(0);
     expect(genCalls).to.equal(1);
+    expect(resumedPrompt).to.include("Strong contribution.");
+    expect(resumedRes.contextSnapshot.stepOutputs.chapter_reading).to.include(
+      "Intro chapter body.",
+    );
+    expect(resumedRes.lastResponse?.text).to.include("Limited dataset.");
+    expect(resumedRes.lastResponse).to.equal(
+      resumedRes.stepResults[2].response,
+    );
     expect(note.html).to.include("zab:template-plan:");
     expect(note.html).to.include("zab:slot:chapter_reading_ch1:done");
     expect(note.html).to.include("zab:slot:step_q_core:done");
@@ -2435,6 +2445,9 @@ describe("templateEngine", function () {
       paper as unknown as Zotero.Item,
     );
     expect(res.status).to.equal("completed");
+    expect(res.stepResults[3].response?.text).to.equal("Chapter body 6");
+    expect(res.lastResponse).to.equal(res.stepResults[4].response);
+    expect(res.lastResponse?.text).to.include("END");
     expect(paper.getNotes()).to.have.lengthOf(1);
     const html = env.createdNotes[0].html;
     expect(html).to.not.include("hidden_loop_ch1");

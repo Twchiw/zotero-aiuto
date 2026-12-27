@@ -1,6 +1,10 @@
+import { type ChapterInfo } from "../../utils/prompts";
 import type { LLMResponse } from "../llmproviders/types";
-import { type LLMGenerateRequest } from "../llmService";
-import { finalizeTemplateSlotNote } from "./templateNoteWriter";
+import { type LLMChatRequest, type LLMGenerateRequest } from "../llmService";
+import {
+  type extractTemplatePlanMetadata,
+  finalizeTemplateSlotNote,
+} from "./templateNoteWriter";
 import { type LargeVarSource } from "./templateRenderer";
 import type {
   ProcessingTemplate,
@@ -72,6 +76,11 @@ export interface StepExecutionContext {
   // 端点切换会重建这两项，每次构造请求时都要从上下文重新读取。
   readonly prefixPlan: ResolvedPrefixPlan;
   readonly attachmentPayload: LoadedAttachmentPayload | null;
+  readonly callModelChatIsolated: (
+    buildRequest: () => LLMChatRequest,
+  ) => Promise<LLMResponse>;
+  readonly stepPlans: Record<string, ChapterInfo[]>;
+  readonly existingPlanMeta: ReturnType<typeof extractTemplatePlanMetadata>;
 }
 
 export async function runStepActions(
