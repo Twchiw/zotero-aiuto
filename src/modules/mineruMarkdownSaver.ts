@@ -42,6 +42,7 @@ function sanitizePathSegment(
 const ATTACHMENT_TITLE = "MinerU Markdown";
 const LEGACY_ATTACHMENT_TITLE_PREFIX = "[zotero-aiuto] MinerU Markdown";
 const ATTACHMENT_TAG = "AI-MinerU-Markdown";
+const GENERATED_HEADING = `# ${ATTACHMENT_TITLE}\n<!-- zotero-aiuto:generated-heading -->\n\n`;
 
 type MineruMarkdownFileNameMode = "title" | "citationKey" | "citationKey-title";
 
@@ -96,7 +97,10 @@ export class MineruMarkdownSaver {
       const rest = content.slice(marker.length + 1);
       const match = rest.match(/^<!-- zotero-aiuto:assets:([^\n]*) -->\n/);
       if (!match) return null;
-      return rest.slice(match[0].length);
+      const markdown = rest.slice(match[0].length);
+      return markdown.startsWith(GENERATED_HEADING)
+        ? markdown.slice(GENERATED_HEADING.length)
+        : markdown;
     }
     // Legacy files have no source fingerprint, so they cannot establish that
     // the current PDF has not changed. Keep them intact and parse again.
@@ -223,7 +227,7 @@ export class MineruMarkdownSaver {
       const manifest = encodeURIComponent(
         JSON.stringify(assets.map((asset) => asset.relativePath)),
       );
-      const marked = `${this.marker(pdf, digest)}\n<!-- zotero-aiuto:assets:${manifest} -->\n${markdown}`;
+      const marked = `${this.marker(pdf, digest)}\n<!-- zotero-aiuto:assets:${manifest} -->\n${GENERATED_HEADING}${markdown}`;
       if (getPref("mineruSaveAsAttachment") && !session.attachmentId) {
         const attachment = await this.saveAsZoteroAttachment(
           item,

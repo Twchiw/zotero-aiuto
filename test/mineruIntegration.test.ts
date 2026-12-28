@@ -527,6 +527,11 @@ describe("MinerU service selection and extraction", function () {
     expect(await MineruMarkdownSaver.readCachedMarkdown(paper, pdf)).to.equal(
       "reused",
     );
+    files["/cache.md"] =
+      `<!-- zotero-aiuto:mineru:v3:1:PDFKEY:${digest} -->\n<!-- zotero-aiuto:assets:%5B%5D -->\n# MinerU Markdown\n\noriginal heading`;
+    expect(await MineruMarkdownSaver.readCachedMarkdown(paper, pdf)).to.equal(
+      "# MinerU Markdown\n\noriginal heading",
+    );
     bytes = new Uint8Array([1, 2, 4]);
     expect(await MineruMarkdownSaver.readCachedMarkdown(paper, pdf)).to.equal(
       null,
@@ -2020,6 +2025,14 @@ describe("MinerU service selection and extraction", function () {
       merged.assets,
       pdf,
     );
+    const savedMarkdown = new TextDecoder().decode(
+      files.get(`/storage/${saved.attachmentId}/result.md`),
+    );
+    const savedLines = savedMarkdown.split("\n");
+    expect(savedLines[0]).to.match(/^<!-- zotero-aiuto:mineru:v3:/);
+    expect(savedLines[1]).to.match(/^<!-- zotero-aiuto:assets:/);
+    expect(savedLines[2]).to.equal("# MinerU Markdown");
+    expect(savedMarkdown).to.contain(merged.markdown);
     const attachment = {
       getField: () => "MinerU Markdown",
       getTags: () => [],
@@ -2033,6 +2046,7 @@ describe("MinerU service selection and extraction", function () {
         ? new Uint8Array([1])
         : (files.get(path) ?? read(path));
     const cached = await MineruMarkdownSaver.readCachedDocument(item, pdf);
+    expect(cached?.markdown).to.equal(merged.markdown);
     expect(cached?.missingAssetPaths).to.deep.equal([]);
     expect(cached?.assets.map((a) => a.relativePath)).to.have.members(
       merged.assets.map((a) => a.relativePath),
