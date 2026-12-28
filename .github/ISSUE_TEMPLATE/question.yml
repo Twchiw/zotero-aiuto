@@ -1,0 +1,26 @@
+name: ❓ 使用咨询
+title: "[Q] - "
+description: 咨询安装、配置或使用上的问题。
+labels: ["question"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提问前建议先查阅 [README](https://github.com/Twchiw/zotero-aiuto#readme)，并搜索[现有 Issues](https://github.com/Twchiw/zotero-aiuto/issues)看看是否已有解答。
+
+  - type: textarea
+    id: question
+    attributes:
+      label: 你想问什么？
+      description: 简述问题或卡住的地方，也可直接拖拽相关截图。
+      placeholder: 例如：配置自定义 API 后模板运行失败，想确认 Base URL 应该怎么填。
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 环境与补充信息
+      description: 可选：Zotero 与 zotero-aiuto 版本、使用的 AI 平台或相关配置说明。
+      placeholder: 例如：Zotero 11.0-beta.14 / zotero-aiuto 26.1228.1
