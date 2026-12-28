@@ -199,7 +199,7 @@ describe("templateMarkdownWriter", function () {
         },
         exists: async (p: string) => files.has(p),
         stat: async (p: string) => ({
-          size: Buffer.byteLength(files.get(p) || "", "utf8"),
+          size: new TextEncoder().encode(files.get(p) || "").byteLength,
         }),
         readUTF8: async (p: string) => files.get(p) || "",
         writeUTF8: async (p: string, content: string) => {
@@ -294,12 +294,13 @@ describe("templateMarkdownWriter", function () {
         templateId: "tpl-md",
         action: baseAction,
         context: ctx,
-        markdown: "# First",
+        markdown: "# 中文 First",
       });
       expect(res1.targetPath).to.equal(
         "/vault/papers/2026/duan2026deep - Deep Learning for Design.md",
       );
-      expect(files.get(res1.targetPath)).to.equal("# First");
+      expect(files.get(res1.targetPath)).to.equal("# 中文 First");
+      expect((await IOUtils.stat(res1.targetPath)).size).to.equal(14);
       expect(
         await checkTemplateMarkdownArtifactsExist(tpl, item, ctx),
       ).to.equal(true);
@@ -311,7 +312,9 @@ describe("templateMarkdownWriter", function () {
         context: ctx,
         markdown: "# Second",
       });
-      expect(files.get(res1.targetPath)).to.equal("# First\n\n---\n\n# Second");
+      expect(files.get(res1.targetPath)).to.equal(
+        "# 中文 First\n\n---\n\n# Second",
+      );
 
       const res3 = await writeTemplateMarkdown({
         item,
