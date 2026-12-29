@@ -7333,13 +7333,24 @@
   white-space: nowrap;
 }
 .ai-output .ai-taxonomy-field > .ai-input,
+.ai-output .ai-taxonomy-field > .ai-select,
+.ai-output .ai-taxonomy-picker,
+.ai-output .ai-taxonomy-trigger,
 .ai-output .ai-select__trigger {
+  box-sizing: border-box;
+  margin: 0;
   height: 32px;
+  min-height: 32px;
+  min-width: 0;
   font-family: var(--ai-font-sans);
 }
-.ai-output .ai-taxonomy-field > .ai-select,
-.ai-output .ai-taxonomy-picker {
-  min-width: 0;
+.ai-output .ai-taxonomy-trigger {
+  border-color: var(--ai-input-border);
+  background: var(--ai-input-bg);
+  box-shadow: var(--ai-shadow-xs);
+}
+.ai-output .ai-taxonomy-summary {
+  inset-inline-start: 12px;
 }
 .ai-output-target > * {
   flex: 1 1 130px;
