@@ -75,6 +75,8 @@ import {
   resolveSharedLibraryFilterPolicy,
 } from "./templates/templateEngine";
 import { mergeTemplateInputsUnion } from "./templates/templateRenderer";
+import { evaluateTemplateExecution } from "./templates/templateRunPolicy";
+import { buildItemContext } from "./templates/templateContext";
 import { TemplateStore } from "./templates/templateStore";
 import type {
   ProcessingTemplate,
@@ -702,7 +704,17 @@ export class TaskQueueManager {
     const template = this.getTemplateOrThrow(templateId);
     if (template.inputs.attachmentFulltext) {
       const usable = await ContentExtractor.hasUsableAnalyzableAttachment(item);
-      if (!usable) {
+      if (
+        !usable &&
+        !(
+          await evaluateTemplateExecution(
+            template,
+            item,
+            buildItemContext(template, item),
+            options?.forceOverwrite,
+          )
+        ).shouldSkip
+      ) {
         throw new Error(
           await ContentExtractor.getUnavailableAttachmentMessage([item]),
         );
@@ -1578,6 +1590,7 @@ export class TaskQueueManager {
         const template = this.getTemplateOrThrow(task.templateId || "");
         task.templateName = template.name;
 
+        let skipWithoutUsableAttachment = false;
         if (template.inputs.attachmentFulltext) {
           this.updateTaskProgress(
             task,
@@ -1591,19 +1604,33 @@ export class TaskQueueManager {
           );
           const hasAnalyzable =
             await ContentExtractor.hasAnalyzableAttachment(item);
-          if (!hasAnalyzable) {
-            throw new Error(getNoPdfErrorMessage());
+          if (
+            !hasAnalyzable ||
+            !(await ContentExtractor.hasUsableAnalyzableAttachment(item))
+          ) {
+            skipWithoutUsableAttachment = (
+              await evaluateTemplateExecution(
+                template,
+                item,
+                buildItemContext(template, item),
+                task.forceOverwrite ?? task.options?.forceOverwrite,
+              )
+            ).shouldSkip;
+            if (!hasAnalyzable && !skipWithoutUsableAttachment) {
+              throw new Error(getNoPdfErrorMessage());
+            }
           }
         }
 
         const isStandaloneMeta = this.isStandalonePureMetadataTask(task);
-        const { pipelineContext, runContext } =
-          await this.prepareTemplatePipelineContext(
-            task,
-            template,
-            item,
-            isStandaloneMeta,
-          );
+        const { pipelineContext, runContext } = skipWithoutUsableAttachment
+          ? {}
+          : await this.prepareTemplatePipelineContext(
+              task,
+              template,
+              item,
+              isStandaloneMeta,
+            );
 
         let extractionFallbackDetail = "";
         const result = await this.runTemplate(template, item, {

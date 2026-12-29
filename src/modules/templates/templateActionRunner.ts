@@ -10,17 +10,21 @@ import {
   executeAddTagsAction,
   executeAssignCollectionsAction,
 } from "./taxonomyActionExecutor";
-import { writeTemplateMarkdown } from "./templateMarkdownWriter";
+import {
+  getTemplateWriteMarkdownActions,
+  writeTemplateMarkdown,
+} from "./templateMarkdownWriter";
 import { writeTemplateNote } from "./templateNoteWriter";
-import type {
-  ActionContentSource,
-  ProcessingTemplate,
-  TemplateAction,
-  TemplateActionHandlers,
-  TemplateActionResult,
-  TemplateContextSnapshot,
-  TemplateStep,
-  WriteNoteAction,
+import {
+  getTemplateWriteNoteActions,
+  type ActionContentSource,
+  type ProcessingTemplate,
+  type TemplateAction,
+  type TemplateActionHandlers,
+  type TemplateActionResult,
+  type TemplateContextSnapshot,
+  type TemplateStep,
+  type WriteNoteAction,
 } from "./types";
 
 function resolveActionContent(
@@ -104,10 +108,7 @@ export async function executeActionList(params: {
         markdown: content,
         response: params.response,
         allowTagFallback:
-          [
-            ...(params.template.finalActions || []),
-            ...params.template.steps.flatMap((step) => step.actions || []),
-          ].filter((candidate) => candidate.type === "writeNote").length <= 1,
+          getTemplateWriteNoteActions(params.template).length === 1,
         existingNoteOverride:
           !params.existingNoteOverrideTarget ||
           action === params.existingNoteOverrideTarget
@@ -148,8 +149,8 @@ export async function executeActionList(params: {
         params.stepOutputs,
         params.step?.name || params.template.name,
       );
-      const attachmentMarkdownActionCount = (
-        params.template.finalActions || []
+      const attachmentMarkdownActionCount = getTemplateWriteMarkdownActions(
+        params.template,
       ).filter(
         (act) =>
           act.type === "writeMarkdown" && act.destination === "attachment",

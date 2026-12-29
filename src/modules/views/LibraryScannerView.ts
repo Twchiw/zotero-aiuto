@@ -24,16 +24,7 @@ import { LibraryScan } from "./LibraryScan";
 import { LLMEndpointManager } from "../llmEndpointManager";
 import { TaskQueueManager } from "../taskQueue";
 import { TemplateStore } from "../templates/templateStore";
-import {
-  getCompletedTemplateTaskMap,
-  getTemplateCompletionStatus,
-  type TemplateCompletionTask,
-} from "../templates/templateCompletion";
-import {
-  templateHasWriteMarkdownAction,
-  templateHasWriteNoteAction,
-  type ProcessingTemplate,
-} from "../templates/types";
+import type { ProcessingTemplate } from "../templates/types";
 import { MainWindow } from "./MainWindow";
 import {
   createButton,
@@ -362,6 +353,7 @@ export class LibraryScannerView extends BaseView {
       doc,
       onChange: (checked) => {
         this.forceOverwrite = checked;
+        this.refreshItemStatusPills();
       },
     });
 
@@ -594,6 +586,7 @@ export class LibraryScannerView extends BaseView {
         applied = true;
         this.runMode = draftMode;
         this.customTemplateDrafts = workingDrafts;
+        this.refreshItemStatusPills();
         this.syncConfigPanel();
         this.updateHeadingAndSummary();
         handle.close();
@@ -783,9 +776,6 @@ export class LibraryScannerView extends BaseView {
   private async scanLibrary(
     scanId: number,
   ): Promise<{ tree: TreeNode[]; total: number }> {
-    const completedTasks = getCompletedTemplateTaskMap(
-      this.taskQueueManager.getAllTasks() as TemplateCompletionTask[],
-    );
     return new LibraryScan(
       {
         hasScanResult: () => this.hasScanResult,
@@ -794,48 +784,49 @@ export class LibraryScannerView extends BaseView {
         setInfo: (message) => this.setInfo(message),
         yieldToUI: () => this.yieldToUI(),
       },
-      completedTasks,
+      TemplateStore.listTemplates(),
     ).run(scanId);
   }
 
   private computeItemStatusPill(
     completedTemplateIds: ReadonlySet<string>,
-    completedTaskTemplateIds: ReadonlySet<string>,
+    skippedTemplateIds: ReadonlySet<string>,
     activeTemplates: ProcessingTemplate[],
   ): TreeNode["statusPill"] {
-    const completedIds = new Set(completedTemplateIds);
-    for (const template of activeTemplates) {
-      if (
-        completedTaskTemplateIds.has(template.id) &&
-        !templateHasWriteNoteAction(template) &&
-        !templateHasWriteMarkdownAction(template)
-      ) {
-        completedIds.add(template.id);
-      }
-    }
-    const status = getTemplateCompletionStatus(activeTemplates, completedIds);
-    if (!status) return undefined;
-
+    if (!activeTemplates.length) return undefined;
+    const completed = activeTemplates.filter((t) =>
+      completedTemplateIds.has(t.id),
+    );
+    const skipped = activeTemplates.filter(
+      (t) => !this.forceOverwrite && skippedTemplateIds.has(t.id),
+    );
+    const runnable = activeTemplates.filter((t) => !skipped.includes(t));
     const separator = getString("batch-run-status-name-separator");
-    const completedNames = status.completed
-      .map((tpl) => tpl.name)
-      .join(separator);
-    const pendingNames = status.pending.map((tpl) => tpl.name).join(separator);
-    const title = getString("batch-run-status-details", {
+    const names = (templates: ProcessingTemplate[]) =>
+      templates.map((t) => t.name).join(separator) ||
+      getString("batch-run-status-none");
+    const title = getString("batch-run-policy-details", {
       args: {
-        completedNames: completedNames || getString("batch-run-status-none"),
-        pendingNames: pendingNames || getString("batch-run-status-none"),
+        completed: names(completed),
+        skipped: names(skipped),
+        runnable: names(runnable),
       },
     });
-
-    if (status.state === "notRun") {
+    if (!runnable.length && completed.length < activeTemplates.length) {
+      return {
+        label: getString("task-queue-status-skipped"),
+        title,
+        tone: "info",
+      };
+    }
+    if (!completed.length) {
       return {
         label: getString("batch-run-status-not-run"),
         title,
         tone: "warn",
       };
     }
-    if (status.state === "complete") {
+    if (completed.length === activeTemplates.length) {
       return {
         label: getString("batch-run-status-complete"),
         title,
@@ -845,8 +836,8 @@ export class LibraryScannerView extends BaseView {
     return {
       label: getString("batch-run-status-progress", {
         args: {
-          completed: status.completed.length,
-          total: status.completed.length + status.pending.length,
+          completed: completed.length,
+          total: activeTemplates.length,
         },
       }),
       title,
@@ -1284,7 +1275,7 @@ export class LibraryScannerView extends BaseView {
       if (node.type === "item") {
         node.statusPill = this.computeItemStatusPill(
           node.completedTemplateIds || new Set(),
-          node.completedTaskTemplateIds || new Set(),
+          node.skippedTemplateIds || new Set(),
           activeTemplates,
         );
         this.treeRenderer.syncStatusPill(node);

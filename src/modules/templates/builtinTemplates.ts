@@ -62,6 +62,7 @@ export function createBlankProcessingTemplate(id: string): ProcessingTemplate {
       libraryAllCollections: false,
       attachmentFulltext: false,
     },
+    runStrategy: "auto",
     skipRules: {
       enabled: false,
       logic: "OR",
@@ -105,8 +106,9 @@ export function buildBuiltinSummaryTemplate(): ProcessingTemplate {
       libraryAllCollections: false,
       attachmentFulltext: true,
     },
+    runStrategy: "auto",
     skipRules: {
-      enabled: true,
+      enabled: false,
       logic: "OR",
       conditions: [
         {
@@ -214,8 +216,9 @@ export function buildBuiltinDeepReadTemplate(): ProcessingTemplate {
       libraryAllCollections: false,
       attachmentFulltext: true,
     },
+    runStrategy: "auto",
     skipRules: {
-      enabled: true,
+      enabled: false,
       logic: "OR",
       conditions: [
         {
@@ -257,6 +260,7 @@ export function buildBuiltinAutoTaxonomyTemplate(): ProcessingTemplate {
       libraryAllCollections: true,
       attachmentFulltext: false,
     },
+    runStrategy: "auto",
     skipRules: {
       enabled: false,
       logic: "OR",
@@ -315,6 +319,7 @@ export function buildBuiltinMetadataExtractTemplate(): ProcessingTemplate {
       libraryAllCollections: false,
       attachmentFulltext: false,
     },
+    runStrategy: "auto",
     skipRules: {
       enabled: false,
       logic: "OR",

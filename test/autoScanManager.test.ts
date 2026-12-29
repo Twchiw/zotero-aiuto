@@ -253,6 +253,64 @@ describe("AutoScanManager (Phase 4A)", function () {
     expect(parseCollectionItemNotifyId("bad")).to.equal(null);
   });
 
+  it("avoids attachment retries when every template already has its output", async function () {
+    const scanner = AutoScanManager.getInstance();
+    scanner.stop();
+    createPaper(1, [11]);
+    for (const template of templates.values()) {
+      template.finalActions = [
+        {
+          type: "writeField",
+          targetType: "standardField",
+          fieldName: "title",
+          contentSource: "merged",
+          writeMode: "fillEmpty",
+        },
+      ];
+    }
+    await scanner.handleCandidateItem(1);
+    expect(enqueued).to.have.length(0);
+    expect(scanner.getPendingParentIds()).to.deep.equal([]);
+  });
+
+  for (const strict of [true, false]) {
+    it(`rechecks completed fulltext without PDF (strict dependencies: ${strict})`, async function () {
+      const scanner = AutoScanManager.getInstance();
+      scanner.stop();
+      const order = [
+        { templateId: "tpl-summary", enabled: true },
+        {
+          templateId: "tpl-post",
+          enabled: true,
+          ...(strict ? { dependsOnTemplateIds: ["tpl-summary"] } : {}),
+        },
+      ];
+      TemplateStore.getAutoRunTemplateOrder = () => order;
+      createPaper(1);
+      createPaper(2);
+      await scanner.handleCandidateItem(1);
+      expect(scanner.getPendingParentIds()).to.deep.equal([1]);
+      templates.get("tpl-summary")!.finalActions = [
+        {
+          type: "writeField",
+          targetType: "standardField",
+          fieldName: "title",
+          contentSource: "merged",
+          writeMode: "fillEmpty",
+        },
+      ];
+      await scanner.handleCandidateItem(2);
+      await scanner.handleCandidateItem(1);
+      expect(scanner.getPendingParentIds()).to.deep.equal([]);
+      expect(enqueued.map((run) => run.itemId)).to.deep.equal([2, 1]);
+      for (const run of enqueued) {
+        expect(run.entries).to.deep.equal(
+          order.map(({ enabled, ...entry }) => entry),
+        );
+      }
+    });
+  }
+
   it("immediately enqueues metadata-only prefix and waits for attachment for remaining suffix", async function () {
     const scanner = AutoScanManager.getInstance();
     scanner.stop();

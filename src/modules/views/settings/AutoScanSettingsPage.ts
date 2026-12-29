@@ -212,6 +212,7 @@ export class AutoScanSettingsPage {
       return getString("settings-auto-v2-meta-depends");
     }
     if (
+      tpl.runStrategy === "custom" &&
       tpl.skipRules?.enabled &&
       tpl.skipRules.conditions.some(
         (c) => c.enabled && c.type === "noteTitleMatch",

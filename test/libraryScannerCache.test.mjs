@@ -64,6 +64,18 @@ function setup() {
       createIcon: (name, { doc }) => doc.createElementNS(null, name),
     },
     "../taskQueue": { TaskQueueManager: { getInstance: () => taskQueue } },
+    "../templates/templateStore": {
+      TemplateStore: { listTemplates: () => [{ id: "note" }, { id: "skip" }] },
+    },
+    "../templates/templateRenderer": { formatIsoDate: () => "2026-12-30" },
+    "../templates/templateContext": { buildItemContext: () => ({}) },
+    "../templates/templateRunPolicy": {
+      needsNotes: () => false,
+      inspectTemplateRun: async (template) => ({
+        complete: template.id === "note",
+        shouldSkip: template.id === "skip",
+      }),
+    },
     "../templates/templateCompletion": {
       getCompletedTemplateTaskMap: () => new Map([[1, new Set(["task"])]]),
       getCompletedTemplateIdsFromNotes: (notes) =>
@@ -448,7 +460,7 @@ test("scan loads regular papers and builds nested, shared and unfiled nodes", as
   assert.notEqual(nested.children[0], copy);
   assert.equal(copy.name, "A B");
   assert.deepEqual([...copy.completedTemplateIds], ["note"]);
-  assert.deepEqual([...copy.completedTaskTemplateIds], ["task"]);
+  assert.deepEqual([...copy.skippedTemplateIds], ["skip"]);
   assert.equal(unfiled.children[0].name, "Fallback");
   assert.equal(unfiled.children[0].parentNode, unfiled);
 });

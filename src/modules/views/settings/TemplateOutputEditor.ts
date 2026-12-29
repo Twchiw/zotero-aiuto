@@ -3,6 +3,7 @@ import { createIcon } from "../ui/icons";
 import { getString } from "../../../utils/locale";
 import { listStandardFieldOptions } from "../../templates/itemFieldService";
 import {
+  nextNoteTitleTemplate,
   type ProcessingTemplate,
   type TemplateAction,
   type WriteFieldAction,
@@ -50,6 +51,7 @@ const MARKDOWN_FILE_TEMPLATE_CHIPS: string[] = [
 ];
 
 export class TemplateOutputState {
+  outputErrorEl?: HTMLElement;
   markdownFolderErrorEls = new Map<number, HTMLElement>();
   markdownFileNameErrorEls = new Map<number, HTMLElement>();
 }
@@ -108,6 +110,12 @@ export function renderOutputCard(
         value: "createNew",
         label: getString("settings-templates-v2-mode-create-new"),
       });
+    if (!("type" in target) || target.type === "writeField") {
+      options.push({
+        value: "fillEmpty",
+        label: getString("settings-templates-v2-mode-fill-empty"),
+      });
+    }
     const el = createSegmentedControl({
       doc,
       options,
@@ -118,6 +126,11 @@ export function renderOutputCard(
           v === "createNew" &&
           "type" in target &&
           (target.type === "writeNote" || target.type === "writeMarkdown")
+        )
+          target.writeMode = v;
+        else if (
+          v === "fillEmpty" &&
+          (!("type" in target) || target.type === "writeField")
         )
           target.writeMode = v;
         else target.writeMode = v === "append" ? "append" : "overwrite";
@@ -250,11 +263,13 @@ export function renderOutputCard(
       const mode =
         action.type === "writeField" && action.mode === "json"
           ? `JSON · ${action.mappings?.length || 0}`
-          : action.writeMode === "append"
-            ? getString("settings-templates-v2-mode-append")
-            : action.writeMode === "overwrite"
-              ? getString("settings-templates-v2-mode-overwrite")
-              : getString("settings-templates-v2-mode-create-new");
+          : action.writeMode === "fillEmpty"
+            ? getString("settings-templates-v2-mode-fill-empty")
+            : action.writeMode === "append"
+              ? getString("settings-templates-v2-mode-append")
+              : action.writeMode === "overwrite"
+                ? getString("settings-templates-v2-mode-overwrite")
+                : getString("settings-templates-v2-mode-create-new");
       return label + " · " + mode;
     });
     const sub = createHtmlElement(doc, "div", { className: "ai-output-sub" });
@@ -973,9 +988,14 @@ export function renderOutputCard(
     });
   }
 
+  state.outputErrorEl = createHtmlElement(doc, "div", {
+    className: "ai-tpl-v2-inline-error",
+    attributes: { role: "alert" },
+  });
+  state.outputErrorEl.hidden = true;
   const body = createHtmlElement(doc, "div", {
     className: "ai-tpl-v2-card__body",
-    children: [head, actionsList],
+    children: [head, state.outputErrorEl, actionsList],
   });
 
   const lastStepId = draft.steps[draft.steps.length - 1]?.id || "";
@@ -990,7 +1010,7 @@ export function renderOutputCard(
         onClick: () => {
           draft.finalActions.push({
             type: "writeNote",
-            titleTemplate: "[AI] {{title}}",
+            titleTemplate: nextNoteTitleTemplate(draft),
             noteTags: [],
             writeMode: "overwrite",
             contentSource: "merged",
@@ -1014,19 +1034,6 @@ export function renderOutputCard(
             writeMode: "overwrite",
             contentSource: "merged",
           });
-          const hasMarkdownSkip = draft.skipRules.conditions.some(
-            (c) => c.type === "markdownExists",
-          );
-          if (!hasMarkdownSkip) {
-            const wasEmpty = draft.skipRules.conditions.length === 0;
-            draft.skipRules.conditions.push({
-              type: "markdownExists",
-              enabled: true,
-            });
-            if (wasEmpty) {
-              draft.skipRules.enabled = true;
-            }
-          }
           ctx.render();
           ctx.saveImmediately();
         },

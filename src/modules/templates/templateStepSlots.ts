@@ -1,7 +1,11 @@
 import { extractDoneDeepReadSlotHtml } from "../deepReadEngine";
 import { decodeMathHtmlEntities } from "../noteMarkdown";
 import { getDeepReadSlotStatus } from "./templateNoteWriter";
-import type { TemplateStep, WriteNoteAction } from "./types";
+import type {
+  ProcessingTemplate,
+  TemplateStep,
+  WriteNoteAction,
+} from "./types";
 
 export interface SlotResumeNoteBinding {
   action: WriteNoteAction;
@@ -237,3 +241,29 @@ export const resolveSingleStepSlotId = (
   }
   return prefixed;
 };
+
+export function findSlotResumeNoteBinding(
+  template: ProcessingTemplate,
+): SlotResumeNoteBinding | null {
+  const finalAction = template.finalActions.find(
+    (action): action is WriteNoteAction =>
+      action.type === "writeNote" &&
+      action.enableSlotResume === true &&
+      action.writeMode !== "append",
+  );
+  if (finalAction) {
+    return { action: finalAction };
+  }
+  for (const step of template.steps) {
+    const stepAction = (step.actions || []).find(
+      (action): action is WriteNoteAction =>
+        action.type === "writeNote" &&
+        action.enableSlotResume === true &&
+        action.writeMode !== "append",
+    );
+    if (stepAction) {
+      return { action: stepAction, ownerStepId: step.id };
+    }
+  }
+  return null;
+}

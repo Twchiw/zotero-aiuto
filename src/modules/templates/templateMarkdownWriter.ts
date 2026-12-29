@@ -8,7 +8,11 @@ import {
  */
 
 import { getString } from "../../utils/locale";
-import { renderTemplateString } from "./templateRenderer";
+import {
+  hasPendingOutputVariable,
+  renderTemplateString,
+} from "./templateRenderer";
+import { outputContext } from "./templateOutputs";
 import {
   type MarkdownWriteMode,
   getTemplateIdentifiers,
@@ -662,18 +666,23 @@ export async function writeTemplateMarkdown(params: {
 }
 
 /**
- * 收集模板中配置的所有 writeMarkdown 输出动作（仅 finalActions）。
+ * 按执行顺序收集步骤和最终 Markdown 动作。
  */
 export function getTemplateWriteMarkdownActions(
-  template: Pick<ProcessingTemplate, "finalActions">,
+  template: Pick<ProcessingTemplate, "finalActions"> &
+    Partial<Pick<ProcessingTemplate, "steps">>,
 ): WriteMarkdownAction[] {
-  return (template.finalActions || []).filter(
+  return [
+    ...(template.steps || []).flatMap((step) => step.actions || []),
+    ...(template.finalActions || []),
+  ].filter(
     (action): action is WriteMarkdownAction => action.type === "writeMarkdown",
   );
 }
 
 function shouldAllowAttachmentTagFallback(
-  template: Pick<ProcessingTemplate, "finalActions">,
+  template: Pick<ProcessingTemplate, "finalActions"> &
+    Partial<Pick<ProcessingTemplate, "steps">>,
 ): boolean {
   const attachmentActions = getTemplateWriteMarkdownActions(template).filter(
     (action) => action.destination === "attachment",
@@ -685,7 +694,8 @@ function shouldAllowAttachmentTagFallback(
  * 检查模板是否仅包含 attachment 类型的 writeMarkdown 动作。
  */
 export function hasOnlyAttachmentWriteMarkdownActions(
-  template: Pick<ProcessingTemplate, "finalActions">,
+  template: Pick<ProcessingTemplate, "finalActions"> &
+    Partial<Pick<ProcessingTemplate, "steps">>,
 ): boolean {
   const actions = getTemplateWriteMarkdownActions(template);
   return (
@@ -701,7 +711,8 @@ export function hasTemplateMarkdownAttachmentsSync(
   template: Pick<
     ProcessingTemplate,
     "id" | "identifier" | "identifierAliases" | "finalActions"
-  >,
+  > &
+    Partial<Pick<ProcessingTemplate, "steps">>,
   item: Zotero.Item,
   context: TemplateContextSnapshot,
 ): boolean {
@@ -715,7 +726,7 @@ export function hasTemplateMarkdownAttachmentsSync(
     if (action.destination !== "attachment") return false;
     const targetFileName = resolveMarkdownRelativePath(
       action.fileNameTemplate,
-      context,
+      outputContext(template, action, context),
       { allowSubdirectories: false },
     );
     return Boolean(
@@ -736,7 +747,11 @@ async function checkNonEmptyFile(filePath: string): Promise<boolean> {
       return false;
     }
     const stat = await IOUtils.stat(filePath);
-    return typeof stat?.size === "number" ? stat.size > 0 : false;
+    return (
+      stat?.type !== "directory" &&
+      typeof stat?.size === "number" &&
+      stat.size > 0
+    );
   } catch {
     return false;
   }
@@ -749,61 +764,67 @@ export async function checkTemplateMarkdownArtifactsExist(
   template: Pick<
     ProcessingTemplate,
     "id" | "identifier" | "identifierAliases" | "finalActions"
-  >,
+  > &
+    Partial<Pick<ProcessingTemplate, "steps">>,
   item: Zotero.Item,
   context: TemplateContextSnapshot,
 ): Promise<boolean> {
   const actions = getTemplateWriteMarkdownActions(template);
-  if (actions.length === 0) return false;
+  const results = await checkMarkdownOutputs(template, item, context);
+  return actions.length > 0 && results.every(Boolean);
+}
 
+/** 按步骤、最终动作的顺序返回各 Markdown 目标的实际文件状态。 */
+export async function checkMarkdownOutputs(
+  template: Pick<
+    ProcessingTemplate,
+    "id" | "identifier" | "identifierAliases" | "finalActions"
+  > &
+    Partial<Pick<ProcessingTemplate, "steps">>,
+  item: Zotero.Item,
+  context: TemplateContextSnapshot,
+): Promise<boolean[]> {
+  const actions = getTemplateWriteMarkdownActions(template);
   const templateTags = getTemplateIdentifiers(template).map(getTemplateNoteTag);
   const allowTagFallback = shouldAllowAttachmentTagFallback(template);
-  let cachedAttachments: Zotero.Item[] | null = null;
-
+  let attachments: Zotero.Item[] | undefined;
+  const results: boolean[] = [];
   for (const action of actions) {
-    if (action.destination === "localFolder") {
-      const folderPath = String(action.folderPath || "").trim();
-      if (!folderPath) return false;
-      let targetPath: string;
-      try {
-        targetPath = buildMarkdownTargetPath(
-          folderPath,
-          action.fileNameTemplate,
-          context,
-        );
-      } catch {
-        return false;
-      }
-      if (!(await checkNonEmptyFile(targetPath))) {
-        return false;
-      }
+    if (hasPendingOutputVariable(action.fileNameTemplate)) {
+      results.push(false);
       continue;
     }
-
-    if (cachedAttachments === null) {
-      cachedAttachments = await getItemMarkdownAttachmentsAsync(item);
-    }
-    const targetFileName = resolveMarkdownRelativePath(
-      action.fileNameTemplate,
-      context,
-      { allowSubdirectories: false },
-    );
-    const matched = findMatchingAttachment(
-      cachedAttachments,
-      templateTags,
-      targetFileName,
-      allowTagFallback,
-    );
-    if (!matched) {
-      return false;
-    }
-    const filePath = await matched.getFilePathAsync?.();
-    if (filePath && typeof IOUtils !== "undefined") {
-      if (!(await checkNonEmptyFile(filePath))) {
-        return false;
+    let exists = false;
+    const targetContext = outputContext(template, action, context);
+    try {
+      if (action.destination === "localFolder" && action.folderPath?.trim()) {
+        exists = await checkNonEmptyFile(
+          buildMarkdownTargetPath(
+            action.folderPath,
+            action.fileNameTemplate,
+            targetContext,
+          ),
+        );
+      } else if (action.destination === "attachment") {
+        attachments ??= await getItemMarkdownAttachmentsAsync(item);
+        const name = resolveMarkdownRelativePath(
+          action.fileNameTemplate,
+          targetContext,
+          { allowSubdirectories: false },
+        );
+        const matched = findMatchingAttachment(
+          attachments,
+          templateTags,
+          name,
+          allowTagFallback,
+        );
+        const path = await matched?.getFilePathAsync?.();
+        exists = Boolean(path && (await checkNonEmptyFile(path)));
       }
+    } catch {
+      // 路径不可读时只影响对应输出。
     }
+    results.push(exists);
   }
-
-  return true;
+  return results;
 }

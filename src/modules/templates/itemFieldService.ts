@@ -583,6 +583,7 @@ export function mergeFieldValue(
   incoming: string,
   writeMode: FieldWriteMode,
 ): string {
+  if (writeMode === "fillEmpty" && existing.trim()) return existing;
   const next = normalizeEol(incoming).trim();
   if (writeMode === "overwrite") {
     return next;
@@ -621,6 +622,7 @@ export function updateExtraKeyValue(
   );
 
   if (existingEntry && existingEntry.key) {
+    if (writeMode === "fillEmpty" && existingEntry.value?.trim()) return extra;
     const merged = mergeFieldValue(existingEntry.value ?? "", value, writeMode);
     const replacementLines = formatExtraEntryLines(existingEntry.key, merged);
     const nextLines = [

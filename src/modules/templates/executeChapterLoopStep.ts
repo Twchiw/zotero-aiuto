@@ -49,7 +49,10 @@ import {
   renderTemplateString,
   renderTemplateStringWithDedup,
 } from "./templateRenderer";
-import type { TemplateChapterResult } from "./types";
+import {
+  getTemplateWriteNoteActions,
+  type TemplateChapterResult,
+} from "./types";
 import { buildContentInput } from "./templateInput";
 import {
   isStepManagedBySlotResume,
@@ -493,6 +496,8 @@ export async function executeChapterLoopStep(
           ? await findMatchingTemplateNoteForOverwrite({
               item: parentItem,
               templateId: template.id,
+              allowTagFallback:
+                getTemplateWriteNoteActions(template).length === 1,
               titleTemplate: slotResumeAction.titleTemplate,
               context: contextSnapshot,
             })

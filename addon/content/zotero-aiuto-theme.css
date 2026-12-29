@@ -4445,6 +4445,21 @@
   padding: 9px 0;
   min-width: 0;
 }
+.ai-tpl-run-outputs,
+.ai-tpl-run-preview {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  font-size: 12px;
+  margin-top: 6px;
+}
+.ai-tpl-run-outputs {
+  color: var(--ai-text-muted);
+}
+.ai-tpl-v2-skip-item__fields > .ai-select:only-child {
+  flex: 1;
+  min-width: 0;
+}
 .ai-tpl-v2-skip-bar__row,
 .ai-tpl-v2-skip-bar__left {
   display: flex;

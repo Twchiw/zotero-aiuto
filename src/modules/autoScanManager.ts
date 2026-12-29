@@ -23,6 +23,8 @@ import {
   TaskStatus,
   type TemplatePipelineEntry,
 } from "./taskQueue";
+import { evaluateTemplateExecution } from "./templates/templateRunPolicy";
+import { buildItemContext } from "./templates/templateContext";
 import { TemplateStore } from "./templates/templateStore";
 import type {
   AutoRunTemplateEntry,
@@ -149,9 +151,12 @@ export function isItemMatchingCollectionFilters(
  */
 export function splitAutoRunTemplatesByAttachment(
   resolved: ResolvedAutoRunTemplate[],
+  skippedIds: ReadonlySet<string> = new Set(),
 ): SplitAutoRunPlan {
   const firstAttachmentIndex = resolved.findIndex(
-    (item) => item.template.inputs.attachmentFulltext === true,
+    (item) =>
+      item.template.inputs.attachmentFulltext === true &&
+      !skippedIds.has(item.template.id),
   );
   if (firstAttachmentIndex === -1) {
     return {
@@ -585,7 +590,12 @@ export class AutoScanManager {
       return;
     }
 
-    const plan = splitAutoRunTemplatesByAttachment(resolved);
+    const plan = await this.planExecution(item, resolved);
+    if (!this.isCheckActive(gen, itemId, itemGen)) return;
+    if (!plan) {
+      this.clearItemState(itemId);
+      return;
+    }
     const tqm = TaskQueueManager.getInstance();
 
     // 情况 1：全部启用模板均不依赖附件全文 -> 立即整链入队
@@ -604,7 +614,7 @@ export class AutoScanManager {
           pipelineRunId: runId,
         });
         logAutoScan(
-          `[AutoScan] 纯元数据模板链已立即入队: ${item.getField("title")}`,
+          `[AutoScan] 无需等待附件的模板链已立即入队: ${item.getField("title")}`,
         );
       }
       return;
@@ -620,7 +630,12 @@ export class AutoScanManager {
       this.clearItemState(itemId);
       return;
     }
-    const freshPlan = splitAutoRunTemplatesByAttachment(freshResolved);
+    const freshPlan = await this.planExecution(item, freshResolved);
+    if (!this.isCheckActive(gen, itemId, itemGen)) return;
+    if (!freshPlan) {
+      this.clearItemState(itemId);
+      return;
+    }
 
     if (freshPlan.attachmentSuffix.length === 0) {
       this.clearPdfGraceTimer(itemId);
@@ -640,7 +655,7 @@ export class AutoScanManager {
           pipelineRunId: runId,
         });
         logAutoScan(
-          `[AutoScan] 纯元数据模板链已立即入队: ${item.getField("title")}`,
+          `[AutoScan] 无需等待附件的模板链已立即入队: ${item.getField("title")}`,
         );
       }
       return;
@@ -728,13 +743,29 @@ export class AutoScanManager {
     this.scheduleAttachmentRetry(state, gen);
   }
 
-  private filterCurrentlyEnabledEntries(
-    entries: TemplatePipelineEntry[],
-  ): TemplatePipelineEntry[] {
-    const currentResolved = this.getResolvedAutoRunTemplates();
-    if (currentResolved.length === 0) return [];
-    const enabledIds = new Set(currentResolved.map((r) => r.template.id));
-    return entries.filter((entry) => enabledIds.has(entry.templateId));
+  // 跳过的模板仍占据原来的流水线位置，供后续任务检查依赖。
+  private async planExecution(
+    item: Zotero.Item,
+    resolved: ResolvedAutoRunTemplate[],
+  ): Promise<SplitAutoRunPlan | undefined> {
+    const skippedIds = new Set<string>();
+    let allSkipped = true;
+    for (const { template } of resolved) {
+      if (!allSkipped && !template.inputs.attachmentFulltext) continue;
+      const decision = await evaluateTemplateExecution(
+        template,
+        item,
+        buildItemContext(template, item),
+      );
+      if (decision.shouldSkip) {
+        skippedIds.add(template.id);
+      } else {
+        allSkipped = false;
+        if (template.inputs.attachmentFulltext) break;
+      }
+    }
+    if (allSkipped) return;
+    return splitAutoRunTemplatesByAttachment(resolved, skippedIds);
   }
 
   private async tryEnqueueAttachmentSuffix(
@@ -753,38 +784,53 @@ export class AutoScanManager {
       this.clearItemState(item.id);
       return;
     }
-    if (this.filterCurrentlyEnabledEntries(state.entries).length === 0) {
+    const attachmentReady = await this.hasUsableAnalyzableAttachment(item);
+    if (!isStillActive()) return;
+
+    const enabled = new Map(
+      this.getResolvedAutoRunTemplates().map(({ template }) => [
+        template.id,
+        template,
+      ]),
+    );
+    const remaining = state.entries.flatMap((entry) => {
+      const template = enabled.get(entry.templateId);
+      return template ? [{ entry: { ...entry, enabled: true }, template }] : [];
+    });
+    const plan = await this.planExecution(item, remaining);
+    if (!isStillActive() || this.pendingParents.get(item.id) !== state) return;
+    if (!plan) {
       this.clearItemState(item.id);
       return;
     }
 
-    const attachmentReady = await this.hasUsableAnalyzableAttachment(item);
-    if (!isStillActive()) return;
-
-    if (attachmentReady) {
-      const activeEntries = this.filterCurrentlyEnabledEntries(state.entries);
-      if (activeEntries.length === 0) {
-        this.clearItemState(item.id);
-        return;
-      }
+    const activeEntries = toPipelineEntries(
+      attachmentReady ? remaining : plan.immediatePrefix,
+    );
+    const waiting = attachmentReady
+      ? []
+      : toPipelineEntries(plan.attachmentSuffix);
+    if (waiting.length === 0) {
       this.pendingParents.delete(item.id);
       this.clearRetryTimer(item.id);
       this.clearPrefixCleanupTimer(item.id);
       this.dispatchedPrefixRuns.delete(item.id);
-      const tqm = TaskQueueManager.getInstance();
-      if (!this.hasActiveAutoTasks(item.id, activeEntries)) {
-        await tqm.addTemplatePipeline(item, activeEntries, {
-          source: "auto",
-          pipelineRunId: state.pipelineRunId,
-        });
-        logAutoScan(
-          `[AutoScan] 附件已就绪，剩余模板片段已入队: ${item.getField("title")}`,
-        );
-      }
-      return;
+    } else {
+      state.entries = waiting;
     }
-
-    this.scheduleAttachmentRetry(state, gen);
+    if (
+      activeEntries.length > 0 &&
+      !this.hasActiveAutoTasks(item.id, activeEntries)
+    ) {
+      const tqm = TaskQueueManager.getInstance();
+      await tqm.addTemplatePipeline(item, activeEntries, {
+        source: "auto",
+        pipelineRunId: state.pipelineRunId,
+      });
+    }
+    if (waiting.length > 0 && this.pendingParents.get(item.id) === state) {
+      this.scheduleAttachmentRetry(state, gen);
+    }
   }
 
   private scheduleAttachmentRetry(

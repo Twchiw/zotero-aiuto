@@ -26,6 +26,7 @@ template-error-chapter-planning-empty = 未读取到有效论文全文，无法�
 template-error-chapter-confirm-cancelled = 已取消章节确认，本次逐章精读未创建或修改笔记。
 template-error-missing-content-source = 模板步骤「{ $step }」引用了不存在的内容源或步骤：{ $stepId }
 template-error-invalid-json = 模板 JSON 解析失败：{ $reason }
+template-error-note-target-conflict = 多个笔记动作会覆盖同一标题「{ $title }」，请设置不同的标题。
 template-error-invalid-template = 模板定义不合法：{ $reason }
 template-error-builtin-not-found = 未找到 ID 为「{ $id }」的内置模板。
 template-error-item-unavailable = 目标条目不可用或已被删除。

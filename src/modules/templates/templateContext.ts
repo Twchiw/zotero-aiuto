@@ -339,11 +339,57 @@ export async function buildTemplateContextSnapshot(
   } = {},
 ): Promise<TemplateContextSnapshot> {
   const inputs = options.inputsOverride || template.inputs;
-  const snapshot = buildEmptyContextSnapshot(
-    template.id,
-    template.name,
-    options.date || formatIsoDate(),
-  );
+  const snapshot = buildItemContext(template, item, options.date, inputs);
+
+  if (inputs.libraryAllTags) {
+    const excludePrefixes =
+      options.excludeTagPrefixesOverride ?? collectExcludeTagPrefixes(template);
+    const allTags = await listLibraryTags(item.libraryID, {
+      excludePrefixes: excludePrefixes.length ? excludePrefixes : undefined,
+    });
+    snapshot.allTags = allTags.join(", ");
+  }
+
+  if (inputs.libraryAllCollections) {
+    const filter =
+      options.collectionFilterOverride ?? collectCollectionFilter(template);
+    const nodes = listLibraryCollections(item.libraryID, filter);
+    snapshot.allCollections = nodes.map((node) => node.path).join("\n");
+  }
+
+  if (inputs.existingNotes?.enabled) {
+    const effectiveTemplate = options.inputsOverride
+      ? { ...template, inputs }
+      : template;
+    const allowedRestrictedEndpointId =
+      options.allowedRestrictedEndpointId !== undefined
+        ? options.allowedRestrictedEndpointId
+        : template.endpointId?.trim() || "";
+    const notesResult = await readMatchingExistingNotes(
+      item,
+      effectiveTemplate,
+      snapshot,
+      allowedRestrictedEndpointId,
+    );
+    snapshot.existingNotes = notesResult.text;
+    if (notesResult.consumedRestrictedEndpointId) {
+      options.onRestrictedNoteConsumed?.(
+        notesResult.consumedRestrictedEndpointId,
+      );
+    }
+  }
+
+  return snapshot;
+}
+
+/** 仅采集条目本身的变量，供状态列和运行前检查共用。 */
+export function buildItemContext(
+  template: ProcessingTemplate,
+  item: Zotero.Item,
+  date = formatIsoDate(),
+  inputs = template.inputs,
+): TemplateContextSnapshot {
+  const snapshot = buildEmptyContextSnapshot(template.id, template.name, date);
 
   // 基础标题与作者字段用于 skip rule 变量展开和笔记/文件名模板，始终安全读取
   snapshot.title = readItemFieldValue(item, "standardField", "title");
@@ -408,44 +454,6 @@ export async function buildTemplateContextSnapshot(
   if (inputs.itemTags) {
     const tags = getItemTags(item);
     snapshot.itemTags = tags.join(", ");
-  }
-
-  if (inputs.libraryAllTags) {
-    const excludePrefixes =
-      options.excludeTagPrefixesOverride ?? collectExcludeTagPrefixes(template);
-    const allTags = await listLibraryTags(item.libraryID, {
-      excludePrefixes: excludePrefixes.length ? excludePrefixes : undefined,
-    });
-    snapshot.allTags = allTags.join(", ");
-  }
-
-  if (inputs.libraryAllCollections) {
-    const filter =
-      options.collectionFilterOverride ?? collectCollectionFilter(template);
-    const nodes = listLibraryCollections(item.libraryID, filter);
-    snapshot.allCollections = nodes.map((node) => node.path).join("\n");
-  }
-
-  if (inputs.existingNotes?.enabled) {
-    const effectiveTemplate = options.inputsOverride
-      ? { ...template, inputs }
-      : template;
-    const allowedRestrictedEndpointId =
-      options.allowedRestrictedEndpointId !== undefined
-        ? options.allowedRestrictedEndpointId
-        : template.endpointId?.trim() || "";
-    const notesResult = await readMatchingExistingNotes(
-      item,
-      effectiveTemplate,
-      snapshot,
-      allowedRestrictedEndpointId,
-    );
-    snapshot.existingNotes = notesResult.text;
-    if (notesResult.consumedRestrictedEndpointId) {
-      options.onRestrictedNoteConsumed?.(
-        notesResult.consumedRestrictedEndpointId,
-      );
-    }
   }
 
   return snapshot;

@@ -301,6 +301,111 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     expect(maxInFlight).to.equal(2);
   });
 
+  it("skips complete outputs without a source attachment and still checks forced runs", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    const template = makeTemplate("tpl-a", "Summary", true);
+    template.finalActions = [
+      {
+        type: "writeField",
+        targetType: "standardField",
+        fieldName: "title",
+        contentSource: "merged",
+        writeMode: "fillEmpty",
+      },
+    ];
+    templates.set(template.id, template);
+    const usable = ContentExtractor.hasUsableAnalyzableAttachment;
+    const available = ContentExtractor.hasAnalyzableAttachment;
+    ContentExtractor.hasUsableAnalyzableAttachment = async () => false;
+    ContentExtractor.hasAnalyzableAttachment = async () => false;
+    try {
+      const id = await manager.addTemplateTask(paper, template.id);
+      manager.stop();
+      await manager.executeNextBatch();
+      expect(manager.getTask(id)?.status).to.equal(TaskStatus.SKIPPED);
+      await manager
+        .addTemplateTask(paper, template.id, { forceOverwrite: true })
+        .then(
+          () => {
+            throw new Error("expected missing attachment");
+          },
+          (error) => expect(error).to.be.instanceOf(Error),
+        );
+    } finally {
+      ContentExtractor.hasUsableAnalyzableAttachment = usable;
+      ContentExtractor.hasAnalyzableAttachment = available;
+    }
+  });
+
+  for (const hasRecord of [false, true]) {
+    const scenario = hasRecord
+      ? "the local PDF is missing"
+      : "there is no PDF record";
+    it(`runs metadata without extracting a skipped predecessor's PDF when ${scenario}`, async function () {
+      prefs.set(`${config.prefsPrefix}.enablePromptCacheOptimization`, true);
+      const manager = createQueue();
+      const paper = addPaper(1);
+      const summary = makeTemplate("summary", "Summary", true);
+      summary.finalActions = [
+        {
+          type: "writeField",
+          targetType: "standardField",
+          fieldName: "title",
+          contentSource: "merged",
+          writeMode: "fillEmpty",
+        },
+      ];
+      const metadata = makeTemplate("metadata", "Metadata");
+      summary.endpointId = metadata.endpointId = "ep-a";
+      templates.set(summary.id, summary);
+      templates.set(metadata.id, metadata);
+      const usable = ContentExtractor.hasUsableAnalyzableAttachment;
+      const available = ContentExtractor.hasAnalyzableAttachment;
+      const extract = ContentExtractor.extractAnalyzableContentFromItem;
+      const generate = LLMService.generateWithEndpoint;
+      let extractions = 0;
+      ContentExtractor.hasUsableAnalyzableAttachment = async () => false;
+      ContentExtractor.hasAnalyzableAttachment = async () => hasRecord;
+      ContentExtractor.extractAnalyzableContentFromItem = async () => {
+        extractions++;
+        throw new Error("Unexpected extraction");
+      };
+      LLMService.generateWithEndpoint = async () => ({
+        text: "Metadata result",
+        providerId: "openai-compat",
+        providerName: "Mock",
+        model: "mock-model",
+        generatedAt: "2026-12-19T00:00:00.000Z",
+        warnings: [],
+      });
+      try {
+        const [first, second] = await manager.addTemplatePipeline(
+          paper,
+          [
+            { templateId: summary.id },
+            { templateId: metadata.id, dependsOnTemplateIds: [summary.id] },
+          ],
+          { source: "manual", pipelineRunId: "run-missing-pdf" },
+        );
+        manager.stop();
+        await manager.executeNextBatch();
+        await manager.executeNextBatch();
+        expect(manager.getTask(first)?.status).to.equal(TaskStatus.SKIPPED);
+        expect(extractions).to.equal(0);
+        expect(
+          manager.getTask(second)?.status,
+          manager.getTask(second)?.error,
+        ).to.equal(TaskStatus.COMPLETED);
+      } finally {
+        ContentExtractor.hasUsableAnalyzableAttachment = usable;
+        ContentExtractor.hasAnalyzableAttachment = available;
+        ContentExtractor.extractAnalyzableContentFromItem = extract;
+        LLMService.generateWithEndpoint = generate;
+      }
+    });
+  }
+
   it("does not block downstream templates when predecessor is SKIPPED", async function () {
     const manager = createQueue();
     const paper = addPaper(1);

@@ -1,32 +1,19 @@
-/**
- * 跳过规则评估引擎。
- *
- * 支持 4 类独立可开关条件：
- * 1. fieldNotEmpty（标准字段 + Extra 自定义键值）
- * 2. noteTitleMatch（template 变量展开 / regex 正则匹配）
- * 3. hasNonEmptyTags（支持 ignorePrefixes 忽略系统标签）
- * 4. inTargetCollections（匹配 collectionIds 或位于 rootCollectionId 子树下）
- *
- * 纯函数 `evaluateSkipRulesPure` 可在 Node 环境下直接单元测试。
- */
-
 import { getString } from "../../utils/locale";
-import { type NoteTag } from "../aiNoteClassifier";
 import {
   listLibraryCollections,
   matchesTagPrefix,
   type CollectionNode,
 } from "../zoteroItemTaxonomy";
-import { readExtraKeyValue, readItemFieldValue } from "./itemFieldService";
-import { checkTemplateMarkdownArtifactsExist } from "./templateMarkdownWriter";
+import {
+  isValidStandardFieldForItem,
+  readExtraKeyValue,
+  readItemFieldValue,
+} from "./itemFieldService";
 import { renderTemplateString } from "./templateRenderer";
 import type {
-  ProcessingTemplate,
   SkipCondition,
   SkipEvaluationContext,
-  SkipEvaluationNote,
   SkipEvaluationResult,
-  TemplateContextSnapshot,
   TemplateSkipRules,
 } from "./types";
 
@@ -104,30 +91,82 @@ function evaluateCondition(
   context: SkipEvaluationContext,
 ): { matched: boolean; label: string } {
   switch (condition.type) {
+    case "allOutputs":
+    case "anyOutput":
+    case "outputExists": {
+      const outputs = context.outputs || [];
+      const label = getString(
+        condition.type === "allOutputs"
+          ? "template-skip-all-outputs"
+          : "template-skip-any-output",
+      );
+      if (condition.type === "outputExists") {
+        const output = outputs.find((o) => o.key === condition.outputKey);
+        return {
+          matched: Boolean(output?.exists),
+          label: output?.label || getString("template-skip-output-removed"),
+        };
+      }
+      return {
+        matched:
+          condition.type === "allOutputs"
+            ? outputs.length > 0 && outputs.every((o) => o.exists)
+            : outputs.some((o) => o.exists),
+        label,
+      };
+    }
+    case "fieldEmpty":
+    case "fieldContains":
     case "fieldNotEmpty": {
       const fieldName = condition.fieldName.trim();
       if (!fieldName) {
-        return { matched: false, label: "" };
+        return {
+          matched: false,
+          label: getString("template-skip-empty-field-name"),
+        };
       }
       const value =
         condition.targetType === "extraKey"
           ? readExtraKeyValue(context.extra, fieldName)
           : (context.fields[fieldName] ?? "");
-      const matched = value.trim().length > 0;
+      const needle = condition.value?.trim().toLowerCase();
+      const matched =
+        condition.type === "fieldContains"
+          ? Boolean(needle && value.toLowerCase().includes(needle))
+          : condition.type === "fieldEmpty"
+            ? (condition.targetType === "extraKey" ||
+                Object.hasOwn(context.fields, fieldName)) &&
+              !value.trim()
+            : Boolean(value.trim());
       const target =
         condition.targetType === "extraKey" ? `extra.${fieldName}` : fieldName;
       return {
         matched,
-        label: getString("template-skip-condition-field", {
-          args: { target },
-        }),
+        label: getString(
+          condition.type === "fieldEmpty"
+            ? "template-skip-field-empty"
+            : condition.type === "fieldContains"
+              ? "template-skip-field-contains"
+              : "template-skip-condition-field",
+          {
+            args: { target, value: condition.value || "" },
+          },
+        ),
       };
     }
 
+    case "noteExists":
+      return {
+        matched: context.notes.length > 0,
+        label: getString("template-skip-note-exists"),
+      };
     case "noteTitleMatch": {
       const rawPattern = condition.pattern.trim();
       if (!rawPattern) {
-        return { matched: false, label: "" };
+        return {
+          matched: false,
+          label: getString("settings-templates-skip-type-note"),
+        };
       }
       const label = getString("template-skip-condition-note", {
         args: { pattern: rawPattern },
@@ -161,6 +200,27 @@ function evaluateCondition(
       return { matched, label };
     }
 
+    case "tagContains":
+    case "tagPrefix": {
+      const needle = condition.value?.trim().toLowerCase();
+      const matched = Boolean(
+        needle &&
+        context.itemTags.some((tag) =>
+          condition.type === "tagPrefix"
+            ? tag.trim().toLowerCase().startsWith(needle)
+            : tag.toLowerCase().includes(needle),
+        ),
+      );
+      return {
+        matched,
+        label: getString(
+          condition.type === "tagPrefix"
+            ? "template-skip-tag-prefix"
+            : "template-skip-tag-contains",
+          { args: { value: condition.value || "" } },
+        ),
+      };
+    }
     case "hasNonEmptyTags": {
       const ignorePrefixes = condition.ignorePrefixes || [];
       const hasEffectiveTag = context.itemTags.some((tag) => {
@@ -174,6 +234,7 @@ function evaluateCondition(
       };
     }
 
+    case "outsideTargetCollections":
     case "inTargetCollections": {
       const itemSet = new Set(context.collectionIds);
       let matched = false;
@@ -191,8 +252,19 @@ function evaluateCondition(
         matched = context.collectionIds.some((id) => subtreeIds.has(id));
       }
       return {
-        matched,
-        label: getString("template-skip-condition-collections"),
+        matched:
+          condition.type === "outsideTargetCollections"
+            ? Boolean(
+                (condition.collectionIds?.length ||
+                  condition.rootCollectionId) &&
+                !matched,
+              )
+            : matched,
+        label: getString(
+          condition.type === "outsideTargetCollections"
+            ? "template-skip-outside-collections"
+            : "template-skip-condition-collections",
+        ),
       };
     }
 
@@ -224,11 +296,13 @@ export function evaluateSkipRulesPure(
     return { shouldSkip: false, matchedConditions: [] };
   }
 
+  const checks = activeConditions.map((condition) =>
+    evaluateCondition(condition, context),
+  );
   const matchedConditions: string[] = [];
   let matchedCount = 0;
 
-  for (const condition of activeConditions) {
-    const result = evaluateCondition(condition, context);
+  for (const result of checks) {
     if (result.matched) {
       matchedCount++;
       if (result.label) {
@@ -243,7 +317,7 @@ export function evaluateSkipRulesPure(
       : matchedCount > 0;
 
   if (!shouldSkip) {
-    return { shouldSkip: false, matchedConditions };
+    return { shouldSkip: false, matchedConditions, checks };
   }
 
   const joined = matchedConditions.join("; ");
@@ -257,99 +331,50 @@ export function evaluateSkipRulesPure(
   return {
     shouldSkip: true,
     matchedConditions,
+    checks,
     reason,
   };
 }
 
-/**
- * 宿主适配函数：采集目标 Zotero 条目的现场数据并评估跳过规则。
- */
-export async function evaluateSkipRules(
-  template: ProcessingTemplate,
+export function collectSkipContext(
+  skipRules: TemplateSkipRules,
   item: Zotero.Item,
-  templateContext: TemplateContextSnapshot,
-): Promise<SkipEvaluationResult> {
-  if (!template.skipRules?.enabled) {
-    return { shouldSkip: false, matchedConditions: [] };
-  }
-
-  const activeConditions = (template.skipRules.conditions || []).filter(
-    (c) => c.enabled,
-  );
-  if (activeConditions.length === 0) {
-    return { shouldSkip: false, matchedConditions: [] };
-  }
-
-  const needFields = activeConditions.filter(
-    (c): c is Extract<SkipCondition, { type: "fieldNotEmpty" }> =>
-      c.type === "fieldNotEmpty",
-  );
-  const fields: Record<string, string> = {};
-  for (const cond of needFields) {
-    if (cond.targetType === "standardField" && cond.fieldName.trim()) {
-      const name = cond.fieldName.trim();
-      fields[name] = readItemFieldValue(item, "standardField", name);
+  context: SkipEvaluationContext,
+): SkipEvaluationContext {
+  const active = skipRules.conditions.filter((c) => c.enabled);
+  for (const condition of active) {
+    if ("fieldName" in condition && condition.fieldName.trim()) {
+      const name = condition.fieldName.trim();
+      if (condition.targetType === "extraKey") {
+        context.extra = readItemFieldValue(item, "standardField", "extra");
+      } else if (isValidStandardFieldForItem(item, name)) {
+        context.fields[name] = readItemFieldValue(item, "standardField", name);
+      }
     }
   }
-  const needExtra = needFields.some((c) => c.targetType === "extraKey");
-  const extra = needExtra
-    ? readItemFieldValue(item, "standardField", "extra")
-    : "";
-
-  const needNotes = activeConditions.some((c) => c.type === "noteTitleMatch");
-  const notes: SkipEvaluationNote[] = [];
-  if (needNotes) {
-    const noteIDs: number[] = item.getNotes?.() || [];
-    for (const nid of noteIDs) {
-      const note = await Zotero.Items.getAsync(nid);
-      if (!note || note.deleted) continue;
-      const html = String((note as Zotero.Item).getNote?.() || "");
-      const tags: NoteTag[] = ((note as Zotero.Item).getTags?.() ||
-        []) as NoteTag[];
-      notes.push({
-        title: extractNoteTitle(html),
-        html,
-        tags,
-      });
+  if (
+    active.some(
+      (c) =>
+        c.type === "hasNonEmptyTags" ||
+        c.type === "tagContains" ||
+        c.type === "tagPrefix",
+    )
+  ) {
+    context.itemTags = (item.getTags?.() || []).map((entry) =>
+      String(entry.tag || ""),
+    );
+  }
+  if (
+    active.some(
+      (c) =>
+        c.type === "inTargetCollections" ||
+        c.type === "outsideTargetCollections",
+    )
+  ) {
+    context.collectionIds = [...(item.getCollections?.() || [])];
+    if (active.some((c) => "rootCollectionId" in c && c.rootCollectionId)) {
+      context.collectionNodes = listLibraryCollections(item.libraryID);
     }
   }
-
-  const needTags = activeConditions.some((c) => c.type === "hasNonEmptyTags");
-  const itemTags: string[] = needTags
-    ? ((item.getTags?.() || []) as NoteTag[]).map((entry) =>
-        String(entry.tag || ""),
-      )
-    : [];
-
-  const collectionConds = activeConditions.filter(
-    (c): c is Extract<SkipCondition, { type: "inTargetCollections" }> =>
-      c.type === "inTargetCollections",
-  );
-  const collectionIds: number[] = collectionConds.length
-    ? [...(item.getCollections?.() || [])]
-    : [];
-  const needCollectionTree = collectionConds.some(
-    (c) => typeof c.rootCollectionId === "number",
-  );
-  const collectionNodes = needCollectionTree
-    ? listLibraryCollections(item.libraryID)
-    : [];
-
-  const needMarkdown = activeConditions.some(
-    (c) => c.type === "markdownExists",
-  );
-  const markdownArtifactsExist = needMarkdown
-    ? await checkTemplateMarkdownArtifactsExist(template, item, templateContext)
-    : undefined;
-
-  return evaluateSkipRulesPure(template.skipRules, {
-    fields,
-    extra,
-    notes,
-    itemTags,
-    collectionIds,
-    collectionNodes,
-    templateContext,
-    ...(markdownArtifactsExist !== undefined ? { markdownArtifactsExist } : {}),
-  });
+  return context;
 }

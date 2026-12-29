@@ -31,11 +31,10 @@ import LLMService, {
 import { getConfiguredMineruMaxImages } from "../mineruImageProcessor";
 import { getConfiguredMaxTextChars } from "../pdfExtractor";
 import { isStructuredOutputUnsupportedError } from "./chapterPlanner";
-import { evaluateSkipRules } from "./skipRuleEngine";
+import { evaluateTemplateExecution } from "./templateRunPolicy";
 import {
   extractTemplatePlanMetadata,
   finalizeTemplateSlotNote,
-  findResumableTemplateNote,
 } from "./templateNoteWriter";
 import {
   assembleMergedOutput,
@@ -53,7 +52,6 @@ import type {
   TemplatePipelineSharedContext,
   TemplateStepResult,
   TemplateUsageSummary,
-  WriteNoteAction,
 } from "./types";
 import { executeActionList } from "./templateActionRunner";
 import {
@@ -71,8 +69,8 @@ import {
   type LoadedAttachmentPayload,
 } from "./templateInput";
 import {
+  findSlotResumeNoteBinding,
   type SlotResumeNoteBinding,
-  isStepManagedBySlotResume,
 } from "./templateStepSlots";
 import {
   type StepExecutionContext,
@@ -622,32 +620,6 @@ async function callModelChat(
   return response;
 }
 
-function findSlotResumeNoteBinding(
-  template: ProcessingTemplate,
-): SlotResumeNoteBinding | null {
-  const finalAction = template.finalActions.find(
-    (action): action is WriteNoteAction =>
-      action.type === "writeNote" &&
-      action.enableSlotResume === true &&
-      action.writeMode !== "append",
-  );
-  if (finalAction) {
-    return { action: finalAction };
-  }
-  for (const step of template.steps) {
-    const stepAction = (step.actions || []).find(
-      (action): action is WriteNoteAction =>
-        action.type === "writeNote" &&
-        action.enableSlotResume === true &&
-        action.writeMode !== "append",
-    );
-    if (stepAction) {
-      return { action: stepAction, ownerStepId: step.id };
-    }
-  }
-  return null;
-}
-
 /**
  * 统一模板执行入口。
  */
@@ -689,66 +661,39 @@ export async function executeTemplate(
   const hasChapterLoopStep = template.steps.some(
     (step) => step.mode === "chapter_loop",
   );
-  const hasManagedChapterLoopStep = template.steps.some(
-    (step) =>
-      step.mode === "chapter_loop" &&
-      isStepManagedBySlotResume(step, slotResumeBinding),
+  const decision = await evaluateTemplateExecution(
+    template,
+    parentItem,
+    contextSnapshot,
+    options.forceOverwrite,
   );
-  let resumableNote: { note: Zotero.Item; html: string } | null = null;
-
-  if (
-    !options.forceOverwrite &&
-    slotResumeAction &&
-    hasManagedChapterLoopStep
-  ) {
-    resumableNote = await findResumableTemplateNote({
-      item: parentItem,
-      templateId: template.id,
-      titleTemplate: slotResumeAction.titleTemplate,
-      context: contextSnapshot,
-    });
-  }
-
-  const resumablePlanMeta = resumableNote?.html
-    ? extractTemplatePlanMetadata(resumableNote.html)
-    : null;
+  const resumableNote = decision.resume;
   const persistedRestrictedEndpointId =
-    resumablePlanMeta?.restrictedEndpointId?.trim() || "";
-  if (persistedRestrictedEndpointId) {
-    const boundEndpointId = template.endpointId?.trim();
-    if (boundEndpointId && boundEndpointId !== persistedRestrictedEndpointId) {
-      // 模板已被显式改绑至其他端点时，放弃恢复原受限端点的槽位历史，从头安全重算
-      resumableNote = null;
-    }
-  }
-
-  // 3. 跳过规则判定（未命中续跑且非 forceOverwrite）
-  if (!options.forceOverwrite && !resumableNote) {
-    const skipResult = await evaluateSkipRules(
-      template,
-      parentItem,
+    resumableNote?.restrictedEndpointId || "";
+  if (decision.shouldSkip) {
+    const skipResult = {
+      shouldSkip: true,
+      matchedConditions: decision.matchedConditions,
+      reason: decision.reason,
+    };
+    options.onProgress?.({
+      stage: "skipped",
+      progress: 100,
+      message: getString("template-progress-skipped", {
+        args: { name: template.name },
+      }),
+    });
+    return {
+      status: "skipped",
+      templateId: template.id,
+      templateName: template.name,
+      resumed: false,
+      skipResult,
+      mergedOutput: "",
+      stepResults: [],
+      actionResults: [],
       contextSnapshot,
-    );
-    if (skipResult.shouldSkip) {
-      options.onProgress?.({
-        stage: "skipped",
-        progress: 100,
-        message: getString("template-progress-skipped", {
-          args: { name: template.name },
-        }),
-      });
-      return {
-        status: "skipped",
-        templateId: template.id,
-        templateName: template.name,
-        resumed: false,
-        skipResult,
-        mergedOutput: "",
-        stepResults: [],
-        actionResults: [],
-        contextSnapshot,
-      };
-    }
+    };
   }
 
   if (resumableNote) {

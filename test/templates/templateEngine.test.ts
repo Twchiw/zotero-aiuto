@@ -1,3 +1,5 @@
+import { inspectTemplateRun } from "../../src/modules/templates/templateRunPolicy";
+import { listTemplateOutputs } from "../../src/modules/templates/templateOutputs";
 import { expect } from "chai";
 import { config } from "../../package.json";
 import { executeActionList } from "../../src/modules/templates/templateActionRunner";
@@ -31,7 +33,10 @@ import {
   buildEmptyContextSnapshot,
   mergeTemplateInputsUnion,
 } from "../../src/modules/templates/templateRenderer";
-import { getTemplateNoteTag } from "../../src/modules/templates/types";
+import {
+  getTemplateNoteTag,
+  nextNoteTitleTemplate,
+} from "../../src/modules/templates/types";
 import type {
   ProcessingTemplate,
   TemplatePipelineSharedContext,
@@ -277,6 +282,134 @@ describe("templateEngine", function () {
     }
   });
 
+  it("checks every step and final output, including each JSON target, before skipping", async function () {
+    const template = buildBuiltinMetadataExtractTemplate();
+    const paper = env.createPaperItem({
+      fields: { shortTitle: "existing", extra: "Summary: preserved" },
+    });
+    const item = paper as unknown as Zotero.Item;
+    template.steps[0].actions = [
+      {
+        type: "writeNote",
+        titleTemplate: "Report",
+        contentSource: "step",
+        writeMode: "overwrite",
+      },
+    ];
+    paper._addExistingNote("<h1>Renamed</h1><p>Report text</p>", [
+      "AI-Template:" + template.id,
+    ]);
+    const result = await inspectTemplateRun(template, item);
+    expect(result.outputs.map((o) => o.exists)).to.deep.equal([
+      true,
+      true,
+      true,
+      false,
+    ]);
+    expect(result.shouldSkip).to.equal(false);
+    paper.setField("extra", "Summary: preserved\nMethod: case study");
+    expect((await executeTemplate(template, item)).status).to.equal("skipped");
+    template.runStrategy = "always";
+    const always = await inspectTemplateRun(template, item);
+    expect(always.complete).to.equal(true);
+    expect(always.shouldSkip).to.equal(false);
+    template.finalActions = [];
+    template.steps[0].actions = [];
+    template.runStrategy = "auto";
+    expect((await inspectTemplateRun(template, item)).shouldSkip).to.equal(
+      false,
+    );
+  });
+
+  it("keeps note targets distinct and rejects foreign, empty and incomplete notes", async function () {
+    const template = createBlankProcessingTemplate("reports");
+    template.identifier = "current";
+    template.identifierAliases = ["previous"];
+    const paper = env.createPaperItem({});
+    const item = paper as unknown as Zotero.Item;
+    const action = template.finalActions[0];
+    if (action.type !== "writeNote") throw new Error("expected note");
+    action.titleTemplate = "Main";
+    template.steps[0].actions = [{ ...action, titleTemplate: "Details" }];
+    paper._addExistingNote("<h1>Main</h1><p>Body</p>", [
+      "AI-Template:previous",
+    ]);
+    paper._addExistingNote("<h1>Details</h1><p>Body</p>", [
+      "AI-Template:unrelated",
+    ]);
+    paper._addExistingNote("<h1>Details</h1>", ["AI-Template:current"]);
+    paper._addExistingNote("<h1>Details</h1><p>Body</p>", [
+      "AI-Template:reports",
+      "AI-Incomplete",
+    ]);
+    expect(
+      (await inspectTemplateRun(template, item)).outputs.map((o) => o.exists),
+    ).to.deep.equal([false, true]);
+    paper._addExistingNote("<h1>Details</h1><p>Legacy</p>", []);
+    expect((await inspectTemplateRun(template, item)).shouldSkip).to.equal(
+      true,
+    );
+  });
+
+  it("keeps completion independent from custom policy and invalidates removed output references", async function () {
+    const template = buildBuiltinMetadataExtractTemplate();
+    const item = env.createPaperItem({
+      fields: { shortTitle: "keep" },
+      tags: ["Reviewed: A"],
+      collections: [11],
+    }) as unknown as Zotero.Item;
+    template.runStrategy = "custom";
+    const key = listTemplateOutputs(template)[0].key;
+    template.skipRules = {
+      enabled: true,
+      logic: "AND",
+      conditions: [
+        { type: "outputExists", outputKey: key, enabled: true },
+        { type: "tagPrefix", value: "reviewed:", enabled: true },
+        { type: "tagContains", value: "view", enabled: true },
+        {
+          type: "fieldContains",
+          targetType: "standardField",
+          fieldName: "shortTitle",
+          value: "KEEP",
+          enabled: true,
+        },
+        {
+          type: "fieldEmpty",
+          targetType: "extraKey",
+          fieldName: "Method",
+          enabled: true,
+        },
+        {
+          type: "outsideTargetCollections",
+          collectionIds: [20],
+          enabled: true,
+        },
+      ],
+    };
+    const decision = await inspectTemplateRun(template, item);
+    expect(decision.complete).to.equal(false);
+    expect(decision.shouldSkip).to.equal(true);
+    expect(decision.checks?.every((c) => c.matched)).to.equal(true);
+    expect(
+      (await inspectTemplateRun(template, item, undefined, true)).shouldSkip,
+    ).to.equal(false);
+    template.finalActions = [];
+    expect((await inspectTemplateRun(template, item)).shouldSkip).to.equal(
+      false,
+    );
+    template.skipRules.logic = "OR";
+    expect((await inspectTemplateRun(template, item)).shouldSkip).to.equal(
+      true,
+    );
+    template.skipRules.conditions = [
+      { type: "outsideTargetCollections", enabled: true },
+    ];
+    expect((await inspectTemplateRun(template, item)).shouldSkip).to.equal(
+      false,
+    );
+  });
+
   it("reuses renamed notes and preserves ordinary tags without crossing template boundaries", async function () {
     const oldPrefs = getPref("processingTemplates");
     const oldDeleted = getPref("deletedBuiltinTemplateIds");
@@ -395,37 +528,63 @@ describe("templateEngine", function () {
     }
   });
 
+  it("does not skip dynamic note targets based on a fallback title or shared tag", async function () {
+    const template = createBlankProcessingTemplate("dynamic-note");
+    const paper = env.createPaperItem({});
+    const item = paper as unknown as Zotero.Item;
+    paper._addExistingNote("<h1>Transformer Paper</h1><p>Body</p>", [
+      getTemplateNoteTag(template.id),
+    ]);
+    const note = template.finalActions[0];
+    if (note.type !== "writeNote") throw new Error("Expected note");
+    for (const variable of [
+      "previousOutput",
+      "mergedOutput",
+      "steps.step-1.output",
+    ]) {
+      note.titleTemplate = "{{ " + variable + " }}";
+      const result = await inspectTemplateRun(template, item);
+      expect(result.outputs[0].targetUnknown).to.equal(true);
+      expect(result.complete).to.equal(false);
+      expect(result.shouldSkip).to.equal(false);
+    }
+  });
+
   it("keeps multiple note outputs separate across repeated writes", async function () {
     const template = createBlankProcessingTemplate("multi-note-ownership");
-    const first = {
-      type: "writeNote" as const,
-      titleTemplate: "First",
-      writeMode: "overwrite" as const,
-      contentSource: "merged" as const,
+    const first = template.finalActions[0];
+    if (first.type !== "writeNote") throw new Error("Expected note");
+    const second = {
+      ...first,
+      titleTemplate: nextNoteTitleTemplate(template),
+      contentSource: "step" as const,
+      stepId: "step-1",
     };
-    const second = { ...first, titleTemplate: "Second" };
     template.finalActions = [first, second];
     const paper = env.createPaperItem({});
     const params = {
       template,
       item: paper as unknown as Zotero.Item,
       actions: template.finalActions,
-      contextSnapshot: buildEmptyContextSnapshot(
-        template.id,
-        template.name,
-        "2026-12-29",
-      ),
-      stepOutputs: {},
-      mergedOutput: "content",
+      contextSnapshot: {
+        ...buildEmptyContextSnapshot(template.id, template.name, "2026-12-29"),
+        title: "Transformer Paper",
+      },
+      stepOutputs: { "step-1": "Step content" },
+      mergedOutput: "Merged content",
     };
     await executeActionList(params);
     await executeActionList({ ...params, mergedOutput: "updated" });
     expect(env.createdNotes).to.have.lengthOf(2);
-    expect(env.createdNotes[0].html).to.include("First");
-    expect(env.createdNotes[1].html).to.include("Second");
-    expect(
-      env.createdNotes.every((note) => note.html.includes("updated")),
-    ).to.equal(true);
+    expect(env.createdNotes[0].html)
+      .to.include("[AI] Transformer Paper")
+      .and.include("updated");
+    expect(env.createdNotes[1].html)
+      .to.include("[AI 2] Transformer Paper")
+      .and.include("Step content");
+    const result = await inspectTemplateRun(template, params.item);
+    expect(result.complete).to.equal(true);
+    expect(result.shouldSkip).to.equal(true);
   });
 
   it("stops remaining result writes after an action fails or cancels", async function () {
@@ -681,6 +840,7 @@ describe("templateEngine", function () {
         libraryAllCollections: false,
         attachmentFulltext: false,
       },
+      runStrategy: "custom",
       skipRules: {
         enabled: true,
         logic: "OR",
@@ -843,6 +1003,7 @@ describe("templateEngine", function () {
         libraryAllCollections: false,
         attachmentFulltext: true,
       },
+      runStrategy: "custom",
       skipRules: {
         enabled: true,
         logic: "OR",

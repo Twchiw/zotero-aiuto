@@ -1,10 +1,5 @@
 import { getTemplateIdentifiers } from "./types";
-import {
-  getTemplateIdsFromNoteTags,
-  hasNoteTag,
-  INCOMPLETE_NOTE_TAG,
-  type NoteTag,
-} from "../aiNoteClassifier";
+import { inspectZoteroAiutoNote, type NoteTag } from "../aiNoteClassifier";
 import { hasIncompleteDeepReadContent } from "../deepReadEngine";
 
 export interface TemplateCompletionNote {
@@ -34,7 +29,7 @@ export interface TemplateCompletionStatus {
   pending: TemplateCompletionTarget[];
 }
 
-function hasGeneratedBody(html: string): boolean {
+export function hasGeneratedBody(html: string): boolean {
   const body = String(html || "")
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<h1\b[^>]*>[\s\S]*?<\/h1\s*>/gi, "")
@@ -64,11 +59,12 @@ export function getCompletedTemplateIdsFromNotes(
       if (seenNoteIds.has(note.id)) continue;
       seenNoteIds.add(note.id);
     }
-    if (hasNoteTag(note.tags, INCOMPLETE_NOTE_TAG)) continue;
-    if (!hasGeneratedBody(note.html)) continue;
-    if (hasIncompleteDeepReadContent(note.html)) continue;
+    const inspection = inspectZoteroAiutoNote(note.tags, note.html);
+    if (!inspection.isComplete || !hasGeneratedBody(note.html)) continue;
+    if (!inspection.hasSlots && hasIncompleteDeepReadContent(note.html))
+      continue;
 
-    for (const templateId of getTemplateIdsFromNoteTags(note.tags)) {
+    for (const templateId of inspection.templateIds) {
       completed.add(templateId);
     }
   }
@@ -77,7 +73,7 @@ export function getCompletedTemplateIdsFromNotes(
 }
 
 /**
- * Return completed or skipped template tasks, grouped by parent item.
+ * Return completed template tasks, grouped by parent item.
  * These records cover templates whose final actions do not write a note.
  */
 export function getCompletedTemplateTaskMap(
@@ -90,7 +86,7 @@ export function getCompletedTemplateTaskMap(
     if (
       task.taskType !== "template" ||
       !templateId ||
-      (task.status !== "completed" && task.status !== "skipped")
+      task.status !== "completed"
     ) {
       continue;
     }

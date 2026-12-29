@@ -499,6 +499,52 @@ describe("itemFieldService", function () {
     );
   });
 
+  it("fills only empty fields and preserves formatted Extra values across mappings", async function () {
+    const original = "Summary:  keep me\n  second line";
+    const mock = createMockItem({
+      fields: { title: "  existing  ", extra: original },
+    });
+    const direct = await writeItemFieldValue(
+      mock.item,
+      "extraKey",
+      "Summary",
+      "new",
+      "fillEmpty",
+    );
+    expect(direct.changed).to.equal(false);
+    expect(mock.item.getField("extra")).to.equal(original);
+    const result = await writeItemFieldMappings(
+      mock.item,
+      [
+        {
+          jsonKey: "title",
+          targetType: "standardField",
+          fieldName: "title",
+          writeMode: "fillEmpty",
+        },
+        {
+          jsonKey: "summary",
+          targetType: "extraKey",
+          fieldName: "Summary",
+          writeMode: "fillEmpty",
+        },
+        {
+          jsonKey: "method",
+          targetType: "extraKey",
+          fieldName: "Method",
+          writeMode: "fillEmpty",
+        },
+      ],
+      { title: "new", summary: "new", method: "case study" },
+    );
+    expect(result.unchanged).to.have.lengthOf(2);
+    expect(result.written).to.have.lengthOf(1);
+    expect(mock.item.getField("title")).to.equal("  existing  ");
+    expect(mock.item.getField("extra")).to.equal(
+      original + "\nMethod: case study",
+    );
+  });
+
   it("batch-writes field mappings in a single saveTx and records skipped/unchanged entries accurately", async function () {
     const prevZotero = globalThis.Zotero;
     globalThis.Zotero = {

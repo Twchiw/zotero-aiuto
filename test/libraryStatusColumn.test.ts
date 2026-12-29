@@ -245,7 +245,7 @@ describe("library status column (Phase 4A)", function () {
       tpl,
       false,
     );
-    expect(skipped.status).to.equal("completed");
+    expect(skipped.status).to.equal("skipped");
     expect(skipped.tooltip).to.contain("already done");
   });
 
@@ -285,7 +285,29 @@ describe("library status column (Phase 4A)", function () {
         tagOnlyTpl,
         false,
       ).status,
-    ).to.equal("completed");
+    ).to.equal("idle");
+  });
+
+  it("does not count a custom skip or a stale task as a completed result", function () {
+    const template = makeTemplate("tpl", "Summary");
+    const skipped = { complete: false, shouldSkip: true, reason: "tag" };
+    const status = resolveOverallStatusFromTemplates([], [template], {
+      tpl: skipped,
+    });
+    expect(status.status).to.equal("skipped");
+    expect(status.completedCount).to.equal(0);
+    expect(
+      resolveTemplateStatusFromTasks(
+        [
+          makeTask(TaskStatus.SKIPPED, {
+            templateId: "tpl",
+            taskType: "template",
+          }),
+        ],
+        template,
+        { complete: false, shouldSkip: false },
+      ).status,
+    ).to.equal("idle");
   });
 
   it("aggregates overall status and tooltip across enabled templates", function () {
@@ -356,6 +378,65 @@ describe("library status column (Phase 4A)", function () {
     expect(
       isAiStatusTrackedNote([{ tag: "AI-DeepRead" }], "<p>deep</p>"),
     ).to.equal(false);
+  });
+
+  it("shares one Markdown read between columns and ignores stale asynchronous checks", async function () {
+    const template = makeTemplate("tpl-md", "MD", {
+      finalActions: [
+        {
+          type: "writeMarkdown",
+          destination: "localFolder",
+          folderPath: "/folder",
+          fileNameTemplate: "old.md",
+          contentSource: "merged",
+          writeMode: "overwrite",
+        },
+      ],
+    });
+    const originalSnapshot = TemplateStore.listTemplatesSnapshot;
+    const previousIO = globals.IOUtils;
+    const pending: Array<(value: boolean) => void> = [];
+    globals.IOUtils = {
+      exists: () => new Promise<boolean>((resolve) => pending.push(resolve)),
+      stat: async () => ({ size: 8 }),
+    };
+    TemplateStore.listTemplates = () => [template];
+    TemplateStore.listTemplatesSnapshot = () => [template];
+    try {
+      registerLibraryStatusColumn();
+      const item = {
+        id: 1,
+        isRegularItem: () => true,
+        getField: () => "Paper",
+      } as unknown as Zotero.Item;
+      const read = (key: string) => {
+        const column = registeredCols.get(key) as unknown as {
+          dataProvider: (item: Zotero.Item) => string;
+        };
+        return JSON.parse(column.dataProvider(item)).status;
+      };
+      const key = getTemplateStatusColumnDataKey(template.id);
+      expect(read(key)).to.equal("idle");
+      expect(read(OVERALL_STATUS_COLUMN_DATA_KEY)).to.equal("idle");
+      expect(pending).to.have.lengthOf(1);
+      template.finalActions[0] = {
+        ...template.finalActions[0],
+        fileNameTemplate: "new.md",
+      } as ProcessingTemplate["finalActions"][number];
+      syncTemplateStatusColumns();
+      expect(read(key)).to.equal("idle");
+      expect(pending).to.have.lengthOf(2);
+      pending[1](true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(read(key)).to.equal("completed");
+      pending[0](false);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(read(key)).to.equal("completed");
+      expect(pending).to.have.lengthOf(2);
+    } finally {
+      TemplateStore.listTemplatesSnapshot = originalSnapshot;
+      globals.IOUtils = previousIO;
+    }
   });
 
   it("registers columns without setting their visibility and dynamically diffs template columns", function () {

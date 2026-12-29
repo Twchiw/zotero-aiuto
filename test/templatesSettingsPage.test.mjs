@@ -286,6 +286,7 @@ function loadPageModule(options = {}) {
         libraryAllCollections: false,
         attachmentFulltext: true,
       },
+      runStrategy: "custom",
       skipRules: {
         enabled: true,
         logic: "OR",
@@ -340,6 +341,7 @@ function loadPageModule(options = {}) {
         libraryAllCollections: false,
         attachmentFulltext: true,
       },
+      runStrategy: "custom",
       skipRules: {
         enabled: true,
         logic: "OR",
@@ -406,6 +408,7 @@ function loadPageModule(options = {}) {
         libraryAllCollections: false,
         attachmentFulltext: false,
       },
+      runStrategy: "custom",
       skipRules: {
         enabled: false,
         logic: "OR",
@@ -483,6 +486,9 @@ function loadPageModule(options = {}) {
       locale: "zh-CN",
       ...(options.omitLibraries ? {} : { Libraries: { userLibraryID: 1 } }),
       getMainWindow: () => ({ document }),
+      getActiveZoteroPane: () => ({
+        getSelectedItems: () => options.selectedItems || [],
+      }),
       Utilities: { Internal: { copyTextToClipboard() {} } },
     },
     Services: {
@@ -642,6 +648,12 @@ function loadPageModule(options = {}) {
             return errs;
           },
         };
+      }
+      if (specifier.endsWith("/templates/templateOutputs")) {
+        return loadTs("../src/modules/templates/templateOutputs.ts");
+      }
+      if (specifier.endsWith("/templates/templateRunPolicy")) {
+        return { inspectTemplateRun: options.inspectTemplateRun };
       }
       if (specifier.endsWith("/templates/types")) {
         return {
@@ -2676,6 +2688,57 @@ test("Chapter loop card hides planningPrompt, labels prompts, folds preferences,
   );
 });
 
+test("running policy displays live outputs and checks the current item without saving", async () => {
+  const selected = {
+    isRegularItem: () => true,
+    getField: () => "Selected title",
+  };
+  const { TemplatesSettingsPage, body, document, savedTemplates } =
+    loadPageModule({
+      selectedItems: [selected],
+      inspectTemplateRun: async (draft, item) => {
+        assert.equal(item, selected);
+        return {
+          shouldSkip: false,
+          reason: "missing",
+          outputs: [
+            { label: draft.finalActions[0].titleTemplate, exists: false },
+          ],
+        };
+      },
+    });
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  const policies = container.querySelectorAll(
+    "#setting-tpl-run-strategy .ai-segmented__item",
+  );
+  policies[0].click();
+  assert.equal(savedTemplates.at(-1).runStrategy, "auto");
+  const title = container.querySelector("#setting-act-note-title-final-0");
+  title.value = "Updated report";
+  title.dispatchEvent(new Event("input"));
+  assert.match(
+    container.querySelector(".ai-tpl-run-outputs").textContent,
+    /Updated report/,
+  );
+  page.flushPendingSave();
+  const before = savedTemplates.length;
+  container.querySelector("#setting-tpl-run-preview").click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.match(
+    container.querySelector(".ai-tpl-run-preview").textContent,
+    /Selected title.*missing.*Updated report/s,
+  );
+  assert.equal(savedTemplates.length, before);
+  policies[1].click();
+  assert.equal(savedTemplates.at(-1).runStrategy, "always");
+  assert.ok(container.querySelector(".ai-tpl-run-outputs").hidden);
+  policies[2].click();
+  assert.equal(savedTemplates.at(-1).runStrategy, "custom");
+});
+
 test("Skip rule editor explains field, tag-prefix, and collection matching", () => {
   const { TemplatesSettingsPage, document, body, templatesStore } =
     loadPageModule();
@@ -2974,7 +3037,7 @@ test("Switching during an Extra scan saves the outgoing prompt and detaches its 
   await page.canLeave();
 });
 
-test("Step 3 writeMarkdown adds markdownExists skip rule, validates folderPath, and switches destination", async () => {
+test("Step 3 writeMarkdown leaves skip rules unchanged, validates folderPath, and switches destination", async () => {
   const { TemplatesSettingsPage, document, body, savedTemplates } =
     loadPageModule();
   const container = document.createElement("div");
@@ -3014,7 +3077,7 @@ test("Step 3 writeMarkdown adds markdownExists skip rule, validates folderPath, 
   assert.ok(saved);
   assert.equal(saved.skipRules.enabled, true);
   assert.ok(
-    saved.skipRules.conditions.some((c) => c.type === "markdownExists"),
+    !saved.skipRules.conditions.some((c) => c.type === "markdownExists"),
   );
   const mdAction = saved.finalActions.find((a) => a.type === "writeMarkdown");
   assert.ok(mdAction);
@@ -3261,7 +3324,9 @@ test("input groups stay visible and skip logic follows only enabled conditions",
     "publicationTitle",
   ]);
   const summary = container.querySelector(".ai-tpl-v2-skip-summary");
-  const logic = container.querySelector(".ai-tpl-v2-skip-bar .ai-segmented");
+  const logic = container.querySelector(
+    ".ai-tpl-v2-skip-bar__left .ai-segmented",
+  );
   assert.match(summary.textContent, /skip-one.*skip-type-note/);
   summary.click();
   assert.ok(logic.hidden);

@@ -6,6 +6,7 @@ import {
   buildMarkdownTargetPath,
   buildUniqueIndexedFileName,
   checkTemplateMarkdownArtifactsExist,
+  checkMarkdownOutputs,
   hasTemplateMarkdownAttachmentsSync,
   mergeMarkdownContent,
   resolveMarkdownRelativePath,
@@ -268,6 +269,94 @@ describe("templateMarkdownWriter", function () {
       (globalThis as Record<string, unknown>).IOUtils = originalIOUtils;
       (globalThis as Record<string, unknown>).PathUtils = originalPathUtils;
       globalThis.Zotero = originalZotero;
+    });
+
+    it("does not treat fallback files or tagged attachments as generated output paths", async function () {
+      const item = {
+        id: 1,
+        getAttachments: () => attachments.map((a) => a.id),
+      } as unknown as Zotero.Item;
+      const context = makeContext();
+      const template = createBlankProcessingTemplate("tpl-md");
+      const action: WriteMarkdownAction = {
+        type: "writeMarkdown",
+        destination: "attachment",
+        fileNameTemplate: "{{title}}",
+        contentSource: "merged",
+        writeMode: "overwrite",
+      };
+      template.finalActions = [
+        action,
+        { ...action, destination: "localFolder", folderPath: "/vault" },
+      ];
+      await writeTemplateMarkdown({
+        item,
+        templateId: template.id,
+        action,
+        context,
+        markdown: "data",
+      });
+      files.set("/vault/Deep Learning for Design.md", "data");
+      expect(await checkMarkdownOutputs(template, item, context)).to.deep.equal(
+        [true, true],
+      );
+      for (const variable of [
+        "previousOutput",
+        "mergedOutput",
+        "steps.step-1.output",
+      ]) {
+        for (const target of template.finalActions) {
+          if (target.type === "writeMarkdown")
+            target.fileNameTemplate = "{{ " + variable + " }}";
+        }
+        expect(
+          await checkMarkdownOutputs(template, item, context),
+        ).to.deep.equal([false, false]);
+      }
+    });
+
+    it("checks step attachments separately from final local files", async function () {
+      const item = {
+        id: 1,
+        getAttachments: () => attachments.map((a) => a.id),
+      } as unknown as Zotero.Item;
+      const context = makeContext();
+      const template = createBlankProcessingTemplate("tpl-md");
+      const action: WriteMarkdownAction = {
+        type: "writeMarkdown",
+        destination: "attachment",
+        fileNameTemplate: "{{stepName}}.md",
+        contentSource: "step",
+        writeMode: "overwrite",
+      };
+      template.steps[0].name = "Step";
+      template.steps[0].actions = [action];
+      template.finalActions = [
+        {
+          ...action,
+          destination: "localFolder",
+          folderPath: "/vault",
+          fileNameTemplate: "final.md",
+        },
+      ];
+      await writeTemplateMarkdown({
+        item,
+        templateId: template.id,
+        action,
+        context: { ...context, stepName: "Step" },
+        markdown: "data",
+      });
+      expect(await checkMarkdownOutputs(template, item, context)).to.deep.equal(
+        [true, false],
+      );
+      files.set("/vault/final.md", "final");
+      expect(
+        await checkTemplateMarkdownArtifactsExist(template, item, context),
+      ).to.equal(true);
+      files.set(attachments[0].filePath, "");
+      expect(await checkMarkdownOutputs(template, item, context)).to.deep.equal(
+        [false, true],
+      );
     });
 
     it("writes localFolder files in overwrite, append, and createNew modes and checks existence", async function () {

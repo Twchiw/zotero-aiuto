@@ -251,6 +251,7 @@ export class TemplatesSettingsPage {
     this.analysis.generationErrorEls.clear();
     this.analysis.advancedBarHandle = null;
     this.input.skipSummaryBtnEl = null;
+    this.input.refreshOutputs = undefined;
     this.input.metadataChipEl = null;
     this.input.itemTagsChipEl = null;
     this.input.existingNotesChipEl = null;
@@ -373,6 +374,7 @@ export class TemplatesSettingsPage {
     }
 
     draft.skipRules.conditions.forEach((cond, idx) => {
+      if (draft.runStrategy !== "custom") return;
       const errEl = this.input.skipErrorEls.get(idx);
       if (cond.type === "noteTitleMatch" && cond.matchMode === "regex") {
         const regexErr = checkRegexError(cond.pattern || "");
@@ -449,9 +451,11 @@ export class TemplatesSettingsPage {
       }
     });
 
+    this.setInlineError(this.output.outputErrorEl, null);
     if (valid) {
       const errors = validateProcessingTemplate(draft);
       if (errors.length > 0) {
+        this.setInlineError(this.output.outputErrorEl, errors.join("\n"));
         valid = false;
       }
     }
@@ -541,6 +545,7 @@ export class TemplatesSettingsPage {
         this.buildAdvancedSummary(this.draft),
       );
     }
+    this.input.refreshOutputs?.();
     if (this.input.skipSummaryBtnEl) {
       this.input.skipSummaryBtnEl.textContent = this.formatSkipSummaryText(
         this.draft,

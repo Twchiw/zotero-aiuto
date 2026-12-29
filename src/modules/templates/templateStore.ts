@@ -13,6 +13,7 @@ import {
   getBuiltinProcessingTemplates,
 } from "./builtinTemplates";
 import {
+  noteTitleTarget,
   PROCESSING_TEMPLATE_COLLECTION_EXPORT_SCHEMA,
   PROCESSING_TEMPLATE_EXPORT_SCHEMA,
   PROCESSING_TEMPLATE_EXPORT_VERSION,
@@ -119,12 +120,32 @@ function normalizeSkipCondition(raw: unknown): SkipCondition | null {
   const enabled = typeof raw.enabled === "boolean" ? raw.enabled : true;
 
   switch (raw.type) {
+    case "noteExists":
+    case "allOutputs":
+    case "anyOutput":
+      return { type: raw.type, enabled };
+    case "outputExists":
+      return {
+        type: raw.type,
+        enabled,
+        outputKey: typeof raw.outputKey === "string" ? raw.outputKey : "",
+      };
+    case "fieldEmpty":
+    case "fieldContains":
     case "fieldNotEmpty": {
       const targetType =
         raw.targetType === "extraKey" ? "extraKey" : "standardField";
       const fieldName =
         typeof raw.fieldName === "string" ? raw.fieldName.trim() : "";
-      return { type: "fieldNotEmpty", targetType, fieldName, enabled };
+      return {
+        type: raw.type,
+        targetType,
+        fieldName,
+        enabled,
+        ...(raw.type === "fieldContains"
+          ? { value: typeof raw.value === "string" ? raw.value.trim() : "" }
+          : {}),
+      };
     }
     case "noteTitleMatch": {
       const pattern = typeof raw.pattern === "string" ? raw.pattern : "";
@@ -136,13 +157,19 @@ function normalizeSkipCondition(raw: unknown): SkipCondition | null {
         enabled,
       };
     }
+    case "tagContains":
+    case "tagPrefix":
     case "hasNonEmptyTags": {
       return {
-        type: "hasNonEmptyTags",
+        type: raw.type,
+        ...(raw.type !== "hasNonEmptyTags"
+          ? { value: typeof raw.value === "string" ? raw.value.trim() : "" }
+          : {}),
         ignorePrefixes: normalizeStringArray(raw.ignorePrefixes),
         enabled,
       };
     }
+    case "outsideTargetCollections":
     case "inTargetCollections": {
       const rootCollectionId =
         typeof raw.rootCollectionId === "number" &&
@@ -151,7 +178,7 @@ function normalizeSkipCondition(raw: unknown): SkipCondition | null {
           ? raw.rootCollectionId
           : undefined;
       return {
-        type: "inTargetCollections",
+        type: raw.type,
         collectionIds: normalizeNumberArray(raw.collectionIds),
         ...(rootCollectionId !== undefined ? { rootCollectionId } : {}),
         enabled,
@@ -237,7 +264,12 @@ function normalizeAction(raw: unknown): TemplateAction | null {
       const mode: WriteFieldActionMode = raw.mode === "json" ? "json" : "text";
       const targetType =
         raw.targetType === "extraKey" ? "extraKey" : "standardField";
-      const writeMode = raw.writeMode === "append" ? "append" : "overwrite";
+      const writeMode =
+        raw.writeMode === "fillEmpty"
+          ? "fillEmpty"
+          : raw.writeMode === "append"
+            ? "append"
+            : "overwrite";
       const contentSource = raw.contentSource === "step" ? "step" : "merged";
       const stepId =
         typeof raw.stepId === "string" && raw.stepId.trim()
@@ -257,7 +289,12 @@ function normalizeAction(raw: unknown): TemplateAction | null {
               entry.targetType === "extraKey" ? "extraKey" : "standardField",
             fieldName:
               typeof entry.fieldName === "string" ? entry.fieldName.trim() : "",
-            writeMode: entry.writeMode === "append" ? "append" : "overwrite",
+            writeMode:
+              entry.writeMode === "fillEmpty"
+                ? "fillEmpty"
+                : entry.writeMode === "append"
+                  ? "append"
+                  : "overwrite",
           }))
         : mode === "json"
           ? []
@@ -315,6 +352,20 @@ function normalizeAction(raw: unknown): TemplateAction | null {
   }
 }
 
+function normalizeActions(actions: unknown[]): TemplateAction[] {
+  return actions.map((raw) => {
+    const action = normalizeAction(raw);
+    if (!action) {
+      throw new Error(
+        getString("template-error-invalid-template", {
+          args: { reason: getString("template-output-unknown") },
+        }),
+      );
+    }
+    return action;
+  });
+}
+
 function normalizeStep(raw: unknown, index: number): TemplateStep {
   if (!isRecord(raw)) {
     throw new Error(
@@ -329,9 +380,7 @@ function normalizeStep(raw: unknown, index: number): TemplateStep {
       : `Step ${index + 1}`;
   const mode = raw.mode === "chapter_loop" ? "chapter_loop" : "single";
   const actions = Array.isArray(raw.actions)
-    ? raw.actions
-        .map(normalizeAction)
-        .filter((item): item is TemplateAction => item !== null)
+    ? normalizeActions(raw.actions)
     : undefined;
 
   let chapterConfig: TemplateStep["chapterConfig"];
@@ -428,7 +477,10 @@ export function validateProcessingTemplate(
       );
     }
   }
-  if (Array.isArray(template.skipRules?.conditions)) {
+  if (
+    template.runStrategy === "custom" &&
+    Array.isArray(template.skipRules?.conditions)
+  ) {
     for (const condition of template.skipRules.conditions) {
       if (
         condition.type === "noteTitleMatch" &&
@@ -451,7 +503,20 @@ export function validateProcessingTemplate(
       ? template.steps.flatMap((step) => step.actions || [])
       : []),
   ];
+  const noteTargets = new Map<string, boolean>();
   for (const action of allActions) {
+    if (action.type === "writeNote" && action.writeMode !== "createNew") {
+      const title = noteTitleTarget(action.titleTemplate);
+      const overwrite = action.writeMode === "overwrite";
+      if (noteTargets.has(title) && (overwrite || noteTargets.get(title))) {
+        errors.push(
+          getString("template-error-note-target-conflict", {
+            args: { title: action.titleTemplate.trim() || "{{title}}" },
+          }),
+        );
+      }
+      noteTargets.set(title, overwrite || !!noteTargets.get(title));
+    }
     if (action.type === "writeMarkdown") {
       if (!action.fileNameTemplate?.trim()) {
         errors.push("writeMarkdown fileNameTemplate is required");
@@ -567,12 +632,14 @@ export function normalizeProcessingTemplate(raw: unknown): ProcessingTemplate {
       ? { sendMineruImages: raw.sendMineruImages }
       : {}),
     inputs: normalizeInputs(raw.inputs),
+    runStrategy:
+      raw.runStrategy === "always" || raw.runStrategy === "custom"
+        ? raw.runStrategy
+        : "auto",
     skipRules: normalizeSkipRules(raw.skipRules),
     steps: raw.steps.map((step, index) => normalizeStep(step, index)),
     finalActions: Array.isArray(raw.finalActions)
-      ? raw.finalActions
-          .map(normalizeAction)
-          .filter((item): item is TemplateAction => item !== null)
+      ? normalizeActions(raw.finalActions)
       : [],
     ...(typeof raw.registerStatusColumn === "boolean"
       ? { registerStatusColumn: raw.registerStatusColumn }

@@ -26,6 +26,7 @@ template-error-chapter-planning-empty = No readable paper full text was detected
 template-error-chapter-confirm-cancelled = Chapter confirmation cancelled. No note was created or modified.
 template-error-missing-content-source = Template step "{ $step }" references a missing content source or step: { $stepId }
 template-error-invalid-json = Failed to parse template JSON: { $reason }
+template-error-note-target-conflict = Multiple note actions target “{ $title }” in overwrite mode. Use distinct titles.
 template-error-invalid-template = Invalid template definition: { $reason }
 template-error-builtin-not-found = Built-in template not found for id "{ $id }".
 template-error-item-unavailable = Target item is unavailable or has been deleted.

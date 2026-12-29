@@ -13,6 +13,20 @@ import type {
 const TEMPLATE_VARIABLE_RE =
   /\{\{\s*([\p{L}\p{N}_.-]+(?:[ \t]+[\p{L}\p{N}_.-]+)*)\s*\}\}/gu;
 
+/** 运行前尚未生成的内容不能用于确认输出目标。 */
+export function hasPendingOutputVariable(template: string): boolean {
+  for (const [, raw] of template.matchAll(TEMPLATE_VARIABLE_RE)) {
+    const token = raw.trim();
+    if (
+      token === "previousOutput" ||
+      token === "mergedOutput" ||
+      (token.startsWith("steps.") && token.endsWith(".output"))
+    )
+      return true;
+  }
+  return false;
+}
+
 export interface RenderTemplateOptions {
   /** 为 true 时保留未识别的占位符原样，否则替换为空字符串（默认 false） */
   keepUnknown?: boolean;

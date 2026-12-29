@@ -13,7 +13,7 @@ export const PROCESSING_TEMPLATE_COLLECTION_EXPORT_SCHEMA =
 export const PROCESSING_TEMPLATE_EXPORT_VERSION = 1;
 
 export type FieldTargetType = "standardField" | "extraKey";
-export type FieldWriteMode = "overwrite" | "append";
+export type FieldWriteMode = "overwrite" | "append" | "fillEmpty";
 export type WriteFieldActionMode = "text" | "json";
 export type NoteWriteMode = "overwrite" | "append" | "createNew";
 export type MarkdownSaveDestination = "localFolder" | "attachment";
@@ -51,9 +51,13 @@ export interface TemplateInputs {
   attachmentFulltext: boolean;
 }
 
+export type TemplateRunStrategy = "auto" | "always" | "custom";
 export type SkipCondition =
+  | { type: "allOutputs" | "anyOutput" | "noteExists"; enabled: boolean }
+  | { type: "outputExists"; outputKey: string; enabled: boolean }
   | {
-      type: "fieldNotEmpty";
+      type: "fieldNotEmpty" | "fieldEmpty" | "fieldContains";
+      value?: string;
       targetType: FieldTargetType;
       fieldName: string;
       enabled: boolean;
@@ -66,13 +70,14 @@ export type SkipCondition =
       enabled: boolean;
     }
   | {
-      type: "hasNonEmptyTags";
+      type: "hasNonEmptyTags" | "tagContains" | "tagPrefix";
+      value?: string;
       /** 忽略以指定前缀开头的系统标签（如 ["AI-"]） */
       ignorePrefixes?: string[];
       enabled: boolean;
     }
   | {
-      type: "inTargetCollections";
+      type: "inTargetCollections" | "outsideTargetCollections";
       /** 条目已位于任一指定合集时命中 */
       collectionIds?: number[];
       /** 或位于指定基准父合集子树下时命中 */
@@ -217,7 +222,9 @@ export interface ProcessingTemplate {
   sendMineruImages?: boolean;
   /** 上下文输入源声明 */
   inputs: TemplateInputs;
-  /** 跳过规则 */
+  /** 默认仅当全部输出已存在时跳过 */
+  runStrategy?: TemplateRunStrategy;
+  /** 自定义跳过规则 */
   skipRules: TemplateSkipRules;
   /** 步骤流水线 */
   steps: TemplateStep[];
@@ -278,11 +285,20 @@ export interface SkipEvaluationContext {
   collectionNodes: CollectionNode[];
   templateContext: TemplateContextSnapshot;
   markdownArtifactsExist?: boolean;
+  outputs?: TemplateOutputCheck[];
 }
 
+export interface TemplateOutputCheck {
+  key: string;
+  label: string;
+  type: TemplateAction["type"];
+  exists: boolean;
+  targetUnknown?: boolean;
+}
 export interface SkipEvaluationResult {
   shouldSkip: boolean;
   matchedConditions: string[];
+  checks?: { label: string; matched: boolean }[];
   reason?: string;
 }
 
@@ -468,6 +484,45 @@ export function getTemplateIdentifiers(
 
 export function getTemplateNoteTag(templateId: string): string {
   return `${TEMPLATE_NOTE_TAG_PREFIX}${templateId.trim()}`;
+}
+
+export function normalizeTitleForMatch(title: string): string {
+  return String(title ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+export function getTemplateWriteNoteActions(
+  template: Pick<ProcessingTemplate, "steps" | "finalActions">,
+): WriteNoteAction[] {
+  return [
+    ...template.steps.flatMap((step) => step.actions || []),
+    ...template.finalActions,
+  ].filter((action): action is WriteNoteAction => action.type === "writeNote");
+}
+
+export function noteTitleTarget(title: string): string {
+  return (
+    normalizeTitleForMatch(title).replace(
+      /\{\{\s*([^{}]+?)\s*\}\}/g,
+      "{{$1}}",
+    ) || "{{title}}"
+  );
+}
+
+export function nextNoteTitleTemplate(template: ProcessingTemplate): string {
+  const titles = new Set(
+    getTemplateWriteNoteActions(template).map((action) =>
+      noteTitleTarget(action.titleTemplate),
+    ),
+  );
+  let title = "[AI] {{title}}";
+  let number = 2;
+  while (titles.has(noteTitleTarget(title))) {
+    title = `[AI ${number++}] {{title}}`;
+  }
+  return title;
 }
 
 export function templateHasWriteNoteAction(

@@ -1,45 +1,23 @@
-import { getArtifactTags } from "./templates/templateIdentity";
 import { config } from "../../package.json";
 import { getString } from "../utils/locale";
 import {
   TEMPLATE_NOTE_TAG_PREFIX,
-  getTemplateIdsFromNoteTags,
-  hasNoteTag,
   isTemplateNote,
   type NoteTag,
 } from "./aiNoteClassifier";
-import {
-  hasDeepReadV2Slots,
-  hasIncompleteDeepReadContent,
-  hasRunnableDeepReadSlots,
-} from "./deepReadEngine";
 import { TaskQueueManager, TaskStatus, type TaskItem } from "./taskQueue";
-import { readItemFieldValue } from "./templates/itemFieldService";
+import { buildItemContext } from "./templates/templateContext";
+import { checkMarkdownOutputs } from "./templates/templateMarkdownWriter";
 import {
-  evaluateSkipRulesPure,
-  extractNoteTitle,
-} from "./templates/skipRuleEngine";
-import { readItemCitationKey } from "./templates/templateContext";
-import {
-  checkTemplateMarkdownArtifactsExist,
-  hasOnlyAttachmentWriteMarkdownActions,
-  hasTemplateMarkdownAttachmentsSync,
-} from "./templates/templateMarkdownWriter";
-import {
-  buildEmptyContextSnapshot,
-  formatIsoDate,
-  renderTemplateString,
-} from "./templates/templateRenderer";
+  decideTemplateRun,
+  needsNotes,
+  type TemplateRunDecision,
+} from "./templates/templateRunPolicy";
 import { TemplateStore } from "./templates/templateStore";
 import {
   templateHasWriteMarkdownAction,
-  templateHasWriteNoteAction,
   type ProcessingTemplate,
-  type SkipCondition,
-  type SkipEvaluationNote,
-  type TemplateContextSnapshot,
 } from "./templates/types";
-import { listLibraryCollections } from "./zoteroItemTaxonomy";
 
 export const OVERALL_STATUS_COLUMN_DATA_KEY = "zoteroAiutoOverallStatus";
 export const TEMPLATE_STATUS_COLUMN_PREFIX = "zoteroAiutoTemplate_";
@@ -115,35 +93,57 @@ let refreshTimer: number | null = null;
 const DEFAULT_REFRESH_DELAY_MS = 1500;
 const pendingRefreshItemIDs = new Set<number>();
 let forceRefreshAll = false;
-const templateArtifactCache = new Map<string, boolean>();
-const templateArtifactCacheTimestamps = new Map<string, number>();
-const inFlightMarkdownChecks = new Set<string>();
+type ArtifactState =
+  boolean | Pick<TemplateRunDecision, "complete" | "shouldSkip" | "reason">;
+interface MarkdownCacheEntry {
+  results: boolean[];
+  checkedAt: number;
+  pending: boolean;
+}
+const templateArtifactCache = new Map<
+  number,
+  Map<string, MarkdownCacheEntry>
+>();
 const MARKDOWN_CACHE_REVALIDATE_MS = 5000;
 
-function scheduleMarkdownArtifactCheck(
-  cacheKey: string,
-  itemId: number,
-  template: ProcessingTemplate,
+function getMarkdownResults(
   item: Zotero.Item,
-  templateContext: TemplateContextSnapshot,
-): void {
-  if (inFlightMarkdownChecks.has(cacheKey)) return;
-  inFlightMarkdownChecks.add(cacheKey);
-  void checkTemplateMarkdownArtifactsExist(template, item, templateContext)
-    .then((exists) => {
-      const prev = templateArtifactCache.get(cacheKey);
-      templateArtifactCache.set(cacheKey, exists);
-      templateArtifactCacheTimestamps.set(cacheKey, Date.now());
-      if (prev !== exists) {
-        scheduleItemRefresh(itemId);
-      }
-    })
-    .catch(() => {
-      // ignore async check errors
-    })
-    .finally(() => {
-      inFlightMarkdownChecks.delete(cacheKey);
-    });
+  template: ProcessingTemplate,
+  context: ReturnType<typeof buildItemContext>,
+): boolean[] {
+  let cache = templateArtifactCache.get(item.id);
+  if (!cache) {
+    cache = new Map();
+    templateArtifactCache.set(item.id, cache);
+  }
+  let entry = cache.get(template.id);
+  if (!entry) {
+    entry = { results: [], checkedAt: 0, pending: false };
+    cache.set(template.id, entry);
+  }
+  if (
+    !entry.pending &&
+    Date.now() - entry.checkedAt >= MARKDOWN_CACHE_REVALIDATE_MS
+  ) {
+    entry.pending = true;
+    const current = entry;
+    void checkMarkdownOutputs(template, item, context)
+      .then((results) => {
+        if (templateArtifactCache.get(item.id)?.get(template.id) !== current)
+          return;
+        const changed = results.some(
+          (value, index) => value !== current.results[index],
+        );
+        current.results = results;
+        if (changed) scheduleItemRefresh(item.id);
+      })
+      .catch((error) => logLibraryStatusColumn(error))
+      .finally(() => {
+        current.pending = false;
+        current.checkedAt = Date.now();
+      });
+  }
+  return entry.results;
 }
 
 function logLibraryStatusColumn(...args: Parameters<ZToolkit["log"]>): void {
@@ -156,17 +156,8 @@ function logLibraryStatusColumn(...args: Parameters<ZToolkit["log"]>): void {
   }
 }
 
-function getCacheKey(itemId: number, templateId: string): string {
-  return `${itemId}::${templateId}`;
-}
-
 function invalidateItemCache(itemId: number): void {
-  const prefix = `${itemId}::`;
-  for (const key of Array.from(templateArtifactCache.keys())) {
-    if (key.startsWith(prefix)) {
-      templateArtifactCache.delete(key);
-    }
-  }
+  templateArtifactCache.delete(itemId);
 }
 
 /** 判断任务是否归属指定模板。 */
@@ -179,12 +170,12 @@ export function isTemplateTask(
 
 /**
  * 纯函数：计算单个条目在单个模板下的状态。
- * 优先级：运行中/排队 > 失败/阻断 > 产物存在/命中跳过规则(已完成) > 未处理。
+ * 优先级：运行中/排队 > 失败/阻断 > 全部产物存在 > 跳过 > 未处理。
  */
 export function resolveTemplateStatusFromTasks(
   tasks: StatusTaskLike[],
   template: Pick<ProcessingTemplate, "id" | "name" | "finalActions" | "steps">,
-  hasArtifactOrSkipMatched: boolean,
+  artifacts: ArtifactState,
 ): LibraryStatusColumnData {
   const label = template.name || template.id;
   const matchedTasks = tasks.filter((task) =>
@@ -255,7 +246,7 @@ export function resolveTemplateStatusFromTasks(
     };
   }
 
-  if (hasArtifactOrSkipMatched) {
+  if (typeof artifacts === "boolean" ? artifacts : artifacts.complete) {
     return {
       status: "completed",
       progress: 100,
@@ -265,30 +256,23 @@ export function resolveTemplateStatusFromTasks(
     };
   }
 
-  if (latestTerminal?.status === TaskStatus.SKIPPED) {
+  if (
+    typeof artifacts === "boolean"
+      ? latestTerminal?.status === TaskStatus.SKIPPED
+      : artifacts.shouldSkip
+  ) {
+    const reason =
+      typeof artifacts === "boolean"
+        ? latestTerminal?.skipReason
+        : artifacts.reason;
     return {
-      status: "completed",
-      progress: 100,
-      tooltip: latestTerminal.skipReason
+      status: "skipped",
+      progress: 0,
+      tooltip: reason
         ? getString("library-status-tooltip-skipped-with-reason", {
-            args: { label, reason: latestTerminal.skipReason },
+            args: { label, reason },
           })
         : getString("library-status-tooltip-skipped", { args: { label } }),
-    };
-  }
-
-  // 对纯标签/合集类（无 writeNote / writeMarkdown 动作）的模板，若最近任务已完成则视为已完成
-  if (
-    latestTerminal?.status === TaskStatus.COMPLETED &&
-    !templateHasWriteNoteAction(template) &&
-    !templateHasWriteMarkdownAction(template)
-  ) {
-    return {
-      status: "completed",
-      progress: 100,
-      tooltip: getString("library-status-tooltip-completed", {
-        args: { label },
-      }),
     };
   }
 
@@ -309,7 +293,7 @@ export function resolveOverallStatusFromTemplates(
   enabledTemplates: Array<
     Pick<ProcessingTemplate, "id" | "name" | "finalActions" | "steps">
   >,
-  artifactMap: Map<string, boolean> | Record<string, boolean>,
+  artifactMap: Map<string, ArtifactState> | Record<string, ArtifactState>,
 ): LibraryStatusColumnData {
   const totalCount = enabledTemplates.length;
   if (totalCount === 0) {
@@ -323,19 +307,18 @@ export function resolveOverallStatusFromTemplates(
   }
 
   const perTemplate = enabledTemplates.map((template) => {
-    const hasArtifact =
+    const artifacts =
       artifactMap instanceof Map
-        ? Boolean(artifactMap.get(template.id))
-        : Boolean(artifactMap[template.id]);
+        ? (artifactMap.get(template.id) ?? false)
+        : (artifactMap[template.id] ?? false);
     return {
       template,
-      data: resolveTemplateStatusFromTasks(tasks, template, hasArtifact),
+      data: resolveTemplateStatusFromTasks(tasks, template, artifacts),
     };
   });
 
   const completedCount = perTemplate.filter(
-    (entry) =>
-      entry.data.status === "completed" || entry.data.status === "skipped",
+    (entry) => entry.data.status === "completed",
   ).length;
   const header = getString("library-status-overall-summary", {
     args: { completed: completedCount, total: totalCount },
@@ -389,6 +372,15 @@ export function resolveOverallStatusFromTemplates(
     };
   }
 
+  if (perTemplate.every((entry) => entry.data.status === "skipped")) {
+    return {
+      status: "skipped",
+      progress: 0,
+      tooltip,
+      completedCount,
+      totalCount,
+    };
+  }
   if (completedCount === totalCount) {
     return {
       status: "completed",
@@ -556,10 +548,8 @@ export function syncTemplateStatusColumns(): {
     }
   }
 
-  if (registered.length > 0 || unregistered.length > 0) {
-    templateArtifactCache.clear();
-    scheduleRefreshAll();
-  }
+  templateArtifactCache.clear();
+  scheduleRefreshAll();
 
   return { registered, unregistered };
 }
@@ -638,9 +628,10 @@ function provideOverallStatusData(item: Zotero.Item): string {
       .getAllTasks()
       .filter((task) => task.itemId === itemId);
 
-    const artifactMap = new Map<string, boolean>();
+    const artifactMap = new Map<string, ArtifactState>();
+    const notes = enabledTemplates.some(needsNotes) ? loadNotesSync(item) : [];
     for (const tpl of enabledTemplates) {
-      artifactMap.set(tpl.id, hasTemplateArtifactSync(item, itemId, tpl));
+      artifactMap.set(tpl.id, hasTemplateArtifactSync(item, tpl, notes));
     }
 
     return serializeStatusData(
@@ -672,10 +663,10 @@ function provideTemplateStatusData(
     const tasks = TaskQueueManager.getInstance()
       .getAllTasks()
       .filter((task) => task.itemId === itemId);
-    const hasArtifact = hasTemplateArtifactSync(item, itemId, template);
+    const artifacts = hasTemplateArtifactSync(item, template);
 
     return serializeStatusData(
-      resolveTemplateStatusFromTasks(tasks, template, hasArtifact),
+      resolveTemplateStatusFromTasks(tasks, template, artifacts),
     );
   } catch (error) {
     logLibraryStatusColumn(
@@ -787,13 +778,18 @@ function applyCircleStyle(
 ): void {
   const progress = clampProgress(data.progress);
 
-  if (data.status === "completed" || data.status === "skipped") {
+  if (data.status === "completed") {
     circle.style.background = "#34a853";
     circle.style.border = "none";
     circle.style.boxShadow = "inset 0 0 0 1px rgba(0, 0, 0, 0.12)";
     return;
   }
 
+  if (data.status === "skipped") {
+    circle.style.background = "#9aa0a6";
+    circle.style.border = "none";
+    return;
+  }
   if (data.status === "partial") {
     const visibleProgress = Math.max(progress, 15);
     circle.style.background = `radial-gradient(circle at center, Canvas 0 44%, transparent 46%), conic-gradient(#34a853 ${visibleProgress}%, rgba(52, 168, 83, 0.22) 0)`;
@@ -868,71 +864,18 @@ function parseStatusData(data: string): LibraryStatusColumnData {
   }
 }
 
-function buildSyncTemplateContext(
-  item: Zotero.Item,
-  template: ProcessingTemplate,
-): TemplateContextSnapshot {
-  const snapshot = buildEmptyContextSnapshot(
-    template.id,
-    template.name,
-    formatIsoDate(),
-  );
-  snapshot.title = readItemFieldValue(item, "standardField", "title");
-  snapshot.shortTitle = readItemFieldValue(item, "standardField", "shortTitle");
-  snapshot.citationKey = readItemCitationKey(item);
-  const dateField = readItemFieldValue(item, "standardField", "date");
-  const yearMatch = dateField.match(/\b(1[5-9]\d{2}|20\d{2}|21\d{2})\b/);
-  snapshot.year = yearMatch ? yearMatch[1] : "";
-  try {
-    const creators = (item.getCreators?.() || []) as Array<{
-      creatorType?: string;
-      firstName?: string;
-      lastName?: string;
-      name?: string;
-    }>;
-    const authorNames = creators
-      .filter((c) => !c.creatorType || c.creatorType === "author")
-      .map(
-        (c) =>
-          c.name?.trim() ||
-          [c.firstName?.trim(), c.lastName?.trim()].filter(Boolean).join(" "),
-      )
-      .filter(Boolean);
-    const list = authorNames.length
-      ? authorNames
-      : creators
-          .map(
-            (c) =>
-              c.name?.trim() ||
-              [c.firstName?.trim(), c.lastName?.trim()]
-                .filter(Boolean)
-                .join(" "),
-          )
-          .filter(Boolean);
-    snapshot.authors = list.join(", ");
-    snapshot.firstAuthor = list[0] || "";
-  } catch {
-    // ignore
-  }
-  return snapshot;
-}
-
-function loadNotesSync(item: Zotero.Item): SkipEvaluationNote[] {
-  const noteIDs = getNoteIds(item);
-  const notes: SkipEvaluationNote[] = [];
-  for (const noteID of noteIDs) {
+function loadNotesSync(item: Zotero.Item) {
+  const notes = [];
+  for (const id of new Set(getNoteIds(item))) {
     try {
-      const note = Zotero.Items.get(noteID);
+      const note = Zotero.Items.get(id);
       if (!note || !note.isNote?.() || note.deleted) continue;
-      const tags = ((note as { getTags?: () => NoteTag[] }).getTags?.() ||
-        []) as NoteTag[];
-      const html = String(
-        (note as { getNote?: () => string }).getNote?.() || "",
-      );
       notes.push({
-        title: extractNoteTitle(html),
-        html,
-        tags,
+        id,
+        note,
+        tags: note.getTags(),
+        html: note.getNote(),
+        dateModifiedMs: Date.parse(note.dateModified) || 0,
       });
     } catch {
       continue;
@@ -943,188 +886,14 @@ function loadNotesSync(item: Zotero.Item): SkipEvaluationNote[] {
 
 function hasTemplateArtifactSync(
   item: Zotero.Item,
-  itemId: number,
   template: ProcessingTemplate,
-): boolean {
-  const cacheKey = getCacheKey(itemId, template.id);
-  const cached = templateArtifactCache.get(cacheKey);
-  if (cached !== undefined) {
-    if (
-      templateHasWriteMarkdownAction(template) &&
-      !hasOnlyAttachmentWriteMarkdownActions(template)
-    ) {
-      const lastChecked = templateArtifactCacheTimestamps.get(cacheKey) || 0;
-      if (Date.now() - lastChecked > MARKDOWN_CACHE_REVALIDATE_MS) {
-        const templateContext = buildSyncTemplateContext(item, template);
-        scheduleMarkdownArtifactCheck(
-          cacheKey,
-          itemId,
-          template,
-          item,
-          templateContext,
-        );
-      }
-    }
-    return cached;
-  }
-
-  const notes = loadNotesSync(item);
-  const templateTags = getArtifactTags(template.id);
-  const templateContext = buildSyncTemplateContext(item, template);
-
-  // 若该模板存在未完成 zab:slot 骨架笔记，则视为未完成（优先断点续跑）
-  const hasIncompleteSlotNote = notes.some((note) => {
-    const tagMatched = templateTags.some((tag) => hasNoteTag(note.tags, tag));
-    if (!tagMatched) return false;
-    return (
-      (hasDeepReadV2Slots(note.html) && hasRunnableDeepReadSlots(note.html)) ||
-      hasIncompleteDeepReadContent(note.html)
-    );
-  });
-  if (hasIncompleteSlotNote) {
-    templateArtifactCache.set(cacheKey, false);
-    return false;
-  }
-
-  // 1. 命中启用的跳过规则 -> 视为已完成
-  if (template.skipRules?.enabled) {
-    const activeConditions = (template.skipRules.conditions || []).filter(
-      (c) => c.enabled,
-    );
-    if (activeConditions.length > 0) {
-      const fields: Record<string, string> = {};
-      for (const cond of activeConditions) {
-        if (
-          cond.type === "fieldNotEmpty" &&
-          cond.targetType === "standardField" &&
-          cond.fieldName.trim()
-        ) {
-          const name = cond.fieldName.trim();
-          fields[name] = readItemFieldValue(item, "standardField", name);
-        }
-      }
-      const needExtra = activeConditions.some(
-        (c): c is Extract<SkipCondition, { type: "fieldNotEmpty" }> =>
-          c.type === "fieldNotEmpty" && c.targetType === "extraKey",
-      );
-      const extra = needExtra
-        ? readItemFieldValue(item, "standardField", "extra")
-        : "";
-      const itemTags = activeConditions.some(
-        (c) => c.type === "hasNonEmptyTags",
-      )
-        ? ((item.getTags?.() || []) as NoteTag[]).map((entry) =>
-            String(entry.tag || ""),
-          )
-        : [];
-      const collectionConds = activeConditions.filter(
-        (c): c is Extract<SkipCondition, { type: "inTargetCollections" }> =>
-          c.type === "inTargetCollections",
-      );
-      const collectionIds = collectionConds.length
-        ? [...(item.getCollections?.() || [])]
-        : [];
-      const needTree = collectionConds.some(
-        (c) => typeof c.rootCollectionId === "number",
-      );
-      const collectionNodes = needTree
-        ? listLibraryCollections(item.libraryID)
-        : [];
-
-      const hasMarkdownCond = activeConditions.some(
-        (c) => c.type === "markdownExists",
-      );
-      const syncMarkdownArtifactsExist =
-        hasMarkdownCond && hasOnlyAttachmentWriteMarkdownActions(template)
-          ? hasTemplateMarkdownAttachmentsSync(template, item, templateContext)
-          : undefined;
-
-      const skipResult = evaluateSkipRulesPure(template.skipRules, {
-        fields,
-        extra,
-        notes,
-        itemTags,
-        collectionIds,
-        collectionNodes,
-        templateContext,
-        ...(syncMarkdownArtifactsExist !== undefined
-          ? { markdownArtifactsExist: syncMarkdownArtifactsExist }
-          : {}),
-      });
-      if (skipResult.shouldSkip) {
-        templateArtifactCache.set(cacheKey, true);
-        return true;
-      }
-    }
-  }
-
-  // 2. 产物存在判定（针对 writeMarkdown 类模板）
-  if (templateHasWriteMarkdownAction(template)) {
-    if (hasOnlyAttachmentWriteMarkdownActions(template)) {
-      const matched = hasTemplateMarkdownAttachmentsSync(
-        template,
-        item,
-        templateContext,
-      );
-      templateArtifactCache.set(cacheKey, matched);
-      return matched;
-    }
-
-    scheduleMarkdownArtifactCheck(
-      cacheKey,
-      itemId,
-      template,
-      item,
-      templateContext,
-    );
-    templateArtifactCache.set(cacheKey, false);
-    templateArtifactCacheTimestamps.set(cacheKey, Date.now());
-    return false;
-  }
-
-  // 3. 产物存在判定（针对 writeNote 类模板：命中模板标签或渲染标题）
-  const writeNoteActions = [
-    ...template.finalActions.filter((a) => a.type === "writeNote"),
-    ...template.steps.flatMap((s) =>
-      (s.actions || []).filter((a) => a.type === "writeNote"),
-    ),
-  ];
-  if (writeNoteActions.length > 0) {
-    const renderedTitles = writeNoteActions
-      .map((action) =>
-        action.type === "writeNote"
-          ? renderTemplateString(action.titleTemplate, templateContext)
-              .trim()
-              .toLowerCase()
-          : "",
-      )
-      .filter(Boolean);
-
-    const matched = notes.some((note) => {
-      if (templateTags.some((tag) => hasNoteTag(note.tags, tag))) return true;
-      const noteTemplateIds = getTemplateIdsFromNoteTags(note.tags).map((id) =>
-        id.toLowerCase(),
-      );
-      if (
-        noteTemplateIds.length > 0 &&
-        !noteTemplateIds.some((id) =>
-          templateTags.some((tag) => tag.toLowerCase() === `ai-template:${id}`),
-        )
-      ) {
-        return false;
-      }
-      const noteTitle = (note.title || extractNoteTitle(note.html))
-        .trim()
-        .toLowerCase();
-      if (noteTitle && renderedTitles.includes(noteTitle)) return true;
-      return false;
-    });
-    templateArtifactCache.set(cacheKey, matched);
-    return matched;
-  }
-
-  templateArtifactCache.set(cacheKey, false);
-  return false;
+  notes = needsNotes(template) ? loadNotesSync(item) : [],
+): TemplateRunDecision {
+  const context = buildItemContext(template, item);
+  const markdown = templateHasWriteMarkdownAction(template)
+    ? getMarkdownResults(item, template, context)
+    : [];
+  return decideTemplateRun(template, item, context, notes, markdown);
 }
 
 function getNoteIds(item: Zotero.Item): number[] {
@@ -1201,7 +970,7 @@ function refreshTaskRow(taskId: string): void {
   if (!task) {
     return;
   }
-  invalidateItemCache(task.itemId);
+  if (task.status !== TaskStatus.PROCESSING) invalidateItemCache(task.itemId);
   scheduleItemRefresh(task.itemId);
 }
 
@@ -1255,14 +1024,8 @@ export function shouldRefreshParentForChildItem(
     return true;
   }
 
-  if (item.isNote?.()) {
-    const tags = ((item as { getTags?: () => NoteTag[] }).getTags?.() ||
-      []) as NoteTag[];
-    const noteHtml = String(
-      (item as { getNote?: () => string }).getNote?.() || "",
-    );
-    return isAiStatusTrackedNote(tags, noteHtml);
-  }
+  // 未标记的历史笔记和自定义标题条件也可能影响父条目。
+  if (item.isNote?.()) return true;
 
   if (item.isAttachment?.()) {
     const fileName = String(

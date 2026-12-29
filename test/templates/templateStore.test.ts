@@ -15,6 +15,7 @@ import {
   TemplateStore,
   validateProcessingTemplate,
 } from "../../src/modules/templates/templateStore";
+import { nextNoteTitleTemplate } from "../../src/modules/templates/types";
 import { getString } from "../../src/utils/locale";
 import { getPref, setPref } from "../../src/utils/prefs";
 
@@ -25,6 +26,24 @@ describe("templateStore & builtinTemplates", function () {
     setPref("autoRunTemplateOrder", "[]");
     setPref("autoScanIncludeCollections", "[]");
     setPref("autoScanExcludeCollections", "[]");
+  });
+
+  it("allocates distinct note titles and rejects conflicting step and final overwrite targets", function () {
+    const template = createBlankProcessingTemplate("notes");
+    const note = template.finalActions[0];
+    if (note.type !== "writeNote") throw new Error("Expected note");
+    const second = { ...note, titleTemplate: nextNoteTitleTemplate(template) };
+    expect(second.titleTemplate).to.equal("[AI 2] {{title}}");
+    template.finalActions.push(second);
+    expect(validateProcessingTemplate(template)).to.deep.equal([]);
+    template.steps[0].actions = [
+      { ...note, titleTemplate: " [ai]  {{ title }} " },
+    ];
+    expect(nextNoteTitleTemplate(template)).to.equal("[AI 3] {{title}}");
+    expect(() => TemplateStore.saveTemplate(template)).to.throw();
+    template.steps[0].actions = [];
+    second.titleTemplate = note.titleTemplate;
+    expect(validateProcessingTemplate(template)).to.have.lengthOf(1);
   });
 
   it("round-trips independent taxonomy modes and defaults missing or invalid modes to append", function () {
@@ -53,6 +72,33 @@ describe("templateStore & builtinTemplates", function () {
     );
     for (const action of fallback.finalActions)
       expect(action).to.include({ writeMode: "append" });
+  });
+
+  it("round trips policy, custom checks and fill-empty writes", function () {
+    const template = createBlankProcessingTemplate("policy");
+    expect(template.runStrategy).to.equal("auto");
+    template.runStrategy = "custom";
+    template.skipRules = {
+      enabled: true,
+      logic: "AND",
+      conditions: [
+        { type: "allOutputs", enabled: true },
+        { type: "anyOutput", enabled: false },
+        { type: "outputExists", outputKey: "key", enabled: true },
+        { type: "outsideTargetCollections", collectionIds: [1], enabled: true },
+      ],
+    };
+    const action = getBuiltinProcessingTemplateById(
+      BUILTIN_METADATA_EXTRACT_TEMPLATE_ID,
+    )!.finalActions[0];
+    if (action.type !== "writeField") throw new Error("expected field");
+    action.writeMode = "fillEmpty";
+    action.mappings![0].writeMode = "fillEmpty";
+    template.finalActions = [action];
+    const [copy] = importTemplatesFromJson(exportTemplateJson(template));
+    expect(copy.runStrategy).to.equal("custom");
+    expect(copy.skipRules).to.deep.equal(template.skipRules);
+    expect(copy.finalActions).to.deep.equal(template.finalActions);
   });
 
   it("reserves current and historical identifiers across templates", function () {
@@ -698,6 +744,7 @@ describe("templateStore & builtinTemplates", function () {
           libraryAllCollections: false,
           attachmentFulltext: false,
         },
+        runStrategy: "custom",
         skipRules: {
           enabled: true,
           logic: "OR",
@@ -1077,6 +1124,7 @@ describe("templateStore & builtinTemplates", function () {
         id: "tpl-md-store",
         name: "MD Export",
         enabled: true,
+        runStrategy: "custom",
         skipRules: {
           enabled: true,
           logic: "OR",

@@ -38,6 +38,7 @@ import { extractNoteTitle } from "./skipRuleEngine";
 import { renderTemplateString } from "./templateRenderer";
 import {
   getTemplateNoteTag,
+  normalizeTitleForMatch,
   type TemplateContextSnapshot,
   type WriteNoteAction,
 } from "./types";
@@ -69,12 +70,7 @@ export interface TemplateWriteResult {
   html: string;
 }
 
-function normalizeTitleForMatch(title: string): string {
-  return String(title ?? "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-}
+export { normalizeTitleForMatch } from "./types";
 
 function stripLeadingDuplicateTitle(markdown: string, title: string): string {
   const cleanTitle = normalizeTitleForMatch(title);
@@ -427,12 +423,12 @@ function removeIncompleteNoteTag(note: Zotero.Item): void {
   );
 }
 
-async function listChildNoteRecords(
+export async function listChildNoteRecords(
   parentItem: Zotero.Item,
 ): Promise<Array<TemplateNoteCandidate & { note: Zotero.Item }>> {
   const noteIDs: number[] = parentItem.getNotes?.() || [];
   const records: Array<TemplateNoteCandidate & { note: Zotero.Item }> = [];
-  for (const nid of noteIDs) {
+  for (const nid of new Set(noteIDs)) {
     const note = await Zotero.Items.getAsync(nid);
     if (!note || note.deleted) continue;
     const html = String((note as Zotero.Item).getNote?.() || "");
@@ -469,6 +465,18 @@ export async function findResumableTemplateNote(params: {
     renderTemplateString(params.titleTemplate, params.context),
   );
 
+  const target = selectResumableNote(records, templateTags, renderedTitle);
+  return target
+    ? { note: target.note, html: repairDeepReadSlotMath(target.html) }
+    : null;
+}
+
+export function selectResumableNote<T extends TemplateNoteCandidate>(
+  records: T[],
+  templateTags: string[],
+  renderedTitle: string,
+  allowTagFallback = true,
+): T | null {
   const resumable = records.filter((record) => {
     if (!hasDeepReadV2Slots(record.html)) return false;
     if (!hasRunnableDeepReadSlots(record.html)) return false;
@@ -479,9 +487,9 @@ export async function findResumableTemplateNote(params: {
     const tagMatched = record.tags.some((entry) =>
       artifactTagBelongsTo(entry.tag, templateTags),
     );
-    if (tagMatched) return true;
+    if (tagMatched && allowTagFallback) return true;
     // 若该骨架笔记已明确带有其他模板的 AI-Template:<id> 标签，不按标题误匹配
-    if (getTemplateIdsFromNoteTags(record.tags).length > 0) {
+    if (!tagMatched && getTemplateIdsFromNoteTags(record.tags).length > 0) {
       return false;
     }
     const titleMatched =
@@ -505,8 +513,7 @@ export async function findResumableTemplateNote(params: {
       rank(b) - rank(a) || (b.dateModifiedMs ?? 0) - (a.dateModifiedMs ?? 0)
     );
   });
-  const target = resumable[0];
-  return { note: target.note, html: repairDeepReadSlotMath(target.html) };
+  return resumable[0];
 }
 
 /**
@@ -517,6 +524,7 @@ export async function findMatchingTemplateNoteForOverwrite(params: {
   templateId: string;
   titleTemplate: string;
   context: TemplateContextSnapshot;
+  allowTagFallback?: boolean;
 }): Promise<Zotero.Item | null> {
   const parentItem =
     (await AiNoteService.resolveParentItem(params.item)) || params.item;
@@ -531,6 +539,7 @@ export async function findMatchingTemplateNoteForOverwrite(params: {
     renderedTitle,
     templateTag,
     templateTags,
+    allowTagFallback: params.allowTagFallback,
   });
   return match?.note || null;
 }

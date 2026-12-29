@@ -144,7 +144,7 @@ describe("template completion", function () {
     ).to.equal("complete");
   });
 
-  it("uses completed or skipped task records for note-less templates", function () {
+  it("uses only completed task records for note-less templates", function () {
     const completed = getCompletedTemplateTaskMap([
       {
         itemId: 1,
@@ -154,7 +154,7 @@ describe("template completion", function () {
       },
       {
         itemId: 1,
-        templateId: "taxonomy",
+        templateId: "skipped-only",
         taskType: "template",
         status: "skipped",
       },

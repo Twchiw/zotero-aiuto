@@ -1,3 +1,5 @@
+import { listTemplateOutputs } from "../../templates/templateOutputs";
+import { inspectTemplateRun } from "../../templates/templateRunPolicy";
 import { createIcon } from "../ui/icons";
 import { listStandardFieldOptions } from "../../templates/itemFieldService";
 import { getString } from "../../../utils/locale";
@@ -30,6 +32,15 @@ import {
 
 export function skipTypeLabel(cond: SkipCondition) {
   return {
+    allOutputs: getString("template-skip-all-outputs"),
+    anyOutput: getString("template-skip-any-output"),
+    outputExists: getString("template-skip-output"),
+    fieldEmpty: getString("template-skip-empty"),
+    fieldContains: getString("template-skip-contains"),
+    tagContains: getString("template-skip-tag-text"),
+    tagPrefix: getString("template-skip-prefix"),
+    outsideTargetCollections: getString("template-skip-outside-collections"),
+    noteExists: getString("template-skip-note-exists"),
     noteTitleMatch: getString("settings-templates-skip-type-note"),
     fieldNotEmpty: getString("settings-templates-skip-type-field"),
     hasNonEmptyTags: getString("settings-templates-skip-type-tags"),
@@ -38,6 +49,7 @@ export function skipTypeLabel(cond: SkipCondition) {
   }[cond.type];
 }
 export class TemplateInputState {
+  refreshOutputs?: () => void;
   skipEditorExpanded = false;
   existingNotesErrorEl: HTMLElement | null = null;
   skipErrorEls = new Map<number, HTMLElement>();
@@ -350,6 +362,127 @@ export function renderInputCard(
     });
 
     const rules = draft.skipRules;
+    const policy = createSegmentedControl({
+      doc,
+      value: draft.runStrategy || "auto",
+      ariaLabel: getString("template-run-policy"),
+      options: [
+        { value: "auto", label: getString("template-run-auto") },
+        { value: "always", label: getString("template-run-always") },
+        { value: "custom", label: getString("template-run-custom") },
+      ],
+      onChange: (value) => {
+        draft.runStrategy =
+          value === "always" || value === "custom" ? value : "auto";
+        if (value === "custom") {
+          rules.enabled = true;
+          enabledCb.setChecked(true, false);
+        }
+        syncHeader();
+        ctx.saveImmediately();
+      },
+    }).element;
+    policy.id = "setting-tpl-run-strategy";
+    const outputs = createHtmlElement(doc, "div", {
+      className: "ai-tpl-run-outputs",
+    });
+    const preview = createHtmlElement(doc, "div", {
+      className: "ai-tpl-run-preview",
+      attributes: { role: "status" },
+    });
+    let revision = 0;
+    const check = createButton({
+      doc,
+      variant: "secondary",
+      size: "sm",
+      label: getString("template-run-preview"),
+      onClick: async () => {
+        const current = ++revision;
+        preview.textContent = "";
+        try {
+          const selected =
+            Zotero.getActiveZoteroPane()?.getSelectedItems() || [];
+          if (selected.length !== 1 || !selected[0].isRegularItem()) {
+            preview.textContent = getString("template-run-select-one");
+            return;
+          }
+          const item = selected[0];
+          const decision = await inspectTemplateRun(draft, item);
+          if (current !== revision) return;
+          const status = decision.shouldSkip
+            ? "template-run-skip"
+            : decision.resume
+              ? "template-run-resume"
+              : "template-run-execute";
+          const checks = (decision.checks || []).map((c) =>
+            getString(
+              c.matched
+                ? "template-condition-matched"
+                : "template-condition-unmatched",
+              { args: { label: c.label } },
+            ),
+          );
+          preview.textContent = [
+            item.getField("title"),
+            getString(status),
+            decision.resume ? "" : decision.reason,
+            ...checks,
+            ...decision.outputs.map((o) =>
+              getString(
+                o.targetUnknown
+                  ? "template-output-pending"
+                  : o.exists
+                    ? "template-output-present"
+                    : "template-output-missing",
+                { args: { label: o.label } },
+              ),
+            ),
+          ]
+            .filter(Boolean)
+            .join("\n");
+        } catch {
+          if (current === revision)
+            preview.textContent = getString("template-run-preview-error");
+        }
+      },
+    });
+    check.id = "setting-tpl-run-preview";
+    const selectTargets = new Map<SkipCondition, HTMLElement>();
+    state.refreshOutputs = () => {
+      revision++;
+      preview.textContent = "";
+      const targets = listTemplateOutputs(draft);
+      outputs.textContent =
+        targets.map((o) => o.label).join("\n") ||
+        getString("template-output-none");
+      for (const [condition, wrapper] of selectTargets) {
+        if (condition.type !== "outputExists") continue;
+        const options = [
+          { value: "", label: getString("template-skip-output-select") },
+          ...targets.map((o) => ({ value: o.key, label: o.label })),
+        ];
+        if (
+          condition.outputKey &&
+          !targets.some((o) => o.key === condition.outputKey)
+        ) {
+          options.push({
+            value: condition.outputKey,
+            label: getString("template-skip-output-removed"),
+          });
+        }
+        const select = createSelect(
+          `skip-output-${draft.skipRules.conditions.indexOf(condition)}`,
+          options,
+          condition.outputKey,
+          (value) => {
+            condition.outputKey = value;
+            ctx.saveImmediately();
+          },
+          doc,
+        );
+        wrapper.replaceChildren(select);
+      }
+    };
     const logic = createSegmentedControl({
       doc,
       value: rules.logic,
@@ -395,7 +528,9 @@ export function renderInputCard(
       onClick: toggleEditor,
     });
     function syncHeader() {
-      const hasRules = rules.conditions.length > 0;
+      row.hidden = draft.runStrategy !== "custom";
+      outputs.hidden = draft.runStrategy === "always";
+      const hasRules = rules.conditions.length > 0 && !row.hidden;
       const open = hasRules && state.skipEditorExpanded;
       editor.hidden = !open;
       summaryBtn.hidden = open;
@@ -411,6 +546,7 @@ export function renderInputCard(
     }
     const refreshSkipEditor = () => {
       state.skipErrorEls.clear();
+      selectTargets.clear();
       editor.textContent = "";
       syncHeader();
       if (editor.hidden) return;
@@ -422,9 +558,11 @@ export function renderInputCard(
             idx,
             refreshSkipEditor,
             syncHeader,
+            selectTargets,
           ),
         ),
       );
+      state.refreshOutputs?.();
       ctx.validateAndDisplayErrors(draft);
     };
     const summaryBtn = createHtmlElement(doc, "button", {
@@ -464,54 +602,56 @@ export function renderInputCard(
       onClick: () => {
         createPopoverMenu(
           addBtn,
-          [
-            {
-              label: getString("settings-templates-skip-type-note"),
-              onClick: () =>
-                addCondition({
-                  type: "noteTitleMatch",
-                  pattern: "[AI] {{title}}",
-                  matchMode: "template",
-                  enabled: true,
-                }),
-            },
-            {
-              label: getString("settings-templates-skip-type-field"),
-              onClick: () =>
-                addCondition({
-                  type: "fieldNotEmpty",
-                  targetType: "extraKey",
-                  fieldName: "",
-                  enabled: true,
-                }),
-            },
-            {
-              label: getString("settings-templates-skip-type-tags"),
-              onClick: () =>
-                addCondition({
-                  type: "hasNonEmptyTags",
-                  ignorePrefixes: ["AI-"],
-                  enabled: true,
-                }),
-            },
-            {
-              label: getString("settings-templates-skip-type-collections"),
-              onClick: () =>
-                addCondition({
-                  type: "inTargetCollections",
-                  collectionIds: [],
-                  enabled: true,
-                }),
-            },
-            {
-              label: getString("settings-templates-skip-type-markdown"),
-              onClick: () =>
-                addCondition({
-                  type: "markdownExists",
-                  enabled: true,
-                }),
-            },
-          ],
+          (
+            [
+              { type: "allOutputs", enabled: true },
+              { type: "anyOutput", enabled: true },
+              { type: "outputExists", enabled: true, outputKey: "" },
+              { type: "noteExists", enabled: true },
+              {
+                type: "noteTitleMatch",
+                pattern: "[AI] {{title}}",
+                matchMode: "template",
+                enabled: true,
+              },
+              {
+                type: "fieldNotEmpty",
+                targetType: "extraKey",
+                fieldName: "",
+                enabled: true,
+              },
+              {
+                type: "fieldEmpty",
+                targetType: "extraKey",
+                fieldName: "",
+                enabled: true,
+              },
+              {
+                type: "fieldContains",
+                targetType: "extraKey",
+                fieldName: "",
+                value: "",
+                enabled: true,
+              },
+              {
+                type: "hasNonEmptyTags",
+                ignorePrefixes: ["AI-"],
+                enabled: true,
+              },
+              { type: "tagContains", value: "", enabled: true },
+              { type: "tagPrefix", value: "", enabled: true },
+              { type: "inTargetCollections", collectionIds: [], enabled: true },
+              {
+                type: "outsideTargetCollections",
+                collectionIds: [],
+                enabled: true,
+              },
+              { type: "markdownExists", enabled: true },
+            ] as SkipCondition[]
+          ).map((condition) => ({
+            label: skipTypeLabel(condition),
+            onClick: () => addCondition(condition),
+          })),
           doc,
         );
       },
@@ -539,7 +679,22 @@ export function renderInputCard(
       ],
     });
 
-    bar.append(row, editor);
+    bar.append(
+      createHtmlElement(doc, "div", {
+        className: "ai-tpl-v2-skip-bar__row",
+        children: [
+          createHtmlElement(doc, "span", {
+            textContent: getString("template-run-policy"),
+          }),
+          policy,
+          check,
+        ],
+      }),
+      outputs,
+      row,
+      editor,
+      preview,
+    );
     refreshSkipEditor();
     return bar;
   }
@@ -550,6 +705,7 @@ export function renderInputCard(
     idx: number,
     onListChanged: () => void,
     syncHeader: () => void,
+    selectTargets: Map<SkipCondition, HTMLElement>,
   ): HTMLElement {
     const item = createHtmlElement(doc, "div", {
       className: "ai-tpl-v2-skip-item",
@@ -584,6 +740,27 @@ export function renderInputCard(
     errorEl.hidden = true;
     state.skipErrorEls.set(idx, errorEl);
 
+    if (cond.type === "outputExists") {
+      selectTargets.set(cond, fieldsWrap);
+    }
+    if (
+      cond.type === "fieldContains" ||
+      cond.type === "tagContains" ||
+      cond.type === "tagPrefix"
+    ) {
+      const value = createInput(
+        `skip-value-${idx}`,
+        "text",
+        cond.value || "",
+        getString("template-skip-value"),
+        doc,
+      );
+      value.addEventListener("input", () => {
+        cond.value = value.value;
+        ctx.scheduleDebouncedSave();
+      });
+      fieldsWrap.appendChild(value);
+    }
     if (cond.type === "noteTitleMatch") {
       fieldsWrap.appendChild(
         createSelect(
@@ -591,7 +768,7 @@ export function renderInputCard(
           [
             {
               value: "template",
-              label: getString("settings-templates-v2-notes-match-contains"),
+              label: getString("template-skip-title-exact"),
             },
             {
               value: "regex",
@@ -618,7 +795,7 @@ export function renderInputCard(
         ctx.scheduleDebouncedSave();
       });
       fieldsWrap.appendChild(patInput);
-    } else if (cond.type === "fieldNotEmpty") {
+    } else if ("fieldName" in cond) {
       fieldsWrap.appendChild(
         createSelect(
           `skip-field-target-${idx}`,
@@ -671,7 +848,10 @@ export function renderInputCard(
         }),
         prefixInput,
       );
-    } else if (cond.type === "inTargetCollections") {
+    } else if (
+      cond.type === "inTargetCollections" ||
+      cond.type === "outsideTargetCollections"
+    ) {
       const rootOptions = [
         { value: "", label: getString("settings-templates-no-root-limit") },
         ...ctx.collectionNodes.map((n) => ({
@@ -723,7 +903,10 @@ export function renderInputCard(
       }),
     );
 
-    if (cond.type === "inTargetCollections") {
+    if (
+      cond.type === "inTargetCollections" ||
+      cond.type === "outsideTargetCollections"
+    ) {
       item.appendChild(
         createHtmlElement(doc, "div", {
           className: "ai-tpl-v2-skip-collections-hint",

@@ -22,7 +22,7 @@ export interface TreeNode {
   iconElement?: HTMLElement;
   childrenRendered?: boolean;
   completedTemplateIds?: Set<string>;
-  completedTaskTemplateIds?: Set<string>;
+  skippedTemplateIds?: Set<string>;
   statusElement?: HTMLElement;
 }
 
