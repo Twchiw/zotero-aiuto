@@ -1,3 +1,4 @@
+import { editorMenu } from "./TemplateEditorControls";
 import { getString } from "../../../utils/locale";
 import {
   listStandardFieldOptions,
@@ -231,5 +232,10 @@ export function renderTitleTemplateVariableRow(
     });
     row.appendChild(btn);
   }
-  return row;
+  return editorMenu(
+    doc,
+    getString("settings-templates-v2-title-vars-label"),
+    row,
+    true,
+  );
 }

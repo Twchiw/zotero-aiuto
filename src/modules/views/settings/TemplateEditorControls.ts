@@ -358,3 +358,138 @@ export function createCollectionMultiPicker(
   });
   return wrapper;
 }
+
+// Keep disclosure state tied to the draft object across redraws and reordering.
+const folded = new WeakSet<object>();
+export function editorFold(
+  doc: Document,
+  card: HTMLElement,
+  key: object,
+  summary: () => string,
+) {
+  const button = createHtmlElement(doc, "button", {
+    className: "ai-editor-fold",
+    attributes: {
+      type: "button",
+      "aria-label": getString("settings-editor-toggle"),
+    },
+    children: [createIcon("chevron-down", { doc, size: 15 })],
+  });
+  const detail = createHtmlElement(doc, "span", {
+    className: "ai-editor-summary",
+  });
+  const sync = () => {
+    const closed = folded.has(key);
+    card.classList.toggle("is-folded", closed);
+    button.setAttribute("aria-expanded", String(!closed));
+    detail.textContent = closed ? summary() : "";
+    detail.title = detail.textContent;
+    detail.hidden = !closed;
+  };
+  button.addEventListener("click", () => {
+    if (folded.has(key)) folded.delete(key);
+    else folded.add(key);
+    sync();
+  });
+  sync();
+  return { button, detail };
+}
+
+export function editorMenu(
+  doc: Document,
+  label: string,
+  content: HTMLElement,
+  searchable = false,
+  selection?: () => string[],
+) {
+  const tools = content.classList.contains("ai-tpl-v2-step-card__right");
+  const trigger = createButton({
+    doc,
+    label,
+    iconOnly: tools,
+    icon: tools ? "more-horizontal" : selection ? "chevron-down" : "plus",
+    variant: "subtle",
+    size: "sm",
+  });
+  const panel = createHtmlElement(doc, "div", {
+    className: "ai-editor-menu",
+    attributes: { popover: "auto" },
+  });
+  trigger.popoverTargetElement = panel;
+  const search = searchable
+    ? createSearchInput({
+        doc,
+        placeholder: getString("settings-editor-search"),
+        onInput: filter,
+      })
+    : undefined;
+  function filter(value: string) {
+    const q = value.trim().toLowerCase();
+    for (const chip of content.querySelectorAll<HTMLElement>(
+      ".ai-tpl-var-chip",
+    )) {
+      chip.hidden = !(chip.textContent + " " + chip.title)
+        .toLowerCase()
+        .includes(q);
+    }
+  }
+  if (search) panel.appendChild(search.container);
+  panel.appendChild(content);
+  panel.addEventListener("beforetoggle", (e) => {
+    if ((e as ToggleEvent).newState !== "open") return;
+    const r = trigger.getBoundingClientRect(),
+      win = doc.defaultView!;
+    const w = Math.min(
+      selection ? Math.max(r.width, 360) : searchable ? 390 : 240,
+      win.innerWidth - 20,
+    );
+    const above = r.top > win.innerHeight - r.bottom;
+    Object.assign(panel.style, {
+      width: w + "px",
+      left: Math.max(10, Math.min(r.right - w, win.innerWidth - w - 10)) + "px",
+      top: above ? "auto" : r.bottom + 4 + "px",
+      bottom: above ? win.innerHeight - r.top + 4 + "px" : "auto",
+      maxHeight:
+        Math.min(360, (above ? r.top : win.innerHeight - r.bottom) - 12) + "px",
+    });
+    if (search) {
+      search.setValue("");
+      filter("");
+    }
+  });
+  panel.addEventListener("toggle", (e) => {
+    if ((e as ToggleEvent).newState === "open") search?.input.focus();
+  });
+  if (selection) {
+    trigger.classList.add("ai-editor-picker");
+    trigger.setAttribute("aria-label", label);
+    const update = () => {
+      const values = selection();
+      trigger.querySelector("span")!.textContent = values.length
+        ? values.slice(0, 2).join(" · ") +
+          (values.length > 2 ? " +" + (values.length - 2) : "")
+        : getString("settings-templates-picker-empty");
+      trigger.title = values.join(", ");
+    };
+    update();
+    content.addEventListener("selectionupdated", update);
+  } else
+    content.addEventListener("click", (e) => {
+      if ((e.target as Element).closest("button")) panel.hidePopover();
+    });
+  return createHtmlElement(doc, "div", {
+    className: "ai-editor-menu-wrap",
+    children: [trigger, panel],
+  });
+}
+
+export function addSectionFold(
+  doc: Document,
+  card: HTMLElement,
+  head: HTMLElement,
+  key: object,
+  summary: () => string,
+) {
+  const fold = editorFold(doc, card, key, summary);
+  head.append(fold.detail, fold.button);
+}

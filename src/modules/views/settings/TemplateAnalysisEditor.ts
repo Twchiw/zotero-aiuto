@@ -9,6 +9,7 @@ import {
   type TemplateStep,
 } from "../../templates/types";
 import {
+  createSegmentedControl,
   createButton,
   createCollapsedAdvancedBar,
   createDisclosure,
@@ -34,6 +35,9 @@ import {
 } from "./TemplateExtraFieldPickers";
 import {
   type TemplateEditorContext,
+  editorFold,
+  editorMenu,
+  addSectionFold,
   createPill,
 } from "./TemplateEditorControls";
 
@@ -273,7 +277,7 @@ export function validateGenerationOverride(
 
 export class TemplateAnalysisState {
   advancedExpanded = false;
-  expandedVarsStepIds = new Set<string>();
+
   expandedStepMoreIds = new Set<string>();
   expandedPlanPrefStepIds = new Set<string>();
   touchedPlanPrefStepIds = new Set<string>();
@@ -310,7 +314,7 @@ export function renderAnalyzeCard(
   draft: ProcessingTemplate,
 ): HTMLElement {
   const { doc, state } = ctx;
-  function renderInheritGrid(draft: ProcessingTemplate): HTMLElement {
+  function renderInheritGrid(draft: ProcessingTemplate) {
     const grid = createHtmlElement(doc, "div", {
       className: "ai-tpl-v2-inherit-grid",
     });
@@ -562,8 +566,8 @@ export function renderAnalyzeCard(
         promptHelp,
       ],
     });
-    grid.append(modelField, langField, reasoningField, promptField);
-    return grid;
+    grid.append(modelField, langField, reasoningField);
+    return { grid, promptField };
   }
 
   function renderVariableChipsRow(
@@ -584,8 +588,6 @@ export function renderAnalyzeCard(
       attributes: { role: "status" },
     });
     warningBar.hidden = true;
-
-    const isExpanded = state.expandedVarsStepIds.has(step.id);
 
     const renderWarning = () => {
       warningBar.textContent = "";
@@ -708,11 +710,10 @@ export function renderAnalyzeCard(
 
       primaryTokens.forEach((token) => addChip(token));
       dynamicTokens.forEach((token) => addChip(token, "dynamic"));
-      if (state.expandedVarsStepIds.has(step.id)) {
-        extraTokens.forEach((token) => addChip(token));
-        prevSteps.forEach((token) => addChip(token, "step"));
-      }
+      extraTokens.forEach((token) => addChip(token));
+      prevSteps.forEach((token) => addChip(token, "step"));
 
+      if (container.querySelector(".ai-tpl-v2-vars-insert-btn")) return;
       const insertFieldBtn = createHtmlElement(doc, "button", {
         className: "ai-tpl-v2-vars-insert-btn",
         textContent: getString("settings-templates-v2-vars-insert-field"),
@@ -734,31 +735,8 @@ export function renderAnalyzeCard(
           },
         );
       });
-      row.appendChild(insertFieldBtn);
-
-      const toggleBtn = createHtmlElement(doc, "button", {
-        className: "ai-tpl-v2-vars-more-btn",
-        textContent: getString(
-          state.expandedVarsStepIds.has(step.id)
-            ? "settings-templates-v2-vars-less"
-            : "settings-templates-v2-vars-more",
-        ),
-        attributes: { type: "button" },
-      });
-      toggleBtn.addEventListener("click", () => {
-        if (state.expandedVarsStepIds.has(step.id)) {
-          state.expandedVarsStepIds.delete(step.id);
-        } else {
-          state.expandedVarsStepIds.add(step.id);
-        }
-        renderChips();
-      });
-      row.appendChild(toggleBtn);
+      container.appendChild(insertFieldBtn);
     };
-
-    if (isExpanded) {
-      state.expandedVarsStepIds.add(step.id);
-    }
     state.stepVarsRefreshers.set(step.id, {
       refreshChips: () => {
         renderChips();
@@ -773,59 +751,27 @@ export function renderAnalyzeCard(
     });
     renderChips();
     renderWarning();
-    container.append(row, warningBar);
+
+    const zoom = createButton({
+      doc,
+      label: getString("settings-editor-zoom"),
+      icon: "external-link",
+      iconOnly: true,
+      size: "sm",
+      variant: "subtle",
+      onClick: () => {
+        const expanded = textarea.classList.toggle("is-zoomed");
+        zoom.setAttribute("aria-pressed", String(expanded));
+        textarea.focus();
+      },
+    });
+    container.append(
+      editorMenu(doc, getString("settings-templates-v2-vars-label"), row, true),
+      zoom,
+      warningBar,
+    );
     return container;
   }
-
-  function renderMinimalPrompt(
-    draft: ProcessingTemplate,
-    step: TemplateStep,
-    idx: number,
-  ): HTMLElement {
-    const wrap = createHtmlElement(doc, "div", {
-      className: "ai-tpl-v2-prompt-wrap",
-    });
-
-    const textarea = createHtmlElement(doc, "textarea", {
-      id: `setting-step-prompt-${idx}`,
-      className: "ai-textarea ai-tpl-v2-prompt-ta",
-      attributes: { rows: "6" },
-    });
-    textarea.value = step.promptTemplate;
-    textarea.addEventListener("input", () => {
-      step.promptTemplate = textarea.value;
-      state.stepVarsRefreshers.get(step.id)?.refreshWarning();
-      ctx.scheduleDebouncedSave();
-    });
-
-    const errorEl = createHtmlElement(doc, "div", {
-      className: "ai-tpl-v2-inline-error",
-      attributes: { role: "alert" },
-    });
-    errorEl.hidden = true;
-    state.promptErrorEls.set(step.id, errorEl);
-
-    const varsRow = renderVariableChipsRow(
-      draft,
-      step,
-      idx,
-      textarea,
-      (nextValue) => {
-        step.promptTemplate = nextValue;
-        ctx.saveImmediately();
-      },
-    );
-
-    const promptLabel = createHtmlElement(doc, "label", {
-      className: "ai-tpl-v2-prompt-label",
-      textContent: getString("settings-templates-v2-step-prompt-label"),
-      attributes: { for: `setting-step-prompt-${idx}` },
-    });
-
-    wrap.append(promptLabel, textarea, errorEl, varsRow);
-    return wrap;
-  }
-
   function renderStepCard(
     draft: ProcessingTemplate,
     step: TemplateStep,
@@ -853,9 +799,9 @@ export function renderAnalyzeCard(
       ctx.scheduleDebouncedSave();
     });
 
-    const modeSelect = createSelect(
-      `step-mode-${idx}`,
-      [
+    const modeSelect = createSegmentedControl({
+      doc,
+      options: [
         {
           value: "single",
           label: getString("settings-templates-v2-step-mode-single"),
@@ -865,8 +811,8 @@ export function renderAnalyzeCard(
           label: getString("settings-templates-v2-step-mode-chapter"),
         },
       ],
-      step.mode,
-      (val) => {
+      value: step.mode,
+      onChange: (val) => {
         step.mode = val === "chapter_loop" ? "chapter_loop" : "single";
         if (step.mode === "chapter_loop") {
           applyChapterLoopDefaults(step);
@@ -874,8 +820,8 @@ export function renderAnalyzeCard(
         ctx.saveImmediately();
         ctx.render();
       },
-      doc,
-    );
+    }).element;
+    modeSelect.id = `setting-step-mode-${idx}`;
     modeSelect.classList.add("ai-tpl-v2-step-mode-select");
 
     const controls = createHtmlElement(doc, "div", {
@@ -883,7 +829,7 @@ export function renderAnalyzeCard(
       children: [
         createButton({
           icon: "arrow-up",
-          iconOnly: true,
+          iconOnly: false,
           label: getString("settings-templates-step-move-up"),
           variant: "subtle",
           size: "sm",
@@ -900,7 +846,7 @@ export function renderAnalyzeCard(
         }),
         createButton({
           icon: "arrow-down",
-          iconOnly: true,
+          iconOnly: false,
           label: getString("settings-templates-step-move-down"),
           variant: "subtle",
           size: "sm",
@@ -918,11 +864,36 @@ export function renderAnalyzeCard(
       ],
     });
 
+    controls.appendChild(
+      createButton({
+        doc,
+        icon: "copy",
+        label: getString("settings-editor-copy-step"),
+        size: "sm",
+        variant: "subtle",
+        onClick: () => {
+          const copy: TemplateStep = JSON.parse(JSON.stringify(step));
+          let n = 2;
+          while (draft.steps.some((s) => s.id === step.id + "_" + n)) n++;
+          copy.id = step.id + "_" + n;
+          copy.name = step.name + " (" + n + ")";
+          for (const action of copy.actions || []) {
+            if ("stepId" in action && action.stepId === step.id)
+              action.stepId = copy.id;
+            if ("sourceStepId" in action && action.sourceStepId === step.id)
+              action.sourceStepId = copy.id;
+          }
+          draft.steps.splice(idx + 1, 0, copy);
+          ctx.saveImmediately();
+          ctx.render();
+        },
+      }),
+    );
     if (draft.steps.length > 1) {
       controls.appendChild(
         createButton({
           icon: "trash",
-          iconOnly: true,
+          iconOnly: false,
           label: getString("settings-templates-step-delete"),
           variant: "subtle",
           size: "sm",
@@ -971,12 +942,20 @@ export function renderAnalyzeCard(
       );
     }
 
+    const fold = editorFold(doc, card, step, () =>
+      getString(
+        isChapter
+          ? "settings-templates-v2-step-mode-chapter"
+          : "settings-templates-v2-step-mode-single",
+      ),
+    );
     const head = createHtmlElement(doc, "div", {
       className: "ai-tpl-v2-step-card__head",
       children: [
         createHtmlElement(doc, "div", {
           className: "ai-tpl-v2-step-card__left",
           children: [
+            fold.button,
             createPill(
               doc,
               getString("settings-templates-v2-step-badge", {
@@ -986,9 +965,10 @@ export function renderAnalyzeCard(
             ),
             nameInput,
             modeSelect,
+            fold.detail,
           ],
         }),
-        controls,
+        editorMenu(doc, getString("settings-editor-step-tools"), controls),
       ],
     });
     card.appendChild(head);
@@ -1344,7 +1324,7 @@ export function renderAnalyzeCard(
         doc,
       ),
     );
-    moreContent.appendChild(
+    card.appendChild(
       createToggleSwitch({
         id: `setting-step-include-merged-${idx}`,
         checked: step.includeInMergedOutput,
@@ -1377,10 +1357,7 @@ export function renderAnalyzeCard(
     return card;
   }
 
-  function renderAdvancedContent(
-    draft: ProcessingTemplate,
-    isSingleMinimal: boolean,
-  ): HTMLElement {
+  function renderAdvancedContent(draft: ProcessingTemplate): HTMLElement {
     const wrap = createHtmlElement(doc, "div", {
       className: "ai-tpl-v2-adv-content",
     });
@@ -1547,32 +1524,6 @@ export function renderAnalyzeCard(
 
     wrap.appendChild(grid);
 
-    if (isSingleMinimal) {
-      wrap.appendChild(
-        createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-adv-col-row",
-          children: [
-            createHtmlElement(doc, "span", {
-              className: "ai-tpl-v2-adv-col-label",
-              textContent: getString("settings-templates-v2-step-mode-chapter"),
-            }),
-            createButton({
-              label: getString("settings-templates-v2-step-switch-chapter"),
-              variant: "secondary",
-              size: "sm",
-              doc: doc,
-              onClick: () => {
-                draft.steps[0].mode = "chapter_loop";
-                applyChapterLoopDefaults(draft.steps[0]);
-                ctx.saveImmediately();
-                ctx.render();
-              },
-            }),
-          ],
-        }),
-      );
-    }
-
     const colToggle = createToggleSwitch({
       id: "setting-tpl-register-column",
       checked: Boolean(draft.registerStatusColumn),
@@ -1605,12 +1556,14 @@ export function renderAnalyzeCard(
 
   const isMultiStep = draft.steps.length > 1;
   const addStepBtn = createButton({
+    className: "ai-editor-add-step",
+    icon: "plus",
     label: getString(
       isMultiStep
         ? "settings-templates-step-add"
         : "settings-templates-v2-add-followup-step",
     ),
-    variant: isMultiStep ? "secondary" : "subtle",
+    variant: "subtle",
     size: "sm",
     doc: doc,
     onClick: () => {
@@ -1641,31 +1594,22 @@ export function renderAnalyzeCard(
           }),
         ],
       }),
-      addStepBtn,
     ],
   });
 
+  const { grid, promptField } = renderInheritGrid(draft);
   const body = createHtmlElement(doc, "div", {
     className: "ai-tpl-v2-card__body",
-    children: [head, renderInheritGrid(draft)],
+    children: [head, grid],
   });
-
-  const isSingleMinimal =
-    draft.steps.length === 1 && draft.steps[0].mode === "single";
-
-  if (isSingleMinimal) {
-    body.appendChild(renderMinimalPrompt(draft, draft.steps[0], 0));
-  } else {
-    const stepsList = createHtmlElement(doc, "div", {
-      className: "ai-tpl-v2-steps-list",
-    });
-    draft.steps.forEach((step, idx) => {
-      stepsList.appendChild(renderStepCard(draft, step, idx));
-    });
-    body.appendChild(stepsList);
-  }
-
-  const advContent = renderAdvancedContent(draft, isSingleMinimal);
+  const stepsList = createHtmlElement(doc, "div", {
+    className: "ai-tpl-v2-steps-list",
+  });
+  draft.steps.forEach((step, i) =>
+    stepsList.appendChild(renderStepCard(draft, step, i)),
+  );
+  const advContent = renderAdvancedContent(draft);
+  advContent.appendChild(promptField);
   state.advancedBarHandle = createCollapsedAdvancedBar({
     title: getString("settings-templates-v2-adv-title"),
     summary: ctx.buildAdvancedSummary(draft),
@@ -1678,6 +1622,10 @@ export function renderAnalyzeCard(
   });
   state.advancedBarHandle.root.classList.add("ai-tpl-v2-adv-bar");
 
-  card.append(body, state.advancedBarHandle.root);
+  body.append(state.advancedBarHandle.root, stepsList, addStepBtn);
+  card.appendChild(body);
+  addSectionFold(doc, card, head, draft.steps, () =>
+    draft.steps.map((s) => s.name).join(" → "),
+  );
   return card;
 }

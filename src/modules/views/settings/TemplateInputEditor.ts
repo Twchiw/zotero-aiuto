@@ -19,6 +19,8 @@ import { type TemplateExtraFieldPickers } from "./TemplateExtraFieldPickers";
 import {
   type TemplateEditorContext,
   createCollectionMultiPicker,
+  editorMenu,
+  addSectionFold,
   createPill,
   parseCommaList,
 } from "./TemplateEditorControls";
@@ -142,6 +144,9 @@ export function renderInputCard(
         draft.inputs.itemFields,
         (nextFields) => {
           draft.inputs.itemFields = nextFields;
+          fieldsPicker.element.dispatchEvent(
+            new doc.defaultView!.Event("selectionupdated"),
+          );
           state.customFieldsExpanded = true;
           state.customFieldsChipEl?.setChecked(true, false);
           ctx.refreshAllStepVarsRows();
@@ -153,6 +158,9 @@ export function renderInputCard(
       draft.inputs.extraKeys,
       (nextKeys) => {
         draft.inputs.extraKeys = nextKeys;
+        extraPicker.element.dispatchEvent(
+          new doc.defaultView!.Event("selectionupdated"),
+        );
         state.customFieldsExpanded = true;
         state.customFieldsChipEl?.setChecked(true, false);
         ctx.refreshAllStepVarsRows();
@@ -163,6 +171,10 @@ export function renderInputCard(
     state.refreshCustomFieldsContent = () => {
       fieldsPicker.sync(draft.inputs.itemFields);
       extraPicker.sync(draft.inputs.extraKeys);
+      for (const picker of [fieldsPicker, extraPicker])
+        picker.element.dispatchEvent(
+          new doc.defaultView!.Event("selectionupdated"),
+        );
     };
 
     row.appendChild(
@@ -179,7 +191,13 @@ export function renderInputCard(
                   "settings-templates-v2-input-fields-short",
                 ),
               }),
-              fieldsPicker.element,
+              editorMenu(
+                doc,
+                getString("settings-templates-v2-input-fields-short"),
+                fieldsPicker.element,
+                false,
+                () => draft.inputs.itemFields,
+              ),
             ],
           }),
           createHtmlElement(doc, "div", {
@@ -192,7 +210,13 @@ export function renderInputCard(
                   "settings-templates-v2-input-extra-short",
                 ),
               }),
-              extraPicker.element,
+              editorMenu(
+                doc,
+                getString("settings-templates-v2-input-extra-short"),
+                extraPicker.element,
+                false,
+                () => draft.inputs.extraKeys,
+              ),
             ],
           }),
         ],
@@ -806,7 +830,7 @@ export function renderInputCard(
     doc,
   );
   const pdfRow = createHtmlElement(doc, "div", {
-    className: "ai-tpl-v2-subrow",
+    className: "ai-tpl-v2-subrow ai-editor-pdf",
     children: [
       createHtmlElement(doc, "label", {
         textContent: getString("settings-templates-v2-adv-pdf-label"),
@@ -880,7 +904,18 @@ export function renderInputCard(
 
   const body = createHtmlElement(doc, "div", {
     className: "ai-tpl-v2-card__body",
-    children: [head, chipRow],
+    children: [
+      head,
+      createHtmlElement(doc, "div", {
+        className: "ai-editor-inputs",
+        children: [
+          createHtmlElement(doc, "span", {
+            textContent: getString("settings-editor-inputs"),
+          }),
+          chipRow,
+        ],
+      }),
+    ],
   });
 
   card.appendChild(body);
@@ -891,5 +926,27 @@ export function renderInputCard(
   card.appendChild(existingNotesRow);
   card.appendChild(renderSkipBar(draft));
 
+  addSectionFold(doc, card, head, draft.inputs, () =>
+    [
+      draft.inputs.metadataAndAbstract &&
+        getString("settings-templates-input-metadata"),
+      draft.inputs.attachmentFulltext &&
+        getString("settings-templates-v2-chip-pdf"),
+      draft.inputs.itemTags &&
+        getString("settings-templates-v2-chip-item-tags"),
+      draft.inputs.existingNotes?.enabled &&
+        getString("settings-templates-v2-chip-existing-notes"),
+      draft.inputs.libraryAllTags &&
+        getString("settings-templates-v2-chip-library-tags"),
+      draft.inputs.libraryAllCollections &&
+        getString("settings-templates-v2-chip-library-collections"),
+      draft.inputs.itemFields.length > 0 &&
+        getString("settings-templates-v2-input-fields-short"),
+      draft.inputs.extraKeys.length > 0 &&
+        getString("settings-templates-v2-input-extra-short"),
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  );
   return card;
 }

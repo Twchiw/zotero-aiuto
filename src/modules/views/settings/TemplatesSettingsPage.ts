@@ -216,7 +216,6 @@ export class TemplatesSettingsPage {
     this.analysis.advancedExpanded = false;
     this.input.customFieldsExpanded = false;
     this.extra.extraKeyMultiPanelExpanded = false;
-    this.analysis.expandedVarsStepIds.clear();
     this.analysis.expandedStepMoreIds.clear();
     this.analysis.expandedPlanPrefStepIds.clear();
     this.analysis.touchedPlanPrefStepIds.clear();
@@ -878,7 +877,10 @@ export class TemplatesSettingsPage {
       identifierButton.setAttribute("title", `AI-Template:${identifier}`);
     };
     updateIdentifierLabel();
-    left.append(identifierButton, identifierInput);
+    const meta = createHtmlElement(this.doc, "div", {
+      className: "ai-editor-meta",
+      children: [identifierButton, identifierInput, descInput],
+    });
 
     let editing = false;
     let originalIdentifier = "";
@@ -931,7 +933,7 @@ export class TemplatesSettingsPage {
       attributes: { role: "alert" },
     });
     this.identifierErrorEl.hidden = true;
-    header.append(topRow, this.nameErrorEl, descInput, this.identifierErrorEl);
+    header.append(topRow, this.nameErrorEl, meta, this.identifierErrorEl);
     return header;
   }
 
@@ -1502,7 +1504,6 @@ export class TemplatesSettingsPage {
     if (!draft) return;
     for (let i = stepIdx + 1; i < draft.steps.length; i++) {
       const targetStepId = draft.steps[i].id;
-      if (!this.analysis.expandedVarsStepIds.has(targetStepId)) continue;
       this.analysis.stepVarsRefreshers.get(targetStepId)?.refreshChips();
     }
   }

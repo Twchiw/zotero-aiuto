@@ -718,7 +718,7 @@ function loadPageModule(options = {}) {
   };
 }
 
-test("Single-step template renders 3 v2 cards, hides step shell, and collapses advanced options by default", async () => {
+test("Single-step template renders 3 v2 cards, shows step shell, and collapses advanced options by default", async () => {
   const { TemplatesSettingsPage, document, body, loggedErrors } =
     loadPageModule();
   const container = document.createElement("div");
@@ -733,12 +733,14 @@ test("Single-step template renders 3 v2 cards, hides step shell, and collapses a
 
   // Old chrome must be completely gone
   assert.equal(container.querySelector(".ai-tpl-switcher"), null);
-  assert.equal(container.querySelector(".ai-segmented__item"), null);
+  assert.ok(
+    container.querySelector("#setting-step-mode-0 .ai-segmented__item"),
+  );
   assert.equal(container.querySelector(".ai-tpl-savebar"), null);
 
   // Single-page 3-card layout
   assert.equal(container.querySelectorAll(".ai-tpl-v2-card").length, 3);
-  assert.equal(container.querySelectorAll(".ai-tpl-v2-step-card").length, 0);
+  assert.equal(container.querySelectorAll(".ai-tpl-v2-step-card").length, 1);
   assert.ok(container.querySelector("#setting-step-prompt-0"));
 
   // Attachment full text exposes PDF choices only while enabled.
@@ -1510,8 +1512,7 @@ test("Step 2 removes fake placeholders, renders dynamic chips, auto-adds inputs,
   const page = new TemplatesSettingsPage(container);
   page.render();
 
-  // Expand "+ 更多" and verify fake placeholders are gone
-  container.querySelector(".ai-tpl-v2-vars-more-btn").click();
+  assert.ok(container.querySelector(".ai-editor-menu .ai-tpl-var-chip"));
   const chipTexts = container
     .querySelectorAll(".ai-tpl-var-chip")
     .map((el) => el.textContent);
@@ -1672,7 +1673,7 @@ test("Step 3 writeField switches between text and json modes, edits mappings, an
   assert.equal(container.querySelectorAll(".ai-tpl-v2-mapping-row").length, 1);
 
   // Add a follow-up step, point writeField sourceStepId to it, then delete that step -> falls back
-  container.querySelectorAll(".ai-tpl-v2-card__head .ai-btn")[0].click();
+  container.querySelectorAll(".ai-editor-add-step")[0].click();
   saved = templatesStore.find((t) => t.id === "builtin-summary");
   assert.equal(saved.steps.length, 2);
   const addedStepId = saved.steps[1].id;
@@ -2002,7 +2003,7 @@ test("Switching targetType to standardField clears illegal fieldName and clearin
   assert.equal("stepId" in savedAction, false);
 
   // Add a second step, switch sourceStepId to it, confirm stepId stays absent
-  container.querySelectorAll(".ai-tpl-v2-card__head .ai-btn")[0].click();
+  container.querySelectorAll(".ai-editor-add-step")[0].click();
   const addedStepId = templatesStore.find((t) => t.id === "builtin-summary")
     .steps[1].id;
   templatesStore.find(
@@ -2391,11 +2392,7 @@ test("Variable chips and insert panel options expose descriptive i18n tooltips f
   page.render();
   page.selectTemplate("builtin-deep-read");
 
-  // Expand "+ 更多" on chapter_loop step (index 1) and final_step (index 3)
-  const moreBtns = container.querySelectorAll(".ai-tpl-v2-vars-more-btn");
-  assert.equal(moreBtns.length, 4);
-  moreBtns[1].click();
-  moreBtns[3].click();
+  assert.ok(container.querySelector(".ai-editor-menu .ai-tpl-var-chip"));
 
   const stepCards = container.querySelectorAll(".ai-tpl-v2-step-card");
   const getChipMap = (card) => {
@@ -2755,10 +2752,9 @@ test("Switching to chapter_loop initializes new defaults without planningPrompt 
   page.render();
   page.selectTemplate("builtin-summary");
 
-  // Convert single minimal template to chapter_loop via Advanced button
-  const advBtns = container.querySelectorAll(".ai-tpl-v2-adv-col-row .ai-btn");
-  assert.equal(advBtns.length, 1);
-  advBtns[0].click();
+  container
+    .querySelectorAll("#setting-step-mode-0 .ai-segmented__item")[1]
+    .click();
 
   const saved = savedTemplates.at(-1);
   assert.equal(saved.steps[0].mode, "chapter_loop");
@@ -2799,7 +2795,7 @@ test("Switching to chapter_loop initializes new defaults without planningPrompt 
   deepRead.steps[0].chapterConfig = undefined;
   page.selectTemplate("builtin-deep-read");
   const modeOptions = container.querySelectorAll(
-    "#setting-step-mode-0 .ai-select__option",
+    "#setting-step-mode-0 .ai-segmented__item",
   );
   assert.equal(modeOptions.length, 2);
   modeOptions[1].click(); // to chapter_loop
@@ -3174,4 +3170,76 @@ test("compact collection selectors load on demand, search, remove chips and pres
   root.dispatchEvent(new Event("change"));
   assert.deepEqual(last().createUnderParentIds, [null]);
   assert.deepEqual(last().scopeCollectionIds, [5]);
+});
+
+test("editor folds independently, keeps draft state across redraws, and restores merged sources", () => {
+  const { TemplatesSettingsPage, document, body, savedTemplates } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  const step = () => container.querySelector(".ai-tpl-v2-step-card");
+  const note = () => container.querySelector(".ai-output");
+  const fold = (el) => el.querySelector(".ai-editor-fold").click();
+  const options = () =>
+    note().querySelectorAll(
+      "#setting-act-writeNote-step-final-0 .ai-select__option",
+    );
+  fold(step());
+  assert.equal(step().classList.contains("is-folded"), true);
+  assert.equal(note().classList.contains("is-folded"), false);
+  assert.equal(savedTemplates.length, 0);
+  options()[1].click();
+  assert.equal(savedTemplates.at(-1).finalActions[0].contentSource, "step");
+  assert.equal(savedTemplates.at(-1).finalActions[0].stepId, "summary");
+  fold(note());
+  assert.match(note().querySelector(".ai-editor-summary").textContent, / · /);
+  page.render();
+  assert.equal(note().classList.contains("is-folded"), true);
+  fold(note());
+  options()[0].click();
+  const saved = savedTemplates.at(-1).finalActions[0];
+  assert.equal(saved.contentSource, "merged");
+  assert.equal(saved.stepId, undefined);
+  const read = container.querySelector(".ai-tpl-v2-card");
+  fold(read);
+  assert.ok(read.classList.contains("is-folded"));
+  page.selectTemplate("builtin-deep-read");
+  assert.equal(step().classList.contains("is-folded"), false);
+});
+
+test("step tools duplicate without sharing edits; variable menu filters and zoom keeps the prompt", () => {
+  const { TemplatesSettingsPage, document, body, savedTemplates } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  new TemplatesSettingsPage(container).render();
+  const prompt = container.querySelector("#setting-step-prompt-0");
+  const original = prompt.value;
+  const tools = container.querySelector(".ai-tpl-v2-vars-container");
+  tools.querySelector(".ai-btn--icon").click();
+  assert.ok(prompt.classList.contains("is-zoomed"));
+  assert.equal(prompt.value, original);
+  const search = tools.querySelector(".ai-search__input");
+  search.value = "{{year}}";
+  search.dispatchEvent(new Event("input"));
+  assert.deepEqual(
+    tools
+      .querySelectorAll(".ai-tpl-var-chip")
+      .filter((el) => !el.hidden)
+      .map((el) => el.textContent),
+    ["{{year}}"],
+  );
+  container
+    .querySelectorAll(".ai-tpl-v2-step-card__right button")
+    .find(
+      (el) =>
+        el.querySelector("span")?.textContent === "settings-editor-copy-step",
+    )
+    .click();
+  const steps = savedTemplates.at(-1).steps;
+  assert.equal(steps.length, 2);
+  assert.notEqual(steps[0].id, steps[1].id);
+  assert.equal(steps[0].promptTemplate, steps[1].promptTemplate);
 });

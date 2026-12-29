@@ -1,3 +1,5 @@
+import { editorFold, editorMenu } from "./TemplateEditorControls";
+import { createIcon } from "../ui/icons";
 import { getString } from "../../../utils/locale";
 import { listStandardFieldOptions } from "../../templates/itemFieldService";
 import {
@@ -22,6 +24,7 @@ import { type TemplateExtraFieldPickers } from "./TemplateExtraFieldPickers";
 import {
   type TemplateEditorContext,
   createCollectionMultiPicker,
+  addSectionFold,
   createPill,
   parseCommaList,
 } from "./TemplateEditorControls";
@@ -63,6 +66,81 @@ export function renderOutputCard(
   draft: ProcessingTemplate,
 ): HTMLElement {
   const { doc, state } = ctx;
+  const row = (...children: HTMLElement[]) =>
+    createHtmlElement(doc, "div", {
+      className: "ai-taxonomy-row",
+      children,
+    });
+  const field = (text: string, input: HTMLElement) => {
+    const control = input.querySelector("button") || input;
+    control.setAttribute("aria-label", text);
+    return createHtmlElement(doc, "div", {
+      className: "ai-taxonomy-field",
+      children: [
+        createHtmlElement(doc, "label", {
+          textContent: text,
+          attributes: control.id ? { for: control.id } : undefined,
+        }),
+        input,
+      ],
+    });
+  };
+
+  const writeMode = (
+    id: string,
+    target: TemplateAction | WriteFieldMapping,
+  ) => {
+    const options = [
+      {
+        value: "append",
+        label: getString("settings-templates-v2-mode-append"),
+      },
+      {
+        value: "overwrite",
+        label: getString("settings-templates-v2-mode-overwrite"),
+      },
+    ];
+    if (
+      "type" in target &&
+      (target.type === "writeNote" || target.type === "writeMarkdown")
+    )
+      options.push({
+        value: "createNew",
+        label: getString("settings-templates-v2-mode-create-new"),
+      });
+    const el = createSegmentedControl({
+      doc,
+      options,
+      value: target.writeMode,
+      ariaLabel: getString("settings-templates-v2-writefield-mode-aria"),
+      onChange: (v) => {
+        if (
+          v === "createNew" &&
+          "type" in target &&
+          (target.type === "writeNote" || target.type === "writeMarkdown")
+        )
+          target.writeMode = v;
+        else target.writeMode = v === "append" ? "append" : "overwrite";
+        ctx.saveImmediately();
+        if (
+          "type" in target &&
+          (target.type === "addTags" || target.type === "assignCollections")
+        )
+          ctx.render();
+      },
+    }).element;
+    el.id = id;
+    return el;
+  };
+  const titles = {
+    writeNote: getString("settings-templates-v2-action-note-pill"),
+    writeMarkdown: getString("settings-templates-v2-action-md-pill"),
+    writeField: getString("settings-templates-v2-action-field-pill"),
+    addTags: getString("settings-templates-v2-action-tags-pill"),
+    assignCollections: getString(
+      "settings-templates-v2-action-collections-pill",
+    ),
+  };
   function renderActionCard(
     draft: ProcessingTemplate,
     action: TemplateAction,
@@ -74,7 +152,10 @@ export function renderOutputCard(
 
     const stepOptions = draft.steps.map((s) => ({
       value: s.id,
-      label: `${s.name} (${s.id})`,
+      label:
+        s.name && draft.steps.filter((t) => t.name === s.name).length === 1
+          ? s.name
+          : `${s.name} (${s.id})`,
     }));
 
     const buildStepSelectOptions = (
@@ -114,6 +195,88 @@ export function renderOutputCard(
         },
       });
 
+    const icons = {
+      writeNote: "file-text",
+      writeMarkdown: "download",
+      writeField: "layers",
+      addTags: "filter",
+      assignCollections: "folder",
+    } as const;
+    card.classList.add("ai-output");
+    const strict =
+      action.type === "assignCollections" ||
+      action.type === "addTags" ||
+      (action.type === "writeField" && action.mode === "json");
+    const current = strict
+      ? action.sourceStepId
+      : action.contentSource === "step"
+        ? action.stepId
+        : undefined;
+    const opts = buildStepSelectOptions(current, strict);
+    const merged = getString("settings-editor-merged");
+    if (!strict) opts.unshift({ value: "", label: merged });
+    const source = createSelect(
+      action.type === "writeField"
+        ? `act-fld-source-step-final-${idx}`
+        : `act-${action.type}-step-final-${idx}`,
+      opts,
+      current || "",
+      (v) => {
+        if (strict) {
+          action.sourceStepId = v;
+          if (action.type === "writeField") delete action.stepId;
+        } else {
+          action.contentSource = v ? "step" : "merged";
+          action.stepId = v || undefined;
+        }
+        source.title = v || merged;
+        ctx.saveImmediately();
+      },
+      doc,
+    );
+    source.title = current || (!strict ? merged : "");
+    const fold = editorFold(doc, card, action, () => {
+      const id = strict
+        ? action.sourceStepId
+        : action.contentSource === "step"
+          ? action.stepId
+          : "";
+      const label =
+        draft.steps.find((s) => s.id === id)?.name ||
+        id ||
+        (strict
+          ? getString("settings-templates-action-step-unselected")
+          : merged);
+      const mode =
+        action.type === "writeField" && action.mode === "json"
+          ? `JSON · ${action.mappings?.length || 0}`
+          : action.writeMode === "append"
+            ? getString("settings-templates-v2-mode-append")
+            : action.writeMode === "overwrite"
+              ? getString("settings-templates-v2-mode-overwrite")
+              : getString("settings-templates-v2-mode-create-new");
+      return label + " · " + mode;
+    });
+    const sub = createHtmlElement(doc, "div", { className: "ai-output-sub" });
+    const head = createHtmlElement(doc, "div", {
+      className: "ai-editor-head",
+      children: [
+        fold.button,
+        createIcon(icons[action.type], { size: 15, doc }),
+        createHtmlElement(doc, "strong", { textContent: titles[action.type] }),
+        sub,
+        fold.detail,
+        makeDeleteBtn(),
+      ],
+    });
+    const sourceRow = row(
+      field(getString("settings-templates-action-content-source"), source),
+    );
+    if (action.type !== "writeField" || action.mode !== "json")
+      sourceRow.appendChild(
+        writeMode(`setting-act-${action.type}-mode-final-${idx}`, action),
+      );
+    card.append(head, sourceRow);
     if (action.type === "writeNote") {
       const titleInput = createInput(
         `act-note-title-final-${idx}`,
@@ -126,31 +289,6 @@ export function renderOutputCard(
         action.titleTemplate = titleInput.value;
         ctx.scheduleDebouncedSave();
       });
-
-      const modeSelect = createSelect(
-        `act-note-mode-final-${idx}`,
-        [
-          {
-            value: "overwrite",
-            label: getString("settings-templates-v2-mode-overwrite"),
-          },
-          {
-            value: "append",
-            label: getString("settings-templates-v2-mode-append"),
-          },
-          {
-            value: "createNew",
-            label: getString("settings-templates-v2-mode-create-new"),
-          },
-        ],
-        action.writeMode,
-        (val) => {
-          action.writeMode =
-            val === "append" || val === "createNew" ? val : "overwrite";
-          ctx.saveImmediately();
-        },
-        doc,
-      );
 
       const tagsInput = createInput(
         `act-note-tags-final-${idx}`,
@@ -166,58 +304,33 @@ export function renderOutputCard(
         ctx.scheduleDebouncedSave();
       });
 
-      const noteField = (label: string, input: HTMLInputElement) =>
-        createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-field",
-          children: [
-            createHtmlElement(doc, "label", {
-              className: "ai-tpl-v2-field__label",
-              textContent: label,
-              attributes: { for: input.id },
-            }),
-            input,
-          ],
-        });
-
-      card.appendChild(
-        createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-action-note-grid",
-          children: [
-            createPill(
-              doc,
-              getString("settings-templates-v2-action-note-pill"),
-              "info",
-            ),
-            noteField(
-              getString("settings-templates-v2-action-note-title-label"),
-              titleInput,
-            ),
-            modeSelect,
-            noteField(
-              getString("settings-templates-v2-action-note-tags-label"),
-              tagsInput,
-            ),
-            makeDeleteBtn(),
-          ],
-        }),
-      );
-      card.appendChild(
-        renderTitleTemplateVariableRow(
-          doc,
-          draft,
-          titleInput,
-          NOTE_TITLE_TEMPLATE_CHIPS,
-          (val) => {
-            action.titleTemplate = val;
-            ctx.saveImmediately();
-          },
+      card.append(
+        row(
+          field(
+            getString("settings-templates-v2-action-note-title-label"),
+            titleInput,
+          ),
+          renderTitleTemplateVariableRow(
+            doc,
+            draft,
+            titleInput,
+            NOTE_TITLE_TEMPLATE_CHIPS,
+            (val) => {
+              action.titleTemplate = val;
+              ctx.saveImmediately();
+            },
+          ),
+        ),
+        field(
+          getString("settings-templates-v2-action-note-tags-label"),
+          tagsInput,
         ),
       );
-
       const hasChapterLoop = draft.steps.some((s) => s.mode === "chapter_loop");
       if (hasChapterLoop || action.enableSlotResume) {
         const slotToggle = createToggleSwitch({
           id: `setting-act-note-slot-final-${idx}`,
+          label: getString("settings-editor-resume"),
           checked: Boolean(action.enableSlotResume),
           doc: doc,
           onChange: (checked) => {
@@ -225,96 +338,11 @@ export function renderOutputCard(
             ctx.saveImmediately();
           },
         });
-        card.appendChild(
-          createHtmlElement(doc, "div", {
-            className: "ai-tpl-v2-action-subrow",
-            children: [
-              createHtmlElement(doc, "span", {
-                className: "ai-tpl-v2-action-subrow__label",
-                textContent: getString(
-                  "settings-templates-v2-slot-resume-short",
-                ),
-              }),
-              slotToggle,
-            ],
-          }),
-        );
-      }
 
-      if (draft.steps.length > 1 || action.contentSource === "step") {
-        const stepSelect = createSelect(
-          `act-note-step-final-${idx}`,
-          buildStepSelectOptions(action.stepId, false),
-          action.stepId || stepOptions[0]?.value || "",
-          (val) => {
-            action.stepId = val;
-            ctx.saveImmediately();
-          },
-          doc,
-        );
-        stepSelect.hidden = action.contentSource !== "step";
-
-        const srcSelect = createSelect(
-          `act-note-src-final-${idx}`,
-          [
-            {
-              value: "merged",
-              label: getString("settings-templates-source-merged"),
-            },
-            {
-              value: "step",
-              label: getString("settings-templates-source-step"),
-            },
-          ],
-          action.contentSource,
-          (val) => {
-            action.contentSource = val === "step" ? "step" : "merged";
-            if (
-              action.contentSource === "step" &&
-              !action.stepId &&
-              stepOptions.length > 0
-            ) {
-              action.stepId = stepOptions[0].value;
-              stepSelect.setValue(action.stepId);
-            }
-            stepSelect.hidden = action.contentSource !== "step";
-            ctx.saveImmediately();
-          },
-          doc,
-        );
-
-        card.appendChild(
-          createHtmlElement(doc, "div", {
-            className: "ai-tpl-v2-action-subrow",
-            children: [
-              createHtmlElement(doc, "span", {
-                className: "ai-tpl-v2-action-subrow__label",
-                textContent: getString(
-                  "settings-templates-action-content-source",
-                ),
-              }),
-              createHtmlElement(doc, "div", {
-                className: "ai-tpl-v2-action-inline-left",
-                children: [srcSelect, stepSelect],
-              }),
-            ],
-          }),
-        );
+        slotToggle.title = getString("settings-templates-v2-slot-resume-short");
+        card.appendChild(slotToggle);
       }
     } else if (action.type === "writeMarkdown") {
-      const cardHeader = createHtmlElement(doc, "div", {
-        className: "ai-tpl-v2-action-subrow",
-        children: [
-          createPill(
-            doc,
-            getString("settings-templates-v2-action-md-pill"),
-            "info",
-          ),
-          makeDeleteBtn(),
-        ],
-      });
-      card.appendChild(cardHeader);
-
       const destSegment = createSegmentedControl({
         options: [
           {
@@ -335,21 +363,7 @@ export function renderOutputCard(
           ctx.render();
         },
       });
-      card.appendChild(
-        createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-action-subrow",
-          children: [
-            createHtmlElement(doc, "span", {
-              className: "ai-tpl-v2-action-subrow__label",
-              textContent: getString(
-                "settings-templates-v2-action-md-dest-label",
-              ),
-            }),
-            destSegment.element,
-          ],
-        }),
-      );
-
+      sub.appendChild(destSegment.element);
       if (action.destination === "localFolder") {
         const folderInput = createInput(
           `act-md-folder-final-${idx}`,
@@ -411,22 +425,13 @@ export function renderOutputCard(
         });
 
         card.appendChild(
-          createHtmlElement(doc, "div", {
-            className: "ai-tpl-v2-action-subrow",
-            children: [
-              createHtmlElement(doc, "label", {
-                className: "ai-tpl-v2-action-subrow__label",
-                textContent: getString(
-                  "settings-templates-v2-action-md-folder-label",
-                ),
-                attributes: { for: folderInput.id },
-              }),
-              createHtmlElement(doc, "div", {
-                className: "ai-tpl-v2-action-inline-left",
-                children: [folderInput, pickFolderBtn],
-              }),
-            ],
-          }),
+          row(
+            field(
+              getString("settings-templates-v2-action-md-folder-label"),
+              folderInput,
+            ),
+            pickFolderBtn,
+          ),
         );
         card.appendChild(folderErrorEl);
       }
@@ -454,48 +459,23 @@ export function renderOutputCard(
       fileErrorEl.hidden = true;
       state.markdownFileNameErrorEls.set(idx, fileErrorEl);
 
-      const modeSelect = createSelect(
-        `act-md-mode-final-${idx}`,
-        [
-          {
-            value: "overwrite",
-            label: getString("settings-templates-v2-mode-overwrite"),
-          },
-          {
-            value: "append",
-            label: getString("settings-templates-v2-mode-append"),
-          },
-          {
-            value: "createNew",
-            label: getString("settings-templates-v2-mode-create-new"),
-          },
-        ],
-        action.writeMode,
-        (val) => {
-          action.writeMode =
-            val === "append" || val === "createNew" ? val : "overwrite";
-          ctx.saveImmediately();
-        },
-        doc,
-      );
-
       card.appendChild(
-        createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-action-subrow",
-          children: [
-            createHtmlElement(doc, "label", {
-              className: "ai-tpl-v2-action-subrow__label",
-              textContent: getString(
-                "settings-templates-v2-action-md-file-label",
-              ),
-              attributes: { for: fileInput.id },
-            }),
-            createHtmlElement(doc, "div", {
-              className: "ai-tpl-v2-action-inline-left",
-              children: [fileInput, modeSelect],
-            }),
-          ],
-        }),
+        row(
+          field(
+            getString("settings-templates-v2-action-md-file-label"),
+            fileInput,
+          ),
+          renderTitleTemplateVariableRow(
+            doc,
+            draft,
+            fileInput,
+            MARKDOWN_FILE_TEMPLATE_CHIPS,
+            (val) => {
+              action.fileNameTemplate = val;
+              ctx.saveImmediately();
+            },
+          ),
+        ),
       );
       card.appendChild(fileErrorEl);
 
@@ -509,19 +489,6 @@ export function renderOutputCard(
           }),
         );
       }
-
-      card.appendChild(
-        renderTitleTemplateVariableRow(
-          doc,
-          draft,
-          fileInput,
-          MARKDOWN_FILE_TEMPLATE_CHIPS,
-          (val) => {
-            action.fileNameTemplate = val;
-            ctx.saveImmediately();
-          },
-        ),
-      );
 
       if (action.destination === "attachment") {
         const tagsInput = createInput(
@@ -538,80 +505,10 @@ export function renderOutputCard(
           ctx.scheduleDebouncedSave();
         });
         card.appendChild(
-          createHtmlElement(doc, "div", {
-            className: "ai-tpl-v2-action-subrow",
-            children: [
-              createHtmlElement(doc, "label", {
-                className: "ai-tpl-v2-action-subrow__label",
-                textContent: getString(
-                  "settings-templates-v2-action-md-tags-label",
-                ),
-                attributes: { for: tagsInput.id },
-              }),
-              tagsInput,
-            ],
-          }),
-        );
-      }
-
-      if (draft.steps.length > 1 || action.contentSource === "step") {
-        const stepSelect = createSelect(
-          `act-md-step-final-${idx}`,
-          buildStepSelectOptions(action.stepId, false),
-          action.stepId || stepOptions[0]?.value || "",
-          (val) => {
-            action.stepId = val;
-            ctx.saveImmediately();
-          },
-          doc,
-        );
-        stepSelect.hidden = action.contentSource !== "step";
-
-        const srcSelect = createSelect(
-          `act-md-src-final-${idx}`,
-          [
-            {
-              value: "merged",
-              label: getString("settings-templates-source-merged"),
-            },
-            {
-              value: "step",
-              label: getString("settings-templates-source-step"),
-            },
-          ],
-          action.contentSource,
-          (val) => {
-            action.contentSource = val === "step" ? "step" : "merged";
-            if (
-              action.contentSource === "step" &&
-              !action.stepId &&
-              stepOptions.length > 0
-            ) {
-              action.stepId = stepOptions[0].value;
-              stepSelect.setValue(action.stepId);
-            }
-            stepSelect.hidden = action.contentSource !== "step";
-            ctx.saveImmediately();
-          },
-          doc,
-        );
-
-        card.appendChild(
-          createHtmlElement(doc, "div", {
-            className: "ai-tpl-v2-action-subrow",
-            children: [
-              createHtmlElement(doc, "span", {
-                className: "ai-tpl-v2-action-subrow__label",
-                textContent: getString(
-                  "settings-templates-action-content-source",
-                ),
-              }),
-              createHtmlElement(doc, "div", {
-                className: "ai-tpl-v2-action-inline-left",
-                children: [srcSelect, stepSelect],
-              }),
-            ],
-          }),
+          field(
+            getString("settings-templates-v2-action-md-tags-label"),
+            tagsInput,
+          ),
         );
       }
     } else if (
@@ -619,84 +516,7 @@ export function renderOutputCard(
       action.type === "assignCollections"
     ) {
       card.classList.add("ai-taxonomy");
-      const row = (...children: HTMLElement[]) =>
-        createHtmlElement(doc, "div", {
-          className: "ai-taxonomy-row",
-          children,
-        });
-      const field = (text: string, input: HTMLElement) => {
-        const control = input.querySelector("button") || input;
-        control.setAttribute("aria-label", text);
-        return createHtmlElement(doc, "div", {
-          className: "ai-taxonomy-field",
-          children: [
-            createHtmlElement(doc, "label", { textContent: text }),
-            input,
-          ],
-        });
-      };
-      const source = createSelect(
-        `act-${action.type}-step-final-${idx}`,
-        buildStepSelectOptions(action.sourceStepId, true).map((option) => {
-          const step = draft.steps.find((s) => s.id === option.value);
-          const unique =
-            step?.name &&
-            draft.steps.filter((s) => s.name === step.name).length === 1;
-          return unique ? { ...option, label: step.name } : option;
-        }),
-        action.sourceStepId || "",
-        (value) => {
-          action.sourceStepId = value;
-          source.title = value;
-          ctx.saveImmediately();
-        },
-        doc,
-      );
-      source.title = action.sourceStepId;
-      const mode = createSegmentedControl({
-        options: [
-          {
-            value: "append",
-            label: getString("settings-templates-v2-mode-append"),
-          },
-          {
-            value: "overwrite",
-            label: getString("settings-templates-v2-mode-overwrite"),
-          },
-        ],
-        value: action.writeMode,
-        ariaLabel: getString("settings-templates-v2-writefield-mode-aria"),
-        doc,
-        onChange: (value) => {
-          action.writeMode = value;
-          ctx.saveImmediately();
-          ctx.render();
-        },
-      }).element;
-      mode.id = `setting-act-${action.type}-mode-final-${idx}`;
       const tags = action.type === "addTags";
-      card.append(
-        createHtmlElement(doc, "div", {
-          className: "ai-taxonomy-head",
-          children: [
-            createPill(
-              doc,
-              tags
-                ? getString("settings-templates-v2-action-tags-pill")
-                : getString("settings-templates-v2-action-collections-pill"),
-              "indigo",
-            ),
-            makeDeleteBtn(),
-          ],
-        }),
-        row(
-          field(
-            getString("settings-templates-v2-writefield-source-step"),
-            source,
-          ),
-          mode,
-        ),
-      );
       if (action.writeMode === "overwrite")
         card.appendChild(
           createHtmlElement(doc, "div", {
@@ -835,15 +655,7 @@ export function renderOutputCard(
           );
       }
     } else if (action.type === "writeField") {
-      renderWriteFieldActionCard(
-        card,
-        draft,
-        action,
-        idx,
-        stepOptions,
-        buildStepSelectOptions,
-        makeDeleteBtn,
-      );
+      renderWriteFieldActionCard(card, draft, action, idx, sub);
     }
 
     return card;
@@ -854,12 +666,7 @@ export function renderOutputCard(
     draft: ProcessingTemplate,
     action: WriteFieldAction,
     idx: number,
-    stepOptions: Array<{ value: string; label: string }>,
-    buildStepSelectOptions: (
-      currentStepId: string | undefined,
-      allowEmpty: boolean,
-    ) => Array<{ value: string; label: string }>,
-    makeDeleteBtn: () => HTMLButtonElement,
+    sub: HTMLElement,
   ): void {
     const currentMode: WriteFieldActionMode =
       action.mode === "json" ? "json" : "text";
@@ -902,57 +709,11 @@ export function renderOutputCard(
     });
     modeSwitch.element.classList.add("ai-tpl-v2-wf-mode-switch");
 
-    card.appendChild(
-      createHtmlElement(doc, "div", {
-        className: "ai-tpl-v2-action-inline-row ai-tpl-v2-wf-header",
-        children: [
-          createHtmlElement(doc, "div", {
-            className: "ai-tpl-v2-action-inline-left",
-            children: [
-              createPill(
-                doc,
-                getString("settings-templates-v2-action-field-pill"),
-                "default",
-              ),
-              modeSwitch.element,
-            ],
-          }),
-          makeDeleteBtn(),
-        ],
-      }),
-    );
-
+    sub.appendChild(modeSwitch.element);
     if (currentMode === "json") {
       if (!Array.isArray(action.mappings)) {
         action.mappings = [];
       }
-
-      const sourceStepSelect = createSelect(
-        `act-fld-source-step-final-${idx}`,
-        buildStepSelectOptions(action.sourceStepId, true),
-        action.sourceStepId || "",
-        (val) => {
-          action.sourceStepId = val || "";
-          delete action.stepId;
-          ctx.saveImmediately();
-        },
-        doc,
-      );
-
-      card.appendChild(
-        createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-action-subrow ai-tpl-v2-wf-source-row",
-          children: [
-            createHtmlElement(doc, "span", {
-              className: "ai-tpl-v2-action-subrow__label",
-              textContent: getString(
-                "settings-templates-v2-writefield-source-step",
-              ),
-            }),
-            sourceStepSelect,
-          ],
-        }),
-      );
 
       const table = createHtmlElement(doc, "div", {
         className: "ai-tpl-v2-mapping-table",
@@ -1051,24 +812,9 @@ export function renderOutputCard(
                 () => draft.inputs.extraKeys,
               );
 
-        const writeModeSelect = createSelect(
-          `act-fld-map-mode-${idx}-${mIdx}`,
-          [
-            {
-              value: "overwrite",
-              label: getString("settings-templates-v2-mode-overwrite"),
-            },
-            {
-              value: "append",
-              label: getString("settings-templates-v2-mode-append"),
-            },
-          ],
-          mapping.writeMode,
-          (val) => {
-            mapping.writeMode = val === "append" ? "append" : "overwrite";
-            ctx.saveImmediately();
-          },
-          doc,
+        const writeModeSelect = writeMode(
+          `setting-act-fld-map-mode-${idx}-${mIdx}`,
+          mapping,
         );
 
         const deleteRowBtn = createButton({
@@ -1179,94 +925,15 @@ export function renderOutputCard(
             () => draft.inputs.extraKeys,
           );
 
-    const modeSelect = createSelect(
-      `act-fld-mode-final-${idx}`,
-      [
-        {
-          value: "overwrite",
-          label: getString("settings-templates-v2-mode-overwrite"),
-        },
-        {
-          value: "append",
-          label: getString("settings-templates-v2-mode-append"),
-        },
-      ],
-      action.writeMode,
-      (val) => {
-        action.writeMode = val === "append" ? "append" : "overwrite";
-        ctx.saveImmediately();
-      },
-      doc,
-    );
-
     card.appendChild(
-      createHtmlElement(doc, "div", {
-        className:
-          "ai-tpl-v2-action-field-grid ai-tpl-v2-action-field-grid--text",
-        children: [targetSelect, targetPickerEl, modeSelect],
-      }),
-    );
-
-    if (draft.steps.length > 1 || action.contentSource === "step") {
-      const stepSelect = createSelect(
-        `act-fld-step-final-${idx}`,
-        buildStepSelectOptions(action.stepId, false),
-        action.stepId || stepOptions[0]?.value || "",
-        (val) => {
-          action.stepId = val;
-          ctx.saveImmediately();
-        },
-        doc,
-      );
-      stepSelect.hidden = action.contentSource !== "step";
-
-      const srcSelect = createSelect(
-        `act-fld-src-final-${idx}`,
-        [
-          {
-            value: "merged",
-            label: getString("settings-templates-source-merged"),
-          },
-          {
-            value: "step",
-            label: getString("settings-templates-source-step"),
-          },
-        ],
-        action.contentSource,
-        (val) => {
-          action.contentSource = val === "step" ? "step" : "merged";
-          if (
-            action.contentSource === "step" &&
-            !action.stepId &&
-            stepOptions.length > 0
-          ) {
-            action.stepId = stepOptions[0].value;
-            stepSelect.setValue(action.stepId);
-          }
-          stepSelect.hidden = action.contentSource !== "step";
-          ctx.saveImmediately();
-        },
-        doc,
-      );
-
-      card.appendChild(
+      field(
+        getString("settings-editor-target"),
         createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-action-subrow",
-          children: [
-            createHtmlElement(doc, "span", {
-              className: "ai-tpl-v2-action-subrow__label",
-              textContent: getString(
-                "settings-templates-action-content-source",
-              ),
-            }),
-            createHtmlElement(doc, "div", {
-              className: "ai-tpl-v2-action-inline-left",
-              children: [srcSelect, stepSelect],
-            }),
-          ],
+          className: "ai-output-target",
+          children: [targetSelect, targetPickerEl],
         }),
-      );
-    }
+      ),
+    );
   }
 
   const card = createHtmlElement(doc, "section", {
@@ -1315,10 +982,6 @@ export function renderOutputCard(
   const outAdd = createHtmlElement(doc, "div", {
     className: "ai-tpl-v2-out-add",
     children: [
-      createHtmlElement(doc, "span", {
-        className: "ai-tpl-v2-out-add__label",
-        textContent: getString("settings-templates-v2-output-add-label"),
-      }),
       createButton({
         label: getString("settings-templates-action-add-note"),
         variant: "secondary",
@@ -1426,6 +1089,16 @@ export function renderOutputCard(
     ],
   });
 
-  card.append(body, outAdd);
+  card.append(
+    body,
+    editorMenu(
+      doc,
+      getString("settings-templates-v2-output-add-label"),
+      outAdd,
+    ),
+  );
+  addSectionFold(doc, card, head, draft.finalActions, () =>
+    draft.finalActions.map((a) => titles[a.type]).join(" · "),
+  );
   return card;
 }
