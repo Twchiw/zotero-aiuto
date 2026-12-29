@@ -636,9 +636,7 @@ export class LibraryScannerView extends BaseView {
     if (this.isScanning) {
       this.activeScanId++;
       this.isScanning = false;
-      if (this.rescanButton) {
-        this.rescanButton.disabled = false;
-      }
+      this.setScanButtonState(false);
     }
   }
 
@@ -708,9 +706,7 @@ export class LibraryScannerView extends BaseView {
       this.log(`[LibraryScanner] 扫描失败 scanId=${scanId}`, error);
       this.showScanError(error);
     } finally {
-      if (this.isCurrentScan(scanId) && this.rescanButton) {
-        this.rescanButton.disabled = false;
-      }
+      if (this.isCurrentScan(scanId)) this.setScanButtonState(false);
     }
   }
 
@@ -884,17 +880,15 @@ export class LibraryScannerView extends BaseView {
   }
 
   private prepareScanUI(): void {
-    if (this.rescanButton) {
-      this.rescanButton.disabled = true;
-    }
+    this.setScanButtonState(true);
     this.updateHeadingAndSummary();
-    this.setInfo(
-      this.hasScanResult
-        ? getString("library-scanner-refreshing")
-        : getString("library-scanner-scanning-target", {
-            args: { target: this.getScanTargetLabel() },
-          }),
-    );
+    if (!this.hasScanResult) {
+      this.setInfo(
+        getString("library-scanner-scanning-target", {
+          args: { target: this.getScanTargetLabel() },
+        }),
+      );
+    }
 
     if (!this.hasScanResult && this.treeContainer) {
       const loading = this.createElement("div", {
@@ -916,6 +910,14 @@ export class LibraryScannerView extends BaseView {
       this.searchMetaElement.hidden = true;
     }
     this.updateSelectedCount();
+  }
+
+  private setScanButtonState(scanning: boolean): void {
+    if (!this.rescanButton) return;
+    this.rescanButton.disabled = scanning;
+    this.rescanButton
+      .querySelector(".ai-icon")
+      ?.classList.toggle("ai-about-spin", scanning);
   }
 
   private showScanError(error: unknown): void {

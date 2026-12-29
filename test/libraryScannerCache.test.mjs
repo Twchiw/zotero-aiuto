@@ -118,7 +118,16 @@ test("opening a cached view and reporting refresh failure leave the DOM in place
   view.hasScanResult = true;
   view.treeRoot = [collection(1, [item(1, true)])];
   view.totalUnprocessed = 1;
-  view.rescanButton = { disabled: false };
+  const spinning = new Set();
+  view.rescanButton = {
+    disabled: false,
+    querySelector: () => ({
+      classList: {
+        toggle: (name, enabled) =>
+          enabled ? spinning.add(name) : spinning.delete(name),
+      },
+    }),
+  };
   view.treeContainer.replaceChildren = () =>
     assert.fail("replaced cached tree");
   view.getDoc = () => ({});
@@ -130,17 +139,57 @@ test("opening a cached view and reporting refresh failure leave the DOM in place
   view.scanLibrary = () => pending.promise;
   const run = view.show();
   assert.equal(view.rescanButton.disabled, true);
+  assert.equal(spinning.has("ai-about-spin"), true);
+  assert.deepEqual(messages, []);
   assert.equal(view.totalUnprocessed, 1);
   assert.equal(view.treeRoot.length, 1);
   pending.reject(new Error("offline"));
   await run;
   assert.equal(view.rescanButton.disabled, false);
+  assert.equal(spinning.has("ai-about-spin"), false);
   view.updateHeadingAndSummary(); // Applying template settings after a failed refresh
-  assert.deepEqual(messages, [
-    "library-scanner-refreshing",
-    "library-scanner-refresh-failed",
-  ]);
+  assert.deepEqual(messages, ["library-scanner-refresh-failed"]);
   assert.equal(view.treeRoot[0].children[0].checked, true);
+});
+
+test("scan icon stops after success or hiding, and stays active for a newer scan", async () => {
+  const { view } = setup();
+  const spinning = new Set();
+  view.rescanButton = {
+    disabled: false,
+    querySelector: () => ({
+      classList: {
+        toggle: (name, enabled) =>
+          enabled ? spinning.add(name) : spinning.delete(name),
+      },
+    }),
+  };
+  view.prepareScanUI = Object.getPrototypeOf(view).prepareScanUI;
+  view.hasScanResult = true;
+  view.updateHeadingAndSummary = () => {};
+  const first = deferred();
+  const second = deferred();
+  let count = 0;
+  view.scanLibrary = () => (++count === 1 ? first.promise : second.promise);
+  const a = view.runScan();
+  const b = view.runScan();
+  first.resolve({ tree: [], total: 0 });
+  await a;
+  assert.equal(view.rescanButton.disabled, true);
+  assert.equal(spinning.has("ai-about-spin"), true);
+  second.resolve({ tree: [], total: 0 });
+  await b;
+  assert.equal(view.rescanButton.disabled, false);
+  assert.equal(spinning.has("ai-about-spin"), false);
+
+  const third = deferred();
+  view.scanLibrary = () => third.promise;
+  const c = view.runScan();
+  view.onHide();
+  assert.equal(view.rescanButton.disabled, false);
+  assert.equal(spinning.has("ai-about-spin"), false);
+  third.resolve({ tree: [], total: 0 });
+  await c;
 });
 
 test("refresh keeps the previous tree and merges interactions at publication", async () => {
