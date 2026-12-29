@@ -128,7 +128,12 @@ function normalizeSkipCondition(raw: unknown): SkipCondition | null {
     }
     case "noteTitleMatch": {
       const pattern = typeof raw.pattern === "string" ? raw.pattern : "";
-      const matchMode = raw.matchMode === "regex" ? "regex" : "template";
+      const matchMode =
+        raw.matchMode === "regex" ||
+        raw.matchMode === "contains" ||
+        raw.matchMode === "templateId"
+          ? raw.matchMode
+          : "template";
       return {
         type: "noteTitleMatch",
         pattern,
@@ -140,6 +145,8 @@ function normalizeSkipCondition(raw: unknown): SkipCondition | null {
       return {
         type: "hasNonEmptyTags",
         ignorePrefixes: normalizeStringArray(raw.ignorePrefixes),
+        mode: raw.mode === "has" || raw.mode === "missing" ? raw.mode : "any",
+        tag: typeof raw.tag === "string" ? raw.tag : "",
         enabled,
       };
     }
@@ -152,8 +159,27 @@ function normalizeSkipCondition(raw: unknown): SkipCondition | null {
           : undefined;
       return {
         type: "inTargetCollections",
+        mode:
+          raw.mode === "tree" || (!raw.mode && rootCollectionId)
+            ? "tree"
+            : "selected",
         collectionIds: normalizeNumberArray(raw.collectionIds),
         ...(rootCollectionId !== undefined ? { rootCollectionId } : {}),
+        enabled,
+      };
+    }
+    case "markdownAttachment": {
+      return {
+        type: "markdownAttachment",
+        matchMode: raw.matchMode === "template" ? "template" : "filename",
+        value: typeof raw.value === "string" ? raw.value : "",
+        enabled,
+      };
+    }
+    case "templateOutputExists": {
+      return {
+        type: "templateOutputExists",
+        mode: raw.mode === "any" ? "any" : "all",
         enabled,
       };
     }

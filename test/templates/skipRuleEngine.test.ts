@@ -1,8 +1,10 @@
 import { expect } from "chai";
 import {
   evaluateSkipRulesPure,
+  evaluateSkipRules,
   extractNoteTitle,
 } from "../../src/modules/templates/skipRuleEngine";
+import { createBlankProcessingTemplate } from "../../src/modules/templates/builtinTemplates";
 import { buildEmptyContextSnapshot } from "../../src/modules/templates/templateRenderer";
 import type { CollectionNode } from "../../src/modules/zoteroItemTaxonomy";
 import type { SkipEvaluationContext } from "../../src/modules/templates/types";
@@ -59,6 +61,154 @@ function makeContext(
 }
 
 describe("skipRuleEngine", function () {
+  it("distinguishes title equality from containment, and exact tag presence from absence", function () {
+    const ctx = makeContext({
+      notes: [{ html: "<h1>论文总结 ResNet</h1>", tags: [] }],
+      itemTags: ["AI-X", "Reviewed"],
+    });
+    const test = (condition: any) =>
+      evaluateSkipRulesPure(
+        { enabled: true, logic: "OR", conditions: [condition] },
+        ctx,
+      ).shouldSkip;
+    expect(
+      test({
+        type: "noteTitleMatch",
+        pattern: "总结",
+        matchMode: "template",
+        enabled: true,
+      }),
+    ).to.equal(false);
+    expect(
+      test({
+        type: "noteTitleMatch",
+        pattern: "总结",
+        matchMode: "contains",
+        enabled: true,
+      }),
+    ).to.equal(true);
+    expect(
+      test({
+        type: "hasNonEmptyTags",
+        mode: "has",
+        tag: "reviewed",
+        enabled: true,
+      }),
+    ).to.equal(true);
+    expect(
+      test({
+        type: "hasNonEmptyTags",
+        mode: "missing",
+        tag: "reviewed",
+        enabled: true,
+      }),
+    ).to.equal(false);
+    expect(
+      test({
+        type: "hasNonEmptyTags",
+        mode: "missing",
+        tag: "",
+        enabled: true,
+      }),
+    ).to.equal(false);
+  });
+
+  it("combines output checks and explicit Markdown attachment matches", function () {
+    const ctx = makeContext({
+      templateOutputsExist: [true, false],
+      markdownAttachmentMatches: { "filename:result.md": true },
+    });
+    const condition = (mode: "all" | "any") => ({
+      type: "templateOutputExists" as const,
+      mode,
+      enabled: true,
+    });
+    const run = (conditions: any[], logic: "AND" | "OR") =>
+      evaluateSkipRulesPure({ enabled: true, logic, conditions }, ctx);
+    expect(run([condition("all")], "OR").shouldSkip).to.equal(false);
+    expect(run([condition("any")], "OR").shouldSkip).to.equal(true);
+    const result = run(
+      [
+        condition("any"),
+        {
+          type: "markdownAttachment",
+          matchMode: "filename",
+          value: "result.md",
+          enabled: true,
+        },
+      ],
+      "AND",
+    );
+    expect(result.shouldSkip).to.equal(true);
+    expect(
+      result.conditionResults?.map((entry) => entry.matched),
+    ).to.deep.equal([true, true]);
+    expect(
+      evaluateSkipRulesPure(
+        { enabled: true, logic: "OR", conditions: [condition("all")] },
+        makeContext(),
+      ).shouldSkip,
+    ).to.equal(false);
+  });
+
+  it("checks actual note and Markdown outputs separately for all and any", async function () {
+    const previous = globalThis.Zotero;
+    const template = createBlankProcessingTemplate("tpl-1");
+    template.finalActions = [
+      {
+        type: "writeNote",
+        titleTemplate: "Summary",
+        writeMode: "overwrite",
+        contentSource: "merged",
+      },
+      {
+        type: "writeMarkdown",
+        destination: "attachment",
+        fileNameTemplate: "Summary.md",
+        writeMode: "overwrite",
+        contentSource: "merged",
+      },
+    ];
+    template.skipRules = {
+      enabled: true,
+      logic: "OR",
+      conditions: [
+        { type: "templateOutputExists", mode: "all", enabled: true },
+      ],
+    };
+    const note = {
+      deleted: false,
+      getNote: () => "<h1>Summary</h1><p>Body</p>",
+      getTags: () => [
+        { tag: `AI-Template:${template.identifier || template.id}` },
+      ],
+    };
+    globalThis.Zotero = {
+      ...previous,
+      Items: { getAsync: async (id: number) => (id === 10 ? note : null) },
+    } as unknown as typeof Zotero;
+    const item = {
+      getNotes: () => [10],
+      getAttachments: () => [],
+    } as unknown as Zotero.Item;
+    try {
+      const context = makeContext().templateContext;
+      expect(
+        (await evaluateSkipRules(template, item, context)).shouldSkip,
+      ).to.equal(false);
+      template.skipRules.conditions[0] = {
+        type: "templateOutputExists",
+        mode: "any",
+        enabled: true,
+      };
+      expect(
+        (await evaluateSkipRules(template, item, context)).shouldSkip,
+      ).to.equal(true);
+    } finally {
+      globalThis.Zotero = previous;
+    }
+  });
+
   it("extracts note titles from heading or first plain line", function () {
     expect(extractNoteTitle("<h1>[总结] ResNet</h1><p>Body</p>")).to.equal(
       "[总结] ResNet",

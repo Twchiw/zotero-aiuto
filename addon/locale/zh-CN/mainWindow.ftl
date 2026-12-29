@@ -410,7 +410,7 @@ settings-templates-skip-markdown-desc = 存在对应的本地 Markdown 文件或
 settings-templates-target-standard-field = 标准字段
 settings-templates-target-extra-key = Extra 键值
 settings-templates-skip-ignore-prefixes = 忽略以这些前缀开头的标签（逗号分隔）
-settings-templates-skip-collections-hint = 上方选的父合集包括其所有子合集。下方列表只匹配勾选的合集。
+settings-templates-skip-collections-hint = 匹配任一所选合集。
 settings-templates-no-root-limit = 不限制父合集
 settings-templates-root-collection = 文库根目录
 settings-templates-no-collections = 当前文库暂无合集
@@ -1037,3 +1037,40 @@ settings-editor-library = 文库内容
 settings-editor-skip-off = 未启用
 settings-editor-skip-inactive = 没有启用的条件
 settings-editor-skip-one = 1 条已启用 · { $type }
+
+settings-skip-output-label = 本模板输出
+settings-skip-output-all = 全部已存在
+settings-skip-output-any = 任一已存在
+settings-skip-output-help = 检查本模板的笔记与 Markdown 输出
+settings-skip-note-exact = 标题完全匹配
+settings-skip-select-field = 选择标准字段
+settings-skip-tag-any = 存在任意标签
+settings-skip-tag-has = 包含指定标签
+settings-skip-tag-missing = 不包含指定标签
+settings-skip-tag-placeholder = 输入标签
+settings-skip-collection-selected = 属于任一所选合集
+settings-skip-collection-tree = 属于指定合集及子合集
+settings-skip-preview = 检查选中文献
+settings-skip-preview-select = 请在 Zotero 中选择一篇文献
+settings-skip-preview-skipped = 规则检查：满足跳过条件
+settings-skip-preview-run = 规则检查：不满足跳过条件
+settings-skip-preview-error = 无法检查
+
+settings-skip-unreadable = Markdown 附件无法读取，无法确认是否非空
+
+settings-skip-markdown-attachment = Markdown 附件
+settings-skip-markdown-filename = 文件名完全匹配
+settings-skip-markdown-template = 模板标识匹配
+settings-skip-markdown-value = 文件名或模板标识
+
+settings-skip-note-template = 属于指定模板
+settings-skip-preview-unknown = 规则检查：无法确定
+
+settings-skip-template-id = 模板标识
+settings-skip-output-note = 笔记
+settings-skip-output-markdown = Markdown
+settings-skip-output-attachment = Zotero 附件
+
+settings-skip-preview-scope = 强制重跑或未完成的逐章笔记续跑会优先于跳过条件。
+
+settings-skip-explanation = 满足所选条件时，跳过当前文献的整个模板。

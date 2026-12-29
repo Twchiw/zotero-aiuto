@@ -483,6 +483,9 @@ function loadPageModule(options = {}) {
       locale: "zh-CN",
       ...(options.omitLibraries ? {} : { Libraries: { userLibraryID: 1 } }),
       getMainWindow: () => ({ document }),
+      getActiveZoteroPane: () => ({
+        getSelectedItems: () => options.selectedItems || [],
+      }),
       Utilities: { Internal: { copyTextToClipboard() {} } },
     },
     Services: {
@@ -642,6 +645,19 @@ function loadPageModule(options = {}) {
             return errs;
           },
         };
+      }
+      if (specifier.endsWith("/templates/skipRuleEngine")) {
+        return {
+          evaluateSkipRules: async () =>
+            options.previewResult || {
+              shouldSkip: false,
+              matchedConditions: [],
+              conditionResults: [],
+            },
+        };
+      }
+      if (specifier.endsWith("/templates/templateContext")) {
+        return { buildTemplateContextSnapshot: async () => ({}) };
       }
       if (specifier.endsWith("/templates/types")) {
         return {
@@ -2711,13 +2727,53 @@ test("Skip rule editor explains field, tag-prefix, and collection matching", () 
     container.querySelector("#setting-skip-tag-prefixes-1").value,
     "AI-",
   );
-  assert.equal(
-    container.querySelector(".ai-tpl-v2-skip-collections-hint")?.textContent,
-    "settings-templates-skip-collections-hint",
-  );
+  assert.ok(container.querySelector("#setting-skip-col-mode-2"));
+  assert.ok(container.querySelector("#setting-skip-col-root-2"));
   assert.match(
     container.querySelector(".ai-tpl-v2-skip-summary").textContent,
     /^settings-templates-v2-skip-summary-multi:/,
+  );
+});
+
+test("skip preview evaluates the selected item and renders each condition", async () => {
+  const { TemplatesSettingsPage, document, body, templatesStore } =
+    loadPageModule({
+      selectedItems: [{ isRegularItem: () => true }],
+      previewResult: {
+        shouldSkip: true,
+        matchedConditions: ["field"],
+        conditionResults: [{ matched: true, label: "field" }],
+      },
+    });
+  const template = templatesStore.find((t) => t.id === "builtin-summary");
+  template.skipRules = {
+    enabled: true,
+    logic: "OR",
+    conditions: [
+      {
+        type: "fieldNotEmpty",
+        targetType: "extraKey",
+        fieldName: "Rating",
+        enabled: true,
+      },
+    ],
+  };
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  container.querySelector(".ai-tpl-v2-skip-summary").click();
+  const preview = container.querySelector("#setting-skip-preview");
+  assert.ok(preview);
+  preview.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.match(
+    container.querySelector(".ai-tpl-v2-skip-preview-result").textContent,
+    /settings-skip-preview-skipped/,
+  );
+  assert.match(
+    container.querySelector(".ai-tpl-v2-skip-preview-result").textContent,
+    /✓.*field/,
   );
 });
 
@@ -2974,7 +3030,7 @@ test("Switching during an Extra scan saves the outgoing prompt and detaches its 
   await page.canLeave();
 });
 
-test("Step 3 writeMarkdown adds markdownExists skip rule, validates folderPath, and switches destination", async () => {
+test("Step 3 writeMarkdown adds output skip rule, validates folderPath, and switches destination", async () => {
   const { TemplatesSettingsPage, document, body, savedTemplates } =
     loadPageModule();
   const container = document.createElement("div");
@@ -3014,7 +3070,9 @@ test("Step 3 writeMarkdown adds markdownExists skip rule, validates folderPath, 
   assert.ok(saved);
   assert.equal(saved.skipRules.enabled, true);
   assert.ok(
-    saved.skipRules.conditions.some((c) => c.type === "markdownExists"),
+    saved.skipRules.conditions.some(
+      (c) => c.type === "templateOutputExists" && c.mode === "all",
+    ),
   );
   const mdAction = saved.finalActions.find((a) => a.type === "writeMarkdown");
   assert.ok(mdAction);
