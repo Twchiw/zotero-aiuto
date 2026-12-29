@@ -11,6 +11,8 @@ import {
   type AssignCollectionsActionData,
 } from "../../src/modules/templates/taxonomyActionExecutor";
 import { executeTemplate } from "../../src/modules/templates/templateEngine";
+import { hasTaxonomyResult } from "../../src/modules/templates/taxonomyHistory";
+import type { TemplateContextSnapshot } from "../../src/modules/templates/types";
 import type { FlatCollectionRecord } from "../../src/modules/zoteroItemTaxonomy";
 import { setPref } from "../../src/utils/prefs";
 
@@ -266,6 +268,104 @@ describe("taxonomyActionExecutor", function () {
         expect(caught, `expected error for: ${sample}`).to.not.equal(null);
         expect(caught?.name).to.equal("TaxonomyOutputParseError");
       }
+    });
+  });
+
+  describe("taxonomy history", function () {
+    const context = { templateId: "classify" } as TemplateContextSnapshot;
+    const tags = {
+      type: "addTags",
+      sourceStepId: "step",
+      writeMode: "append",
+      allowCreateNew: true,
+    } as const;
+
+    beforeEach(function () {
+      host = createMockHost({
+        collections: [
+          { id: 2, key: "C2", name: "AI", parentID: null, libraryID: 1 },
+        ],
+      });
+      const prefs = new Map<string, string>();
+      globalThis.Zotero.Prefs = {
+        get: (key: string) => prefs.get(key),
+        set: (key: string, value: string) => prefs.set(key, value),
+      } as unknown as typeof Zotero.Prefs;
+    });
+
+    it("requires a matching successful action and all accepted tags", async function () {
+      const paper = host!.createPaper({ tags: ["Manual"] });
+      const item = paper as unknown as Zotero.Item;
+      const output = { step: '["Manual","New","AI-Excluded"]' };
+      expect(hasTaxonomyResult(item, context.templateId, tags)).to.equal(false);
+      await executeAddTagsAction(tags, item, output, context);
+      expect(hasTaxonomyResult(item, context.templateId, tags)).to.equal(true);
+      expect(hasTaxonomyResult(item, "another", tags)).to.equal(false);
+      expect(
+        hasTaxonomyResult(item, context.templateId, {
+          ...tags,
+          writeMode: "overwrite",
+        }),
+      ).to.equal(false);
+      paper.libraryID = 2;
+      expect(hasTaxonomyResult(item, context.templateId, tags)).to.equal(false);
+      paper.libraryID = 1;
+      paper.setTags([{ tag: "New", type: 0 }]);
+      expect(hasTaxonomyResult(item, context.templateId, tags)).to.equal(false);
+    });
+
+    it("records an existing collection only after successful assignment", async function () {
+      const paper = host!.createPaper({ collections: [2] });
+      const item = paper as unknown as Zotero.Item;
+      const action = {
+        type: "assignCollections",
+        sourceStepId: "step",
+        writeMode: "append",
+        allowMultiple: true,
+        allowCreateSubcollection: false,
+      } as const;
+      expect(hasTaxonomyResult(item, context.templateId, action)).to.equal(
+        false,
+      );
+      await executeAssignCollectionsAction(
+        action,
+        item,
+        { step: '["AI"]' },
+        context,
+      );
+      expect(hasTaxonomyResult(item, context.templateId, action)).to.equal(
+        true,
+      );
+      paper.removeFromCollection(2);
+      expect(hasTaxonomyResult(item, context.templateId, action)).to.equal(
+        false,
+      );
+    });
+
+    it("ignores failed saves and tolerates unavailable history storage", async function () {
+      const paper = host!.createPaper();
+      const item = paper as unknown as Zotero.Item;
+      paper.saveTx = async () => {
+        throw new Error("save failed");
+      };
+      try {
+        await executeAddTagsAction(tags, item, { step: '["New"]' }, context);
+        expect.fail("Expected save failure");
+      } catch (error) {
+        expect(error).to.have.property("message", "save failed");
+      }
+      expect(hasTaxonomyResult(item, context.templateId, tags)).to.equal(false);
+      globalThis.Zotero.Prefs.set = () => {
+        throw new Error("storage unavailable");
+      };
+      const result = await executeAddTagsAction(
+        tags,
+        item,
+        { step: '["New"]' },
+        context,
+      );
+      expect(result.status).to.equal("completed");
+      expect(hasTaxonomyResult(item, context.templateId, tags)).to.equal(false);
     });
   });
 

@@ -49,6 +49,7 @@ declare namespace _ZoteroTypes {
       "theme": string;
       "openTaskPanelOnSummon": boolean;
       "processingTemplates": string;
+      "taxonomyHistory": string;
       "deletedBuiltinTemplateIds": string;
       "autoRunTemplateOrder": string;
       "autoScanIncludeCollections": string;

@@ -9,6 +9,7 @@
  */
 
 import { getString } from "../../utils/locale";
+import { recordTaxonomyResult } from "./taxonomyHistory";
 import {
   writeItemTags,
   assignItemToCollections,
@@ -366,6 +367,15 @@ export async function executeAddTagsAction(
     candidates,
     ...tagResult,
   };
+  if (context?.templateId) {
+    const tags = [...tagResult.added, ...tagResult.alreadyPresent];
+    recordTaxonomyResult(
+      item,
+      context.templateId,
+      action,
+      tags.map((tag) => tag.toLowerCase()),
+    );
+  }
 
   return {
     type: "addTags",
@@ -439,6 +449,14 @@ export async function executeAssignCollectionsAction(
     candidates,
     ...assignResult,
   };
+  if (context?.templateId) {
+    recordTaxonomyResult(
+      item,
+      context.templateId,
+      action,
+      assignResult.assignedIds,
+    );
+  }
 
   return {
     type: "assignCollections",
