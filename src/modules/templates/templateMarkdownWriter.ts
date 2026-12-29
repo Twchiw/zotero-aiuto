@@ -436,7 +436,6 @@ function findMatchingAttachment(
   templateTags: string[],
   targetFileName: string,
   allowTagFallback = true,
-  requireTemplateTag = false,
 ): Zotero.Item | null {
   const lowerName = targetFileName.toLowerCase();
   const byTagAndName = attachments.find(
@@ -455,7 +454,6 @@ function findMatchingAttachment(
     );
     if (byTag) return byTag;
   }
-  if (requireTemplateTag) return null;
   const byNameWithoutOtherTemplateTag = attachments.find(
     (att) =>
       getAttachmentFileName(att).toLowerCase() === lowerName &&
@@ -731,10 +729,7 @@ export function hasTemplateMarkdownAttachmentsSync(
   });
 }
 
-async function checkNonEmptyFile(
-  filePath: string,
-  onUnreadable?: () => void,
-): Promise<boolean> {
+async function checkNonEmptyFile(filePath: string): Promise<boolean> {
   if (!filePath) return false;
   try {
     if (!(await IOUtils.exists(filePath))) {
@@ -743,7 +738,6 @@ async function checkNonEmptyFile(
     const stat = await IOUtils.stat(filePath);
     return typeof stat?.size === "number" ? stat.size > 0 : false;
   } catch {
-    onUnreadable?.();
     return false;
   }
 }
@@ -758,18 +752,12 @@ export async function checkTemplateMarkdownArtifactsExist(
   >,
   item: Zotero.Item,
   context: TemplateContextSnapshot,
-  options: {
-    allowTagFallback?: boolean;
-    onUnreadable?: () => void;
-    requireTemplateTag?: boolean;
-  } = {},
 ): Promise<boolean> {
   const actions = getTemplateWriteMarkdownActions(template);
   if (actions.length === 0) return false;
 
   const templateTags = getTemplateIdentifiers(template).map(getTemplateNoteTag);
-  const allowTagFallback =
-    options.allowTagFallback ?? shouldAllowAttachmentTagFallback(template);
+  const allowTagFallback = shouldAllowAttachmentTagFallback(template);
   let cachedAttachments: Zotero.Item[] | null = null;
 
   for (const action of actions) {
@@ -786,7 +774,7 @@ export async function checkTemplateMarkdownArtifactsExist(
       } catch {
         return false;
       }
-      if (!(await checkNonEmptyFile(targetPath, options.onUnreadable))) {
+      if (!(await checkNonEmptyFile(targetPath))) {
         return false;
       }
       continue;
@@ -805,57 +793,17 @@ export async function checkTemplateMarkdownArtifactsExist(
       templateTags,
       targetFileName,
       allowTagFallback,
-      options.requireTemplateTag,
     );
     if (!matched) {
       return false;
     }
-    let filePath: string | false | undefined;
-    try {
-      filePath = await matched.getFilePathAsync?.();
-    } catch {
-      options.onUnreadable?.();
-      return false;
+    const filePath = await matched.getFilePathAsync?.();
+    if (filePath && typeof IOUtils !== "undefined") {
+      if (!(await checkNonEmptyFile(filePath))) {
+        return false;
+      }
     }
-    if (!filePath || typeof IOUtils === "undefined") {
-      options.onUnreadable?.();
-      return false;
-    }
-    if (!(await checkNonEmptyFile(filePath, options.onUnreadable)))
-      return false;
   }
 
   return true;
-}
-
-/** Check a specifically named or tagged Markdown attachment of this item. */
-export async function checkMarkdownAttachmentCondition(
-  item: Zotero.Item,
-  mode: "filename" | "template",
-  value: string,
-  onUnreadable?: () => void,
-): Promise<boolean> {
-  const target = value.trim().toLowerCase();
-  if (!target) return false;
-  const attachments = await getItemMarkdownAttachmentsAsync(item);
-  for (const attachment of attachments) {
-    const matches =
-      mode === "filename"
-        ? getAttachmentFileName(attachment).toLowerCase() === target
-        : attachmentHasTag(attachment, getTemplateNoteTag(value));
-    if (!matches) continue;
-    let path: string | false | undefined;
-    try {
-      path = await attachment.getFilePathAsync?.();
-    } catch {
-      onUnreadable?.();
-      continue;
-    }
-    if (!path || typeof IOUtils === "undefined") {
-      onUnreadable?.();
-      continue;
-    }
-    if (await checkNonEmptyFile(path, onUnreadable)) return true;
-  }
-  return false;
 }

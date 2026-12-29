@@ -1015,14 +1015,12 @@ export function renderOutputCard(
             contentSource: "merged",
           });
           const hasMarkdownSkip = draft.skipRules.conditions.some(
-            (c) =>
-              c.type === "markdownExists" || c.type === "templateOutputExists",
+            (c) => c.type === "markdownExists",
           );
           if (!hasMarkdownSkip) {
             const wasEmpty = draft.skipRules.conditions.length === 0;
             draft.skipRules.conditions.push({
-              type: "templateOutputExists",
-              mode: "all",
+              type: "markdownExists",
               enabled: true,
             });
             if (wasEmpty) {

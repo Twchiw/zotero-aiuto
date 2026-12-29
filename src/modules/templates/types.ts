@@ -62,15 +62,13 @@ export type SkipCondition =
       type: "noteTitleMatch";
       /** 支持变量模板展开（如 "[总结] {{title}}"）或正则 */
       pattern: string;
-      matchMode: "template" | "contains" | "regex" | "templateId";
+      matchMode: "template" | "regex";
       enabled: boolean;
     }
   | {
       type: "hasNonEmptyTags";
       /** 忽略以指定前缀开头的系统标签（如 ["AI-"]） */
       ignorePrefixes?: string[];
-      mode?: "any" | "has" | "missing";
-      tag?: string;
       enabled: boolean;
     }
   | {
@@ -79,18 +77,6 @@ export type SkipCondition =
       collectionIds?: number[];
       /** 或位于指定基准父合集子树下时命中 */
       rootCollectionId?: number;
-      mode?: "selected" | "tree";
-      enabled: boolean;
-    }
-  | {
-      type: "markdownAttachment";
-      matchMode: "filename" | "template";
-      value: string;
-      enabled: boolean;
-    }
-  | {
-      type: "templateOutputExists";
-      mode: "all" | "any";
       enabled: boolean;
     }
   | {
@@ -292,15 +278,11 @@ export interface SkipEvaluationContext {
   collectionNodes: CollectionNode[];
   templateContext: TemplateContextSnapshot;
   markdownArtifactsExist?: boolean;
-  templateOutputsExist?: boolean[];
-  markdownAttachmentMatches?: Record<string, boolean>;
 }
 
 export interface SkipEvaluationResult {
   shouldSkip: boolean;
   matchedConditions: string[];
-  conditionResults?: { matched: boolean; label: string }[];
-  unreadableMarkdown?: boolean;
   reason?: string;
 }
 

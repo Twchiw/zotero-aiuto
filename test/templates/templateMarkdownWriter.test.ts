@@ -6,7 +6,6 @@ import {
   buildMarkdownTargetPath,
   buildUniqueIndexedFileName,
   checkTemplateMarkdownArtifactsExist,
-  checkMarkdownAttachmentCondition,
   hasTemplateMarkdownAttachmentsSync,
   mergeMarkdownContent,
   resolveMarkdownRelativePath,
@@ -574,72 +573,6 @@ describe("templateMarkdownWriter", function () {
       expect(
         await checkTemplateMarkdownArtifactsExist(tpl, item, ctx),
       ).to.equal(false);
-    });
-
-    it("checks explicit attachment criteria and reports inaccessible files", async function () {
-      const ctx = makeContext();
-      const item = {
-        id: 21,
-        getAttachments: () => attachments.map((a) => a.id),
-      } as unknown as Zotero.Item;
-      const action: WriteMarkdownAction = {
-        type: "writeMarkdown",
-        destination: "attachment",
-        fileNameTemplate: "report.md",
-        writeMode: "overwrite",
-        contentSource: "merged",
-      };
-      const template = { id: "tpl-md", finalActions: [action] };
-      await writeTemplateMarkdown({
-        item,
-        templateId: "tpl-md",
-        action,
-        context: ctx,
-        markdown: "text",
-      });
-      expect(
-        await checkMarkdownAttachmentCondition(item, "filename", "REPORT.md"),
-      ).to.equal(true);
-      expect(
-        await checkMarkdownAttachmentCondition(item, "template", "tpl-md"),
-      ).to.equal(true);
-      expect(
-        await checkMarkdownAttachmentCondition(item, "template", "other"),
-      ).to.equal(false);
-      attachments[0].tags = [];
-      expect(
-        await checkTemplateMarkdownArtifactsExist(template, item, ctx),
-      ).to.equal(true);
-      expect(
-        await checkTemplateMarkdownArtifactsExist(template, item, ctx, {
-          requireTemplateTag: true,
-        }),
-      ).to.equal(false);
-      attachments[0].tags = [{ tag: "AI-Template:tpl-md" }];
-      let unreadable = false;
-      attachments[0].getFilePathAsync = async () => {
-        throw new Error("unavailable");
-      };
-      expect(
-        await checkTemplateMarkdownArtifactsExist(template, item, ctx, {
-          onUnreadable: () => {
-            unreadable = true;
-          },
-        }),
-      ).to.equal(false);
-      expect(unreadable).to.equal(true);
-      unreadable = false;
-      expect(
-        await checkMarkdownAttachmentCondition(
-          item,
-          "filename",
-          "report.md",
-          () => {
-            unreadable = true;
-          },
-        ),
-      ).to.equal(false);
-      expect(unreadable).to.equal(true);
     });
 
     it("keeps multiple attachment actions distinct without overwriting and requires all to exist", async function () {

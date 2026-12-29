@@ -150,53 +150,6 @@ describe("library status column (Phase 4A)", function () {
     globals.addon = prevAddon;
   });
 
-  it("evaluates new output skip rules asynchronously for the status column", async function () {
-    const template = makeTemplate("status-output-test", "Summary", {
-      skipRules: {
-        enabled: true,
-        logic: "OR",
-        conditions: [
-          { type: "templateOutputExists", mode: "all", enabled: true },
-        ],
-      },
-    });
-    const originalSnapshot = TemplateStore.listTemplatesSnapshot;
-    TemplateStore.listTemplates = () => [template];
-    TemplateStore.listTemplatesSnapshot = () => [template];
-    const note = {
-      deleted: false,
-      isNote: () => true,
-      getNote: () => "<h1>Summary</h1><p>Body</p>",
-      getTags: () => [{ tag: "AI-Template:status-output-test" }],
-    };
-    (globals.Zotero as any).Items = {
-      get: () => note,
-      getAsync: async () => note,
-    };
-    const item = {
-      id: 991,
-      isRegularItem: () => true,
-      getNotes: () => [55],
-      getField: () => "",
-      getCreators: () => [],
-    } as unknown as Zotero.Item;
-    try {
-      registerLibraryStatusColumn();
-      const column = registeredCols.get(
-        getTemplateStatusColumnDataKey(template.id),
-      ) as any;
-      expect(JSON.parse(column.dataProvider(item)).status).not.to.equal(
-        "completed",
-      );
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(JSON.parse(column.dataProvider(item)).status).to.equal(
-        "completed",
-      );
-    } finally {
-      TemplateStore.listTemplatesSnapshot = originalSnapshot;
-    }
-  });
-
   it("matches tasks by their template ID", function () {
     expect(
       isTemplateTask(

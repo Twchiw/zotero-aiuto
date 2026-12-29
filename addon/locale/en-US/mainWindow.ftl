@@ -410,7 +410,7 @@ settings-templates-skip-markdown-desc = Skip when the target local Markdown file
 settings-templates-target-standard-field = Standard Field
 settings-templates-target-extra-key = Extra Key
 settings-templates-skip-ignore-prefixes = Ignore tags starting with these prefixes (comma-separated)
-settings-templates-skip-collections-hint = Matches any selected collection.
+settings-templates-skip-collections-hint = The parent collection above includes all its subcollections. The list below matches only the collections you select.
 settings-templates-no-root-limit = No root limit
 settings-templates-root-collection = Library Root
 settings-templates-no-collections = No collections found in library
@@ -1037,40 +1037,3 @@ settings-editor-library = Library data
 settings-editor-skip-off = Off
 settings-editor-skip-inactive = No active conditions
 settings-editor-skip-one = 1 active · { $type }
-
-settings-skip-output-label = This template’s outputs
-settings-skip-output-all = All exist
-settings-skip-output-any = Any exist
-settings-skip-output-help = Checks this template’s note and Markdown outputs
-settings-skip-note-exact = Title equals
-settings-skip-select-field = Select a standard field
-settings-skip-tag-any = Any tag exists
-settings-skip-tag-has = Has specified tag
-settings-skip-tag-missing = Does not have specified tag
-settings-skip-tag-placeholder = Enter a tag
-settings-skip-collection-selected = In any selected collection
-settings-skip-collection-tree = In a collection or its descendants
-settings-skip-preview = Check selected item
-settings-skip-preview-select = Select one regular item in Zotero
-settings-skip-preview-skipped = Rule check: skip conditions matched
-settings-skip-preview-run = Rule check: skip conditions did not match
-settings-skip-preview-error = Unable to check
-
-settings-skip-unreadable = The Markdown attachment could not be read; its content cannot be verified
-
-settings-skip-markdown-attachment = Markdown attachment
-settings-skip-markdown-filename = Filename equals
-settings-skip-markdown-template = Template identifier equals
-settings-skip-markdown-value = Filename or template identifier
-
-settings-skip-note-template = From a specific template
-settings-skip-preview-unknown = Rule check: unable to determine
-
-settings-skip-template-id = Template identifier
-settings-skip-output-note = Note
-settings-skip-output-markdown = Markdown
-settings-skip-output-attachment = Zotero attachment
-
-settings-skip-preview-scope = Forced runs and resuming incomplete chapter notes take precedence over skip conditions.
-
-settings-skip-explanation = When the selected conditions match, skip the entire template for this item.

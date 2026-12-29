@@ -11,18 +11,14 @@
  */
 
 import { getString } from "../../utils/locale";
-import { inspectZoteroAiutoNote, type NoteTag } from "../aiNoteClassifier";
-import { getTemplateIdentifiers } from "./types";
+import { type NoteTag } from "../aiNoteClassifier";
 import {
   listLibraryCollections,
   matchesTagPrefix,
   type CollectionNode,
 } from "../zoteroItemTaxonomy";
 import { readExtraKeyValue, readItemFieldValue } from "./itemFieldService";
-import {
-  checkTemplateMarkdownArtifactsExist,
-  checkMarkdownAttachmentCondition,
-} from "./templateMarkdownWriter";
+import { checkTemplateMarkdownArtifactsExist } from "./templateMarkdownWriter";
 import { renderTemplateString } from "./templateRenderer";
 import type {
   ProcessingTemplate,
@@ -137,17 +133,6 @@ function evaluateCondition(
         args: { pattern: rawPattern },
       });
 
-      if (condition.matchMode === "templateId") {
-        const id = rawPattern.toLowerCase();
-        return {
-          matched: context.notes.some((note) =>
-            inspectZoteroAiutoNote(note.tags, note.html).templateIds.some(
-              (value) => value.toLowerCase() === id,
-            ),
-          ),
-          label,
-        };
-      }
       if (condition.matchMode === "regex") {
         let regex: RegExp;
         try {
@@ -171,43 +156,21 @@ function evaluateCondition(
         const title = (note.title ?? extractNoteTitle(note.html))
           .trim()
           .toLowerCase();
-        return Boolean(
-          normalizedTarget &&
-          title &&
-          (condition.matchMode === "contains"
-            ? title.includes(normalizedTarget)
-            : title === normalizedTarget),
-        );
+        return Boolean(normalizedTarget && title && title === normalizedTarget);
       });
       return { matched, label };
     }
 
     case "hasNonEmptyTags": {
       const ignorePrefixes = condition.ignorePrefixes || [];
-      const target = String(condition.tag || "")
-        .trim()
-        .toLowerCase();
-      const exactMatch =
-        !!target &&
-        context.itemTags.some((tag) => tag.trim().toLowerCase() === target);
-      const hasEffectiveTag =
-        condition.mode === "has"
-          ? exactMatch
-          : condition.mode === "missing"
-            ? !!target && !exactMatch
-            : context.itemTags.some((tag) => {
-                const trimmed = String(tag ?? "").trim();
-                if (!trimmed) return false;
-                return !matchesTagPrefix(trimmed, ignorePrefixes);
-              });
+      const hasEffectiveTag = context.itemTags.some((tag) => {
+        const trimmed = String(tag ?? "").trim();
+        if (!trimmed) return false;
+        return !matchesTagPrefix(trimmed, ignorePrefixes);
+      });
       return {
         matched: hasEffectiveTag,
-        label:
-          condition.mode === "has"
-            ? `${getString("settings-skip-tag-has")}: ${condition.tag || ""}`
-            : condition.mode === "missing"
-              ? `${getString("settings-skip-tag-missing")}: ${condition.tag || ""}`
-              : `${getString("settings-skip-tag-any")}${ignorePrefixes.length ? ` (${ignorePrefixes.join(", ")})` : ""}`,
+        label: getString("template-skip-condition-tags"),
       };
     }
 
@@ -215,17 +178,12 @@ function evaluateCondition(
       const itemSet = new Set(context.collectionIds);
       let matched = false;
       if (
-        condition.mode !== "tree" &&
         Array.isArray(condition.collectionIds) &&
         condition.collectionIds.length > 0
       ) {
         matched = condition.collectionIds.some((id) => itemSet.has(id));
       }
-      if (
-        !matched &&
-        condition.mode !== "selected" &&
-        typeof condition.rootCollectionId === "number"
-      ) {
+      if (!matched && typeof condition.rootCollectionId === "number") {
         const subtreeIds = collectSubtreeCollectionIds(
           condition.rootCollectionId,
           context.collectionNodes,
@@ -235,28 +193,6 @@ function evaluateCondition(
       return {
         matched,
         label: getString("template-skip-condition-collections"),
-      };
-    }
-
-    case "markdownAttachment": {
-      const key = `${condition.matchMode}:${condition.value}`;
-      return {
-        matched: Boolean(context.markdownAttachmentMatches?.[key]),
-        label:
-          getString("settings-skip-markdown-attachment") +
-          ": " +
-          condition.value,
-      };
-    }
-    case "templateOutputExists": {
-      const outputs = context.templateOutputsExist || [];
-      return {
-        matched:
-          outputs.length > 0 &&
-          (condition.mode === "any"
-            ? outputs.some(Boolean)
-            : outputs.every(Boolean)),
-        label: getString("settings-skip-output-label"),
       };
     }
 
@@ -290,11 +226,9 @@ export function evaluateSkipRulesPure(
 
   const matchedConditions: string[] = [];
   let matchedCount = 0;
-  const conditionResults: { matched: boolean; label: string }[] = [];
 
   for (const condition of activeConditions) {
     const result = evaluateCondition(condition, context);
-    conditionResults.push(result);
     if (result.matched) {
       matchedCount++;
       if (result.label) {
@@ -309,7 +243,7 @@ export function evaluateSkipRulesPure(
       : matchedCount > 0;
 
   if (!shouldSkip) {
-    return { shouldSkip: false, matchedConditions, conditionResults };
+    return { shouldSkip: false, matchedConditions };
   }
 
   const joined = matchedConditions.join("; ");
@@ -323,7 +257,6 @@ export function evaluateSkipRulesPure(
   return {
     shouldSkip: true,
     matchedConditions,
-    conditionResults,
     reason,
   };
 }
@@ -363,9 +296,7 @@ export async function evaluateSkipRules(
     ? readItemFieldValue(item, "standardField", "extra")
     : "";
 
-  const needNotes = activeConditions.some(
-    (c) => c.type === "noteTitleMatch" || c.type === "templateOutputExists",
-  );
+  const needNotes = activeConditions.some((c) => c.type === "noteTitleMatch");
   const notes: SkipEvaluationNote[] = [];
   if (needNotes) {
     const noteIDs: number[] = item.getNotes?.() || [];
@@ -407,82 +338,11 @@ export async function evaluateSkipRules(
   const needMarkdown = activeConditions.some(
     (c) => c.type === "markdownExists",
   );
-  let unreadableMarkdown = false;
-  const onUnreadable = () => {
-    unreadableMarkdown = true;
-  };
   const markdownArtifactsExist = needMarkdown
-    ? await checkTemplateMarkdownArtifactsExist(
-        template,
-        item,
-        templateContext,
-        { onUnreadable },
-      )
+    ? await checkTemplateMarkdownArtifactsExist(template, item, templateContext)
     : undefined;
 
-  let templateOutputsExist: boolean[] | undefined;
-  if (activeConditions.some((c) => c.type === "templateOutputExists")) {
-    const identifiers = getTemplateIdentifiers(template).map((id) =>
-      id.toLowerCase(),
-    );
-    templateOutputsExist = [];
-    for (const action of template.finalActions || []) {
-      if (action.type === "writeNote") {
-        templateOutputsExist.push(
-          notes.some((note) => {
-            const info = inspectZoteroAiutoNote(note.tags, note.html);
-            return (
-              info.isComplete &&
-              (template.finalActions.filter(
-                (entry) => entry.type === "writeNote",
-              ).length <= 1 ||
-                (note.title || extractNoteTitle(note.html))
-                  .trim()
-                  .toLowerCase() ===
-                  renderTemplateString(action.titleTemplate, templateContext)
-                    .trim()
-                    .toLowerCase()) &&
-              info.templateIds.some((id) =>
-                identifiers.includes(id.toLowerCase()),
-              )
-            );
-          }),
-        );
-      } else if (action.type === "writeMarkdown") {
-        templateOutputsExist.push(
-          await checkTemplateMarkdownArtifactsExist(
-            { ...template, finalActions: [action] },
-            item,
-            templateContext,
-            {
-              onUnreadable,
-              requireTemplateTag: true,
-              allowTagFallback:
-                template.finalActions.filter(
-                  (entry) =>
-                    entry.type === "writeMarkdown" &&
-                    entry.destination === "attachment",
-                ).length <= 1,
-            },
-          ),
-        );
-      }
-    }
-  }
-
-  const markdownAttachmentMatches: Record<string, boolean> = {};
-  for (const condition of activeConditions) {
-    if (condition.type !== "markdownAttachment") continue;
-    const value = renderTemplateString(condition.value, templateContext);
-    markdownAttachmentMatches[`${condition.matchMode}:${condition.value}`] =
-      await checkMarkdownAttachmentCondition(
-        item,
-        condition.matchMode,
-        value,
-        onUnreadable,
-      );
-  }
-  const result = evaluateSkipRulesPure(template.skipRules, {
+  return evaluateSkipRulesPure(template.skipRules, {
     fields,
     extra,
     notes,
@@ -491,9 +351,5 @@ export async function evaluateSkipRules(
     collectionNodes,
     templateContext,
     ...(markdownArtifactsExist !== undefined ? { markdownArtifactsExist } : {}),
-    ...(templateOutputsExist ? { templateOutputsExist } : {}),
-    markdownAttachmentMatches,
   });
-  if (unreadableMarkdown) result.unreadableMarkdown = true;
-  return result;
 }

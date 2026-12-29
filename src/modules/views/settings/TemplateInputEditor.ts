@@ -1,5 +1,3 @@
-import { evaluateSkipRules } from "../../templates/skipRuleEngine";
-import { buildTemplateContextSnapshot } from "../../templates/templateContext";
 import { createIcon } from "../ui/icons";
 import { listStandardFieldOptions } from "../../templates/itemFieldService";
 import { getString } from "../../../utils/locale";
@@ -37,8 +35,6 @@ export function skipTypeLabel(cond: SkipCondition) {
     hasNonEmptyTags: getString("settings-templates-skip-type-tags"),
     inTargetCollections: getString("settings-templates-skip-type-collections"),
     markdownExists: getString("settings-templates-skip-type-markdown"),
-    templateOutputExists: getString("settings-skip-output-label"),
-    markdownAttachment: getString("settings-skip-markdown-attachment"),
   }[cond.type];
 }
 export class TemplateInputState {
@@ -418,12 +414,6 @@ export function renderInputCard(
       editor.textContent = "";
       syncHeader();
       if (editor.hidden) return;
-      editor.appendChild(
-        createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-skip-explanation",
-          textContent: getString("settings-skip-explanation"),
-        }),
-      );
       rules.conditions.forEach((cond, idx) =>
         editor.appendChild(
           renderSkipConditionRow(
@@ -435,76 +425,6 @@ export function renderInputCard(
           ),
         ),
       );
-      const previewResult = createHtmlElement(doc, "div", {
-        className: "ai-tpl-v2-skip-preview-result",
-        attributes: { role: "status" },
-      });
-      editor.appendChild(
-        createButton({
-          doc,
-          id: "setting-skip-preview",
-          label: getString("settings-skip-preview"),
-          variant: "secondary",
-          size: "sm",
-          onClick: () => {
-            void (async () => {
-              try {
-                const selected =
-                  Zotero.getActiveZoteroPane()?.getSelectedItems() || [];
-                const item = selected.length === 1 ? selected[0] : undefined;
-                if (!item || !item.isRegularItem()) {
-                  previewResult.textContent = getString(
-                    "settings-skip-preview-select",
-                  );
-                  return;
-                }
-                const inputsOverride = {
-                  ...draft.inputs,
-                  metadataAndAbstract: false,
-                  itemFields: [],
-                  extraKeys: [],
-                  existingNotes: undefined,
-                  itemTags: false,
-                  libraryAllTags: false,
-                  libraryAllCollections: false,
-                  attachmentFulltext: false,
-                };
-                const context = await buildTemplateContextSnapshot(
-                  draft,
-                  item,
-                  { inputsOverride },
-                );
-                const result = await evaluateSkipRules(draft, item, context);
-                const active = draft.skipRules.conditions.filter(
-                  (condition) => condition.enabled,
-                );
-                previewResult.textContent =
-                  (result.shouldSkip
-                    ? getString("settings-skip-preview-skipped")
-                    : result.unreadableMarkdown
-                      ? getString("settings-skip-preview-unknown")
-                      : getString("settings-skip-preview-run")) +
-                  "\n" +
-                  (result.conditionResults || [])
-                    .map(
-                      (entry, index) =>
-                        `${entry.matched ? "✓" : "✗"} ${skipTypeLabel(active[index])}: ${entry.label}`,
-                    )
-                    .join("\n") +
-                  (result.unreadableMarkdown
-                    ? "\n" + getString("settings-skip-unreadable")
-                    : "") +
-                  "\n" +
-                  getString("settings-skip-preview-scope");
-                previewResult.style.whiteSpace = "pre-line";
-              } catch (error) {
-                previewResult.textContent = `${getString("settings-skip-preview-error")}: ${String(error)}`;
-              }
-            })();
-          },
-        }),
-      );
-      editor.appendChild(previewResult);
       ctx.validateAndDisplayErrors(draft);
     };
     const summaryBtn = createHtmlElement(doc, "button", {
@@ -546,15 +466,6 @@ export function renderInputCard(
           addBtn,
           [
             {
-              label: getString("settings-skip-output-label"),
-              onClick: () =>
-                addCondition({
-                  type: "templateOutputExists",
-                  mode: "all",
-                  enabled: true,
-                }),
-            },
-            {
               label: getString("settings-templates-skip-type-note"),
               onClick: () =>
                 addCondition({
@@ -593,12 +504,10 @@ export function renderInputCard(
                 }),
             },
             {
-              label: getString("settings-skip-markdown-attachment"),
+              label: getString("settings-templates-skip-type-markdown"),
               onClick: () =>
                 addCondition({
-                  type: "markdownAttachment",
-                  matchMode: "filename",
-                  value: "",
+                  type: "markdownExists",
                   enabled: true,
                 }),
             },
@@ -680,27 +589,18 @@ export function renderInputCard(
         createSelect(
           `skip-note-mode-${idx}`,
           [
-            { value: "template", label: getString("settings-skip-note-exact") },
             {
-              value: "contains",
+              value: "template",
               label: getString("settings-templates-v2-notes-match-contains"),
             },
             {
               value: "regex",
               label: getString("settings-templates-v2-notes-match-regex"),
             },
-            {
-              value: "templateId",
-              label: getString("settings-skip-note-template"),
-            },
           ],
           cond.matchMode,
           (val) => {
-            cond.matchMode =
-              val === "regex" || val === "contains" || val === "templateId"
-                ? val
-                : "template";
-            onListChanged();
+            cond.matchMode = val === "regex" ? "regex" : "template";
             ctx.saveImmediately();
           },
           doc,
@@ -710,9 +610,7 @@ export function renderInputCard(
         `skip-note-pat-${idx}`,
         "text",
         cond.pattern,
-        cond.matchMode === "templateId"
-          ? getString("settings-skip-template-id")
-          : getString("settings-templates-input-existing-pattern-placeholder"),
+        getString("settings-templates-input-existing-pattern-placeholder"),
         doc,
       );
       patInput.addEventListener("input", () => {
@@ -737,95 +635,42 @@ export function renderInputCard(
           cond.targetType,
           (val) => {
             cond.targetType = val === "extraKey" ? "extraKey" : "standardField";
-            onListChanged();
             ctx.saveImmediately();
           },
           doc,
         ),
       );
-      const nameInput =
-        cond.targetType === "standardField"
-          ? createSelect(
-              `skip-field-name-${idx}`,
-              [
-                { value: "", label: getString("settings-skip-select-field") },
-                ...listStandardFieldOptions().map((field) => ({
-                  value: field.name,
-                  label: field.label,
-                })),
-              ],
-              cond.fieldName,
-              (value) => {
-                cond.fieldName = value;
-                ctx.saveImmediately();
-              },
-              doc,
-            )
-          : createInput(
-              `skip-field-name-${idx}`,
-              "text",
-              cond.fieldName,
-              "Rating",
-              doc,
-            );
-      if (cond.targetType === "extraKey") {
-        nameInput.addEventListener("input", () => {
-          cond.fieldName = (nameInput as HTMLInputElement).value;
-          ctx.scheduleDebouncedSave();
-        });
-      }
+      const nameInput = createInput(
+        `skip-field-name-${idx}`,
+        "text",
+        cond.fieldName,
+        "abstractNote / Rating",
+        doc,
+      );
+      nameInput.addEventListener("input", () => {
+        cond.fieldName = nameInput.value;
+        ctx.scheduleDebouncedSave();
+      });
       fieldsWrap.appendChild(nameInput);
     } else if (cond.type === "hasNonEmptyTags") {
-      fieldsWrap.appendChild(
-        createSelect(
-          `skip-tag-mode-${idx}`,
-          [
-            { value: "any", label: getString("settings-skip-tag-any") },
-            { value: "has", label: getString("settings-skip-tag-has") },
-            { value: "missing", label: getString("settings-skip-tag-missing") },
-          ],
-          cond.mode || "any",
-          (value) => {
-            cond.mode = value === "has" || value === "missing" ? value : "any";
-            onListChanged();
-            ctx.saveImmediately();
-          },
-          doc,
-        ),
+      const prefixInput = createInput(
+        `skip-tag-prefixes-${idx}`,
+        "text",
+        (cond.ignorePrefixes || []).join(", "),
+        getString("settings-templates-prefix-placeholder"),
+        doc,
       );
-      if (cond.mode === "has" || cond.mode === "missing") {
-        const tagInput = createInput(
-          `skip-tag-name-${idx}`,
-          "text",
-          cond.tag || "",
-          getString("settings-skip-tag-placeholder"),
-          doc,
-        );
-        tagInput.addEventListener("input", () => {
-          cond.tag = tagInput.value;
-          ctx.scheduleDebouncedSave();
-        });
-        fieldsWrap.appendChild(tagInput);
-      } else {
-        const prefixInput = createInput(
-          `skip-tag-prefixes-${idx}`,
-          "text",
-          (cond.ignorePrefixes || []).join(", "),
-          getString("settings-templates-prefix-placeholder"),
-          doc,
-        );
-        prefixInput.addEventListener("input", () => {
-          cond.ignorePrefixes = parseCommaList(prefixInput.value);
-          ctx.scheduleDebouncedSave();
-        });
-        fieldsWrap.append(
-          createHtmlElement(doc, "span", {
-            className: "ai-tpl-v2-subrow__label",
-            textContent: getString("settings-templates-prefix-label"),
-          }),
-          prefixInput,
-        );
-      }
+      prefixInput.addEventListener("input", () => {
+        cond.ignorePrefixes = parseCommaList(prefixInput.value);
+        ctx.scheduleDebouncedSave();
+      });
+      fieldsWrap.append(
+        createHtmlElement(doc, "span", {
+          className: "ai-tpl-v2-subrow__label",
+          textContent: getString("settings-templates-prefix-label"),
+        }),
+        prefixInput,
+      );
     } else if (cond.type === "inTargetCollections") {
       const rootOptions = [
         { value: "", label: getString("settings-templates-no-root-limit") },
@@ -836,114 +681,17 @@ export function renderInputCard(
       ];
       fieldsWrap.appendChild(
         createSelect(
-          `skip-col-mode-${idx}`,
-          [
-            {
-              value: "selected",
-              label: getString("settings-skip-collection-selected"),
-            },
-            {
-              value: "tree",
-              label: getString("settings-skip-collection-tree"),
-            },
-          ],
-          cond.mode || (cond.rootCollectionId ? "tree" : "selected"),
-          (value) => {
-            cond.mode = value === "tree" ? "tree" : "selected";
-            if (value === "tree") {
-              cond.rootCollectionId = ctx.collectionNodes[0]?.id;
-              cond.collectionIds = [];
-            } else {
-              cond.rootCollectionId = undefined;
-              cond.collectionIds = [];
-            }
-            onListChanged();
+          `skip-col-root-${idx}`,
+          rootOptions,
+          cond.rootCollectionId ? String(cond.rootCollectionId) : "",
+          (val) => {
+            const num = parseInt(val, 10);
+            cond.rootCollectionId =
+              Number.isInteger(num) && num > 0 ? num : undefined;
             ctx.saveImmediately();
           },
           doc,
         ),
-      );
-      if (cond.mode === "tree" || (!cond.mode && cond.rootCollectionId))
-        fieldsWrap.appendChild(
-          createSelect(
-            `skip-col-root-${idx}`,
-            rootOptions,
-            cond.rootCollectionId ? String(cond.rootCollectionId) : "",
-            (val) => {
-              const num = parseInt(val, 10);
-              cond.rootCollectionId =
-                Number.isInteger(num) && num > 0 ? num : undefined;
-              ctx.saveImmediately();
-            },
-            doc,
-          ),
-        );
-    } else if (cond.type === "markdownAttachment") {
-      fieldsWrap.appendChild(
-        createSelect(
-          `skip-markdown-mode-${idx}`,
-          [
-            {
-              value: "filename",
-              label: getString("settings-skip-markdown-filename"),
-            },
-            {
-              value: "template",
-              label: getString("settings-skip-markdown-template"),
-            },
-          ],
-          cond.matchMode,
-          (value) => {
-            cond.matchMode = value === "template" ? "template" : "filename";
-            ctx.saveImmediately();
-          },
-          doc,
-        ),
-      );
-      const input = createInput(
-        `skip-markdown-value-${idx}`,
-        "text",
-        cond.value,
-        getString("settings-skip-markdown-value"),
-        doc,
-      );
-      input.addEventListener("input", () => {
-        cond.value = input.value;
-        ctx.scheduleDebouncedSave();
-      });
-      fieldsWrap.appendChild(input);
-    } else if (cond.type === "templateOutputExists") {
-      fieldsWrap.appendChild(
-        createSelect(
-          `skip-output-mode-${idx}`,
-          [
-            { value: "all", label: getString("settings-skip-output-all") },
-            { value: "any", label: getString("settings-skip-output-any") },
-          ],
-          cond.mode,
-          (value) => {
-            cond.mode = value === "any" ? "any" : "all";
-            ctx.saveImmediately();
-          },
-          doc,
-        ),
-      );
-      const outputs = draft.finalActions
-        .filter(
-          (action) =>
-            action.type === "writeNote" || action.type === "writeMarkdown",
-        )
-        .map((action) =>
-          action.type === "writeNote"
-            ? `${getString("settings-skip-output-note")}: ${action.titleTemplate}`
-            : `${getString("settings-skip-output-markdown")}: ${action.destination === "localFolder" ? action.folderPath + "/" : getString("settings-skip-output-attachment")} ${action.fileNameTemplate}`,
-        );
-      fieldsWrap.appendChild(
-        createHtmlElement(doc, "span", {
-          textContent: outputs.length
-            ? outputs.join(" · ")
-            : getString("settings-skip-output-help"),
-        }),
       );
     } else if (cond.type === "markdownExists") {
       fieldsWrap.appendChild(
@@ -975,11 +723,7 @@ export function renderInputCard(
       }),
     );
 
-    if (
-      cond.type === "inTargetCollections" &&
-      cond.mode !== "tree" &&
-      !cond.rootCollectionId
-    ) {
+    if (cond.type === "inTargetCollections") {
       item.appendChild(
         createHtmlElement(doc, "div", {
           className: "ai-tpl-v2-skip-collections-hint",
