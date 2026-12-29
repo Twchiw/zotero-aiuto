@@ -17,6 +17,7 @@ import { TaskQueueManager, TaskStatus, type TaskItem } from "./taskQueue";
 import { readItemFieldValue } from "./templates/itemFieldService";
 import {
   evaluateSkipRulesPure,
+  evaluateSkipRules,
   extractNoteTitle,
 } from "./templates/skipRuleEngine";
 import { readItemCitationKey } from "./templates/templateContext";
@@ -140,6 +141,33 @@ function scheduleMarkdownArtifactCheck(
     })
     .catch(() => {
       // ignore async check errors
+    })
+    .finally(() => {
+      inFlightMarkdownChecks.delete(cacheKey);
+    });
+}
+
+function scheduleSkipRuleCheck(
+  cacheKey: string,
+  itemId: number,
+  template: ProcessingTemplate,
+  item: Zotero.Item,
+  templateContext: TemplateContextSnapshot,
+): void {
+  if (inFlightMarkdownChecks.has(cacheKey)) return;
+  inFlightMarkdownChecks.add(cacheKey);
+  void evaluateSkipRules(template, item, templateContext)
+    .then((result) => {
+      const previous = templateArtifactCache.get(cacheKey);
+      const shouldSkip =
+        !hasIncompleteTemplateSlot(loadNotesSync(item), template) &&
+        result.shouldSkip;
+      templateArtifactCache.set(cacheKey, shouldSkip);
+      templateArtifactCacheTimestamps.set(cacheKey, Date.now());
+      if (previous !== shouldSkip) scheduleItemRefresh(itemId);
+    })
+    .catch(() => {
+      templateArtifactCacheTimestamps.set(cacheKey, Date.now());
     })
     .finally(() => {
       inFlightMarkdownChecks.delete(cacheKey);
@@ -941,15 +969,52 @@ function loadNotesSync(item: Zotero.Item): SkipEvaluationNote[] {
   return notes;
 }
 
+function hasIncompleteTemplateSlot(
+  notes: SkipEvaluationNote[],
+  template: ProcessingTemplate,
+): boolean {
+  const templateTags = getArtifactTags(template.id);
+  return notes.some((note) => {
+    const tagMatched = templateTags.some((tag) => hasNoteTag(note.tags, tag));
+    return (
+      tagMatched &&
+      ((hasDeepReadV2Slots(note.html) && hasRunnableDeepReadSlots(note.html)) ||
+        hasIncompleteDeepReadContent(note.html))
+    );
+  });
+}
+
 function hasTemplateArtifactSync(
   item: Zotero.Item,
   itemId: number,
   template: ProcessingTemplate,
 ): boolean {
   const cacheKey = getCacheKey(itemId, template.id);
+  const needsAsyncRules = Boolean(
+    template.skipRules?.enabled &&
+    template.skipRules.conditions.some(
+      (condition) =>
+        condition.enabled &&
+        (condition.type === "templateOutputExists" ||
+          condition.type === "markdownAttachment"),
+    ),
+  );
   const cached = templateArtifactCache.get(cacheKey);
   if (cached !== undefined) {
-    if (
+    if (needsAsyncRules) {
+      if (hasIncompleteTemplateSlot(loadNotesSync(item), template))
+        return false;
+      const lastChecked = templateArtifactCacheTimestamps.get(cacheKey) || 0;
+      if (Date.now() - lastChecked > MARKDOWN_CACHE_REVALIDATE_MS) {
+        scheduleSkipRuleCheck(
+          cacheKey,
+          itemId,
+          template,
+          item,
+          buildSyncTemplateContext(item, template),
+        );
+      }
+    } else if (
       templateHasWriteMarkdownAction(template) &&
       !hasOnlyAttachmentWriteMarkdownActions(template)
     ) {
@@ -973,16 +1038,17 @@ function hasTemplateArtifactSync(
   const templateContext = buildSyncTemplateContext(item, template);
 
   // 若该模板存在未完成 zab:slot 骨架笔记，则视为未完成（优先断点续跑）
-  const hasIncompleteSlotNote = notes.some((note) => {
-    const tagMatched = templateTags.some((tag) => hasNoteTag(note.tags, tag));
-    if (!tagMatched) return false;
-    return (
-      (hasDeepReadV2Slots(note.html) && hasRunnableDeepReadSlots(note.html)) ||
-      hasIncompleteDeepReadContent(note.html)
-    );
-  });
+  const hasIncompleteSlotNote = hasIncompleteTemplateSlot(notes, template);
   if (hasIncompleteSlotNote) {
     templateArtifactCache.set(cacheKey, false);
+    return false;
+  }
+
+  // 异步条件使用与执行入口相同的完整规则判断，避免同步缓存误判。
+  if (needsAsyncRules) {
+    templateArtifactCache.set(cacheKey, false);
+    templateArtifactCacheTimestamps.set(cacheKey, Date.now());
+    scheduleSkipRuleCheck(cacheKey, itemId, template, item, templateContext);
     return false;
   }
 
