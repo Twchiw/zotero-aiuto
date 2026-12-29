@@ -74,6 +74,13 @@ function createDomFixture() {
         child.parentNode = null;
         return child;
       },
+      replaceChildren(...nodes) {
+        while (children.length) element.removeChild(children[0]);
+        element.append(...nodes);
+      },
+      removeAttribute(name) {
+        attrs.delete(name);
+      },
       append(...nodes) {
         for (const node of nodes) {
           if (node) element.appendChild(node);
@@ -100,6 +107,7 @@ function createDomFixture() {
         };
       },
       focus() {},
+      select() {},
       setSelectionRange(start, end) {
         element.selectionStart = start;
         element.selectionEnd = end;
@@ -578,6 +586,9 @@ function loadPageModule(options = {}) {
             },
             saveTemplate: (t) => {
               const copy = clone(t);
+              if (copy.identifier !== undefined) {
+                copy.identifier = copy.identifier.trim();
+              }
               savedTemplates.push(copy);
               const idx = templatesStore.findIndex((x) => x.id === copy.id);
               if (idx >= 0) templatesStore[idx] = copy;
@@ -687,6 +698,9 @@ function loadPageModule(options = {}) {
   );
   return {
     TemplatesSettingsPage,
+    createUnifiedWindowScaffold: loadTs(
+      "../src/modules/views/layout/windowScaffold.ts",
+    ).createUnifiedWindowScaffold,
     document,
     body,
     prefs,
@@ -977,19 +991,22 @@ test("Template-level inheritance overrides persist correctly to TemplateStore", 
   );
 });
 
-test("Template identifier validates before autosaving", () => {
+test("Template identifier edits in place, validates, saves once and cancels", () => {
   const { TemplatesSettingsPage, document, body, savedTemplates } =
     loadPageModule();
   const container = document.createElement("div");
   body.appendChild(container);
   const page = new TemplatesSettingsPage(container);
   page.render();
+  const button = container.querySelector(".ai-tpl-v2-identifier");
   const input = container.querySelector("#setting-tpl-identifier");
-  assert.equal(input.value, "builtin-summary");
+  assert.equal(button.textContent, "# builtin-summary");
+  assert.equal(button.getAttribute("title"), "AI-Template:builtin-summary");
+  assert.equal(input.hidden, true);
   for (const value of ["", "bad value", "builtin-deep-read"]) {
+    button.click();
     input.value = value;
-    input.dispatchEvent(new Event("input"));
-    page.flushPendingSave();
+    input.dispatchEvent(new Event("blur"));
     assert.equal(savedTemplates.length, 0);
     assert.equal(
       container.querySelectorAll(".ai-tpl-v2-header .ai-tpl-v2-inline-error")[1]
@@ -997,11 +1014,151 @@ test("Template identifier validates before autosaving", () => {
       false,
     );
   }
-  input.value = "report_reverse";
-  input.dispatchEvent(new Event("input"));
-  page.flushPendingSave();
+  button.click();
+  input.value = " report_reverse ";
+  const enter = new Event("keydown", { cancelable: true });
+  Object.defineProperty(enter, "key", { value: "Enter" });
+  input.dispatchEvent(enter);
+  input.dispatchEvent(new Event("blur"));
+  assert.equal(savedTemplates.length, 1);
   assert.equal(savedTemplates[0].identifier, "report_reverse");
+  assert.equal(button.textContent, "# report_reverse");
+  assert.equal(button.getAttribute("title"), "AI-Template:report_reverse");
+  button.click();
+  input.value = "discarded";
+  const escape = new Event("keydown", { cancelable: true });
+  Object.defineProperty(escape, "key", { value: "Escape" });
+  input.dispatchEvent(escape);
+  input.dispatchEvent(new Event("blur"));
+  assert.equal(savedTemplates.length, 1);
+  assert.equal(button.textContent, "# report_reverse");
+  button.click();
+  input.value = "before-switch";
+  page.selectTemplate("builtin-deep-read");
+  input.dispatchEvent(new Event("blur"));
+  assert.equal(savedTemplates.length, 2);
+  assert.equal(savedTemplates[1].identifier, "before-switch");
+  assert.equal(savedTemplates[1].id, "builtin-summary");
 });
+
+test("IME composition keys leave identifier editing active", () => {
+  const { TemplatesSettingsPage, document, body, savedTemplates } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  new TemplatesSettingsPage(container).render();
+  const button = container.querySelector(".ai-tpl-v2-identifier");
+  const input = container.querySelector("#setting-tpl-identifier");
+  button.click();
+  input.value = "composed";
+  for (const key of ["Enter", "Escape"]) {
+    const event = new Event("keydown", { cancelable: true });
+    Object.defineProperties(event, {
+      key: { value: key },
+      isComposing: { value: true },
+    });
+    input.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, false);
+    assert.equal(input.hidden, false);
+    assert.equal(savedTemplates.length, 0);
+  }
+  input.dispatchEvent(new Event("blur"));
+  assert.equal(savedTemplates[0].identifier, "composed");
+});
+
+for (const rename of [false, true]) {
+  for (const hold of [false, true]) {
+    test(`identifier blur preserves ${hold ? "held" : "quick"} sidebar click${rename ? " with rename" : ""}`, async () => {
+      const {
+        TemplatesSettingsPage,
+        createUnifiedWindowScaffold,
+        document,
+        body,
+        savedTemplates,
+        templatesStore,
+      } = loadPageModule();
+      const host = document.createElement("div");
+      const container = document.createElement("div");
+      body.append(host, container);
+      const page = new TemplatesSettingsPage(container);
+      page.render();
+      const sections = () => [
+        {
+          id: "templates",
+          label: "Templates",
+          items: templatesStore.map((t) => ({
+            id: `template:${t.id}`,
+            label: t.name,
+            statusDot: t.enabled ? "enabled" : "disabled",
+            indented: true,
+          })),
+        },
+      ];
+      let selections = 0;
+      const scaffold = createUnifiedWindowScaffold(host, sections(), (id) => {
+        selections++;
+        page.selectTemplate(id.slice("template:".length));
+      });
+      document.addEventListener("zotero-aiuto:templates-changed", (event) => {
+        const update = event.detail.sidebarItemUpdate;
+        if (
+          update &&
+          scaffold.updateItem(
+            `template:${update.id}`,
+            update.label,
+            update.enabled ? "enabled" : "disabled",
+          )
+        )
+          return;
+        scaffold.updateSections(
+          sections(),
+          event.detail.activeTemplateId
+            ? `template:${event.detail.activeTemplateId}`
+            : undefined,
+        );
+      });
+      if (rename) {
+        const title = container.querySelector("#setting-tpl-name");
+        title.value = "Renamed summary";
+        title.dispatchEvent(new Event("input"));
+      }
+      container.querySelector(".ai-tpl-v2-identifier").click();
+      const input = container.querySelector("#setting-tpl-identifier");
+      input.value = "summary_new";
+      const target = scaffold.sidebar.querySelector(
+        '[data-route="template:builtin-deep-read"]',
+      );
+      target.dispatchEvent(new Event("mousedown"));
+      input.dispatchEvent(new Event("blur"));
+      if (hold) await new Promise((resolve) => setTimeout(resolve, 10));
+      target.dispatchEvent(new Event("mouseup"));
+      if (scaffold.sidebar.contains(target)) target.click();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(selections, 1);
+      assert.equal(
+        container.querySelector(".ai-tpl-v2-identifier").textContent,
+        "# builtin-deep-read",
+      );
+      assert.equal(savedTemplates.length, 1);
+      assert.equal(savedTemplates[0].id, "builtin-summary");
+      assert.equal(savedTemplates[0].identifier, "summary_new");
+      assert.equal(
+        savedTemplates[0].name,
+        rename ? "Renamed summary" : "AI 总结",
+      );
+      assert.equal(
+        scaffold.sidebar
+          .querySelector('[data-route="template:builtin-summary"]')
+          .querySelector(".ai-sidebar__item-label").textContent,
+        rename ? "Renamed summary" : "AI 总结",
+      );
+      assert.equal(
+        templatesStore.find((t) => t.id === "builtin-deep-read").identifier,
+        undefined,
+      );
+    });
+  }
+}
 
 test("Invalid regex prevents saving corrupted data and displays inline error", () => {
   const { TemplatesSettingsPage, document, body, savedTemplates } =

@@ -138,6 +138,8 @@ export class TemplatesSettingsPage {
   private stepsBadgeEl: HTMLElement | null = null;
   private nameErrorEl: HTMLElement | null = null;
   private identifierErrorEl: HTMLElement | null = null;
+  private finishIdentifierEdit: (() => void) | null = null;
+  private updateSidebarItemOnly = false;
   private autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingPersist = false;
   private hasValidationError = false;
@@ -173,6 +175,7 @@ export class TemplatesSettingsPage {
   }
 
   public flushPendingSave(): void {
+    this.finishIdentifierEdit?.();
     this.closeActiveFloatingPanel();
     if (this.autoSaveTimer) {
       clearTimeout(this.autoSaveTimer);
@@ -221,6 +224,7 @@ export class TemplatesSettingsPage {
   }
 
   private loadTemplateState(template: ProcessingTemplate | null): void {
+    this.finishIdentifierEdit = null;
     this.draft = template ? cloneProcessingTemplate(template) : null;
     this.selectedTemplateId = template ? template.id : null;
     this.lastSavedName = template?.name || "";
@@ -260,14 +264,17 @@ export class TemplatesSettingsPage {
     this.analysis.stepVarsRefreshers.clear();
   }
 
-  private dispatchTemplatesChanged(activeTemplateId?: string): void {
+  private dispatchTemplatesChanged(
+    activeTemplateId?: string,
+    sidebarItemUpdate?: { id: string; label: string; enabled: boolean },
+  ): void {
     try {
       const view = this.doc.defaultView as (Window & typeof globalThis) | null;
       const EventCtor = view?.CustomEvent || CustomEvent;
       if (typeof EventCtor !== "function") return;
       const event = new EventCtor(TEMPLATES_CHANGED_EVENT, {
         bubbles: true,
-        detail: { activeTemplateId },
+        detail: { activeTemplateId, sidebarItemUpdate },
       });
       this.doc.dispatchEvent?.(event);
     } catch {
@@ -488,7 +495,15 @@ export class TemplatesSettingsPage {
         // Ignore in headless environments
       }
       void notifyTemplateMenusChanged();
-      this.dispatchTemplatesChanged(saved.id);
+      if (this.updateSidebarItemOnly) {
+        this.dispatchTemplatesChanged(undefined, {
+          id: saved.id,
+          label: saved.name,
+          enabled: saved.enabled,
+        });
+      } else {
+        this.dispatchTemplatesChanged(saved.id);
+      }
       this.saveIndicator?.showSaved();
       return true;
     } catch (error: unknown) {
@@ -721,8 +736,13 @@ export class TemplatesSettingsPage {
       },
     });
     titleInput.value = draft.name;
+    const resizeTitle = () => {
+      titleInput.size = Math.max(1, draft.name.length + 1);
+    };
+    resizeTitle();
     titleInput.addEventListener("input", () => {
       draft.name = titleInput.value;
+      resizeTitle();
       this.scheduleDebouncedSave();
     });
     titleInput.addEventListener("blur", () => {
@@ -732,6 +752,7 @@ export class TemplatesSettingsPage {
           getString("settings-templates-default-new-name");
         draft.name = fallback;
         titleInput.value = fallback;
+        resizeTitle();
         this.setInlineError(this.nameErrorEl, null);
       }
       this.flushPendingSave();
@@ -827,35 +848,82 @@ export class TemplatesSettingsPage {
       this.scheduleDebouncedSave();
     });
 
-    const identifierLabel = createHtmlElement(this.doc, "label", {
-      textContent: getString("settings-templates-identifier-label"),
-      attributes: { for: "setting-tpl-identifier" },
+    const identifierButton = createHtmlElement(this.doc, "button", {
+      className: "ai-tpl-v2-identifier",
+      attributes: {
+        type: "button",
+        "aria-label": getString("settings-templates-identifier-edit"),
+      },
     });
-    const identifierInput = createInput(
-      "tpl-identifier",
-      "text",
-      draft.identifier ?? draft.id,
-      "",
-      this.doc,
-    );
-    identifierInput.addEventListener("input", () => {
-      draft.identifier = identifierInput.value;
-      this.scheduleDebouncedSave();
+    const identifierInput = createHtmlElement(this.doc, "input", {
+      id: "setting-tpl-identifier",
+      className: "ai-tpl-v2-identifier ai-tpl-v2-identifier--input",
+      attributes: {
+        type: "text",
+        "aria-label": getString("settings-templates-identifier-label"),
+      },
     });
-    identifierInput.addEventListener("blur", () => this.flushPendingSave());
+    identifierInput.hidden = true;
+    const updateIdentifierLabel = () => {
+      const identifier = draft.identifier ?? draft.id;
+      identifierButton.textContent = `# ${identifier}`;
+      identifierButton.setAttribute("title", `AI-Template:${identifier}`);
+    };
+    updateIdentifierLabel();
+    left.append(identifierButton, identifierInput);
+
+    let editing = false;
+    let originalIdentifier = "";
+    const endEdit = (cancel = false) => {
+      if (!editing || this.draft !== draft) return;
+      editing = false;
+      this.finishIdentifierEdit = null;
+      if (cancel) {
+        draft.identifier = originalIdentifier;
+        this.validateAndDisplayErrors(draft);
+      } else if (identifierInput.value !== originalIdentifier) {
+        draft.identifier = identifierInput.value;
+        this.pendingPersist = true;
+      }
+      identifierInput.hidden = true;
+      identifierButton.hidden = false;
+      if (!cancel) {
+        this.updateSidebarItemOnly = true;
+        try {
+          this.flushPendingSave();
+        } finally {
+          this.updateSidebarItemOnly = false;
+        }
+      }
+      updateIdentifierLabel();
+    };
+    identifierButton.addEventListener("click", () => {
+      originalIdentifier = draft.identifier ?? draft.id;
+      identifierInput.value = originalIdentifier;
+      identifierInput.size = Math.max(3, originalIdentifier.length + 2);
+      editing = true;
+      this.finishIdentifierEdit = () => endEdit();
+      identifierButton.hidden = true;
+      identifierInput.hidden = false;
+      identifierInput.focus();
+      identifierInput.select();
+    });
+    identifierInput.addEventListener("blur", () => endEdit());
+    identifierInput.addEventListener("keydown", (event) => {
+      const { key, isComposing } = event as KeyboardEvent;
+      if (isComposing) return;
+      if (key === "Enter" || key === "Escape") {
+        event.preventDefault();
+        endEdit(key === "Escape");
+        identifierButton.focus();
+      }
+    });
     this.identifierErrorEl = createHtmlElement(this.doc, "div", {
       className: "ai-tpl-v2-inline-error",
       attributes: { role: "alert" },
     });
     this.identifierErrorEl.hidden = true;
-    header.append(
-      topRow,
-      this.nameErrorEl,
-      descInput,
-      identifierLabel,
-      identifierInput,
-      this.identifierErrorEl,
-    );
+    header.append(topRow, this.nameErrorEl, descInput, this.identifierErrorEl);
     return header;
   }
 

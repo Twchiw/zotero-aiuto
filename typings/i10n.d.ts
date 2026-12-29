@@ -668,6 +668,7 @@ export type FluentMessageId =
   | 'settings-templates-export-single'
   | 'settings-templates-export-single-title'
   | 'settings-templates-identifier-duplicate'
+  | 'settings-templates-identifier-edit'
   | 'settings-templates-identifier-empty'
   | 'settings-templates-identifier-format'
   | 'settings-templates-identifier-label'

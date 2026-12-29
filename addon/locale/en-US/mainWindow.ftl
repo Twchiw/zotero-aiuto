@@ -1061,6 +1061,7 @@ settings-about-links-label = Project links
 settings-about-project = Project
 settings-about-license = Open Source License
 
+settings-templates-identifier-edit = Edit template identifier
 settings-templates-identifier-label = Template identifier
 settings-templates-identifier-empty = Template identifier cannot be empty
 settings-templates-identifier-format = Use only letters, numbers, underscores, and hyphens

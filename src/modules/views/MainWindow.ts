@@ -938,8 +938,22 @@ export class MainWindow {
       this.eventCleanup();
     }
     const onTemplatesChanged = (event: Event) => {
-      const detail = (event as CustomEvent<{ activeTemplateId?: string }>)
-        ?.detail;
+      const detail = (
+        event as CustomEvent<{
+          activeTemplateId?: string;
+          sidebarItemUpdate?: { id: string; label: string; enabled: boolean };
+        }>
+      )?.detail;
+      const update = detail?.sidebarItemUpdate;
+      if (
+        update &&
+        this.scaffold?.updateItem(
+          `template:${update.id}`,
+          update.label,
+          update.enabled ? "enabled" : "disabled",
+        )
+      )
+        return;
       this.refreshSidebarTemplates(detail?.activeTemplateId);
     };
     doc.addEventListener(TEMPLATES_CHANGED_EVENT, onTemplatesChanged);

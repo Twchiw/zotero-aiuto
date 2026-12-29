@@ -3880,8 +3880,9 @@
 .ai-tpl-v2-title-input {
   appearance: none;
   -moz-appearance: none;
-  min-width: 120px;
-  max-width: 440px;
+  width: auto;
+  min-width: 3em;
+  max-width: min(440px, 45%);
   flex: 0 1 auto;
   padding: 2px 6px;
   margin: -2px -6px;
@@ -3910,6 +3911,46 @@
   background: var(--ai-input-bg);
   border-color: var(--ai-accent);
   box-shadow: 0 0 0 2.5px var(--ai-focus-ring);
+}
+
+.ai-tpl-v2-identifier {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 36%;
+  flex: 0 1 auto;
+  overflow: hidden;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--ai-radius-sm);
+  background: var(--ai-hover);
+  color: var(--ai-text-secondary);
+  font-family: monospace;
+  font-size: 12px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ai-tpl-v2-identifier:hover {
+  border-color: var(--ai-border);
+}
+
+.ai-tpl-v2-identifier:focus {
+  outline: none;
+  border-color: var(--ai-accent);
+  box-shadow: 0 0 0 2px var(--ai-focus-ring);
+}
+
+.ai-tpl-v2-identifier--input {
+  width: auto;
+  cursor: text;
+  background: var(--ai-input-bg);
+  color: var(--ai-text);
+}
+
+.ai-tpl-v2-identifier[hidden] {
+  display: none;
 }
 
 .ai-tpl-v2-header__right {

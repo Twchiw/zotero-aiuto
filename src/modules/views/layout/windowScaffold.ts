@@ -56,6 +56,11 @@ export type UnifiedWindowScaffoldRefs<T extends string> = {
   viewPort: HTMLElement;
   setActive: (itemId: T) => void;
   setBadge: (itemId: T, count: number) => void;
+  updateItem: (
+    itemId: T,
+    label: string,
+    status: "enabled" | "disabled",
+  ) => boolean;
   updateSections: (
     sections: Array<SidebarSectionDescriptor<T>>,
     activeId?: T,
@@ -421,6 +426,26 @@ export function createUnifiedWindowScaffold<T extends string>(
       if (badge) {
         updateBadgeEl(badge, safeCount);
       }
+    },
+    updateItem(itemId: T, label: string, status: "enabled" | "disabled") {
+      const button = itemButtons.get(itemId);
+      const labelEl = button?.querySelector<HTMLElement>(
+        ".ai-sidebar__item-label",
+      );
+      const dot = button?.querySelector<HTMLElement>(".ai-sidebar__status-dot");
+      if (!button || !labelEl || !dot) return false;
+      button.title = label;
+      labelEl.textContent = label;
+      button.classList.toggle("is-disabled", status === "disabled");
+      dot.classList.toggle(
+        "ai-sidebar__status-dot--enabled",
+        status === "enabled",
+      );
+      dot.classList.toggle(
+        "ai-sidebar__status-dot--disabled",
+        status === "disabled",
+      );
+      return true;
     },
     updateSections(
       nextSections: Array<SidebarSectionDescriptor<T>>,

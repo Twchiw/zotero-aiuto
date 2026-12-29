@@ -1061,6 +1061,7 @@ settings-about-links-label = 项目链接
 settings-about-project = 项目地址
 settings-about-license = 开源许可
 
+settings-templates-identifier-edit = 编辑模板标识
 settings-templates-identifier-label = 模板标识
 settings-templates-identifier-empty = 模板标识不能为空
 settings-templates-identifier-format = 只能使用英文字母、数字、下划线和连字符
