@@ -10,8 +10,6 @@ import {
 import { type CollectionNode } from "../../zoteroItemTaxonomy";
 import {
   createButton,
-  createDisclosure,
-  createFormGroup,
   createInput,
   createSegmentedControl,
   createSelect,
@@ -49,7 +47,6 @@ const MARKDOWN_FILE_TEMPLATE_CHIPS: string[] = [
 ];
 
 export class TemplateOutputState {
-  expandedActionMoreKeys = new Set<string>();
   markdownFolderErrorEls = new Map<number, HTMLElement>();
   markdownFileNameErrorEls = new Map<number, HTMLElement>();
 }
@@ -116,48 +113,6 @@ export function renderOutputCard(
           ctx.render();
         },
       });
-
-    const appendTaxonomyMode = (
-      target: Extract<
-        TemplateAction,
-        { type: "addTags" | "assignCollections" }
-      >,
-    ) => {
-      const mode = createSelect(
-        `act-${target.type}-mode-final-${idx}`,
-        [
-          {
-            value: "append",
-            label: getString("settings-templates-v2-mode-append"),
-          },
-          {
-            value: "overwrite",
-            label: getString("settings-templates-v2-mode-overwrite"),
-          },
-        ],
-        target.writeMode,
-        (value) => {
-          target.writeMode = value === "overwrite" ? "overwrite" : "append";
-          ctx.saveImmediately();
-          ctx.render();
-        },
-        doc,
-      );
-      const hint =
-        target.type === "addTags"
-          ? getString("settings-templates-tags-overwrite-hint")
-          : getString("settings-templates-collections-overwrite-hint");
-      card.appendChild(
-        createFormGroup(
-          getString("settings-templates-v2-writefield-mode-aria"),
-          mode,
-          target.writeMode === "overwrite" ? hint : undefined,
-          doc,
-        ),
-      );
-    };
-
-    const moreKey = `${draft.id}:${idx}:${action.type}`;
 
     if (action.type === "writeNote") {
       const titleInput = createInput(
@@ -659,247 +614,226 @@ export function renderOutputCard(
           }),
         );
       }
-    } else if (action.type === "addTags") {
-      const sourceSelect = createSelect(
-        `act-tag-step-final-${idx}`,
-        buildStepSelectOptions(action.sourceStepId, true),
+    } else if (
+      action.type === "addTags" ||
+      action.type === "assignCollections"
+    ) {
+      card.classList.add("ai-taxonomy");
+      const row = (...children: HTMLElement[]) =>
+        createHtmlElement(doc, "div", {
+          className: "ai-taxonomy-row",
+          children,
+        });
+      const field = (text: string, input: HTMLElement) => {
+        const control = input.querySelector("button") || input;
+        control.setAttribute("aria-label", text);
+        return createHtmlElement(doc, "div", {
+          className: "ai-taxonomy-field",
+          children: [
+            createHtmlElement(doc, "label", { textContent: text }),
+            input,
+          ],
+        });
+      };
+      const source = createSelect(
+        `act-${action.type}-step-final-${idx}`,
+        buildStepSelectOptions(action.sourceStepId, true).map((option) => {
+          const step = draft.steps.find((s) => s.id === option.value);
+          const unique =
+            step?.name &&
+            draft.steps.filter((s) => s.name === step.name).length === 1;
+          return unique ? { ...option, label: step.name } : option;
+        }),
         action.sourceStepId || "",
-        (val) => {
-          action.sourceStepId = val;
+        (value) => {
+          action.sourceStepId = value;
+          source.title = value;
           ctx.saveImmediately();
         },
         doc,
       );
-      const allowCreateToggle = createToggleSwitch({
-        id: `setting-act-tag-create-final-${idx}`,
-        checked: action.allowCreateNew,
-        label: getString("settings-templates-action-allow-create-tag"),
-        doc: doc,
-        onChange: (checked) => {
-          action.allowCreateNew = checked;
-          ctx.saveImmediately();
-        },
-      });
-
-      card.appendChild(
-        createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-action-inline-row",
-          children: [
-            createHtmlElement(doc, "div", {
-              className: "ai-tpl-v2-action-inline-left",
-              children: [
-                createPill(
-                  doc,
-                  getString("settings-templates-v2-action-tags-pill"),
-                  "indigo",
-                ),
-                sourceSelect,
-                allowCreateToggle,
-              ],
-            }),
-            makeDeleteBtn(),
-          ],
-        }),
-      );
-
-      appendTaxonomyMode(action);
-      const exInput = createInput(
-        `act-tag-ex-final-${idx}`,
-        "text",
-        (action.excludeTagPrefixes || []).join(", "),
-        "AI-",
-        doc,
-      );
-      exInput.addEventListener("input", () => {
-        action.excludeTagPrefixes = parseCommaList(exInput.value);
-        ctx.scheduleDebouncedSave();
-      });
-
-      card.appendChild(
-        createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-action-more",
-          children: [
-            createDisclosure({
-              title: getString("settings-templates-v2-action-more"),
-              content: createFormGroup(
-                getString("settings-templates-skip-ignore-prefixes"),
-                exInput,
-                undefined,
-                doc,
-              ),
-              expanded: state.expandedActionMoreKeys.has(moreKey),
-              doc: doc,
-              onToggle: (open) => {
-                if (open) state.expandedActionMoreKeys.add(moreKey);
-                else state.expandedActionMoreKeys.delete(moreKey);
-              },
-            }).root,
-          ],
-        }),
-      );
-    } else if (action.type === "assignCollections") {
-      const sourceSelect = createSelect(
-        `act-col-step-final-${idx}`,
-        buildStepSelectOptions(action.sourceStepId, true),
-        action.sourceStepId || "",
-        (val) => {
-          action.sourceStepId = val;
-          ctx.saveImmediately();
-        },
-        doc,
-      );
-      const allowMultipleToggle = createToggleSwitch({
-        id: `setting-act-col-multi-final-${idx}`,
-        checked: action.allowMultiple,
-        label: getString("settings-templates-action-allow-multiple"),
-        doc: doc,
-        onChange: (checked) => {
-          action.allowMultiple = checked;
-          ctx.saveImmediately();
-        },
-      });
-
-      card.appendChild(
-        createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-action-inline-row",
-          children: [
-            createHtmlElement(doc, "div", {
-              className: "ai-tpl-v2-action-inline-left",
-              children: [
-                createPill(
-                  doc,
-                  getString("settings-templates-v2-action-collections-pill"),
-                  "indigo",
-                ),
-                sourceSelect,
-                allowMultipleToggle,
-              ],
-            }),
-            makeDeleteBtn(),
-          ],
-        }),
-      );
-
-      appendTaxonomyMode(action);
-      const moreBody = createHtmlElement(doc, "div", {});
-      moreBody.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-scope-collections"),
-          createCollectionMultiPicker(
-            ctx,
-            action.scopeCollectionIds || [],
-            (ids) => {
-              action.scopeCollectionIds = ids;
-            },
-          ),
-          undefined,
-          doc,
-        ),
-      );
-      moreBody.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-exclude-collections"),
-          createCollectionMultiPicker(
-            ctx,
-            action.excludedCollectionIds || [],
-            (ids) => {
-              action.excludedCollectionIds = ids;
-            },
-          ),
-          undefined,
-          doc,
-        ),
-      );
-
-      const createSubWrap = createHtmlElement(doc, "div", {
-        className: "ai-tpl-conditional-wrap",
-      });
-      createSubWrap.hidden = !action.allowCreateSubcollection;
-      createSubWrap.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-create-parents"),
-          createCollectionMultiPicker(ctx, [], () => {}, {
-            allowRootNull: true,
-            selectedNullableIds: action.createUnderParentIds || [],
-            onChangeNullable: (ids) => {
-              action.createUnderParentIds = ids;
-            },
-          }),
-          undefined,
-          doc,
-        ),
-      );
-
-      const depthInput = createInput(
-        `act-col-depth-final-${idx}`,
-        "number",
-        String(action.maxNewDepth || 1),
-        "1",
-        doc,
-      );
-      depthInput.min = "1";
-      depthInput.addEventListener("input", () => {
-        const n = parseInt(depthInput.value, 10);
-        action.maxNewDepth = Number.isFinite(n) && n >= 1 ? n : 1;
-        ctx.scheduleDebouncedSave();
-      });
-      createSubWrap.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-max-depth"),
-          depthInput,
-          undefined,
-          doc,
-        ),
-      );
-
-      moreBody.appendChild(
-        createToggleSwitch({
-          id: `setting-act-col-create-sub-final-${idx}`,
-          checked: action.allowCreateSubcollection,
-          label: getString("settings-templates-action-allow-create-sub"),
-          doc: doc,
-          onChange: (checked) => {
-            action.allowCreateSubcollection = checked;
-            createSubWrap.hidden = !checked;
-            ctx.saveImmediately();
+      source.title = action.sourceStepId;
+      const mode = createSegmentedControl({
+        options: [
+          {
+            value: "append",
+            label: getString("settings-templates-v2-mode-append"),
           },
-        }),
-      );
-      moreBody.appendChild(createSubWrap);
-
-      if (action.writeMode !== "overwrite") {
-        moreBody.appendChild(
-          createFormGroup(
-            getString("settings-templates-action-remove-sources"),
-            createCollectionMultiPicker(
-              ctx,
-              action.removeFromSourceCollectionIds || [],
-              (ids) => {
-                action.removeFromSourceCollectionIds = ids;
-              },
+          {
+            value: "overwrite",
+            label: getString("settings-templates-v2-mode-overwrite"),
+          },
+        ],
+        value: action.writeMode,
+        ariaLabel: getString("settings-templates-v2-writefield-mode-aria"),
+        doc,
+        onChange: (value) => {
+          action.writeMode = value;
+          ctx.saveImmediately();
+          ctx.render();
+        },
+      }).element;
+      mode.id = `setting-act-${action.type}-mode-final-${idx}`;
+      const tags = action.type === "addTags";
+      card.append(
+        createHtmlElement(doc, "div", {
+          className: "ai-taxonomy-head",
+          children: [
+            createPill(
+              doc,
+              tags
+                ? getString("settings-templates-v2-action-tags-pill")
+                : getString("settings-templates-v2-action-collections-pill"),
+              "indigo",
             ),
-            undefined,
-            doc,
+            makeDeleteBtn(),
+          ],
+        }),
+        row(
+          field(
+            getString("settings-templates-v2-writefield-source-step"),
+            source,
+          ),
+          mode,
+        ),
+      );
+      if (action.writeMode === "overwrite")
+        card.appendChild(
+          createHtmlElement(doc, "div", {
+            className: "ai-taxonomy-hint",
+            textContent: tags
+              ? getString("settings-templates-tags-overwrite-hint")
+              : getString("settings-templates-collections-overwrite-hint"),
+          }),
+        );
+      if (action.type === "addTags") {
+        const prefixes = createInput(
+          `act-tag-ex-final-${idx}`,
+          "text",
+          (action.excludeTagPrefixes || []).join(", "),
+          getString("settings-templates-prefix-placeholder"),
+          doc,
+        );
+        prefixes.addEventListener("input", () => {
+          action.excludeTagPrefixes = parseCommaList(prefixes.value);
+          ctx.scheduleDebouncedSave();
+        });
+        card.appendChild(
+          row(
+            field(getString("settings-templates-prefix-label"), prefixes),
+            createToggleSwitch({
+              id: `setting-act-tag-create-final-${idx}`,
+              checked: action.allowCreateNew,
+              label: getString("settings-templates-action-allow-create-tag"),
+              doc,
+              onChange: (checked) => {
+                action.allowCreateNew = checked;
+                ctx.saveImmediately();
+              },
+            }),
           ),
         );
-      }
-      card.appendChild(
-        createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-action-more",
-          children: [
-            createDisclosure({
-              title: getString("settings-templates-v2-action-more"),
-              content: moreBody,
-              expanded: state.expandedActionMoreKeys.has(moreKey),
-              doc: doc,
-              onToggle: (open) => {
-                if (open) state.expandedActionMoreKeys.add(moreKey);
-                else state.expandedActionMoreKeys.delete(moreKey);
+      } else {
+        const empty = getString("settings-templates-picker-empty");
+        const collectionField = (
+          label: string,
+          key:
+            | "scopeCollectionIds"
+            | "excludedCollectionIds"
+            | "removeFromSourceCollectionIds",
+        ) =>
+          field(
+            label,
+            createCollectionMultiPicker(
+              ctx,
+              action[key] || [],
+              (ids) => {
+                action[key] = ids;
               },
-            }).root,
-          ],
-        }),
-      );
+              {
+                placeholder:
+                  key === "scopeCollectionIds"
+                    ? getString("settings-templates-picker-all")
+                    : empty,
+              },
+            ),
+          );
+        const depth = createInput(
+          `act-col-depth-final-${idx}`,
+          "number",
+          String(action.maxNewDepth || 1),
+          "1",
+          doc,
+        );
+        depth.min = "1";
+        depth.addEventListener("input", () => {
+          action.maxNewDepth = Math.max(1, parseInt(depth.value, 10) || 1);
+          ctx.scheduleDebouncedSave();
+        });
+        const depthField = field(
+          getString("settings-templates-action-max-depth"),
+          depth,
+        );
+        depthField.classList.add("ai-taxonomy-depth");
+        const creation = row(
+          field(
+            getString("settings-templates-action-create-parents"),
+            createCollectionMultiPicker(ctx, [], () => {}, {
+              placeholder: empty,
+              allowRootNull: true,
+              selectedNullableIds: action.createUnderParentIds || [],
+              onChangeNullable: (ids) => {
+                action.createUnderParentIds = ids;
+              },
+            }),
+          ),
+          depthField,
+        );
+        creation.hidden = !action.allowCreateSubcollection;
+        const flags = row(
+          createToggleSwitch({
+            id: `setting-act-col-multi-final-${idx}`,
+            checked: action.allowMultiple,
+            label: getString("settings-templates-action-allow-multiple"),
+            doc,
+            onChange: (checked) => {
+              action.allowMultiple = checked;
+              ctx.saveImmediately();
+            },
+          }),
+          createToggleSwitch({
+            id: `setting-act-col-create-sub-final-${idx}`,
+            checked: action.allowCreateSubcollection,
+            label: getString("settings-templates-action-allow-create-sub"),
+            doc,
+            onChange: (checked) => {
+              action.allowCreateSubcollection = checked;
+              creation.hidden = !checked;
+              ctx.saveImmediately();
+            },
+          }),
+        );
+        flags.classList.add("ai-taxonomy-flags");
+        card.append(
+          flags,
+          collectionField(
+            getString("settings-templates-action-scope-collections"),
+            "scopeCollectionIds",
+          ),
+          collectionField(
+            getString("settings-templates-action-exclude-collections"),
+            "excludedCollectionIds",
+          ),
+          creation,
+        );
+        if (action.writeMode !== "overwrite")
+          card.appendChild(
+            collectionField(
+              getString("settings-templates-action-remove-sources"),
+              "removeFromSourceCollectionIds",
+            ),
+          );
+      }
     } else if (action.type === "writeField") {
       renderWriteFieldActionCard(
         card,

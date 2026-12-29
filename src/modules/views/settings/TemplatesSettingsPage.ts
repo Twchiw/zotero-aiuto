@@ -220,7 +220,6 @@ export class TemplatesSettingsPage {
     this.analysis.expandedStepMoreIds.clear();
     this.analysis.expandedPlanPrefStepIds.clear();
     this.analysis.touchedPlanPrefStepIds.clear();
-    this.output.expandedActionMoreKeys.clear();
   }
 
   private loadTemplateState(template: ProcessingTemplate | null): void {

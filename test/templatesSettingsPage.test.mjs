@@ -563,7 +563,7 @@ function loadPageModule(options = {}) {
         return { syncTemplateStatusColumns: () => {} };
       }
       if (specifier.endsWith("/zoteroItemTaxonomy")) {
-        return { listLibraryCollections: () => [] };
+        return { listLibraryCollections: () => options.collectionNodes || [] };
       }
       if (specifier.endsWith("/templates/builtinTemplates")) {
         return {
@@ -831,19 +831,15 @@ test("Step options toggle independently and disclosure styles hide collapsed bod
     new URL("../addon/content/zotero-aiuto-theme.css", import.meta.url),
     "utf8",
   );
-  for (const scope of ["ai-tpl-v2-step-disclosure", "ai-tpl-v2-action-more"]) {
-    const bodyRule = css.match(
-      new RegExp(`\\.${scope} \\.ai-disclosure__body \\{([^}]*)\\}`),
-    );
-    assert.ok(bodyRule);
-    assert.doesNotMatch(bodyRule[1], /display\s*:/);
-    assert.match(
-      css,
-      new RegExp(
-        `\\.${scope} \\.ai-disclosure\\.is-expanded \\.ai-disclosure__body \\{[^}]*display:\\s*flex`,
-      ),
-    );
-  }
+  const bodyRule = css.match(
+    /\.ai-tpl-v2-step-disclosure \.ai-disclosure__body \{([^}]*)\}/,
+  );
+  assert.ok(bodyRule);
+  assert.doesNotMatch(bodyRule[1], /display\s*:/);
+  assert.match(
+    css,
+    /\.ai-tpl-v2-step-disclosure \.ai-disclosure\.is-expanded \.ai-disclosure__body \{[^}]*display:\s*flex/,
+  );
 });
 
 test("Title measurement follows editing, fallback and template switches", () => {
@@ -3073,6 +3069,16 @@ test("taxonomy modes save independently and overwrite hides source removal", () 
       )
       .click();
   }
+  assert.equal(
+    container.querySelectorAll(".ai-taxonomy .ai-disclosure").length,
+    0,
+  );
+  assert.equal(
+    container.querySelectorAll(".ai-taxonomy .ai-segmented").length,
+    2,
+  );
+  assert.ok(container.querySelector("#setting-act-tag-ex-final-1"));
+  assert.equal(container.querySelectorAll(".ai-taxonomy-hint").length, 0);
   const modes = () =>
     savedTemplates
       .at(-1)
@@ -3080,7 +3086,7 @@ test("taxonomy modes save independently and overwrite hides source removal", () 
       .map((action) => action.writeMode);
   const choose = (id, index) =>
     container
-      .querySelectorAll("#setting-act-" + id + " .ai-select__option")
+      .querySelectorAll("#setting-act-" + id + " .ai-segmented__item")
       .at(index)
       .click();
   const showsSources = () =>
@@ -3095,8 +3101,77 @@ test("taxonomy modes save independently and overwrite hides source removal", () 
   choose("assignCollections-mode-final-2", 1);
   assert.deepEqual(modes(), ["append", "overwrite"]);
   assert.equal(showsSources(), false);
+  assert.equal(container.querySelectorAll(".ai-taxonomy-hint").length, 1);
   choose("addTags-mode-final-1", 1);
   choose("assignCollections-mode-final-2", 0);
   assert.deepEqual(modes(), ["overwrite", "append"]);
   assert.ok(showsSources());
+});
+
+test("compact collection selectors load on demand, search, remove chips and preserve the root selection", () => {
+  const { TemplatesSettingsPage, document, body, savedTemplates } =
+    loadPageModule({
+      collectionNodes: [
+        { id: 4, path: "Research / AI" },
+        { id: 5, path: "Research / HCI" },
+        { id: 6, path: "Design" },
+      ],
+    });
+  const container = document.createElement("div");
+  body.appendChild(container);
+  new TemplatesSettingsPage(container).render();
+  container
+    .querySelectorAll(".ai-tpl-v2-out-add .ai-btn")
+    .find(
+      (btn) =>
+        btn.querySelector("span")?.textContent ===
+        "settings-templates-action-add-collections",
+    )
+    .click();
+  const last = () => savedTemplates.at(-1).finalActions.at(-1);
+  const pickers = container.querySelectorAll(".ai-taxonomy-picker");
+  assert.equal(pickers.length, 4);
+  assert.equal(
+    container.querySelectorAll(".ai-taxonomy-picker .ai-tpl-col-item").length,
+    0,
+  );
+  const open = (wrapper) => {
+    wrapper.querySelector(
+      ".ai-taxonomy-trigger",
+    ).popoverTargetElement.isConnected = true;
+    const panel = wrapper.querySelector(
+      ".ai-taxonomy-trigger",
+    ).popoverTargetElement;
+    panel.dispatchEvent(
+      Object.assign(new Event("beforetoggle"), { newState: "open" }),
+    );
+    return panel;
+  };
+  const panel = open(pickers[0]);
+  const search = panel.querySelector(".ai-search__input");
+  search.value = "research";
+  search.dispatchEvent(new Event("input"));
+  const boxes = panel.querySelectorAll(".ai-tpl-col-item input");
+  assert.equal(boxes.length, 2);
+  for (const box of boxes) {
+    box.checked = true;
+    box.dispatchEvent(new Event("change"));
+  }
+  assert.deepEqual(last().scopeCollectionIds, [4, 5]);
+  pickers[0]
+    .querySelector(".ai-taxonomy-summary .ai-tpl-col-chip__remove")
+    .click();
+  assert.deepEqual(last().scopeCollectionIds, [5]);
+  assert.equal(open(pickers[0]).querySelectorAll(".ai-tpl-col-item").length, 3);
+  const creation = pickers[2].parentNode.parentNode;
+  assert.equal(creation.hidden, true);
+  const toggle = container.querySelector("#setting-act-col-create-sub-final-1");
+  toggle.checked = true;
+  toggle.dispatchEvent(new Event("change"));
+  assert.equal(creation.hidden, false);
+  const root = open(pickers[2]).querySelector(".ai-tpl-col-item input");
+  root.checked = true;
+  root.dispatchEvent(new Event("change"));
+  assert.deepEqual(last().createUnderParentIds, [null]);
+  assert.deepEqual(last().scopeCollectionIds, [5]);
 });

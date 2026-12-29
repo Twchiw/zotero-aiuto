@@ -42,6 +42,7 @@ export function createCollectionMultiPicker(
   selectedIds: number[],
   onChange: (nextIds: number[]) => void,
   options?: {
+    placeholder?: string;
     allowRootNull?: boolean;
     selectedNullableIds?: Array<number | null>;
     onChangeNullable?: (next: Array<number | null>) => void;
@@ -117,11 +118,18 @@ export function createCollectionMultiPicker(
   const chipsWrap = createHtmlElement(ctx.doc, "div", {
     className: "ai-tpl-col-chips",
   });
+  const summary = options?.placeholder
+    ? createHtmlElement(ctx.doc, "div", { className: "ai-taxonomy-summary" })
+    : null;
   const listWrap = createHtmlElement(ctx.doc, "div", {
     className: "ai-tpl-col-list",
   });
 
-  const applyToggle = (id: number | null, checked: boolean) => {
+  const applyToggle = (
+    id: number | null,
+    checked: boolean,
+    fromList = false,
+  ) => {
     const next = getSelectedSet();
     if (checked) next.add(id);
     else next.delete(id);
@@ -139,7 +147,7 @@ export function createCollectionMultiPicker(
     }
     ctx.saveImmediately();
     renderChips();
-    renderList();
+    if (!fromList && (!summary || listWrap.firstChild)) renderList();
   };
 
   const renderChips = () => {
@@ -155,7 +163,10 @@ export function createCollectionMultiPicker(
     chipsWrap.textContent = "";
     chipsWrap.hidden = current.length === 0;
 
-    for (const id of current) {
+    if (summary) {
+      summary.textContent = current.length ? "" : (options?.placeholder ?? "");
+    }
+    const makeChip = (id: number | null) => {
       const labelText =
         id === null
           ? getString("settings-templates-root-collection")
@@ -179,19 +190,27 @@ export function createCollectionMultiPicker(
         applyToggle(id, false);
       });
 
-      chipsWrap.appendChild(
-        createHtmlElement(ctx.doc, "span", {
-          className: "ai-tpl-col-chip",
-          title: labelText,
-          children: [
-            createHtmlElement(ctx.doc, "span", {
-              className: "ai-tpl-col-chip__label",
-              textContent: labelText,
-            }),
-            removeBtn,
-          ],
-        }),
-      );
+      return createHtmlElement(ctx.doc, "span", {
+        className: "ai-tpl-col-chip",
+        title: labelText,
+        children: [
+          createHtmlElement(ctx.doc, "span", {
+            className: "ai-tpl-col-chip__label",
+            textContent: labelText,
+          }),
+          removeBtn,
+        ],
+      });
+    };
+    for (const id of current) chipsWrap.appendChild(makeChip(id));
+    if (summary) {
+      for (const id of current.slice(0, 2)) summary.appendChild(makeChip(id));
+      if (current.length > 2)
+        summary.appendChild(
+          createHtmlElement(ctx.doc, "span", {
+            textContent: "+" + (current.length - 2),
+          }),
+        );
     }
   };
 
@@ -230,7 +249,7 @@ export function createCollectionMultiPicker(
         renderedCount += 1;
         listWrap.appendChild(
           createItemRow(rootLabel, current.has(null), (checked) =>
-            applyToggle(null, checked),
+            applyToggle(null, checked, true),
           ),
         );
       }
@@ -255,7 +274,7 @@ export function createCollectionMultiPicker(
       renderedCount += 1;
       listWrap.appendChild(
         createItemRow(node.path, current.has(node.id), (checked) =>
-          applyToggle(node.id, checked),
+          applyToggle(node.id, checked, true),
         ),
       );
     }
@@ -272,6 +291,70 @@ export function createCollectionMultiPicker(
 
   picker.append(header, chipsWrap, listWrap);
   renderChips();
-  renderList();
-  return picker;
+  if (!summary) {
+    renderList();
+    return picker;
+  }
+
+  // 原生 popover 负责互斥、点击外部关闭、Esc 和焦点恢复。
+  const doc = ctx.doc;
+  const trigger = createHtmlElement(doc, "button", {
+    className: "ai-taxonomy-trigger",
+    attributes: { type: "button" },
+    children: [createIcon("chevron-down", { size: 14, doc })],
+  });
+  const wrapper = createHtmlElement(doc, "div", {
+    className: "ai-taxonomy-picker",
+    children: [trigger, summary, picker],
+  });
+  picker.setAttribute("popover", "auto");
+  trigger.popoverTargetElement = picker;
+  const win = doc.defaultView!;
+  const position = () => {
+    if (!picker.isConnected) return detach();
+    const rect = trigger.getBoundingClientRect();
+    if (rect.bottom < 0 || rect.top > win.innerHeight) {
+      picker.hidePopover();
+      return;
+    }
+    const width = Math.min(win.innerWidth - 16, Math.max(310, rect.width));
+    const below = win.innerHeight - rect.bottom;
+    const above = below < 330 && rect.top > below;
+    Object.assign(picker.style, {
+      width: width + "px",
+      left: Math.max(8, Math.min(rect.left, win.innerWidth - width - 8)) + "px",
+      top: above ? "auto" : rect.bottom + 4 + "px",
+      bottom: above ? win.innerHeight - rect.top + 4 + "px" : "auto",
+      maxHeight: Math.max(0, (above ? rect.top : below) - 12) + "px",
+    });
+  };
+  const onScroll = (event: Event) => {
+    if (!picker.isConnected) return detach();
+    if (picker.contains(event.target as Node)) return;
+    position();
+  };
+  picker.addEventListener("beforetoggle", (event) => {
+    if ((event as ToggleEvent).newState !== "open") return;
+    searchQuery = "";
+    searchHandle.setValue("");
+    renderList();
+    position();
+  });
+  const detach = () => {
+    win.removeEventListener("resize", position);
+    doc.removeEventListener("scroll", onScroll, true);
+  };
+  picker.addEventListener("toggle", (event) => {
+    const open = (event as ToggleEvent).newState === "open";
+    trigger.setAttribute("aria-expanded", String(open));
+    if (open) {
+      searchHandle.input.focus({ preventScroll: true });
+      win.addEventListener("resize", position);
+      doc.addEventListener("scroll", onScroll, true);
+    } else {
+      detach();
+      listWrap.textContent = "";
+    }
+  });
+  return wrapper;
 }

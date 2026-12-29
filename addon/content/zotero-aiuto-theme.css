@@ -5163,24 +5163,137 @@
   color: var(--ai-text-muted);
 }
 
-.ai-tpl-v2-action-more .ai-disclosure {
-  background: var(--ai-surface);
-  border-radius: var(--ai-radius-sm);
+.ai-taxonomy {
+  container-type: inline-size;
+  --tax-label: 6.5em;
+  font-size: 12.5px;
 }
-
-.ai-tpl-v2-action-more .ai-disclosure__trigger {
-  padding: 6px 10px;
-  font-size: 12px;
-}
-
-.ai-tpl-v2-action-more .ai-disclosure__body {
-  padding: 10px;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.ai-tpl-v2-action-more .ai-disclosure.is-expanded .ai-disclosure__body {
+.ai-taxonomy-head,
+.ai-taxonomy-row {
   display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+.ai-taxonomy-head {
+  justify-content: space-between;
+}
+.ai-taxonomy-row[hidden],
+.ai-taxonomy-picker [popover]:not(:popover-open) {
+  display: none;
+}
+.ai-taxonomy-field {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: var(--tax-label) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.ai-taxonomy-row > .ai-taxonomy-field:not(.ai-taxonomy-depth) {
+  flex: 1 1 235px;
+}
+.ai-taxonomy-field > label {
+  font-weight: 500;
+  color: var(--ai-text);
+  overflow-wrap: anywhere;
+}
+.ai-taxonomy-field > .ai-select,
+.ai-taxonomy-field > .ai-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.ai-taxonomy-depth {
+  flex: 0 0 auto;
+  grid-template-columns: auto 72px;
+}
+.ai-taxonomy-flags {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ai-separator);
+  column-gap: 22px;
+}
+.ai-taxonomy-hint {
+  font-size: 12px;
+  color: var(--ai-text-muted);
+  line-height: 1.5;
+}
+.ai-taxonomy-picker {
+  position: relative;
+  min-width: 0;
+}
+.ai-taxonomy-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+  height: 32px;
+  box-sizing: border-box;
+  border: 1px solid var(--ai-border);
+  border-radius: var(--ai-radius-sm);
+  background: var(--ai-surface);
+  color: var(--ai-text-muted);
+  padding: 0 9px;
+  cursor: pointer;
+  appearance: none;
+}
+.ai-taxonomy-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  border-color: var(--ai-accent);
+}
+.ai-taxonomy-trigger[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.ai-taxonomy-summary {
+  position: absolute;
+  inset: 0 30px 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  color: var(--ai-text-muted);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ai-taxonomy-summary .ai-tpl-col-chip {
+  min-width: 0;
+}
+.ai-taxonomy-summary .ai-tpl-col-chip__remove {
+  pointer-events: auto;
+  flex: none;
+}
+.ai-taxonomy-picker .ai-tpl-col-picker[popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  overflow: auto;
+  color: var(--ai-text);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 16%);
+}
+.ai-taxonomy-picker .ai-tpl-col-list {
+  max-height: 210px;
+}
+.ai-taxonomy-picker .ai-tpl-col-item {
+  flex: none;
+}
+@container (max-width: 420px) {
+  .ai-taxonomy-row > .ai-taxonomy-field:not(.ai-taxonomy-depth) {
+    flex-basis: 100%;
+  }
+  .ai-taxonomy-depth {
+    grid-template-columns: var(--tax-label) 72px;
+  }
+  .ai-taxonomy-row > .ai-segmented {
+    margin-inline-start: calc(var(--tax-label) + 8px);
+  }
+}
+@container (max-width: 220px) {
+  .ai-taxonomy-field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .ai-taxonomy-row > .ai-segmented {
+    margin-inline-start: 0;
+  }
 }
 
 .ai-tpl-v2-out-add {
