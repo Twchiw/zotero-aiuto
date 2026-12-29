@@ -755,7 +755,7 @@ export class TemplatesSettingsPage {
         createPill(
           this.doc,
           getString("settings-templates-badge-builtin"),
-          "default",
+          "info",
         ),
       );
     }
