@@ -7010,7 +7010,13 @@
   --editor-label: 80px;
   container-type: inline-size;
   padding-inline: 16px;
-  padding-block-end: 48px;
+  padding-block-end: 0;
+}
+.ai-tpl-v2-page::after {
+  content: "";
+  display: block;
+  flex: none;
+  height: 64px;
 }
 .ai-editor-head,
 .ai-output-target,
