@@ -1,3 +1,4 @@
+import { getTemplateIdentifiers } from "./templates/types";
 import { getTemplateIdsFromNoteTags, type NoteTag } from "./aiNoteClassifier";
 import { TaskQueueManager } from "./taskQueue";
 import { TemplateStore } from "./templates/templateStore";
@@ -65,6 +66,11 @@ export class CollectionAiNoteCleaner {
       scope.mode === "templates"
         ? normalizeTemplateIdSet(scope.templateIds)
         : null;
+    const identifiers = new Map<string, string>();
+    for (const template of TemplateStore.listTemplates()) {
+      for (const identifier of getTemplateIdentifiers(template))
+        identifiers.set(identifier, template.id);
+    }
     const notes: CollectionAiNoteRecord[] = [];
     const itemPlanMap = new Map<number, CollectionAiNoteItemPlan>();
     const templateCounts: Record<string, number> = {};
@@ -81,11 +87,22 @@ export class CollectionAiNoteCleaner {
         const tags: NoteTag[] =
           (note as { getTags?: () => NoteTag[] }).getTags?.() || [];
         // 直接按 AI-Template:<id> 标签识别，确保含 AI-Incomplete 的模板草稿也会被清理
-        const noteTemplateIds = getTemplateIdsFromNoteTags(tags);
+        const noteTemplateIds = [
+          ...new Set(
+            getTemplateIdsFromNoteTags(tags).map(
+              (id) => identifiers.get(id) || id,
+            ),
+          ),
+        ];
         if (noteTemplateIds.length === 0) {
           continue;
         }
 
+        if (
+          targetTemplateIds &&
+          noteTemplateIds.some((id) => !targetTemplateIds.has(id))
+        )
+          continue;
         const matchedTemplateIds = targetTemplateIds
           ? noteTemplateIds.filter((id) => targetTemplateIds.has(id))
           : noteTemplateIds;

@@ -15,6 +15,7 @@ import {
   extractTemplatePlanMetadata,
   fillDeepReadSlot,
   findResumableTemplateNote,
+  writeTemplateNote,
 } from "../../src/modules/templates/templateNoteWriter";
 import {
   CHAPTER_PLAN_RESPONSE_FORMAT,
@@ -23,6 +24,8 @@ import {
   isStructuredOutputUnsupportedError,
 } from "../../src/modules/templates/chapterPlanner";
 import { INCOMPLETE_NOTE_TAG } from "../../src/modules/aiNoteClassifier";
+import { TemplateStore } from "../../src/modules/templates/templateStore";
+import { createBlankProcessingTemplate } from "../../src/modules/templates/builtinTemplates";
 import { buildBuiltinMetadataExtractTemplate } from "../../src/modules/templates/builtinTemplates";
 import {
   buildEmptyContextSnapshot,
@@ -272,6 +275,157 @@ describe("templateEngine", function () {
     } else {
       globals.ztoolkit = prevZtoolkit;
     }
+  });
+
+  it("reuses renamed notes and preserves ordinary tags without crossing template boundaries", async function () {
+    const oldPrefs = getPref("processingTemplates");
+    const oldDeleted = getPref("deletedBuiltinTemplateIds");
+    try {
+      setPref("processingTemplates", "[]");
+      setPref("deletedBuiltinTemplateIds", "[]");
+      const template = createBlankProcessingTemplate("stable-note-test");
+      template.identifier = "report_reverse";
+      TemplateStore.saveTemplate(template);
+      const paper = env.createPaperItem({});
+      const context = buildEmptyContextSnapshot(
+        template.id,
+        template.name,
+        "2026-12-29",
+      );
+      const action = {
+        type: "writeNote" as const,
+        titleTemplate: "Report",
+        writeMode: "overwrite" as const,
+        contentSource: "merged" as const,
+        noteTags: ["AI-Template:wrong", "ordinary"],
+      };
+      await writeTemplateNote({
+        item: paper as unknown as Zotero.Item,
+        templateId: template.id,
+        action,
+        context,
+        markdown: "first",
+      });
+      const note = env.createdNotes[0];
+      expect(note.tags.map((tag) => tag.tag)).to.have.members([
+        "AI-Template:report_reverse",
+        "ordinary",
+      ]);
+      template.identifier = "renamed_note";
+      TemplateStore.saveTemplate(template);
+      await writeTemplateNote({
+        item: paper as unknown as Zotero.Item,
+        templateId: template.id,
+        action,
+        context,
+        markdown: "second",
+      });
+      expect(env.createdNotes).to.have.lengthOf(1);
+      expect(note.tags.map((tag) => tag.tag)).to.have.members([
+        "AI-Template:renamed_note",
+        "ordinary",
+      ]);
+      const other = createBlankProcessingTemplate("other-note-test");
+      TemplateStore.saveTemplate(other);
+      await writeTemplateNote({
+        item: paper as unknown as Zotero.Item,
+        templateId: other.id,
+        action,
+        context,
+        markdown: "other",
+      });
+      expect(env.createdNotes).to.have.lengthOf(2);
+      expect(note.html).to.include("second");
+    } finally {
+      setPref("processingTemplates", oldPrefs);
+      setPref("deletedBuiltinTemplateIds", oldDeleted);
+    }
+  });
+
+  it("prefers historically owned notes over ordinary notes with the new title", async function () {
+    const oldPrefs = getPref("processingTemplates");
+    const oldDeleted = getPref("deletedBuiltinTemplateIds");
+    try {
+      setPref("processingTemplates", "[]");
+      setPref("deletedBuiltinTemplateIds", "[]");
+      const template = createBlankProcessingTemplate("owned-note");
+      TemplateStore.saveTemplate(template);
+      const paper = env.createPaperItem({});
+      const context = buildEmptyContextSnapshot(
+        template.id,
+        template.name,
+        "2026-12-29",
+      );
+      const action = {
+        type: "writeNote" as const,
+        titleTemplate: "Old",
+        writeMode: "overwrite" as const,
+        contentSource: "merged" as const,
+      };
+      await writeTemplateNote({
+        item: paper as unknown as Zotero.Item,
+        templateId: template.id,
+        action,
+        context,
+        markdown: "owned",
+      });
+      const owned = env.createdNotes[0];
+      owned.tags.push({ tag: "AI-Template: renamed", type: 0 });
+      const ordinary = paper._addExistingNote(
+        "<h1>New</h1><p>ordinary</p>",
+        [],
+      );
+      template.identifier = "renamed";
+      TemplateStore.saveTemplate(template);
+      await writeTemplateNote({
+        item: paper as unknown as Zotero.Item,
+        templateId: template.id,
+        action: { ...action, titleTemplate: "New" },
+        context,
+        markdown: "updated",
+      });
+      expect(owned.html).to.include("updated");
+      expect(owned.tags.map((tag) => tag.tag)).to.deep.equal([
+        "AI-Template:renamed",
+      ]);
+      expect(ordinary.html).to.include("ordinary");
+    } finally {
+      setPref("processingTemplates", oldPrefs);
+      setPref("deletedBuiltinTemplateIds", oldDeleted);
+    }
+  });
+
+  it("keeps multiple note outputs separate across repeated writes", async function () {
+    const template = createBlankProcessingTemplate("multi-note-ownership");
+    const first = {
+      type: "writeNote" as const,
+      titleTemplate: "First",
+      writeMode: "overwrite" as const,
+      contentSource: "merged" as const,
+    };
+    const second = { ...first, titleTemplate: "Second" };
+    template.finalActions = [first, second];
+    const paper = env.createPaperItem({});
+    const params = {
+      template,
+      item: paper as unknown as Zotero.Item,
+      actions: template.finalActions,
+      contextSnapshot: buildEmptyContextSnapshot(
+        template.id,
+        template.name,
+        "2026-12-29",
+      ),
+      stepOutputs: {},
+      mergedOutput: "content",
+    };
+    await executeActionList(params);
+    await executeActionList({ ...params, mergedOutput: "updated" });
+    expect(env.createdNotes).to.have.lengthOf(2);
+    expect(env.createdNotes[0].html).to.include("First");
+    expect(env.createdNotes[1].html).to.include("Second");
+    expect(
+      env.createdNotes.every((note) => note.html.includes("updated")),
+    ).to.equal(true);
   });
 
   it("stops remaining result writes after an action fails or cancels", async function () {

@@ -36,6 +36,7 @@ import {
 } from "../../zoteroItemTaxonomy";
 import {
   createButton,
+  createInput,
   createPopoverMenu,
   createSaveIndicator,
   createToggleSwitch,
@@ -136,6 +137,7 @@ export class TemplatesSettingsPage {
   private saveIndicator: SaveIndicatorHandle | null = null;
   private stepsBadgeEl: HTMLElement | null = null;
   private nameErrorEl: HTMLElement | null = null;
+  private identifierErrorEl: HTMLElement | null = null;
   private autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingPersist = false;
   private hasValidationError = false;
@@ -327,6 +329,29 @@ export class TemplatesSettingsPage {
       this.setInlineError(this.nameErrorEl, null);
     }
 
+    const identifier = draft.identifier ?? draft.id;
+    let identifierError = "";
+    if (!identifier.trim())
+      identifierError = getString("settings-templates-identifier-empty");
+    else if (!/^[A-Za-z0-9_-]+$/.test(identifier.trim()))
+      identifierError = getString("settings-templates-identifier-format");
+    else if (
+      TemplateStore.listTemplates().some(
+        (other) =>
+          other.id !== draft.id &&
+          [
+            other.id,
+            other.identifier || other.id,
+            ...(other.identifierAliases || []),
+          ].some(
+            (value) => value.toLowerCase() === identifier.trim().toLowerCase(),
+          ),
+      )
+    )
+      identifierError = getString("settings-templates-identifier-duplicate");
+    this.setInlineError(this.identifierErrorEl, identifierError || null);
+    if (identifierError) valid = false;
+
     const existing = draft.inputs.existingNotes;
     if (existing?.enabled && existing.matchMode === "regex") {
       const regexErr = checkRegexError(existing.titlePattern || "");
@@ -453,6 +478,8 @@ export class TemplatesSettingsPage {
       const saved = TemplateStore.saveTemplate(this.draft);
       this.lastSavedName = saved.name;
       this.draft.builtin = saved.builtin;
+      this.draft.identifier = saved.identifier;
+      this.draft.identifierAliases = saved.identifierAliases;
       this.pendingPersist = false;
       this.hasValidationError = false;
       try {
@@ -800,7 +827,35 @@ export class TemplatesSettingsPage {
       this.scheduleDebouncedSave();
     });
 
-    header.append(topRow, this.nameErrorEl, descInput);
+    const identifierLabel = createHtmlElement(this.doc, "label", {
+      textContent: getString("settings-templates-identifier-label"),
+      attributes: { for: "setting-tpl-identifier" },
+    });
+    const identifierInput = createInput(
+      "tpl-identifier",
+      "text",
+      draft.identifier ?? draft.id,
+      "",
+      this.doc,
+    );
+    identifierInput.addEventListener("input", () => {
+      draft.identifier = identifierInput.value;
+      this.scheduleDebouncedSave();
+    });
+    identifierInput.addEventListener("blur", () => this.flushPendingSave());
+    this.identifierErrorEl = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-inline-error",
+      attributes: { role: "alert" },
+    });
+    this.identifierErrorEl.hidden = true;
+    header.append(
+      topRow,
+      this.nameErrorEl,
+      descInput,
+      identifierLabel,
+      identifierInput,
+      this.identifierErrorEl,
+    );
     return header;
   }
 
@@ -850,6 +905,8 @@ export class TemplatesSettingsPage {
     const newNoteTag = getTemplateNoteTag(id);
     const copy = cloneProcessingTemplate(this.draft);
     copy.id = id;
+    copy.identifier = id;
+    copy.identifierAliases = [];
     copy.name = `${copy.name} ${getString("settings-templates-copy-suffix")}`;
     delete copy.builtin;
 

@@ -189,6 +189,9 @@ export interface TemplateStep {
 
 export interface ProcessingTemplate {
   id: string;
+  /** User-facing artifact identifier and previously used identifiers. */
+  identifier?: string;
+  identifierAliases?: string[];
   name: string;
   description?: string;
   enabled: boolean;
@@ -448,6 +451,18 @@ export interface ProcessingTemplateCollectionExport {
   version: typeof PROCESSING_TEMPLATE_EXPORT_VERSION;
   exportedAt: string;
   templates: ProcessingTemplate[];
+}
+
+export function getTemplateIdentifiers(
+  template: Pick<ProcessingTemplate, "id" | "identifier" | "identifierAliases">,
+): string[] {
+  return [
+    ...new Set([
+      template.identifier || template.id,
+      ...(template.identifierAliases || []),
+      template.id,
+    ]),
+  ];
 }
 
 export function getTemplateNoteTag(templateId: string): string {

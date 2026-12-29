@@ -1060,3 +1060,8 @@ settings-about-open-release = View Release
 settings-about-links-label = Project links
 settings-about-project = Project
 settings-about-license = Open Source License
+
+settings-templates-identifier-label = Template identifier
+settings-templates-identifier-empty = Template identifier cannot be empty
+settings-templates-identifier-format = Use only letters, numbers, underscores, and hyphens
+settings-templates-identifier-duplicate = This identifier is already used by another template, including its previous identifiers

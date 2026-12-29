@@ -1,3 +1,4 @@
+import { getArtifactTags } from "./templates/templateIdentity";
 import { config } from "../../package.json";
 import { getString } from "../utils/locale";
 import {
@@ -31,7 +32,6 @@ import {
 } from "./templates/templateRenderer";
 import { TemplateStore } from "./templates/templateStore";
 import {
-  getTemplateNoteTag,
   templateHasWriteMarkdownAction,
   templateHasWriteNoteAction,
   type ProcessingTemplate,
@@ -969,12 +969,12 @@ function hasTemplateArtifactSync(
   }
 
   const notes = loadNotesSync(item);
-  const templateTag = getTemplateNoteTag(template.id);
+  const templateTags = getArtifactTags(template.id);
   const templateContext = buildSyncTemplateContext(item, template);
 
   // 若该模板存在未完成 zab:slot 骨架笔记，则视为未完成（优先断点续跑）
   const hasIncompleteSlotNote = notes.some((note) => {
-    const tagMatched = hasNoteTag(note.tags, templateTag);
+    const tagMatched = templateTags.some((tag) => hasNoteTag(note.tags, tag));
     if (!tagMatched) return false;
     return (
       (hasDeepReadV2Slots(note.html) && hasRunnableDeepReadSlots(note.html)) ||
@@ -1101,13 +1101,15 @@ function hasTemplateArtifactSync(
       .filter(Boolean);
 
     const matched = notes.some((note) => {
-      if (hasNoteTag(note.tags, templateTag)) return true;
+      if (templateTags.some((tag) => hasNoteTag(note.tags, tag))) return true;
       const noteTemplateIds = getTemplateIdsFromNoteTags(note.tags).map((id) =>
         id.toLowerCase(),
       );
       if (
         noteTemplateIds.length > 0 &&
-        !noteTemplateIds.includes(template.id.toLowerCase())
+        !noteTemplateIds.some((id) =>
+          templateTags.some((tag) => tag.toLowerCase() === `ai-template:${id}`),
+        )
       ) {
         return false;
       }

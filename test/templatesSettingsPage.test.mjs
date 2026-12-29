@@ -977,6 +977,32 @@ test("Template-level inheritance overrides persist correctly to TemplateStore", 
   );
 });
 
+test("Template identifier validates before autosaving", () => {
+  const { TemplatesSettingsPage, document, body, savedTemplates } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  const input = container.querySelector("#setting-tpl-identifier");
+  assert.equal(input.value, "builtin-summary");
+  for (const value of ["", "bad value", "builtin-deep-read"]) {
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+    page.flushPendingSave();
+    assert.equal(savedTemplates.length, 0);
+    assert.equal(
+      container.querySelectorAll(".ai-tpl-v2-header .ai-tpl-v2-inline-error")[1]
+        .hidden,
+      false,
+    );
+  }
+  input.value = "report_reverse";
+  input.dispatchEvent(new Event("input"));
+  page.flushPendingSave();
+  assert.equal(savedTemplates[0].identifier, "report_reverse");
+});
+
 test("Invalid regex prevents saving corrupted data and displays inline error", () => {
   const { TemplatesSettingsPage, document, body, savedTemplates } =
     loadPageModule();
@@ -2449,7 +2475,7 @@ test("Chapter loop card hides planningPrompt, labels prompts, folds preferences,
     "settings-templates-v2-action-note-tags-placeholder",
   );
   assert.equal(noteTitleInput.value, "[精读] {{title}}");
-  assert.equal(noteTagsInput.value, "AI-Template:builtin-deep-read");
+  assert.equal(noteTagsInput.value, "");
   noteTitleInput.value = "[AI] ";
   noteTitleInput.selectionStart = 5;
   noteTitleInput.selectionEnd = 5;

@@ -1,7 +1,6 @@
 import { getString } from "../../../utils/locale";
 import { listStandardFieldOptions } from "../../templates/itemFieldService";
 import {
-  getTemplateNoteTag,
   type ProcessingTemplate,
   type TemplateAction,
   type WriteFieldAction,
@@ -161,7 +160,9 @@ export function renderOutputCard(
       const tagsInput = createInput(
         `act-note-tags-final-${idx}`,
         "text",
-        (action.noteTags || []).join(", "),
+        (action.noteTags || [])
+          .filter((tag) => !tag.toLowerCase().startsWith("ai-template:"))
+          .join(", "),
         getString("settings-templates-v2-action-note-tags-placeholder"),
         doc,
       );
@@ -335,12 +336,6 @@ export function renderOutputCard(
         onChange: (val) => {
           action.destination =
             val === "attachment" ? "attachment" : "localFolder";
-          if (
-            action.destination === "attachment" &&
-            (!action.attachmentTags || action.attachmentTags.length === 0)
-          ) {
-            action.attachmentTags = [getTemplateNoteTag(draft.id)];
-          }
           ctx.saveImmediately();
           ctx.render();
         },
@@ -537,7 +532,9 @@ export function renderOutputCard(
         const tagsInput = createInput(
           `act-md-tags-final-${idx}`,
           "text",
-          (action.attachmentTags || [getTemplateNoteTag(draft.id)]).join(", "),
+          (action.attachmentTags || [])
+            .filter((tag) => !tag.toLowerCase().startsWith("ai-template:"))
+            .join(", "),
           getString("settings-templates-v2-action-md-tags-placeholder"),
           doc,
         );
@@ -1354,7 +1351,7 @@ export function renderOutputCard(
           draft.finalActions.push({
             type: "writeNote",
             titleTemplate: "[AI] {{title}}",
-            noteTags: [getTemplateNoteTag(draft.id)],
+            noteTags: [],
             writeMode: "overwrite",
             contentSource: "merged",
           });
@@ -1373,7 +1370,7 @@ export function renderOutputCard(
             destination: "localFolder",
             folderPath: "",
             fileNameTemplate: "{{citationKey}} - {{title}}.md",
-            attachmentTags: [getTemplateNoteTag(draft.id)],
+            attachmentTags: [],
             writeMode: "overwrite",
             contentSource: "merged",
           });

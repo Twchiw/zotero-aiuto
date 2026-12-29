@@ -1,3 +1,4 @@
+import { artifactTagBelongsTo, getArtifactTags } from "./templateIdentity";
 /**
  * 模板笔记写入器与泛化 zab:slot 骨架笔记续跑辅助。
  *
@@ -10,7 +11,6 @@ import { getString } from "../../utils/locale";
 import type { ChapterInfo } from "../../utils/prompts";
 import {
   getTemplateIdsFromNoteTags,
-  hasNoteTag,
   INCOMPLETE_NOTE_TAG,
   type NoteTag,
 } from "../aiNoteClassifier";
@@ -194,13 +194,18 @@ export function buildTemplateAppendBlockHtml(params: {
 
 /**
  * 纯函数：按渲染后的标题或 `AI-Template:<id>` 标签匹配已有子笔记。
- * 优先级：同时命中标签与标题 > 命中渲染标题 > 命中模板标签；同优先级选最近修改。
+ * 优先级：明确归属优先，同归属按标题匹配；同优先级选最近修改。
  */
 export function findMatchingTemplateNoteCandidate<
   T extends TemplateNoteCandidate,
 >(
   notes: T[],
-  options: { renderedTitle: string; templateTag: string },
+  options: {
+    renderedTitle: string;
+    templateTag: string;
+    templateTags?: string[];
+    allowTagFallback?: boolean;
+  },
 ): T | null {
   const targetTitle = normalizeTitleForMatch(options.renderedTitle);
   const templateTag = options.templateTag.trim();
@@ -211,10 +216,17 @@ export function findMatchingTemplateNoteCandidate<
   for (const note of notes) {
     const noteTitle = normalizeTitleForMatch(extractNoteTitle(note.html));
     const titleMatched = Boolean(targetTitle && noteTitle === targetTitle);
-    const tagMatched = Boolean(
-      templateTag && hasNoteTag(note.tags, templateTag),
+    const ownTags = options.templateTags || [templateTag];
+    const ids = getTemplateIdsFromNoteTags(note.tags);
+    if (
+      ids.some((id) => !artifactTagBelongsTo(getTemplateNoteTag(id), ownTags))
+    )
+      continue;
+    const tagMatched = note.tags.some((entry) =>
+      artifactTagBelongsTo(entry.tag, ownTags),
     );
-    const score = (titleMatched ? 2 : 0) + (tagMatched ? 1 : 0);
+    if (!titleMatched && options.allowTagFallback === false) continue;
+    const score = (titleMatched ? 1 : 0) + (tagMatched ? 2 : 0);
     if (score === 0) continue;
 
     if (
@@ -371,16 +383,25 @@ function resolveTemplateNoteTags(
     seen.add(key);
     tags.push(trimmed);
   };
-  push(getTemplateNoteTag(templateId));
+  push(getArtifactTags(templateId)[0]);
   if (Array.isArray(extraTags)) {
     for (const tag of extraTags) {
-      push(tag);
+      if (!tag.trim().toLowerCase().startsWith("ai-template:")) push(tag);
     }
   }
   return tags;
 }
 
-function ensureNoteTags(note: Zotero.Item, tags: string[]): void {
+function ensureNoteTags(
+  note: Zotero.Item,
+  tags: string[],
+  templateId: string,
+): void {
+  const ownTags = getArtifactTags(templateId);
+  for (const entry of (note.getTags?.() || []) as NoteTag[]) {
+    if (entry.tag !== tags[0] && artifactTagBelongsTo(entry.tag, ownTags))
+      note.removeTag?.(entry.tag);
+  }
   const current = ((note.getTags?.() || []) as NoteTag[]).map((t) => t.tag);
   for (const tag of tags) {
     if (!current.includes(tag)) {
@@ -443,7 +464,7 @@ export async function findResumableTemplateNote(params: {
   const parentItem =
     (await AiNoteService.resolveParentItem(params.item)) || params.item;
   const records = await listChildNoteRecords(parentItem);
-  const templateTag = getTemplateNoteTag(params.templateId);
+  const templateTags = getArtifactTags(params.templateId);
   const renderedTitle = normalizeTitleForMatch(
     renderTemplateString(params.titleTemplate, params.context),
   );
@@ -451,7 +472,13 @@ export async function findResumableTemplateNote(params: {
   const resumable = records.filter((record) => {
     if (!hasDeepReadV2Slots(record.html)) return false;
     if (!hasRunnableDeepReadSlots(record.html)) return false;
-    const tagMatched = hasNoteTag(record.tags, templateTag);
+    const foreignTag = getTemplateIdsFromNoteTags(record.tags).some(
+      (id) => !artifactTagBelongsTo(getTemplateNoteTag(id), templateTags),
+    );
+    if (foreignTag) return false;
+    const tagMatched = record.tags.some((entry) =>
+      artifactTagBelongsTo(entry.tag, templateTags),
+    );
     if (tagMatched) return true;
     // 若该骨架笔记已明确带有其他模板的 AI-Template:<id> 标签，不按标题误匹配
     if (getTemplateIdsFromNoteTags(record.tags).length > 0) {
@@ -464,7 +491,20 @@ export async function findResumableTemplateNote(params: {
   });
 
   if (!resumable.length) return null;
-  resumable.sort((a, b) => (b.dateModifiedMs ?? 0) - (a.dateModifiedMs ?? 0));
+  resumable.sort((a, b) => {
+    const rank = (record: TemplateNoteCandidate) =>
+      (record.tags.some((entry) =>
+        artifactTagBelongsTo(entry.tag, templateTags),
+      )
+        ? 2
+        : 0) +
+      (normalizeTitleForMatch(extractNoteTitle(record.html)) === renderedTitle
+        ? 1
+        : 0);
+    return (
+      rank(b) - rank(a) || (b.dateModifiedMs ?? 0) - (a.dateModifiedMs ?? 0)
+    );
+  });
   const target = resumable[0];
   return { note: target.note, html: repairDeepReadSlotMath(target.html) };
 }
@@ -481,7 +521,8 @@ export async function findMatchingTemplateNoteForOverwrite(params: {
   const parentItem =
     (await AiNoteService.resolveParentItem(params.item)) || params.item;
   const records = await listChildNoteRecords(parentItem);
-  const templateTag = getTemplateNoteTag(params.templateId);
+  const templateTags = getArtifactTags(params.templateId);
+  const templateTag = templateTags[0];
   const renderedTitle =
     renderTemplateString(params.titleTemplate, params.context).trim() ||
     params.context.title ||
@@ -489,6 +530,7 @@ export async function findMatchingTemplateNoteForOverwrite(params: {
   const match = findMatchingTemplateNoteCandidate(records, {
     renderedTitle,
     templateTag,
+    templateTags,
   });
   return match?.note || null;
 }
@@ -513,7 +555,7 @@ export async function saveTemplateSkeletonNote(params: {
     const target = params.existingNote || null;
     if (target) {
       target.setNote(params.html);
-      ensureNoteTags(target, allTags);
+      ensureNoteTags(target, allTags, params.templateId);
       await target.saveTx();
       return target;
     }
@@ -597,7 +639,7 @@ export async function finalizeTemplateSlotNote(params: {
         currentHtml = LLMNoteMetadataService.wrapHtml(currentHtml, metadata);
       }
       params.note.setNote(currentHtml);
-      ensureNoteTags(params.note, allTags);
+      ensureNoteTags(params.note, allTags, params.templateId);
       removeIncompleteNoteTag(params.note);
       await params.note.saveTx();
       return currentHtml;
@@ -616,6 +658,7 @@ export async function writeTemplateNote(params: {
   markdown: string;
   response?: LLMResponse | null;
   existingNoteOverride?: Zotero.Item | null;
+  allowTagFallback?: boolean;
 }): Promise<TemplateWriteResult> {
   const parentItem =
     (await AiNoteService.resolveParentItem(params.item)) || params.item;
@@ -627,7 +670,8 @@ export async function writeTemplateNote(params: {
     params.templateId,
     params.action.noteTags,
   );
-  const templateTag = getTemplateNoteTag(params.templateId);
+  const templateTags = getArtifactTags(params.templateId);
+  const templateTag = templateTags[0];
   const metadata = params.response
     ? LLMNoteMetadataService.fromResponse("custom", params.response)
     : null;
@@ -643,6 +687,8 @@ export async function writeTemplateNote(params: {
         const match = findMatchingTemplateNoteCandidate(records, {
           renderedTitle,
           templateTag,
+          templateTags,
+          allowTagFallback: params.allowTagFallback,
         });
         matchedNote = match?.note || null;
       }
@@ -663,7 +709,7 @@ export async function writeTemplateNote(params: {
             metadata,
           });
       matchedNote.setNote(finalHtml);
-      ensureNoteTags(matchedNote, allTags);
+      ensureNoteTags(matchedNote, allTags, params.templateId);
       await matchedNote.saveTx();
       return {
         note: matchedNote,
@@ -682,7 +728,7 @@ export async function writeTemplateNote(params: {
 
     if (matchedNote && params.action.writeMode === "overwrite") {
       matchedNote.setNote(fullHtml);
-      ensureNoteTags(matchedNote, allTags);
+      ensureNoteTags(matchedNote, allTags, params.templateId);
       await matchedNote.saveTx();
       return {
         note: matchedNote,

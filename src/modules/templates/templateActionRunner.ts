@@ -103,6 +103,11 @@ export async function executeActionList(params: {
         context: params.contextSnapshot,
         markdown: content,
         response: params.response,
+        allowTagFallback:
+          [
+            ...(params.template.finalActions || []),
+            ...params.template.steps.flatMap((step) => step.actions || []),
+          ].filter((candidate) => candidate.type === "writeNote").length <= 1,
         existingNoteOverride:
           !params.existingNoteOverrideTarget ||
           action === params.existingNoteOverrideTarget

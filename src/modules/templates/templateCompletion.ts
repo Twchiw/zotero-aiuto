@@ -1,3 +1,4 @@
+import { getTemplateIdentifiers } from "./types";
 import {
   getTemplateIdsFromNoteTags,
   hasNoteTag,
@@ -16,6 +17,8 @@ export interface TemplateCompletionNote {
 export interface TemplateCompletionTarget {
   id: string;
   name: string;
+  identifier?: string;
+  identifierAliases?: string[];
 }
 
 export interface TemplateCompletionTask {
@@ -116,7 +119,10 @@ export function getTemplateCompletionStatus(
   for (const target of targets) {
     if (!target.id || seenTemplateIds.has(target.id)) continue;
     seenTemplateIds.add(target.id);
-    (completedTemplateIds.has(target.id) ? completed : pending).push(target);
+    (getTemplateIdentifiers(target).some((id) => completedTemplateIds.has(id))
+      ? completed
+      : pending
+    ).push(target);
   }
 
   if (seenTemplateIds.size === 0) return null;

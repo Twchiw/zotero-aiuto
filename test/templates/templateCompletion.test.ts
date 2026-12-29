@@ -79,6 +79,27 @@ describe("template completion", function () {
     expect([...completed].sort()).to.deep.equal(["deep-read", "summary"]);
   });
 
+  it("recognizes current and historical identifiers as the stable template", function () {
+    const target = {
+      id: "stable",
+      name: "Report",
+      identifier: "current",
+      identifierAliases: ["old"],
+    };
+    const completed = getCompletedTemplateIdsFromNotes([
+      note({ templateId: "old" }),
+    ]);
+    expect(getTemplateCompletionStatus([target], completed)?.state).to.equal(
+      "complete",
+    );
+    expect(
+      getTemplateCompletionStatus([target], new Set(["current"]))?.state,
+    ).to.equal("complete");
+    expect(
+      getTemplateCompletionStatus([target], new Set(["other"]))?.state,
+    ).to.equal("notRun");
+  });
+
   it("deduplicates note IDs and template IDs across note tags", function () {
     const duplicate = note({ id: 9, templateId: "same" });
     const completed = getCompletedTemplateIdsFromNotes([

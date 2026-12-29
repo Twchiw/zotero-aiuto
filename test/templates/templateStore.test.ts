@@ -27,6 +27,80 @@ describe("templateStore & builtinTemplates", function () {
     setPref("autoScanExcludeCollections", "[]");
   });
 
+  it("reserves current and historical identifiers across templates", function () {
+    const first = createBlankProcessingTemplate("stable-one");
+    first.identifier = "report_reverse";
+    const saved = TemplateStore.saveTemplate(first);
+    expect(saved.id).to.equal("stable-one");
+    saved.identifier = "new_report";
+    const renamed = TemplateStore.saveTemplate(saved);
+    expect(renamed.identifierAliases).to.include("report_reverse");
+    const second = createBlankProcessingTemplate("stable-two");
+    second.identifier = "REPORT_REVERSE";
+    expect(() => TemplateStore.saveTemplate(second)).to.throw(
+      getString("settings-templates-identifier-duplicate"),
+    );
+    second.identifier = "bad identifier";
+    expect(() => TemplateStore.saveTemplate(second)).to.throw();
+    second.identifier = "";
+    expect(() => TemplateStore.saveTemplate(second)).to.throw();
+    expect(TemplateStore.getTemplate("stable-one")?.identifier).to.equal(
+      "new_report",
+    );
+  });
+
+  it("retains old identifiers when resetting a built-in template", function () {
+    const template = TemplateStore.getTemplate(BUILTIN_SUMMARY_TEMPLATE_ID)!;
+    template.identifier = "renamed_builtin";
+    TemplateStore.saveTemplate(template);
+    const reset = TemplateStore.resetBuiltinTemplate(template.id);
+    expect(reset.identifier).to.equal(template.id);
+    expect(reset.identifierAliases).to.include("renamed_builtin");
+    expect(
+      TemplateStore.getTemplate(template.id)?.identifierAliases,
+    ).to.include("renamed_builtin");
+  });
+
+  for (const restoreAll of [false, true]) {
+    it(`reserves deleted builtin history through ${restoreAll ? "bulk" : "single"} restoration`, function () {
+      const builtin = TemplateStore.getTemplate(BUILTIN_SUMMARY_TEMPLATE_ID)!;
+      builtin.identifier = "historic_builtin";
+      TemplateStore.saveTemplate(builtin);
+      builtin.identifier = "current_builtin";
+      TemplateStore.saveTemplate(builtin);
+      TemplateStore.deleteTemplate(builtin.id);
+      const other = createBlankProcessingTemplate("other-owner");
+      for (const identifier of ["historic_builtin", "current_builtin"]) {
+        other.identifier = identifier;
+        expect(() => TemplateStore.saveTemplate(other)).to.throw();
+      }
+      if (restoreAll) TemplateStore.restoreBuiltinTemplates();
+      else TemplateStore.resetBuiltinTemplate(builtin.id);
+      expect(
+        TemplateStore.getTemplate(builtin.id)?.identifierAliases,
+      ).to.include.members(["historic_builtin", "current_builtin"]);
+      expect(() => TemplateStore.saveTemplate(other)).to.throw();
+    });
+  }
+
+  it("rejects conflicting restoration without changing preferences", function () {
+    const builtin = TemplateStore.getTemplate(BUILTIN_SUMMARY_TEMPLATE_ID)!;
+    builtin.identifier = "reserved_history";
+    TemplateStore.saveTemplate(builtin);
+    TemplateStore.deleteTemplate(builtin.id);
+    const other = createBlankProcessingTemplate("conflicting-owner");
+    other.identifier = "reserved_history";
+    const raw = JSON.parse(getPref("processingTemplates"));
+    raw.push(other);
+    setPref("processingTemplates", JSON.stringify(raw));
+    const before = getPref("processingTemplates");
+    const deleted = getPref("deletedBuiltinTemplateIds");
+    expect(() => TemplateStore.resetBuiltinTemplate(builtin.id)).to.throw();
+    expect(() => TemplateStore.restoreBuiltinTemplates()).to.throw();
+    expect(getPref("processingTemplates")).to.equal(before);
+    expect(getPref("deletedBuiltinTemplateIds")).to.equal(deleted);
+  });
+
   it("keeps built-in prompts Chinese through cached template reads", function () {
     const zotero = globalThis.Zotero as any;
     const previousLocale = zotero.locale;

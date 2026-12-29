@@ -184,6 +184,35 @@ describe("collectionAiNoteCleaner (pure AI-Template mode)", function () {
     expect(notes.get(106)?.deleted).to.equal(false);
   });
 
+  it("maps old identifiers to their template and excludes notes owned by another template", async function () {
+    const originalList = TemplateStore.listTemplates;
+    TemplateStore.listTemplates = () => [
+      {
+        id: "custom-tpl-1",
+        identifier: "current",
+        identifierAliases: ["old"],
+      } as ProcessingTemplate,
+      { id: "builtin-summary" } as ProcessingTemplate,
+    ];
+    try {
+      makeNote(301, ["AI-Template:old"], "<p>old</p>");
+      makeNote(
+        302,
+        ["AI-Template:current", "AI-Template:builtin-summary"],
+        "<p>shared</p>",
+      );
+      const { collection } = makeCollection();
+      const plan = await CollectionAiNoteCleaner.inspectCollection(collection, {
+        mode: "templates",
+        templateIds: ["custom-tpl-1"],
+      });
+      expect(plan.notes.map((note) => note.noteId)).to.deep.equal([301]);
+      expect(plan.notes[0].templateIds).to.deep.equal(["custom-tpl-1"]);
+    } finally {
+      TemplateStore.listTemplates = originalList;
+    }
+  });
+
   it("filters and regenerates only selected template IDs in templates mode", async function () {
     makeNote(201, ["AI-Template:custom-tpl-1"], "<h1>[自定义] Paper 1</h1>");
     makeNote(

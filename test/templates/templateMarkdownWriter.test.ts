@@ -1,4 +1,7 @@
 import { expect } from "chai";
+import { TemplateStore } from "../../src/modules/templates/templateStore";
+import { createBlankProcessingTemplate } from "../../src/modules/templates/builtinTemplates";
+import { setPref } from "../../src/utils/prefs";
 import {
   buildMarkdownTargetPath,
   buildUniqueIndexedFileName,
@@ -247,6 +250,9 @@ describe("templateMarkdownWriter", function () {
                   att.tags.push({ tag });
                 }
               },
+              removeTag: (tag: string) => {
+                att.tags = att.tags.filter((entry) => entry.tag !== tag);
+              },
               saveTx: async () => undefined,
               getFilePathAsync: async () => att.filePath,
               getField: (name: string) => (name === "title" ? att.title : ""),
@@ -332,6 +338,172 @@ describe("templateMarkdownWriter", function () {
       expect(
         await checkTemplateMarkdownArtifactsExist(tpl, item, ctx),
       ).to.equal(false);
+    });
+
+    it("reuses a renamed template attachment, replaces only its old tag and isolates other templates", async function () {
+      setPref("processingTemplates", "[]");
+      setPref("deletedBuiltinTemplateIds", "[]");
+      const template = createBlankProcessingTemplate("stable-md-test");
+      template.identifier = "report_reverse";
+      TemplateStore.saveTemplate(template);
+      const ctx = makeContext();
+      const item = {
+        id: 2,
+        getAttachments: () => attachments.map((a) => a.id),
+      } as unknown as Zotero.Item;
+      const action: WriteMarkdownAction = {
+        type: "writeMarkdown",
+        destination: "attachment",
+        fileNameTemplate: "report.md",
+        attachmentTags: ["AI-Template:wrong", "ordinary"],
+        writeMode: "overwrite",
+        contentSource: "merged",
+      };
+      await writeTemplateMarkdown({
+        item,
+        templateId: template.id,
+        action,
+        context: ctx,
+        markdown: "first",
+      });
+      expect(attachments[0].tags.map((t) => t.tag)).to.deep.equal([
+        "AI-Template:report_reverse",
+        "ordinary",
+      ]);
+      template.identifier = "renamed_report";
+      const renamed = TemplateStore.saveTemplate(template);
+      renamed.finalActions = [action];
+      expect(hasTemplateMarkdownAttachmentsSync(renamed, item, ctx)).to.equal(
+        true,
+      );
+      expect(
+        await checkTemplateMarkdownArtifactsExist(renamed, item, ctx),
+      ).to.equal(true);
+      await writeTemplateMarkdown({
+        item,
+        templateId: template.id,
+        action,
+        context: ctx,
+        markdown: "second",
+      });
+      expect(attachments).to.have.lengthOf(1);
+      expect(attachments[0].tags.map((t) => t.tag)).to.have.members([
+        "AI-Template:renamed_report",
+        "ordinary",
+      ]);
+      const other = createBlankProcessingTemplate("other-md-test");
+      other.identifier = "other_report";
+      TemplateStore.saveTemplate(other);
+      await writeTemplateMarkdown({
+        item,
+        templateId: other.id,
+        action,
+        context: ctx,
+        markdown: "other",
+      });
+      expect(attachments).to.have.lengthOf(2);
+      expect(files.get(attachments[0].filePath)).to.equal("second");
+    });
+
+    it("normalizes spaced current tags while reusing the historical attachment", async function () {
+      setPref("processingTemplates", "[]");
+      setPref("deletedBuiltinTemplateIds", "[]");
+      const template = createBlankProcessingTemplate("custom-1798289824649");
+      TemplateStore.saveTemplate(template);
+      const item = {
+        id: 2,
+        getAttachments: () => attachments.map((a) => a.id),
+      } as unknown as Zotero.Item;
+      const action: WriteMarkdownAction = {
+        type: "writeMarkdown",
+        destination: "attachment",
+        fileNameTemplate: "old.md",
+        writeMode: "overwrite",
+        contentSource: "merged",
+      };
+      const context = makeContext();
+      const first = await writeTemplateMarkdown({
+        item,
+        templateId: template.id,
+        action,
+        context,
+        markdown: "old",
+      });
+      attachments[0].tags.push(
+        { tag: "AI-Template: report_reverse" },
+        { tag: "ordinary" },
+      );
+      template.identifier = "report_reverse";
+      const renamed = TemplateStore.saveTemplate(template);
+      renamed.finalActions = [action];
+      expect(
+        hasTemplateMarkdownAttachmentsSync(renamed, item, context),
+      ).to.equal(true);
+      expect(
+        await checkTemplateMarkdownArtifactsExist(renamed, item, context),
+      ).to.equal(true);
+      const result = await writeTemplateMarkdown({
+        item,
+        templateId: template.id,
+        action,
+        context,
+        markdown: "new",
+      });
+      expect(result.attachmentId).to.equal(first.attachmentId);
+      expect(attachments[0].tags.map((tag) => tag.tag)).to.have.members([
+        "AI-Template:report_reverse",
+        "ordinary",
+      ]);
+      expect(attachments[0].tags).to.have.lengthOf(2);
+    });
+
+    it("prefers an owned attachment over an untagged matching filename", async function () {
+      setPref("processingTemplates", "[]");
+      setPref("deletedBuiltinTemplateIds", "[]");
+      const template = createBlankProcessingTemplate("owned-md");
+      TemplateStore.saveTemplate(template);
+      const item = {
+        id: 2,
+        getAttachments: () => attachments.map((a) => a.id),
+      } as unknown as Zotero.Item;
+      const action: WriteMarkdownAction = {
+        type: "writeMarkdown",
+        destination: "attachment",
+        fileNameTemplate: "old.md",
+        writeMode: "overwrite",
+        contentSource: "merged",
+      };
+      const context = makeContext();
+      const first = await writeTemplateMarkdown({
+        item,
+        templateId: template.id,
+        action,
+        context,
+        markdown: "owned",
+      });
+      const other = await writeTemplateMarkdown({
+        item,
+        templateId: template.id,
+        action: {
+          ...action,
+          fileNameTemplate: "new.md",
+          writeMode: "createNew",
+        },
+        context,
+        markdown: "ordinary",
+      });
+      attachments[1].tags = [];
+      template.identifier = "renamed-md";
+      TemplateStore.saveTemplate(template);
+      const result = await writeTemplateMarkdown({
+        item,
+        templateId: template.id,
+        action: { ...action, fileNameTemplate: "new.md" },
+        context,
+        markdown: "updated",
+      });
+      expect(result.attachmentId).to.equal(first.attachmentId);
+      expect(files.get(other.targetPath)).to.equal("ordinary");
     });
 
     it("imports and updates attachment markdown with AI-Template tag", async function () {

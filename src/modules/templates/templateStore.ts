@@ -394,6 +394,10 @@ export function validateProcessingTemplate(
   const errors: string[] = [];
   if (!template.id?.trim()) errors.push("id is required");
   if (!template.name?.trim()) errors.push("name is required");
+  if (!/^[A-Za-z0-9_-]+$/.test(template.identifier ?? template.id))
+    errors.push(
+      "identifier must contain only letters, digits, underscores or hyphens",
+    );
   if (!Array.isArray(template.steps) || template.steps.length === 0) {
     errors.push("at least one step is required");
   } else {
@@ -500,6 +504,17 @@ export function normalizeProcessingTemplate(raw: unknown): ProcessingTemplate {
 
   const template: ProcessingTemplate = {
     id: normalizeId(raw.id, name),
+    ...(typeof raw.identifier === "string"
+      ? { identifier: raw.identifier.trim() }
+      : {}),
+    ...(Array.isArray(raw.identifierAliases)
+      ? {
+          identifierAliases: raw.identifierAliases.filter(
+            (v): v is string =>
+              typeof v === "string" && /^[A-Za-z0-9_-]+$/.test(v),
+          ),
+        }
+      : {}),
     name,
     description:
       typeof raw.description === "string" ? raw.description.trim() : undefined,
@@ -796,8 +811,41 @@ export class TemplateStore {
   }
 
   public static saveTemplate(template: ProcessingTemplate): ProcessingTemplate {
-    const existing = this.getTemplate(template.id);
+    const existing =
+      this.getTemplate(template.id) ||
+      readStoredTemplates().find((item) => item.id === template.id) ||
+      null;
     const normalized = normalizeProcessingTemplate(template);
+    const identifier = normalized.identifier ?? normalized.id;
+    const oldIdentifier = existing?.identifier ?? existing?.id;
+    normalized.identifier = identifier;
+    normalized.identifierAliases = [
+      ...new Set([
+        ...(existing?.identifierAliases || []),
+        ...(normalized.identifierAliases || []),
+        ...(oldIdentifier && oldIdentifier !== identifier
+          ? [oldIdentifier]
+          : []),
+      ]),
+    ].filter((v) => v !== identifier);
+    const claimed = new Set(
+      [identifier, normalized.id, ...normalized.identifierAliases].map((v) =>
+        v.toLowerCase(),
+      ),
+    );
+    for (const other of mergeStoredWithBuiltinTemplates(
+      readStoredTemplates(),
+    )) {
+      if (other.id === normalized.id) continue;
+      if (
+        [
+          other.id,
+          other.identifier || other.id,
+          ...(other.identifierAliases || []),
+        ].some((v) => claimed.has(v.toLowerCase()))
+      )
+        throw new Error(getString("settings-templates-identifier-duplicate"));
+    }
     normalized.pdfModeOverride ||=
       existing?.pdfModeOverride || newTemplatePdfMode();
     if (getBuiltinProcessingTemplateById(normalized.id)) {
@@ -837,7 +885,9 @@ export class TemplateStore {
       if (!deleted.includes(targetId)) deleted.push(targetId);
       setPref("deletedBuiltinTemplateIds", JSON.stringify(deleted));
     }
-    writeStoredTemplates(filtered);
+    writeStoredTemplates(
+      getBuiltinProcessingTemplateById(targetId) ? stored : filtered,
+    );
     // 清理 autoRunTemplateOrder 中的孤儿引用与依赖引用
     const order = this.getAutoRunTemplateOrder();
     if (order.length > 0) {
@@ -879,38 +929,54 @@ export class TemplateStore {
         getString("template-error-builtin-not-found", { args: { id } }),
       );
     }
-    const deleted: string[] = JSON.parse(
-      getPref("deletedBuiltinTemplateIds") || "[]",
-    );
-    setPref(
-      "deletedBuiltinTemplateIds",
-      JSON.stringify(deleted.filter((entry) => entry !== builtin.id)),
-    );
+    const previous =
+      this.getTemplate(builtin.id) ||
+      readStoredTemplates().find((item) => item.id === builtin.id);
     const restored = cloneProcessingTemplate(builtin);
     restored.pdfModeOverride = newTemplatePdfMode();
+    const aliases = [
+      ...new Set([
+        ...(previous?.identifierAliases || []),
+        ...(previous?.identifier && previous.identifier !== builtin.id
+          ? [previous.identifier]
+          : []),
+      ]),
+    ];
+    restored.identifier = builtin.id;
+    restored.identifierAliases = aliases;
     const raw = getPref("processingTemplates") || "";
     const entries = raw.trim() ? (JSON.parse(raw) as unknown[]) : [];
     const stored = readStoredTemplates();
     const remaining = entries.filter(
       (_entry, index) => stored[index].id !== builtin.id,
     );
-    setPref("processingTemplates", JSON.stringify(remaining));
+    const saved = this.saveTemplate(restored);
+    setPref(
+      "processingTemplates",
+      JSON.stringify(aliases.length ? [...remaining, saved] : remaining),
+    );
     invalidateTemplateCaches();
-    return restored;
+    return saved;
   }
 
   public static restoreBuiltinTemplates(): void {
-    const builtins = getBuiltinProcessingTemplates();
-    const ids = new Set(builtins.map((item) => item.id));
-    const stored = readStoredTemplates();
-    const raw = getPref("processingTemplates") || "";
-    const entries = raw.trim() ? (JSON.parse(raw) as unknown[]) : [];
-    const custom = entries.filter(
-      (_entry, index) => !ids.has(stored[index].id),
-    );
-    setPref("processingTemplates", JSON.stringify(custom));
-    setPref("deletedBuiltinTemplateIds", "[]");
-    invalidateTemplateCaches();
+    // Validate all reserved identities before changing any preferences.
+    const all = mergeStoredWithBuiltinTemplates(readStoredTemplates());
+    const owners = new Map<string, string>();
+    for (const item of all) {
+      for (const value of [
+        item.id,
+        item.identifier || item.id,
+        ...(item.identifierAliases || []),
+      ]) {
+        const key = value.toLowerCase();
+        if (owners.has(key) && owners.get(key) !== item.id)
+          throw new Error(getString("settings-templates-identifier-duplicate"));
+        owners.set(key, item.id);
+      }
+    }
+    for (const builtin of getBuiltinProcessingTemplates())
+      this.resetBuiltinTemplate(builtin.id);
   }
 
   public static importTemplates(jsonStr: string): ProcessingTemplate[] {
