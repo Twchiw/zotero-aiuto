@@ -401,6 +401,8 @@ export function editorMenu(
   content: HTMLElement,
   searchable = false,
   selection?: () => string[],
+  displayName: (value: string) => string = (value) => value,
+  onRemove?: (name: string) => void,
 ) {
   const tools = content.classList.contains("ai-tpl-v2-step-card__right");
   const trigger = createButton({
@@ -460,16 +462,66 @@ export function editorMenu(
   panel.addEventListener("toggle", (e) => {
     if ((e as ToggleEvent).newState === "open") search?.input.focus();
   });
+  const wrapper = createHtmlElement(doc, "div", {
+    className: "ai-editor-menu-wrap",
+    children: [trigger, panel],
+  });
   if (selection) {
     trigger.classList.add("ai-editor-picker");
     trigger.setAttribute("aria-label", label);
+    const summary = createHtmlElement(doc, "div", {
+      className: "ai-taxonomy-summary",
+    });
+    wrapper.classList.add("ai-field-menu");
+    wrapper.appendChild(summary);
+    trigger.querySelector("span")!.textContent = "";
     const update = () => {
       const values = selection();
-      trigger.querySelector("span")!.textContent = values.length
-        ? values.slice(0, 2).join(" · ") +
-          (values.length > 2 ? " +" + (values.length - 2) : "")
+      summary.textContent = values.length
+        ? ""
         : getString("settings-templates-picker-empty");
+      for (const name of values.slice(0, 2)) {
+        const chip = createHtmlElement(doc, "span", {
+          className: "ai-tpl-col-chip",
+          title: name,
+          children: [
+            createHtmlElement(doc, "span", {
+              className: "ai-tpl-col-chip__label",
+              textContent: displayName(name),
+            }),
+          ],
+        });
+        if (onRemove) {
+          const remove = createHtmlElement(doc, "button", {
+            className: "ai-tpl-col-chip__remove",
+            attributes: {
+              type: "button",
+              "aria-label": getString(
+                "settings-templates-v2-field-remove-chip",
+                { args: { name: displayName(name) } },
+              ),
+            },
+            children: [createIcon("x", { doc, size: 11 })],
+          });
+          remove.addEventListener("click", () => {
+            onRemove(name);
+            trigger.focus();
+          });
+          chip.appendChild(remove);
+        }
+        summary.appendChild(chip);
+      }
+      if (values.length > 2)
+        summary.appendChild(
+          createHtmlElement(doc, "span", {
+            textContent: "+" + (values.length - 2),
+          }),
+        );
       trigger.title = values.join(", ");
+      trigger.setAttribute(
+        "aria-label",
+        [label, ...values.map(displayName)].join(", "),
+      );
     };
     update();
     content.addEventListener("selectionupdated", update);
@@ -477,10 +529,7 @@ export function editorMenu(
     content.addEventListener("click", (e) => {
       if ((e.target as Element).closest("button")) panel.hidePopover();
     });
-  return createHtmlElement(doc, "div", {
-    className: "ai-editor-menu-wrap",
-    children: [trigger, panel],
-  });
+  return wrapper;
 }
 
 export function addSectionFold(

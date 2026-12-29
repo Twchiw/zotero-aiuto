@@ -1,3 +1,5 @@
+import { createIcon } from "../ui/icons";
+import { listStandardFieldOptions } from "../../templates/itemFieldService";
 import { getString } from "../../../utils/locale";
 import {
   type ProcessingTemplate,
@@ -9,6 +11,7 @@ import {
   createInput,
   createPopoverMenu,
   createSelect,
+  createSegmentedControl,
   createToggleChip,
   createToggleSwitch,
   type ToggleChipElement,
@@ -25,9 +28,17 @@ import {
   parseCommaList,
 } from "./TemplateEditorControls";
 
+export function skipTypeLabel(cond: SkipCondition) {
+  return {
+    noteTitleMatch: getString("settings-templates-skip-type-note"),
+    fieldNotEmpty: getString("settings-templates-skip-type-field"),
+    hasNonEmptyTags: getString("settings-templates-skip-type-tags"),
+    inTargetCollections: getString("settings-templates-skip-type-collections"),
+    markdownExists: getString("settings-templates-skip-type-markdown"),
+  }[cond.type];
+}
 export class TemplateInputState {
   skipEditorExpanded = false;
-  customFieldsExpanded = false;
   existingNotesErrorEl: HTMLElement | null = null;
   skipErrorEls = new Map<number, HTMLElement>();
   skipSummaryBtnEl: HTMLButtonElement | null = null;
@@ -35,12 +46,8 @@ export class TemplateInputState {
   itemTagsChipEl: ToggleChipElement | null = null;
   existingNotesChipEl: ToggleChipElement | null = null;
   existingNotesRowEl: HTMLElement | null = null;
-  taxonomyChipEl: ToggleChipElement | null = null;
-  taxonomySubRowEl: HTMLElement | null = null;
   libraryAllTagsCbEl: HTMLInputElement | null = null;
   libraryAllCollectionsCbEl: HTMLInputElement | null = null;
-  customFieldsChipEl: ToggleChipElement | null = null;
-  customFieldsSubRowEl: HTMLElement | null = null;
   refreshCustomFieldsContent: (() => void) | null = null;
 }
 
@@ -61,17 +68,8 @@ export function renderInputCard(
   draft: ProcessingTemplate,
 ): HTMLElement {
   const { doc, state } = ctx;
-  function renderTaxonomySubRow(
-    draft: ProcessingTemplate,
-    onSyncParentChip?: () => void,
-  ): HTMLElement {
-    const row = createHtmlElement(doc, "div", {
-      className: "ai-tpl-v2-subrow",
-    });
-    row.hidden = !(
-      draft.inputs.libraryAllTags || draft.inputs.libraryAllCollections
-    );
 
+  function libraryInputRow() {
     const tagsCb = createHtmlElement(doc, "input", {
       id: "setting-tpl-input-all-tags",
       attributes: { type: "checkbox" },
@@ -80,7 +78,7 @@ export function renderInputCard(
     tagsCb.checked = draft.inputs.libraryAllTags;
     tagsCb.addEventListener("change", () => {
       draft.inputs.libraryAllTags = tagsCb.checked;
-      onSyncParentChip?.();
+
       ctx.refreshAllStepWarnings();
       ctx.saveImmediately();
     });
@@ -93,16 +91,19 @@ export function renderInputCard(
     colsCb.checked = draft.inputs.libraryAllCollections;
     colsCb.addEventListener("change", () => {
       draft.inputs.libraryAllCollections = colsCb.checked;
-      onSyncParentChip?.();
+
       ctx.refreshAllStepWarnings();
       ctx.saveImmediately();
     });
 
-    const line = createHtmlElement(doc, "div", {
-      className: "ai-tpl-v2-subrow__line",
+    return createHtmlElement(doc, "div", {
+      className: "ai-editor-inputs",
       children: [
+        createHtmlElement(doc, "span", {
+          textContent: getString("settings-editor-library"),
+        }),
         createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-taxonomy-sub",
+          className: "ai-tpl-v2-chip-row",
           children: [
             createHtmlElement(doc, "label", {
               className: "ai-tpl-v2-mini-check",
@@ -130,8 +131,6 @@ export function renderInputCard(
         }),
       ],
     });
-    row.appendChild(line);
-    return row;
   }
 
   function renderCustomFieldsSubRow(draft: ProcessingTemplate): HTMLElement {
@@ -139,6 +138,15 @@ export function renderInputCard(
       className: "ai-tpl-v2-subrow ai-tpl-v2-custom-fields-subrow",
     });
 
+    const removeSelected = (key: "itemFields" | "extraKeys", name: string) => {
+      draft.inputs[key] = draft.inputs[key].filter((value) => value !== name);
+      state.refreshCustomFieldsContent?.();
+      ctx.refreshAllStepVarsRows();
+      ctx.saveImmediately();
+    };
+    const labels = new Map(
+      listStandardFieldOptions().map((opt) => [opt.name, opt.label]),
+    );
     const fieldsPicker =
       ctx.standardFieldPickers.createStandardFieldMultiPicker(
         draft.inputs.itemFields,
@@ -147,8 +155,6 @@ export function renderInputCard(
           fieldsPicker.element.dispatchEvent(
             new doc.defaultView!.Event("selectionupdated"),
           );
-          state.customFieldsExpanded = true;
-          state.customFieldsChipEl?.setChecked(true, false);
           ctx.refreshAllStepVarsRows();
           ctx.saveImmediately();
         },
@@ -161,8 +167,6 @@ export function renderInputCard(
         extraPicker.element.dispatchEvent(
           new doc.defaultView!.Event("selectionupdated"),
         );
-        state.customFieldsExpanded = true;
-        state.customFieldsChipEl?.setChecked(true, false);
         ctx.refreshAllStepVarsRows();
         ctx.saveImmediately();
       },
@@ -197,6 +201,8 @@ export function renderInputCard(
                 fieldsPicker.element,
                 false,
                 () => draft.inputs.itemFields,
+                (name) => labels.get(name) || name,
+                (name) => removeSelected("itemFields", name),
               ),
             ],
           }),
@@ -216,6 +222,8 @@ export function renderInputCard(
                 extraPicker.element,
                 false,
                 () => draft.inputs.extraKeys,
+                undefined,
+                (name) => removeSelected("extraKeys", name),
               ),
             ],
           }),
@@ -316,8 +324,8 @@ export function renderInputCard(
           className: "ai-tpl-v2-subrow__label",
           textContent: getString("settings-templates-v2-notes-inject-label"),
         }),
-        patternInput,
         modeSelect,
+        patternInput,
         maxWrap,
       ],
     });
@@ -340,77 +348,85 @@ export function renderInputCard(
     const editor = createHtmlElement(doc, "div", {
       className: "ai-tpl-v2-skip-editor",
     });
-    editor.hidden =
-      !state.skipEditorExpanded || draft.skipRules.conditions.length === 0;
 
+    const rules = draft.skipRules;
+    const logic = createSegmentedControl({
+      doc,
+      value: rules.logic,
+      ariaLabel: getString("settings-templates-skip-logic-label"),
+      options: [
+        {
+          value: "OR",
+          label: getString("settings-templates-v2-skip-logic-or-short"),
+        },
+        {
+          value: "AND",
+          label: getString("settings-templates-v2-skip-logic-and-short"),
+        },
+      ],
+      onChange: (v) => {
+        rules.logic = v === "AND" ? "AND" : "OR";
+        ctx.saveImmediately();
+      },
+    }).element;
+    const enabledCb = createToggleSwitch({
+      doc,
+      id: "setting-tpl-skip-enabled",
+      checked: rules.enabled,
+      onChange: (checked) => {
+        rules.enabled = checked;
+        syncHeader();
+        ctx.saveImmediately();
+      },
+    });
+    enabledCb
+      .querySelector("input")
+      ?.setAttribute(
+        "aria-label",
+        getString("settings-templates-skip-enabled"),
+      );
+    const expand = createButton({
+      doc,
+      label: getString("settings-editor-toggle"),
+      icon: "chevron-right",
+      iconOnly: true,
+      variant: "subtle",
+      size: "sm",
+      onClick: toggleEditor,
+    });
+    function syncHeader() {
+      const hasRules = rules.conditions.length > 0;
+      const open = hasRules && state.skipEditorExpanded;
+      editor.hidden = !open;
+      summaryBtn.hidden = open;
+      summaryBtn.disabled = !hasRules;
+      expand.hidden = !hasRules;
+      expand.setAttribute("aria-expanded", String(open));
+      logic.hidden =
+        !open ||
+        !rules.enabled ||
+        rules.conditions.filter((c) => c.enabled).length < 2;
+      bar.classList.toggle("is-disabled", !rules.enabled);
+      ctx.updateDynamicSummaries();
+    }
     const refreshSkipEditor = () => {
       state.skipErrorEls.clear();
       editor.textContent = "";
-      const conditions = draft.skipRules.conditions;
-      if (conditions.length === 0 || !state.skipEditorExpanded) {
-        editor.hidden = true;
-        ctx.updateDynamicSummaries();
-        return;
-      }
-      editor.hidden = false;
-
-      if (conditions.length >= 2) {
-        const logicRow = createHtmlElement(doc, "div", {
-          className: "ai-tpl-v2-skip-logic-row",
-          children: [
-            createHtmlElement(doc, "span", {
-              textContent: getString("settings-templates-skip-logic-label"),
-            }),
-            createSelect(
-              "tpl-skip-logic",
-              [
-                {
-                  value: "OR",
-                  label: getString("settings-templates-v2-skip-logic-or-short"),
-                },
-                {
-                  value: "AND",
-                  label: getString(
-                    "settings-templates-v2-skip-logic-and-short",
-                  ),
-                },
-              ],
-              draft.skipRules.logic,
-              (val) => {
-                draft.skipRules.logic = val === "AND" ? "AND" : "OR";
-                ctx.saveImmediately();
-              },
-              doc,
-            ),
-          ],
-        });
-        editor.appendChild(logicRow);
-      }
-
-      conditions.forEach((cond, idx) => {
+      syncHeader();
+      if (editor.hidden) return;
+      rules.conditions.forEach((cond, idx) =>
         editor.appendChild(
-          renderSkipConditionRow(draft, cond, idx, refreshSkipEditor),
-        );
-      });
-
-      ctx.updateDynamicSummaries();
+          renderSkipConditionRow(
+            draft,
+            cond,
+            idx,
+            refreshSkipEditor,
+            syncHeader,
+          ),
+        ),
+      );
       ctx.validateAndDisplayErrors(draft);
     };
-
-    const enabledCb = createHtmlElement(doc, "input", {
-      id: "setting-tpl-skip-enabled",
-      className: "ai-tpl-v2-skip-checkbox",
-      attributes: {
-        type: "checkbox",
-        "aria-label": getString("settings-templates-skip-enabled"),
-      },
-    });
-    enabledCb.checked = draft.skipRules.enabled;
-    enabledCb.addEventListener("change", () => {
-      draft.skipRules.enabled = enabledCb.checked;
-      ctx.saveImmediately();
-    });
-
     const summaryBtn = createHtmlElement(doc, "button", {
       className:
         draft.skipRules.conditions.length === 0
@@ -423,17 +439,18 @@ export function renderInputCard(
           : undefined,
       attributes: { type: "button" },
     });
-    summaryBtn.addEventListener("click", () => {
+    function toggleEditor() {
       if (draft.skipRules.conditions.length === 0) return;
       state.skipEditorExpanded = !state.skipEditorExpanded;
       refreshSkipEditor();
-    });
+    }
+    summaryBtn.addEventListener("click", toggleEditor);
     state.skipSummaryBtnEl = summaryBtn;
 
     const addCondition = (cond: SkipCondition) => {
       draft.skipRules.conditions.push(cond);
       draft.skipRules.enabled = true;
-      enabledCb.checked = true;
+      enabledCb.setChecked(true, false);
       state.skipEditorExpanded = true;
       refreshSkipEditor();
       ctx.saveImmediately();
@@ -506,17 +523,18 @@ export function renderInputCard(
         createHtmlElement(doc, "div", {
           className: "ai-tpl-v2-skip-bar__left",
           children: [
-            enabledCb,
             createHtmlElement(doc, "span", {
               className: "ai-tpl-v2-skip-prefix",
               textContent: getString("settings-templates-v2-skip-prefix"),
             }),
+            enabledCb,
             summaryBtn,
+            logic,
           ],
         }),
         createHtmlElement(doc, "div", {
           className: "ai-tpl-v2-skip-bar__right",
-          children: [addBtn],
+          children: [addBtn, expand],
         }),
       ],
     });
@@ -531,11 +549,18 @@ export function renderInputCard(
     cond: SkipCondition,
     idx: number,
     onListChanged: () => void,
+    syncHeader: () => void,
   ): HTMLElement {
     const item = createHtmlElement(doc, "div", {
       className: "ai-tpl-v2-skip-item",
     });
 
+    const typeLabel = skipTypeLabel(cond);
+    const type = createHtmlElement(doc, "label", {
+      className: "ai-rule-name",
+      textContent: typeLabel,
+      attributes: { for: `setting-skip-enabled-${idx}` },
+    });
     const condCb = createHtmlElement(doc, "input", {
       id: `setting-skip-enabled-${idx}`,
       className: "ai-tpl-v2-skip-checkbox",
@@ -544,6 +569,7 @@ export function renderInputCard(
     condCb.checked = cond.enabled;
     condCb.addEventListener("change", () => {
       cond.enabled = condCb.checked;
+      syncHeader();
       ctx.saveImmediately();
     });
 
@@ -631,7 +657,7 @@ export function renderInputCard(
         `skip-tag-prefixes-${idx}`,
         "text",
         (cond.ignorePrefixes || []).join(", "),
-        "AI-",
+        getString("settings-templates-prefix-placeholder"),
         doc,
       );
       prefixInput.addEventListener("input", () => {
@@ -641,7 +667,7 @@ export function renderInputCard(
       fieldsWrap.append(
         createHtmlElement(doc, "span", {
           className: "ai-tpl-v2-subrow__label",
-          textContent: getString("settings-templates-skip-ignore-prefixes"),
+          textContent: getString("settings-templates-prefix-label"),
         }),
         prefixInput,
       );
@@ -693,7 +719,7 @@ export function renderInputCard(
     item.appendChild(
       createHtmlElement(doc, "div", {
         className: "ai-tpl-v2-skip-item__top",
-        children: [condCb, fieldsWrap, deleteBtn],
+        children: [condCb, type, fieldsWrap, deleteBtn],
       }),
     );
 
@@ -704,10 +730,15 @@ export function renderInputCard(
           textContent: getString("settings-templates-skip-collections-hint"),
         }),
       );
-      item.appendChild(
-        createCollectionMultiPicker(ctx, cond.collectionIds || [], (ids) => {
-          cond.collectionIds = ids;
-        }),
+      fieldsWrap.appendChild(
+        createCollectionMultiPicker(
+          ctx,
+          cond.collectionIds || [],
+          (ids) => {
+            cond.collectionIds = ids;
+          },
+          { placeholder: getString("settings-templates-picker-empty") },
+        ),
       );
     }
 
@@ -749,54 +780,9 @@ export function renderInputCard(
 
   const existingNotesRow = renderExistingNotesRow(draft);
   state.existingNotesRowEl = existingNotesRow;
-  const hasCustomFields =
-    draft.inputs.itemFields.length > 0 || draft.inputs.extraKeys.length > 0;
+
   const customFieldsSubRow = renderCustomFieldsSubRow(draft);
-  customFieldsSubRow.hidden = !(hasCustomFields || state.customFieldsExpanded);
-
-  const taxonomyChip = createToggleChip({
-    label: getString("settings-templates-v2-chip-library-taxonomy"),
-    checked: Boolean(
-      draft.inputs.libraryAllTags || draft.inputs.libraryAllCollections,
-    ),
-    doc: doc,
-    onChange: (checked) => {
-      draft.inputs.libraryAllTags = checked;
-      draft.inputs.libraryAllCollections = checked;
-      taxonomySubRow.hidden = !checked;
-      if (state.libraryAllTagsCbEl) {
-        state.libraryAllTagsCbEl.checked = checked;
-      }
-      if (state.libraryAllCollectionsCbEl) {
-        state.libraryAllCollectionsCbEl.checked = checked;
-      }
-      ctx.refreshAllStepWarnings();
-      ctx.saveImmediately();
-    },
-  });
-  state.taxonomyChipEl = taxonomyChip;
-  const taxonomySubRow = renderTaxonomySubRow(draft, () => {
-    taxonomyChip.setChecked(
-      Boolean(
-        draft.inputs.libraryAllTags || draft.inputs.libraryAllCollections,
-      ),
-      false,
-    );
-  });
-  state.taxonomySubRowEl = taxonomySubRow;
-
-  const customFieldsChip = createToggleChip({
-    label: getString("settings-templates-v2-chip-custom-fields"),
-    checked: hasCustomFields || state.customFieldsExpanded,
-    doc: doc,
-    onChange: (checked) => {
-      state.customFieldsExpanded = checked;
-      customFieldsSubRow.hidden = !checked;
-    },
-  });
-  state.customFieldsChipEl = customFieldsChip;
-  state.customFieldsSubRowEl = customFieldsSubRow;
-
+  const taxonomySubRow = libraryInputRow();
   const imagesRow = createHtmlElement(doc, "div", {
     children: [
       createToggleSwitch({
@@ -897,8 +883,6 @@ export function renderInputCard(
       }),
       itemTagsChip,
       existingNotesChip,
-      taxonomyChip,
-      customFieldsChip,
     ],
   });
 
@@ -919,11 +903,8 @@ export function renderInputCard(
   });
 
   card.appendChild(body);
-  card.appendChild(pdfRow);
-  card.appendChild(taxonomySubRow);
-  card.appendChild(customFieldsSubRow);
 
-  card.appendChild(existingNotesRow);
+  body.append(pdfRow, existingNotesRow, taxonomySubRow, customFieldsSubRow);
   card.appendChild(renderSkipBar(draft));
 
   addSectionFold(doc, card, head, draft.inputs, () =>

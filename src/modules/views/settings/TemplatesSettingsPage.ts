@@ -62,7 +62,11 @@ import {
   type TemplateEditorContext,
   createPill,
 } from "./TemplateEditorControls";
-import { renderInputCard, TemplateInputState } from "./TemplateInputEditor";
+import {
+  renderInputCard,
+  TemplateInputState,
+  skipTypeLabel,
+} from "./TemplateInputEditor";
 import {
   renderAnalyzeCard,
   TemplateAnalysisState,
@@ -214,7 +218,6 @@ export class TemplatesSettingsPage {
     this.closeActiveFloatingPanel();
     this.input.skipEditorExpanded = false;
     this.analysis.advancedExpanded = false;
-    this.input.customFieldsExpanded = false;
     this.extra.extraKeyMultiPanelExpanded = false;
     this.analysis.expandedStepMoreIds.clear();
     this.analysis.expandedPlanPrefStepIds.clear();
@@ -252,12 +255,8 @@ export class TemplatesSettingsPage {
     this.input.itemTagsChipEl = null;
     this.input.existingNotesChipEl = null;
     this.input.existingNotesRowEl = null;
-    this.input.taxonomyChipEl = null;
-    this.input.taxonomySubRowEl = null;
     this.input.libraryAllTagsCbEl = null;
     this.input.libraryAllCollectionsCbEl = null;
-    this.input.customFieldsChipEl = null;
-    this.input.customFieldsSubRowEl = null;
     this.input.refreshCustomFieldsContent = null;
     this.analysis.stepVarsRefreshers.clear();
   }
@@ -577,36 +576,17 @@ export class TemplatesSettingsPage {
   }
 
   private formatSkipSummaryText(draft: ProcessingTemplate): string {
-    const conditions = draft.skipRules.conditions;
-    if (conditions.length === 0) {
-      return getString("settings-templates-v2-skip-none");
-    }
+    if (!draft.skipRules.enabled) return getString("settings-editor-skip-off");
+    const conditions = draft.skipRules.conditions.filter((c) => c.enabled);
+    if (!conditions.length)
+      return getString(
+        draft.skipRules.conditions.length
+          ? "settings-editor-skip-inactive"
+          : "settings-templates-v2-skip-none",
+      );
     if (conditions.length === 1) {
-      const cond = conditions[0];
-      if (cond.type === "noteTitleMatch") {
-        return getString(
-          cond.matchMode === "regex"
-            ? "settings-templates-v2-skip-summary-note-regex"
-            : "settings-templates-v2-skip-summary-note-template",
-          { args: { pattern: cond.pattern || "" } },
-        );
-      }
-      if (cond.type === "fieldNotEmpty") {
-        const field =
-          cond.targetType === "extraKey"
-            ? `Extra: ${cond.fieldName || "..."}`
-            : cond.fieldName || "...";
-        return getString("settings-templates-v2-skip-summary-field", {
-          args: { field },
-        });
-      }
-      if (cond.type === "hasNonEmptyTags") {
-        return getString("settings-templates-v2-skip-summary-tags");
-      }
-      if (cond.type === "markdownExists") {
-        return getString("settings-templates-v2-skip-summary-markdown");
-      }
-      return getString("settings-templates-v2-skip-summary-collections");
+      const type = skipTypeLabel(conditions[0]);
+      return getString("settings-editor-skip-one", { args: { type } });
     }
     const logic = getString(
       draft.skipRules.logic === "AND"
@@ -775,7 +755,7 @@ export class TemplatesSettingsPage {
         createPill(
           this.doc,
           getString("settings-templates-badge-builtin"),
-          "info",
+          "default",
         ),
       );
     }
@@ -1430,13 +1410,11 @@ export class TemplatesSettingsPage {
       changed = true;
     }
 
-    let taxonomyChanged = false;
     if (patch.libraryAllTags && !draft.inputs.libraryAllTags) {
       draft.inputs.libraryAllTags = true;
       if (this.input.libraryAllTagsCbEl) {
         this.input.libraryAllTagsCbEl.checked = true;
       }
-      taxonomyChanged = true;
       changed = true;
     }
     if (patch.libraryAllCollections && !draft.inputs.libraryAllCollections) {
@@ -1444,14 +1422,7 @@ export class TemplatesSettingsPage {
       if (this.input.libraryAllCollectionsCbEl) {
         this.input.libraryAllCollectionsCbEl.checked = true;
       }
-      taxonomyChanged = true;
       changed = true;
-    }
-    if (taxonomyChanged) {
-      this.input.taxonomyChipEl?.setChecked(true, false);
-      if (this.input.taxonomySubRowEl) {
-        this.input.taxonomySubRowEl.hidden = false;
-      }
     }
 
     for (const rawField of patch.itemFields || []) {
@@ -1476,11 +1447,6 @@ export class TemplatesSettingsPage {
     }
 
     if (customFieldsChanged) {
-      this.input.customFieldsExpanded = true;
-      this.input.customFieldsChipEl?.setChecked(true, false);
-      if (this.input.customFieldsSubRowEl) {
-        this.input.customFieldsSubRowEl.hidden = false;
-      }
       this.input.refreshCustomFieldsContent?.();
       this.refreshAllStepVarsRows();
     } else if (changed) {

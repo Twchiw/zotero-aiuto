@@ -1382,16 +1382,13 @@ test("Step 1 field and Extra pickers support search, custom add, lazy library sc
   // Never scan library Extra keys on initial render
   assert.equal(extraKeyScanCalls.length, 0);
 
-  // Open custom fields sub-row
-  const customFieldsChip = container
-    .querySelectorAll(".ai-toggle-chip")
-    .find(
-      (chip) =>
-        chip.querySelector(".ai-toggle-chip__label")?.textContent ===
-        "settings-templates-v2-chip-custom-fields",
-    );
-  assert.ok(customFieldsChip);
-  customFieldsChip.click();
+  // Field pickers are always available
+  assert.equal(
+    container.querySelectorAll(
+      ".ai-tpl-v2-custom-fields-subrow .ai-editor-picker",
+    ).length,
+    2,
+  );
   assert.equal(extraKeyScanCalls.length, 0);
 
   // Standard field search by Chinese label and internal name
@@ -1491,14 +1488,12 @@ test("Step 1 Extra picker degrades safely when Zotero.Libraries is absent", asyn
   const page = new TemplatesSettingsPage(container);
   page.render();
 
-  const customFieldsChip = container
-    .querySelectorAll(".ai-toggle-chip")
-    .find(
-      (chip) =>
-        chip.querySelector(".ai-toggle-chip__label")?.textContent ===
-        "settings-templates-v2-chip-custom-fields",
-    );
-  customFieldsChip.click();
+  assert.equal(
+    container.querySelectorAll(
+      ".ai-tpl-v2-custom-fields-subrow .ai-editor-picker",
+    ).length,
+    2,
+  );
   container.querySelector(".ai-tpl-extra-picker__browse-btn").click();
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(extraKeyScanCalls.length, 0);
@@ -1762,14 +1757,12 @@ test("Step 3 pinned Extra keys stay live without switching templates", async () 
   addFieldBtn.click();
 
   // Open Step 1 custom fields and add a new Extra key without switching templates
-  const customFieldsChip = container
-    .querySelectorAll(".ai-toggle-chip")
-    .find(
-      (chip) =>
-        chip.querySelector(".ai-toggle-chip__label")?.textContent ===
-        "settings-templates-v2-chip-custom-fields",
-    );
-  customFieldsChip.click();
+  assert.equal(
+    container.querySelectorAll(
+      ".ai-tpl-v2-custom-fields-subrow .ai-editor-picker",
+    ).length,
+    2,
+  );
 
   const extraInput = container.querySelector("#setting-tpl-extra-keys-input");
   extraInput.value = "LivePinnedA";
@@ -1883,14 +1876,12 @@ test("Library Extra key loader guards stale async responses against newer refres
   );
 
   // Open custom fields and start first (slow) scan
-  const customFieldsChip = container
-    .querySelectorAll(".ai-toggle-chip")
-    .find(
-      (chip) =>
-        chip.querySelector(".ai-toggle-chip__label")?.textContent ===
-        "settings-templates-v2-chip-custom-fields",
-    );
-  customFieldsChip.click();
+  assert.equal(
+    container.querySelectorAll(
+      ".ai-tpl-v2-custom-fields-subrow .ai-editor-picker",
+    ).length,
+    2,
+  );
   container.querySelector(".ai-tpl-extra-picker__browse-btn").click();
   assert.equal(deferreds.length, 1);
 
@@ -2208,10 +2199,8 @@ test("Step 2 warns and quick-adds itemTags, existingNotes, allTags, and allColle
     "settings-templates-v2-chip-existing-notes",
   );
   const existingNotesRow = container.querySelector(".ai-tpl-v2-in-notes");
-  const taxonomyChip = findChip("settings-templates-v2-chip-library-taxonomy");
   const tagsCb = container.querySelector("#setting-tpl-input-all-tags");
   const colsCb = container.querySelector("#setting-tpl-input-all-collections");
-  const taxonomySubRow = tagsCb.parentNode.parentNode.parentNode.parentNode;
   const promptTa = container.querySelector("#setting-step-prompt-0");
   const warningBar = container.querySelector(".ai-tpl-v2-vars-warning");
 
@@ -2259,8 +2248,6 @@ test("Step 2 warns and quick-adds itemTags, existingNotes, allTags, and allColle
   assert.equal(warningBar.hidden, false);
   warningBar.querySelector(".ai-tpl-v2-vars-warning__action").click();
   assert.equal(warningBar.hidden, true);
-  assert.equal(taxonomyChip.getAttribute("aria-pressed"), "true");
-  assert.equal(taxonomySubRow.hidden, false);
   assert.equal(tagsCb.checked, true);
   assert.equal(colsCb.checked, false);
   let savedInputs = templatesStore.find(
@@ -2273,7 +2260,6 @@ test("Step 2 warns and quick-adds itemTags, existingNotes, allTags, and allColle
   tagsCb.checked = false;
   tagsCb.dispatchEvent(new Event("change"));
   assert.equal(warningBar.hidden, false);
-  assert.equal(taxonomyChip.getAttribute("aria-pressed"), "false");
 
   // allCollections only -> checks ONLY libraryAllCollections, never libraryAllTags
   promptTa.value = "All collections: {{allCollections}}";
@@ -2281,21 +2267,21 @@ test("Step 2 warns and quick-adds itemTags, existingNotes, allTags, and allColle
   assert.equal(warningBar.hidden, false);
   warningBar.querySelector(".ai-tpl-v2-vars-warning__action").click();
   assert.equal(warningBar.hidden, true);
-  assert.equal(taxonomyChip.getAttribute("aria-pressed"), "true");
-  assert.equal(taxonomySubRow.hidden, false);
   assert.equal(tagsCb.checked, false);
   assert.equal(colsCb.checked, true);
   savedInputs = templatesStore.find((t) => t.id === "builtin-summary").inputs;
   assert.equal(savedInputs.libraryAllTags, false);
   assert.equal(savedInputs.libraryAllCollections, true);
 
-  // Unchecking colsCb and toggling taxonomyChip immediately refresh warning
+  // Changing the independent collection checkbox immediately refresh warning
   colsCb.checked = false;
   colsCb.dispatchEvent(new Event("change"));
   assert.equal(warningBar.hidden, false);
-  taxonomyChip.click();
+  colsCb.checked = !colsCb.checked;
+  colsCb.dispatchEvent(new Event("change"));
   assert.equal(warningBar.hidden, true);
-  taxonomyChip.click();
+  colsCb.checked = !colsCb.checked;
+  colsCb.dispatchEvent(new Event("change"));
   assert.equal(warningBar.hidden, false);
 });
 
@@ -3242,4 +3228,54 @@ test("step tools duplicate without sharing edits; variable menu filters and zoom
   assert.equal(steps.length, 2);
   assert.notEqual(steps[0].id, steps[1].id);
   assert.equal(steps[0].promptTemplate, steps[1].promptTemplate);
+});
+
+test("input groups stay visible and skip logic follows only enabled conditions", () => {
+  const {
+    TemplatesSettingsPage,
+    body,
+    document,
+    templatesStore,
+    savedTemplates,
+  } = loadPageModule();
+  const template = templatesStore.find((t) => t.id === "builtin-summary");
+  template.inputs.itemFields = ["shortTitle", "publicationTitle"];
+  template.skipRules.conditions.unshift({
+    type: "hasNonEmptyTags",
+    enabled: false,
+    ignorePrefixes: ["AI-"],
+  });
+  const container = document.createElement("div");
+  body.appendChild(container);
+  new TemplatesSettingsPage(container).render();
+  const labels = container.querySelectorAll(
+    ".ai-field-menu .ai-taxonomy-summary .ai-tpl-col-chip__label",
+  );
+  assert.equal(labels[0].textContent, "短标题");
+  container
+    .querySelector(
+      ".ai-field-menu .ai-taxonomy-summary .ai-tpl-col-chip__remove",
+    )
+    .click();
+  assert.deepEqual(savedTemplates.at(-1).inputs.itemFields, [
+    "publicationTitle",
+  ]);
+  const summary = container.querySelector(".ai-tpl-v2-skip-summary");
+  const logic = container.querySelector(".ai-tpl-v2-skip-bar .ai-segmented");
+  assert.match(summary.textContent, /skip-one.*skip-type-note/);
+  summary.click();
+  assert.ok(logic.hidden);
+  assert.equal(container.querySelectorAll(".ai-rule-name").length, 2);
+  const first = container.querySelector("#setting-skip-enabled-0");
+  first.checked = true;
+  first.dispatchEvent(new Event("change"));
+  assert.equal(logic.hidden, false);
+  logic.querySelectorAll(".ai-segmented__item")[1].click();
+  assert.equal(savedTemplates.at(-1).skipRules.logic, "AND");
+  const toggle = container.querySelector("#setting-tpl-skip-enabled");
+  toggle.checked = false;
+  toggle.dispatchEvent(new Event("change"));
+  assert.ok(logic.hidden);
+  assert.equal(summary.textContent, "settings-editor-skip-off");
+  assert.equal(savedTemplates.at(-1).skipRules.conditions.length, 2);
 });
