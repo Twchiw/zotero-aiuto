@@ -1,7 +1,7 @@
 /**
  * Zotero 条目标签与合集事务工具模块
  *
- * 独立于研究助手（agent/），提供可复用的标签读取/追加与合集层级树/归类事务操作。
+ * 独立于研究助手（agent/），提供可复用的标签读取/写入与合集层级树/归类事务操作。
  * 所有写操作均校验文库可编辑性与条目归属，并通过 Zotero saveTx / DB 事务落盘。
  */
 
@@ -78,11 +78,12 @@ export interface GetItemTagsOptions {
   types?: number[];
 }
 
-export interface AppendItemTagsOptions {
+export type TaxonomyWriteMode = "append" | "overwrite";
+
+export interface WriteItemTagsOptions {
   /** 是否允许创建文库中尚不存在的新标签（默认 false，仅复用已有标签） */
   allowCreateNew?: boolean;
-  /** 是否保留条目原有标签（默认 true） */
-  preserveExisting?: boolean;
+  writeMode?: TaxonomyWriteMode;
   /** 过滤系统前缀（如 ["AI-"]），匹配前缀的新标签会被忽略 */
   excludePrefixes?: string[];
   /** 可选：预加载的文库已有标签列表；未提供且 allowCreateNew=false 时自动查询 */
@@ -91,8 +92,9 @@ export interface AppendItemTagsOptions {
   types?: number[];
 }
 
-export interface AppendTagsResult {
+export interface WriteTagsResult {
   existing: string[];
+  removed: string[];
   /** 实际追加到条目上的全部标签（等于 reused + created） */
   added: string[];
   /** 追加的标签中复用自文库已有标签的部分（已归一为库内标准写法） */
@@ -142,6 +144,7 @@ export type CollectionTarget =
   number | string | { collectionId?: number; path?: string };
 
 export interface AssignCollectionsOptions {
+  writeMode?: TaxonomyWriteMode;
   /** 是否允许归入多个合集（默认 true） */
   allowMultiple?: boolean;
   /** 候选合集白名单 ID */
@@ -275,19 +278,18 @@ export function filterAndNormalizeTags(
 }
 
 /**
- * 纯函数：计算标签追加计划，便于无宿主单元测试。
- * - 默认 preserveExisting=true，保留条目全部原有标签
+ * 纯函数：计算标签写入计划，便于无宿主单元测试。
+ * - 默认追加，覆盖时保留排除前缀和匹配到的原标签类型
  * - allowCreateNew=false 时仅保留 knownLibraryTags 中已存在的标签（并归一为库内标准写法）
  */
-export function planTagAppend(
+export function planTagWrite(
   existingEntries: TaxonomyTagEntry[],
   incomingTags: string[],
-  options: AppendItemTagsOptions = {},
+  options: WriteItemTagsOptions = {},
 ): {
-  plan: AppendTagsResult;
+  plan: WriteTagsResult;
   nextEntries: Array<{ tag: string; type: number }>;
 } {
-  const preserveExisting = options.preserveExisting ?? true;
   const allowCreateNew = options.allowCreateNew ?? false;
   const excludePrefixes = normalizePrefixes(options.excludePrefixes);
 
@@ -299,9 +301,7 @@ export function planTagAppend(
     .filter((entry) => Boolean(entry.tag));
 
   const existingNames = normalizedExisting.map((entry) => entry.tag);
-  const nextEntries = preserveExisting
-    ? normalizedExisting.map((entry) => ({ ...entry }))
-    : [];
+  const nextEntries = [...normalizedExisting];
   const nextKeys = new Set(nextEntries.map((entry) => entry.tag.toLowerCase()));
 
   const libraryTagMap = new Map<string, string>();
@@ -363,14 +363,30 @@ export function planTagAppend(
     }
   }
 
-  const finalTags = nextEntries.map((entry) => entry.tag);
-  const changed =
-    added.length > 0 ||
-    (!preserveExisting && nextEntries.length !== normalizedExisting.length);
+  const removed: string[] = [];
+  // 只在存在有效目标时覆盖，沿用原标签的大小写和类型。
+  const overwrite =
+    options.writeMode === "overwrite" &&
+    (added.length > 0 || alreadyPresent.length > 0);
+  const finalEntries = overwrite
+    ? nextEntries.filter(({ tag }) => {
+        const key = tag.toLowerCase();
+        if (
+          seenIncoming.has(key) ||
+          excludePrefixes.some((prefix) => key.startsWith(prefix))
+        )
+          return true;
+        removed.push(tag);
+        return false;
+      })
+    : nextEntries;
+  const finalTags = finalEntries.map((entry) => entry.tag);
+  const changed = added.length > 0 || removed.length > 0;
 
   return {
     plan: {
       existing: existingNames,
+      removed,
       added,
       reused,
       created,
@@ -379,7 +395,7 @@ export function planTagAppend(
       finalTags,
       changed,
     },
-    nextEntries,
+    nextEntries: finalEntries,
   };
 }
 
@@ -405,12 +421,12 @@ export function getItemTags(
   });
 }
 
-/** 向单个条目追加写入标签（默认保留原有标签、去重、支持 allowCreateNew 校验，走 saveTx 事务） */
-export async function appendItemTags(
+/** 向单个条目写入标签（默认保留原有标签、去重、支持 allowCreateNew 校验，走 saveTx 事务） */
+export async function writeItemTags(
   item: Zotero.Item,
   incomingTags: string[],
-  options: AppendItemTagsOptions = {},
-): Promise<AppendTagsResult> {
+  options: WriteItemTagsOptions = {},
+): Promise<WriteTagsResult> {
   if (!item || item.deleted) {
     throw new Error(getString("taxonomy-error-item-unavailable"));
   }
@@ -424,9 +440,8 @@ export async function appendItemTags(
     }));
 
   const existingEntries = (item.getTags() || []) as TaxonomyTagEntry[];
-  const { plan, nextEntries } = planTagAppend(existingEntries, incomingTags, {
+  const { plan, nextEntries } = planTagWrite(existingEntries, incomingTags, {
     ...options,
-    preserveExisting: true,
     knownLibraryTags,
   });
 
@@ -439,12 +454,12 @@ export async function appendItemTags(
   return plan;
 }
 
-/** 批量向多个同库条目追加标签（统一走 Zotero.DB.executeTransaction 事务） */
-export async function appendItemsTags(
+/** 批量向多个同库条目写入标签（统一走 Zotero.DB.executeTransaction 事务） */
+export async function writeItemsTags(
   items: Zotero.Item[],
   incomingTags: string[],
-  options: AppendItemTagsOptions = {},
-): Promise<Array<{ itemId: number; result: AppendTagsResult }>> {
+  options: WriteItemTagsOptions = {},
+): Promise<Array<{ itemId: number; result: WriteTagsResult }>> {
   if (!items.length) return [];
 
   const libraryID = items[0].libraryID;
@@ -466,15 +481,14 @@ export async function appendItemsTags(
     }));
 
   return Zotero.DB.executeTransaction(async () => {
-    const results: Array<{ itemId: number; result: AppendTagsResult }> = [];
+    const results: Array<{ itemId: number; result: WriteTagsResult }> = [];
     for (const item of items) {
       const existingEntries = (item.getTags() || []) as TaxonomyTagEntry[];
-      const { plan, nextEntries } = planTagAppend(
+      const { plan, nextEntries } = planTagWrite(
         existingEntries,
         incomingTags,
         {
           ...options,
-          preserveExisting: true,
           knownLibraryTags,
         },
       );
@@ -827,6 +841,10 @@ export async function assignItemToCollections(
           }
 
           // 若基点落在白名单外或黑名单内，拒绝创建
+          if (!baseNode && scopeSet.size) {
+            skippedTargets.push({ target, reason: "collection-out-of-scope" });
+            continue;
+          }
           if (baseNode) {
             const baseAncestors =
               ancestorsById.get(baseNode.id) ?? new Set([baseNode.id]);
@@ -900,8 +918,18 @@ export async function assignItemToCollections(
     }
 
     const removedIds: number[] = [];
-    if (assignedIds.length > 0 && removeFromSourceSet.size > 0) {
-      for (const sourceId of removeFromSourceSet) {
+    if (assignedIds.length > 0) {
+      const sources =
+        options.writeMode === "overwrite"
+          ? beforeIds.filter((id) => {
+              const ancestors = ancestorsById.get(id);
+              return (
+                ancestors &&
+                isAllowedByFilter(id, ancestors, scopeSet, excludedSet)
+              );
+            })
+          : removeFromSourceSet;
+      for (const sourceId of sources) {
         // 如果目标集合本身包含该来源合集，不自相矛盾地移出
         if (assignedIds.includes(sourceId)) continue;
         if (beforeIds.includes(sourceId)) {

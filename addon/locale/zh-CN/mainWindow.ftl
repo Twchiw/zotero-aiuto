@@ -470,6 +470,8 @@ settings-templates-action-exclude-collections = 排除合集
 settings-templates-action-allow-create-sub = 允许按需新建子合集
 settings-templates-action-create-parents = 允许新建子合集的基准父合集
 settings-templates-action-max-depth = 新建子合集最大深度
+settings-templates-tags-overwrite-hint = 替换原有标签（包括手动标签），保留符合排除前缀的标签。没有有效结果时跳过。
+settings-templates-collections-overwrite-hint = 替换指定范围内的合集归属，保留被排除的合集。未指定范围时覆盖所有未排除的归属。没有有效目标时跳过。
 settings-templates-action-remove-sources = 归类成功后从来源合集移出
 
 task-queue-blocked-by-label = 前置阻断

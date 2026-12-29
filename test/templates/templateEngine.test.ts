@@ -597,7 +597,7 @@ describe("templateEngine", function () {
           type: "addTags",
           sourceStepId: "s3",
           allowCreateNew: false,
-          preserveExisting: true,
+          writeMode: "append",
         },
       ],
     };
@@ -1029,7 +1029,7 @@ describe("templateEngine", function () {
           type: "addTags",
           sourceStepId: "ch",
           allowCreateNew: false,
-          preserveExisting: true,
+          writeMode: "append",
         },
       ],
     };
@@ -1132,7 +1132,7 @@ describe("templateEngine", function () {
             type: "addTags",
             sourceStepId: "tag_step",
             allowCreateNew: false,
-            preserveExisting: true,
+            writeMode: "append",
           },
         ],
       };

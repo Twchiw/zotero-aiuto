@@ -13,7 +13,7 @@ taxonomy-error-invalid-collections-json = Failed to parse valid collections JSON
 taxonomy-error-empty-output = Model output is empty.
 taxonomy-error-no-json-found = No valid JSON object or array found.
 taxonomy-tags-result-empty = Model returned no candidate tags; skipped tag update.
-taxonomy-tags-result-summary = Tag update completed: added { $added } (reused { $reused }, created { $created }), blocked { $skipped }.
+taxonomy-tags-result-summary = Tag update completed: added { $added } (reused { $reused }, created { $created }), removed { $removed }, blocked { $skipped }.
 taxonomy-collections-result-empty = Model returned no target collections; skipped collection assignment without removing source collections.
 taxonomy-collections-result-summary = Collection assignment completed: matched { $assigned }, added { $added }, created { $created }, removed { $removed }, rejected { $skipped }.
 

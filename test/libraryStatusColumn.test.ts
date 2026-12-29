@@ -270,7 +270,7 @@ describe("library status column (Phase 4A)", function () {
           type: "addTags",
           sourceStepId: "s1",
           allowCreateNew: false,
-          preserveExisting: true,
+          writeMode: "append",
         },
       ],
     });

@@ -3055,3 +3055,48 @@ test("Step 3 writeMarkdown adds markdownExists skip rule, validates folderPath, 
   assert.equal(container.querySelector("#setting-act-md-folder-final-1"), null);
   assert.ok(container.querySelector("#setting-act-md-tags-final-1"));
 });
+
+test("taxonomy modes save independently and overwrite hides source removal", () => {
+  const { TemplatesSettingsPage, document, body, savedTemplates } =
+    loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+  for (const kind of ["tags", "collections"]) {
+    container
+      .querySelectorAll(".ai-tpl-v2-out-add .ai-btn")
+      .find(
+        (btn) =>
+          btn.querySelector("span")?.textContent ===
+          "settings-templates-action-add-" + kind,
+      )
+      .click();
+  }
+  const modes = () =>
+    savedTemplates
+      .at(-1)
+      .finalActions.slice(1)
+      .map((action) => action.writeMode);
+  const choose = (id, index) =>
+    container
+      .querySelectorAll("#setting-act-" + id + " .ai-select__option")
+      .at(index)
+      .click();
+  const showsSources = () =>
+    container
+      .querySelectorAll("label")
+      .some(
+        (label) =>
+          label.textContent === "settings-templates-action-remove-sources",
+      );
+  assert.deepEqual(modes(), ["append", "append"]);
+  assert.ok(showsSources());
+  choose("assignCollections-mode-final-2", 1);
+  assert.deepEqual(modes(), ["append", "overwrite"]);
+  assert.equal(showsSources(), false);
+  choose("addTags-mode-final-1", 1);
+  choose("assignCollections-mode-final-2", 0);
+  assert.deepEqual(modes(), ["overwrite", "append"]);
+  assert.ok(showsSources());
+});

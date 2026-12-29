@@ -13,9 +13,9 @@ taxonomy-error-invalid-collections-json = 无法从模型输出中解析合法�
 taxonomy-error-empty-output = 模型输出为空。
 taxonomy-error-no-json-found = 未找到合法的 JSON 对象或数组。
 taxonomy-tags-result-empty = 模型未返回候选标签，跳过标签写入。
-taxonomy-tags-result-summary = 标签处理完成：新增 { $added }（复用库内 { $reused }，新建 { $created }），拦截 { $skipped }。
+taxonomy-tags-result-summary = 标签处理完成：新增 { $added }（复用库内 { $reused }，新建 { $created }），移除 { $removed }，拦截 { $skipped }。
 taxonomy-collections-result-empty = 模型未返回目标合集，跳过合集归类（未移出来源合集）。
-taxonomy-collections-result-summary = 合集处理完成：匹配 { $assigned }，新增归入 { $added }，新建子合集 { $created }，移出来源 { $removed }，拒绝 { $skipped }。
+taxonomy-collections-result-summary = 合集处理完成：匹配 { $assigned }，新增归入 { $added }，新建子合集 { $created }，移出 { $removed }，拒绝 { $skipped }。
 
 template-error-invalid-field = 条目类型不支持标准字段：{ $field }
 template-error-invalid-fields-json = 无法从模型输出中解析合法的字段 JSON 对象：{ $reason }

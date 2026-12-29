@@ -1,6 +1,6 @@
 import type { ChapterInfo } from "../../utils/prompts";
 import type { LLMAbortSignal, LLMResponse } from "../llmproviders/types";
-import type { CollectionNode } from "../zoteroItemTaxonomy";
+import type { CollectionNode, TaxonomyWriteMode } from "../zoteroItemTaxonomy";
 import type { NoteTag } from "../aiNoteClassifier";
 import type { LLMGenerationOptions } from "../llmService";
 import type { LLMPdfProcessMode } from "../llmEndpointManager";
@@ -148,12 +148,13 @@ export interface AddTagsAction {
   type: "addTags";
   sourceStepId: string;
   allowCreateNew: boolean;
-  preserveExisting: true;
+  writeMode: TaxonomyWriteMode;
   excludeTagPrefixes?: string[];
 }
 
 export interface AssignCollectionsAction {
   type: "assignCollections";
+  writeMode: TaxonomyWriteMode;
   sourceStepId: string;
   allowMultiple: boolean;
   scopeCollectionIds?: number[];

@@ -281,7 +281,7 @@ describe("taxonomyActionExecutor", function () {
           type: "addTags",
           sourceStepId: "classify",
           allowCreateNew: true,
-          preserveExisting: true,
+          writeMode: "append",
           excludeTagPrefixes: ["AI-"],
         },
         paper as unknown as Zotero.Item,
@@ -309,13 +309,57 @@ describe("taxonomyActionExecutor", function () {
           type: "addTags",
           sourceStepId: "classify",
           allowCreateNew: false,
-          preserveExisting: true,
+          writeMode: "append",
         },
         paper as unknown as Zotero.Item,
         { classify: '{"tags": []}' },
       );
       expect(emptyRes.status).to.equal("skipped");
       expect(emptyRes.valueChanged).to.equal(false);
+    });
+
+    it("reports actual removals and skips rejected overwrite results", async function () {
+      host = createMockHost({
+        tags: [{ tag: "Topic" }],
+        collections: [
+          { id: 1, key: "C1", name: "Old", parentID: null, libraryID: 1 },
+          { id: 2, key: "C2", name: "New", parentID: null, libraryID: 1 },
+        ],
+      });
+      const item = host.createPaper({
+        tags: ["Old", "AI-Status"],
+        collections: [1],
+      }) as unknown as Zotero.Item;
+      const write = (tags: string[]) =>
+        executeAddTagsAction(
+          {
+            type: "addTags",
+            sourceStepId: "s",
+            writeMode: "overwrite",
+            allowCreateNew: false,
+          },
+          item,
+          { s: JSON.stringify({ tags }) },
+        );
+      expect((await write(["Unknown"])).status).to.equal("skipped");
+      const tags = (await write(["Topic"])).data as AddTagsActionData;
+      expect(tags.removed).to.deep.equal(["Old"]);
+      expect(tags.finalTags).to.deep.equal(["AI-Status", "Topic"]);
+      const result = await executeAssignCollectionsAction(
+        {
+          type: "assignCollections",
+          sourceStepId: "s",
+          writeMode: "overwrite",
+          allowMultiple: true,
+          allowCreateSubcollection: false,
+        },
+        item,
+        { s: '{"collections":["New"]}' },
+      );
+      expect(
+        (result.data as AssignCollectionsActionData).removedIds,
+      ).to.deep.equal([1]);
+      expect(item.getCollections()).to.deep.equal([2]);
     });
 
     it("executes assignCollections without removing source inbox on empty or all-rejected outputs", async function () {
@@ -330,6 +374,7 @@ describe("taxonomyActionExecutor", function () {
       const emptyRes = await executeAssignCollectionsAction(
         {
           type: "assignCollections",
+          writeMode: "append",
           sourceStepId: "classify",
           allowMultiple: true,
           allowCreateSubcollection: false,
@@ -344,6 +389,7 @@ describe("taxonomyActionExecutor", function () {
       const rejectedRes = await executeAssignCollectionsAction(
         {
           type: "assignCollections",
+          writeMode: "append",
           sourceStepId: "classify",
           allowMultiple: true,
           allowCreateSubcollection: true,

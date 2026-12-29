@@ -27,6 +27,34 @@ describe("templateStore & builtinTemplates", function () {
     setPref("autoScanExcludeCollections", "[]");
   });
 
+  it("round-trips independent taxonomy modes and defaults missing or invalid modes to append", function () {
+    const template = getBuiltinProcessingTemplateById(
+      BUILTIN_AUTO_TAXONOMY_TEMPLATE_ID,
+    )!;
+    const [tags, collections] = template.finalActions;
+    if (tags.type !== "addTags" || collections.type !== "assignCollections")
+      throw new Error("Missing taxonomy actions");
+    expect([tags.writeMode, collections.writeMode]).to.deep.equal([
+      "append",
+      "append",
+    ]);
+    tags.writeMode = "overwrite";
+    const [copy] = importTemplatesFromJson(exportTemplateJson(template));
+    expect(copy.finalActions).to.deep.include.members([tags]);
+    expect(copy.finalActions[1]).to.include({ writeMode: "append" });
+    const [fallback] = importTemplatesFromJson(
+      JSON.stringify({
+        ...template,
+        finalActions: [
+          { ...tags, writeMode: undefined },
+          { ...collections, writeMode: "invalid" },
+        ],
+      }),
+    );
+    for (const action of fallback.finalActions)
+      expect(action).to.include({ writeMode: "append" });
+  });
+
   it("reserves current and historical identifiers across templates", function () {
     const first = createBlankProcessingTemplate("stable-one");
     first.identifier = "report_reverse";

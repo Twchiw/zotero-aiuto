@@ -281,13 +281,16 @@ function normalizeAction(raw: unknown): TemplateAction | null {
         sourceStepId:
           typeof raw.sourceStepId === "string" ? raw.sourceStepId.trim() : "",
         allowCreateNew: Boolean(raw.allowCreateNew),
-        preserveExisting: true,
-        excludeTagPrefixes: normalizeStringArray(raw.excludeTagPrefixes),
+        writeMode: raw.writeMode === "overwrite" ? "overwrite" : "append",
+        excludeTagPrefixes: Array.isArray(raw.excludeTagPrefixes)
+          ? normalizeStringArray(raw.excludeTagPrefixes)
+          : ["AI-"],
       };
     }
     case "assignCollections": {
       return {
         type: "assignCollections",
+        writeMode: raw.writeMode === "overwrite" ? "overwrite" : "append",
         sourceStepId:
           typeof raw.sourceStepId === "string" ? raw.sourceStepId.trim() : "",
         allowMultiple:

@@ -470,6 +470,8 @@ settings-templates-action-exclude-collections = Excluded Collections
 settings-templates-action-allow-create-sub = Allow creating new subcollections
 settings-templates-action-create-parents = Allowed Parent Collections for Creation
 settings-templates-action-max-depth = Max New Subcollection Depth
+settings-templates-tags-overwrite-hint = Replace existing tags, including manual tags. Tags with excluded prefixes are kept. No changes are made without a valid tag.
+settings-templates-collections-overwrite-hint = Replace memberships within the selected scope. An empty scope includes all collections except those excluded. No changes are made without a valid target.
 settings-templates-action-remove-sources = Remove from Source Collections on Success
 
 task-queue-blocked-by-label = Blocked by

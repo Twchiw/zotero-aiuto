@@ -117,6 +117,46 @@ export function renderOutputCard(
         },
       });
 
+    const appendTaxonomyMode = (
+      target: Extract<
+        TemplateAction,
+        { type: "addTags" | "assignCollections" }
+      >,
+    ) => {
+      const mode = createSelect(
+        `act-${target.type}-mode-final-${idx}`,
+        [
+          {
+            value: "append",
+            label: getString("settings-templates-v2-mode-append"),
+          },
+          {
+            value: "overwrite",
+            label: getString("settings-templates-v2-mode-overwrite"),
+          },
+        ],
+        target.writeMode,
+        (value) => {
+          target.writeMode = value === "overwrite" ? "overwrite" : "append";
+          ctx.saveImmediately();
+          ctx.render();
+        },
+        doc,
+      );
+      const hint =
+        target.type === "addTags"
+          ? getString("settings-templates-tags-overwrite-hint")
+          : getString("settings-templates-collections-overwrite-hint");
+      card.appendChild(
+        createFormGroup(
+          getString("settings-templates-v2-writefield-mode-aria"),
+          mode,
+          target.writeMode === "overwrite" ? hint : undefined,
+          doc,
+        ),
+      );
+    };
+
     const moreKey = `${draft.id}:${idx}:${action.type}`;
 
     if (action.type === "writeNote") {
@@ -662,6 +702,7 @@ export function renderOutputCard(
         }),
       );
 
+      appendTaxonomyMode(action);
       const exInput = createInput(
         `act-tag-ex-final-${idx}`,
         "text",
@@ -739,6 +780,7 @@ export function renderOutputCard(
         }),
       );
 
+      appendTaxonomyMode(action);
       const moreBody = createHtmlElement(doc, "div", {});
       moreBody.appendChild(
         createFormGroup(
@@ -825,21 +867,22 @@ export function renderOutputCard(
       );
       moreBody.appendChild(createSubWrap);
 
-      moreBody.appendChild(
-        createFormGroup(
-          getString("settings-templates-action-remove-sources"),
-          createCollectionMultiPicker(
-            ctx,
-            action.removeFromSourceCollectionIds || [],
-            (ids) => {
-              action.removeFromSourceCollectionIds = ids;
-            },
+      if (action.writeMode !== "overwrite") {
+        moreBody.appendChild(
+          createFormGroup(
+            getString("settings-templates-action-remove-sources"),
+            createCollectionMultiPicker(
+              ctx,
+              action.removeFromSourceCollectionIds || [],
+              (ids) => {
+                action.removeFromSourceCollectionIds = ids;
+              },
+            ),
+            undefined,
+            doc,
           ),
-          undefined,
-          doc,
-        ),
-      );
-
+        );
+      }
       card.appendChild(
         createHtmlElement(doc, "div", {
           className: "ai-tpl-v2-action-more",
@@ -1401,7 +1444,7 @@ export function renderOutputCard(
             type: "addTags",
             sourceStepId: lastStepId,
             allowCreateNew: false,
-            preserveExisting: true,
+            writeMode: "append",
             excludeTagPrefixes: ["AI-"],
           });
           ctx.saveImmediately();
@@ -1416,6 +1459,7 @@ export function renderOutputCard(
         onClick: () => {
           draft.finalActions.push({
             type: "assignCollections",
+            writeMode: "append",
             sourceStepId: lastStepId,
             allowMultiple: true,
             allowCreateSubcollection: false,

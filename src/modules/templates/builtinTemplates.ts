@@ -29,6 +29,7 @@ const DEFAULT_METADATA_EXTRACT_PROMPT = [
 const DEFAULT_AUTO_TAXONOMY_PROMPT = [
   "请根据上文 <ItemMetadata> 中的论文元数据、摘要与原有标签，以及 <LibraryContext> 中的文库现有标签和合集路径树，为该条目推荐最合适的标签（优先复用文库现有标签）与归属合集（优先匹配文库现有合集路径）。",
   "",
+  "请分别列出最终应保留的完整标签和合集归属，包括仍然适用的原有项，不要只列新增项。",
   "请严格只返回 JSON 对象，不要包含解释文字或多余说明：",
   "{",
   '  "tags": ["标签1", "标签2"],',
@@ -282,11 +283,12 @@ export function buildBuiltinAutoTaxonomyTemplate(): ProcessingTemplate {
         type: "addTags",
         sourceStepId: "classify_taxonomy",
         allowCreateNew: false,
-        preserveExisting: true,
+        writeMode: "append",
         excludeTagPrefixes: ["AI-"],
       },
       {
         type: "assignCollections",
+        writeMode: "append",
         sourceStepId: "classify_taxonomy",
         allowMultiple: true,
         allowCreateSubcollection: false,

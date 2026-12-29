@@ -1,13 +1,13 @@
 import { expect } from "chai";
 import {
-  appendItemsTags,
-  appendItemTags,
+  writeItemsTags,
+  writeItemTags,
   assignItemToCollections,
   buildCollectionTree,
   filterAndNormalizeTags,
   listLibraryTags,
   normalizeCollectionPath,
-  planTagAppend,
+  planTagWrite,
   resolveEffectiveExcludeTagPrefixes,
   type FlatCollectionRecord,
 } from "../../src/modules/zoteroItemTaxonomy";
@@ -183,7 +183,7 @@ describe("zoteroItemTaxonomy", function () {
       ]);
     });
 
-    it("planTagAppend & appendItemTags enforce allowCreateNew=false with canonical casing and preserveExisting=true", async function () {
+    it("planTagWrite & writeItemTags enforce allowCreateNew=false with canonical casing and default append", async function () {
       env = createTaxonomyEnv({
         tags: [{ tag: "NLP" }, { tag: "Deep Learning" }, { tag: "AI-Summary" }],
       });
@@ -191,14 +191,12 @@ describe("zoteroItemTaxonomy", function () {
         tags: [{ tag: "MyOriginal", type: 0 }],
       });
 
-      const res = await appendItemTags(
+      const res = await writeItemTags(
         item as unknown as Zotero.Item,
         ["nlp", "deep learning", "InventedTag", "AI-Summary", "myoriginal"],
         {
           allowCreateNew: false,
           excludePrefixes: ["AI-"],
-          // 即使调用方误传 false，appendItemTags 仍强制保留原标签
-          preserveExisting: false,
         },
       );
 
@@ -217,7 +215,35 @@ describe("zoteroItemTaxonomy", function () {
       expect(item.saveTxCount).to.equal(1);
     });
 
-    it("appendItemTags with allowCreateNew=true canonicalizes existing library tags before creating new ones", async function () {
+    it("overwrites only unprotected tags, preserves automatic tag types and skips redundant saves", async function () {
+      env = createTaxonomyEnv({ tags: [{ tag: "NLP" }, { tag: "Vision" }] });
+      const item = env.createItem({
+        tags: [{ tag: "NLP", type: 1 }, { tag: "ai-Status" }, { tag: "Old" }],
+      });
+      const write = (tags: string[]) =>
+        writeItemTags(item as unknown as Zotero.Item, tags, {
+          writeMode: "overwrite",
+          excludePrefixes: ["AI-"],
+        });
+      for (const candidates of [[], ["Unknown", "AI-Other"]]) {
+        expect((await write(candidates)).changed).to.equal(false);
+      }
+      expect(item.saveTxCount).to.equal(0);
+      const result = await write(["nlp", "NLP", "vision", "Unknown"]);
+      expect(result.removed).to.deep.equal(["Old"]);
+      expect(result.added).to.deep.equal(["Vision"]);
+      expect(item.getTags()).to.deep.equal([
+        { tag: "NLP", type: 1 },
+        { tag: "ai-Status", type: 0 },
+        { tag: "Vision", type: 0 },
+      ]);
+      expect((await write(["Vision", "nlp"])).changed).to.equal(false);
+      expect(item.saveTxCount).to.equal(1);
+      expect((await write(["NLP"])).removed).to.deep.equal(["Vision"]);
+      expect(item.saveTxCount).to.equal(2);
+    });
+
+    it("writeItemTags with allowCreateNew=true canonicalizes existing library tags before creating new ones", async function () {
       env = createTaxonomyEnv({
         tags: [{ tag: "NLP" }, { tag: "Transformers" }],
       });
@@ -225,7 +251,7 @@ describe("zoteroItemTaxonomy", function () {
         tags: [{ tag: "Existing", type: 0 }],
       });
 
-      const res = await appendItemTags(
+      const res = await writeItemTags(
         item as unknown as Zotero.Item,
         ["nlp", "FreshTopic", "AI-Blocked"],
         {
@@ -249,7 +275,7 @@ describe("zoteroItemTaxonomy", function () {
       const item1 = env.createItem({ id: 1, tags: [{ tag: "NLP", type: 0 }] });
       const item2 = env.createItem({ id: 2, tags: [] });
 
-      const single = await appendItemTags(
+      const single = await writeItemTags(
         item1 as unknown as Zotero.Item,
         ["nlp", "Unknown"],
         { allowCreateNew: false },
@@ -257,7 +283,7 @@ describe("zoteroItemTaxonomy", function () {
       expect(single.changed).to.equal(false);
       expect(item1.saveTxCount).to.equal(0);
 
-      const batch = await appendItemsTags(
+      const batch = await writeItemsTags(
         [item1, item2] as unknown as Zotero.Item[],
         ["nlp"],
         { allowCreateNew: false },
@@ -267,8 +293,8 @@ describe("zoteroItemTaxonomy", function () {
       expect(item2.getTags().map((t) => t.tag)).to.deep.equal(["NLP"]);
     });
 
-    it("planTagAppend supports pure unit evaluation without Zotero global", function () {
-      const { plan } = planTagAppend(
+    it("planTagWrite supports pure unit evaluation without Zotero global", function () {
+      const { plan } = planTagWrite(
         [{ tag: "Alpha", type: 0 }],
         ["alpha", "beta", "gamma"],
         {
@@ -440,6 +466,42 @@ describe("zoteroItemTaxonomy", function () {
       expect(rootRes.skippedTargets).to.deep.equal([
         { target: "Too / Deep", reason: "exceeds-max-new-depth" },
       ]);
+    });
+
+    it("overwrites only scoped memberships, protects excluded subtrees and ignores explicit sources", async function () {
+      env = createTaxonomyEnv({
+        collections: [
+          { id: 1, key: "C1", name: "Other", parentID: null, libraryID: 1 },
+          { id: 2, key: "C2", name: "Scope", parentID: null, libraryID: 1 },
+          { id: 3, key: "C3", name: "Old", parentID: 2, libraryID: 1 },
+          { id: 4, key: "C4", name: "Keep", parentID: 2, libraryID: 1 },
+          { id: 5, key: "C5", name: "Child", parentID: 4, libraryID: 1 },
+          { id: 6, key: "C6", name: "New", parentID: 2, libraryID: 1 },
+        ],
+      });
+      const item = env.createItem({ collections: [1, 3, 5] });
+      const write = (targets: (string | number)[], scopeCollectionIds = [2]) =>
+        assignItemToCollections(item as unknown as Zotero.Item, targets, {
+          writeMode: "overwrite",
+          scopeCollectionIds,
+          excludedCollectionIds: [4],
+          removeFromSourceCollectionIds: [1, 5],
+          allowCreateSubcollection: true,
+          createUnderParentIds: [null],
+        });
+      for (const targets of [[], [1, 5, "Outside"]]) {
+        const rejected = await write(targets);
+        expect(rejected.changed).to.equal(false);
+        expect(rejected.createdCollections).to.deep.equal([]);
+      }
+      const result = await write([6]);
+      expect(result.removedIds).to.deep.equal([3]);
+      expect(result.afterIds).to.deep.equal([1, 5, 6]);
+      expect((await write([6])).changed).to.equal(false);
+      expect(item.saveCount).to.equal(1);
+      const globalResult = await write([6], []);
+      expect(globalResult.removedIds).to.deep.equal([1]);
+      expect(globalResult.afterIds).to.deep.equal([5, 6]);
     });
 
     it("protects source collections from accidental removal when no target matches or target overlaps source", async function () {

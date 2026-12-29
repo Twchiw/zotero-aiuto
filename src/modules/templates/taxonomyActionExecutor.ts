@@ -10,7 +10,7 @@
 
 import { getString } from "../../utils/locale";
 import {
-  appendItemTags,
+  writeItemTags,
   assignItemToCollections,
   DEFAULT_COLLECTION_PATH_SEPARATOR,
   formatCollectionPath,
@@ -18,7 +18,7 @@ import {
   normalizeCollectionPath,
   normalizeTagName,
   resolveEffectiveExcludeTagPrefixes,
-  type AppendTagsResult,
+  type WriteTagsResult,
   type AssignCollectionsResult,
 } from "../zoteroItemTaxonomy";
 import type {
@@ -28,7 +28,7 @@ import type {
   TemplateContextSnapshot,
 } from "./types";
 
-export interface AddTagsActionData extends AppendTagsResult {
+export interface AddTagsActionData extends WriteTagsResult {
   candidates: string[];
 }
 
@@ -338,6 +338,7 @@ export async function executeAddTagsAction(
     const data: AddTagsActionData = {
       candidates: [],
       existing,
+      removed: [],
       added: [],
       reused: [],
       created: [],
@@ -355,9 +356,9 @@ export async function executeAddTagsAction(
     };
   }
 
-  const tagResult = await appendItemTags(item, candidates, {
+  const tagResult = await writeItemTags(item, candidates, {
     allowCreateNew: action.allowCreateNew,
-    preserveExisting: true,
+    writeMode: action.writeMode,
     excludePrefixes,
   });
 
@@ -368,11 +369,15 @@ export async function executeAddTagsAction(
 
   return {
     type: "addTags",
-    status: "completed",
+    status:
+      tagResult.added.length || tagResult.alreadyPresent.length
+        ? "completed"
+        : "skipped",
     valueChanged: tagResult.changed,
     detail: getString("taxonomy-tags-result-summary", {
       args: {
         added: tagResult.added.length,
+        removed: tagResult.removed.length,
         reused: tagResult.reused.length,
         created: tagResult.created.length,
         skipped: tagResult.skipped.length,
@@ -420,6 +425,7 @@ export async function executeAssignCollectionsAction(
   }
 
   const assignResult = await assignItemToCollections(item, candidates, {
+    writeMode: action.writeMode,
     allowMultiple: action.allowMultiple,
     scopeCollectionIds: action.scopeCollectionIds,
     excludedCollectionIds: action.excludedCollectionIds,
