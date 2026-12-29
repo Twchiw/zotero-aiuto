@@ -68,30 +68,6 @@ settings-api-mineru-filename-citation-title = Citation Key + 标题（推荐）
 settings-api-mineru-filename-citation = 仅 Citation Key
 settings-api-mineru-filename-title = 仅 Zotero 标题
 
-# Setup preset labels
-setup-preset-value-filled = 已填写
-setup-preset-value-not-configured = 未配置
-setup-preset-value-empty = 空
-setup-preset-value-enabled = 已开启
-setup-preset-value-disabled = 已关闭
-setup-preset-value-enable = 开启
-setup-preset-value-send = 发送
-setup-preset-value-not-send = 不发送
-setup-preset-provider-openai-compat = OpenAI 兼容接口
-setup-preset-provider-volcanoark = 火山方舟
-setup-preset-provider-ollama = Ollama 本地模型
-setup-preset-change-ai-platform = AI 平台
-setup-preset-deepseek-provider-after = DeepSeek（使用 OpenAI 兼容接口）
-setup-preset-change-api-key = API Key
-setup-preset-change-deepseek-api-url = DeepSeek API 地址
-setup-preset-change-deepseek-model = DeepSeek 模型
-setup-preset-local-key-replaced = 本地已有值会被替换
-setup-preset-change-model-priority = 模型优先级
-setup-preset-deepseek-priority-after = DeepSeek 排在第一位
-setup-preset-change-auto-scan = 自动扫描
-setup-preset-change-temperature = 随机性参数（Temperature）
-setup-preset-change-max-tokens = 最大输出长度参数（Max Tokens）
-setup-preset-change-top-p = 采样参数（Top P）
 
 # MinerU settings labels
 settings-api-mineru-model-version-label = MinerU 模型版本

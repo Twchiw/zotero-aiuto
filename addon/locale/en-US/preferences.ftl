@@ -68,30 +68,6 @@ settings-api-mineru-filename-citation-title = Citation Key + Title (recommended)
 settings-api-mineru-filename-citation = Citation Key only
 settings-api-mineru-filename-title = Zotero title only
 
-# Setup preset labels
-setup-preset-value-filled = Filled
-setup-preset-value-not-configured = Not configured
-setup-preset-value-empty = Empty
-setup-preset-value-enabled = Enabled
-setup-preset-value-disabled = Disabled
-setup-preset-value-enable = Enable
-setup-preset-value-send = Send
-setup-preset-value-not-send = Do not send
-setup-preset-provider-openai-compat = OpenAI-compatible API
-setup-preset-provider-volcanoark = Volcano Ark
-setup-preset-provider-ollama = Local Ollama model
-setup-preset-change-ai-platform = AI Platform
-setup-preset-deepseek-provider-after = DeepSeek (using OpenAI-compatible API)
-setup-preset-change-api-key = API Key
-setup-preset-change-deepseek-api-url = DeepSeek API URL
-setup-preset-change-deepseek-model = DeepSeek Model
-setup-preset-local-key-replaced = Existing local value will be replaced
-setup-preset-change-model-priority = Model Priority
-setup-preset-deepseek-priority-after = DeepSeek is first in priority
-setup-preset-change-auto-scan = Auto Scan
-setup-preset-change-temperature = Randomness Parameter (Temperature)
-setup-preset-change-max-tokens = Maximum Output Length (Max Tokens)
-setup-preset-change-top-p = Sampling Parameter (Top P)
 
 # MinerU settings labels
 settings-api-mineru-model-version-label = MinerU model version

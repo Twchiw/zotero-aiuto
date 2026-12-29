@@ -54,7 +54,7 @@ Each template is configured in three stages:
 ### 3. Multi-Provider Routing & Three-Mode Document Parsing
 
 - **7 Provider Integrations**: Native support for **OpenAI-Compatible (Chat Completions)**, **OpenAI (Responses)**, **Google Gemini**, **Anthropic Claude**, **OpenRouter**, **Volcano Ark**, and local **Ollama**.
-- **Endpoint Routing & Resilience**: Built-in **DeepSeek Quick Setup wizard**, **Priority / Round Robin** routing across multiple endpoints, failover retries, custom JSON request headers, streaming, prompt-cache optimization, auto-continuation on truncation, model listing, connection testing, and per-endpoint `reasoningEffort`.
+- **Endpoint Routing & Resilience**: **Priority / Round Robin** routing across multiple endpoints, failover retries, custom JSON request headers, streaming, prompt-cache optimization, auto-continuation on truncation, model listing, connection testing, and per-endpoint `reasoningEffort`.
 - **Layered Overrides**: Set global defaults under **Models & Services**, then override per template for endpoint binding, output language, PDF parsing mode, MinerU image sending, system prompt, sampling parameters, and reasoning effort.
 - **Document Parsing (3 PDF Modes + Native EPUB & Snapshots)**:
   - **MinerU** (default for new templates): Supports the official v4 cloud API and self-hosted servers (`file-parse` / `v1` / `v4` / `v4.1.7`). Saves parsed output as a Zotero attachment titled `MinerU Markdown` with source verification for safe reuse, sends extracted images alongside text (default cap: 20 per item), and supports configurable retries with fallback to text extraction or task stop.
@@ -83,7 +83,7 @@ Each template is configured in three stages:
 ### Setup
 
 1. Click the **zotero-aiuto** toolbar button (or go to **Edit → Settings → zotero-aiuto → Open zotero-aiuto Main Window**).
-2. Open **Models & Services**, then use **Quick Setup** (DeepSeek wizard) or **Add Service** to configure an endpoint and click **Test**.
+2. Open **Models & Services**, then use **Add Service** to configure an endpoint and click **Test**.
 3. To parse PDFs with MinerU, configure an official API key or self-hosted server URL under **Models & Services → Document Parsing**.
 4. Right-click items in your library to run a template or open **Run Custom / Force…**, or enable **Auto-Scan** and edit your pipeline under **Automation & Scheduling**.
 

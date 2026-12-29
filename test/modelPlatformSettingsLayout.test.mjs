@@ -262,3 +262,11 @@ test("global prompt, text limit, and MinerU image limit use shared settings cont
     /setPref\("mineruMaxImages", Math\.floor\(parsedMaxImages\)\)/,
   );
 });
+
+test("model setup uses the manual endpoint flow from both entry points", () => {
+  const taskQueue = read("../src/modules/views/TaskQueueView.ts");
+  assert.match(settingsPage, /endpointPanel\.openAddEndpointDialog\(\)/);
+  assert.match(taskQueue, /navigateToSettings\("modelServices"\)/);
+  assert.doesNotMatch(settingsPage, /showSetupWizard|quick-setup/);
+  assert.doesNotMatch(taskQueue, /showSetupWizard|onboarding-wizard/);
+});

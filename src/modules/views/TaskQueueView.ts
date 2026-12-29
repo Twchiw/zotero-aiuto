@@ -21,7 +21,6 @@ import { LLMEndpointManager } from "../llmEndpointManager";
 import { TaskQueueManager, TaskItem, TaskStatus } from "../taskQueue";
 import { TemplateStore } from "../templates/templateStore";
 import { MainWindow } from "./MainWindow";
-import { showSetupWizard } from "./SetupWizard";
 import {
   createButton,
   createPopoverMenu,
@@ -223,37 +222,18 @@ export class TaskQueueView extends BaseView {
       className: "ai-onboarding__ctas",
     });
 
-    const wizardBtn = createButton({
-      id: "task-onboarding-wizard-btn",
-      label: getString("task-queue-onboarding-wizard-cta"),
-      icon: "wand",
-      variant: "primary",
-      size: "lg",
-      className: "ai-onboarding__primary-cta",
-      doc,
-      onClick: () => {
-        showSetupWizard(doc, {
-          onApplied: () => {
-            this.syncOnboardingVisibility();
-            this.syncFromManager();
-          },
-        });
-      },
-    });
-
     const manualBtn = createButton({
       id: "task-onboarding-manual-btn",
       label: getString("task-queue-onboarding-manual-cta"),
-      variant: "secondary",
+      variant: "primary",
       size: "lg",
-      className: "ai-onboarding__secondary-cta",
+      className: "ai-onboarding__primary-cta",
       doc,
       onClick: () => {
         void MainWindow.getInstance().navigateToSettings("modelServices");
       },
     });
 
-    ctaRow.appendChild(wizardBtn);
     ctaRow.appendChild(manualBtn);
     hero.appendChild(iconCircle);
     hero.appendChild(title);

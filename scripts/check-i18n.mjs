@@ -415,18 +415,6 @@ const MIGRATED_FORBIDDEN_TEXT = [
     ],
   },
   {
-    file: "src/modules/views/SetupWizard.ts",
-    texts: [
-      "下一步",
-      "一键初始化配置",
-      "显示密钥",
-      "获取中...",
-      "正在获取模型列表",
-      "保存并应用配置",
-      "确认并应用",
-    ],
-  },
-  {
     file: "src/modules/views/settings/ModelPlatformSettingsPage.ts",
     texts: ["🧩 模型平台", "添加并管理一个或多个大模型供应商"],
   },

@@ -89,32 +89,6 @@ task-queue-abort-tooltip = Abort the currently running task
 task-queue-action-copy-error = Copy Error
 task-queue-copy-failed = Copy failed. You can select the error text manually.
 task-queue-error-details-copied = Error details copied
-setup-wizard-subtitle = Choose a preset for a newly installed plugin. Follow the guide, enter an API Key, and common settings will be configured automatically.
-setup-wizard-next = Next
-setup-wizard-back = Back
-setup-wizard-cancel = Cancel
-setup-wizard-model-placeholder = Enter API Key first, then fetch models
-setup-wizard-model-help = You can enter a model manually, or fetch the model list with your API Key and choose one.
-setup-wizard-fetch-models = Fetch Models
-setup-wizard-fetching-models = Fetching...
-setup-wizard-fetching-models-status = Fetching model list...
-setup-wizard-model-label = Model *
-setup-wizard-progress-title = One-click Setup
-setup-wizard-missing-api-key = Enter { $provider } API Key first
-setup-wizard-setting-item = Setting
-setup-wizard-current-setting = Current
-setup-wizard-new-setting = New Value
-setup-wizard-confirm-warning = These settings will be saved immediately and auto-scan will start. Existing other model endpoints will be kept after { $provider }.
-setup-wizard-apply = Confirm and Apply
-setup-wizard-confirm-title = Save and Apply Configuration
-setup-wizard-confirm-subtitle = Review the settings that will be changed. After confirmation, the plugin will switch to the { $provider } beginner preset.
-setup-wizard-open-link = Open
-setup-wizard-open-link-failed = Unable to open link: { $url }
-setup-wizard-no-models = The provider did not return any available models
-setup-wizard-model-selected = Selected model: { $model }
-setup-wizard-models-fetched = Fetched { $count } models. Choose one model.
-setup-wizard-fetch-models-failed = Fetch failed: { $message }
-setup-wizard-model-list-title = Model List
 # Main window navigation
 main-window-tab-tasks = Task Queue
 main-window-tab-scanner = Batch Run
@@ -217,17 +191,6 @@ mineru-error-upload-file-failed = Failed to upload file to MinerU, status: { $st
 mineru-error-poll-failed = Failed to poll MinerU task, status: { $status }, error: { $message }
 mineru-error-download-zip-failed = Failed to download MinerU result zip from { $url }
 mineru-error-no-valid-markdown = No valid Markdown file found in the extracted zip
-setup-preset-deepseek-description = A low-cost OpenAI-compatible option that works well in mainland China network environments.
-setup-preset-deepseek-guide-title = DeepSeek Setup Guide
-setup-preset-deepseek-guide-subtitle = Just top up, create an API key, and paste it here. The plugin will handle the remaining settings automatically.
-setup-preset-deepseek-api-key-placeholder = Paste your DeepSeek API Key, e.g. sk-...
-setup-preset-deepseek-success = ✅ DeepSeek settings applied. You can start using it now.
-setup-preset-deepseek-step-open-title = Open the DeepSeek platform
-setup-preset-deepseek-step-open-detail = After signing in, open the usage page and confirm your account has available balance.
-setup-preset-deepseek-step-key-title = Create an API Key
-setup-preset-deepseek-step-key-detail = Open the API Keys page, create a new key, and copy it immediately; keys are usually shown only once.
-setup-preset-deepseek-step-paste-title = Paste the API Key
-setup-preset-deepseek-step-paste-detail = Paste the key you just copied into the input below, then continue to the next step.
 # Provider runtime errors
 provider-test-success-detail = Mode: { $mode }
     ✅ Connection succeeded!
@@ -594,16 +557,7 @@ settings-templates-import-status-valid-single = Valid JSON (1 template: { $name 
 settings-templates-import-status-valid-collection = Valid JSON ({ $count } template(s))
 settings-templates-import-status-invalid = Invalid JSON: { $message }
 
-# Phase 4: Unified Modals (Setup Wizard, Template Run Dialog, Collection Clean)
-setup-wizard-clean-title = One-Click Setup
-setup-wizard-step-platform = Choose Platform
-setup-wizard-step-configure = Key & Model
-setup-wizard-step-confirm = Review & Apply
-setup-wizard-show-key-label = Show key
-setup-wizard-hide-key-label = Hide key
-setup-wizard-model-search-placeholder = Search model ID or name…
-setup-wizard-model-search-empty = No matching models
-setup-wizard-model-count = { $count } models
+# Phase 4: Unified Modals (Template Run Dialog, Collection Clean)
 
 template-run-dialog-selected-count = { $count } / { $total } selected
 template-run-dialog-select-all = Select All
@@ -643,8 +597,7 @@ task-queue-clear-all-label = Clear All Tasks
 task-queue-clear-all-confirm-title = Clear All Tasks?
 task-queue-clear-all-confirm-message = Abort running tasks and remove all { $count } task(s) from the queue? Generated notes will not be deleted.
 task-queue-onboarding-title = Connect an AI model to start reading papers automatically
-task-queue-onboarding-desc = Supports DeepSeek, OpenAI, Google Gemini, Claude, and local Ollama. Once configured, newly added papers will run summaries and deep reads automatically.
-task-queue-onboarding-wizard-cta = Quick Setup
+task-queue-onboarding-desc = Supports DeepSeek, OpenAI, Google Gemini, Claude, and local Ollama. To process new papers automatically, configure the Auto-Run Pipeline and enable Auto-Scan under Automation & Scheduling.
 task-queue-onboarding-manual-cta = Add Endpoint Manually
 task-queue-onboarding-feature-summary-title = AI Summary
 task-queue-onboarding-feature-summary-desc = Grasp core questions and findings in a minute
@@ -857,7 +810,6 @@ settings-templates-v2-validation-pending = Fix invalid fields to save
 
 # v2 Phase 3: Settings Pages (Model & Services, Automation, General)
 settings-services-v2-title = Model & Services
-settings-services-v2-quick-setup = Quick Setup
 settings-services-v2-add-service = Add Service
 settings-services-v2-endpoints-title = LLM Endpoints
 settings-services-v2-endpoints-count = { $count }

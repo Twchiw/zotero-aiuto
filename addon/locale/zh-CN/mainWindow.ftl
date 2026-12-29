@@ -89,32 +89,6 @@ task-queue-abort-tooltip = 终止当前执行中的任务
 task-queue-action-copy-error = 复制错误
 task-queue-copy-failed = 复制失败，可手动选择错误文本
 task-queue-error-details-copied = 已复制错误详情
-setup-wizard-subtitle = 选择一个适合新安装插件的预设，按教程填入 API Key 后即可自动完成常用设置。
-setup-wizard-next = 下一步
-setup-wizard-back = 上一步
-setup-wizard-cancel = 取消
-setup-wizard-model-placeholder = 先填写 API Key，再点击获取模型
-setup-wizard-model-help = 可手动填写模型，也可以用 API Key 获取模型列表后选择。
-setup-wizard-fetch-models = 获取模型
-setup-wizard-fetching-models = 获取中...
-setup-wizard-fetching-models-status = 正在获取模型列表...
-setup-wizard-model-label = 模型 *
-setup-wizard-progress-title = 一键初始化配置
-setup-wizard-missing-api-key = 请先填写 { $provider } API Key
-setup-wizard-setting-item = 设置项
-setup-wizard-current-setting = 当前设置
-setup-wizard-new-setting = 将改为
-setup-wizard-confirm-warning = 确认后会立即保存这些设置，并启动自动扫描。原有其它模型端点会保留在 { $provider } 后面。
-setup-wizard-apply = 确认并应用
-setup-wizard-confirm-title = 保存并应用配置
-setup-wizard-confirm-subtitle = 请检查即将修改的配置清单。确认后，插件会切换到 { $provider } 新手推荐配置。
-setup-wizard-open-link = 打开
-setup-wizard-open-link-failed = 无法打开链接：{ $url }
-setup-wizard-no-models = 供应商未返回可用模型
-setup-wizard-model-selected = 已选择模型：{ $model }
-setup-wizard-models-fetched = 已获取 { $count } 个模型，请选择一个模型。
-setup-wizard-fetch-models-failed = 获取失败：{ $message }
-setup-wizard-model-list-title = 模型列表
 # Main window navigation
 main-window-tab-tasks = 任务队列
 main-window-tab-scanner = 批量运行
@@ -217,17 +191,6 @@ mineru-error-upload-file-failed = 上传文件到 MinerU 失败，状态码：{ 
 mineru-error-poll-failed = 轮询 MinerU 任务失败，状态码：{ $status }，错误：{ $message }
 mineru-error-download-zip-failed = 下载 MinerU 结果压缩包失败：{ $url }
 mineru-error-no-valid-markdown = 解压结果中没有找到有效的 Markdown 文件
-setup-preset-deepseek-description = 适合国内网络环境，价格低，作为 OpenAI 兼容接口接入。
-setup-preset-deepseek-guide-title = DeepSeek 配置教程
-setup-preset-deepseek-guide-subtitle = 只需要完成充值/创建密钥/粘贴密钥这几步，剩下的插件设置会自动处理。
-setup-preset-deepseek-api-key-placeholder = 粘贴 DeepSeek API Key，例如 sk-...
-setup-preset-deepseek-success = ✅ DeepSeek 配置已应用，可以开始使用了
-setup-preset-deepseek-step-open-title = 打开 DeepSeek 开放平台
-setup-preset-deepseek-step-open-detail = 登录后进入用量页，确认账户有可用余额。
-setup-preset-deepseek-step-key-title = 创建 API Key
-setup-preset-deepseek-step-key-detail = 进入 API Keys 页面，新建密钥并立刻复制；密钥通常只展示一次。
-setup-preset-deepseek-step-paste-title = 粘贴 API Key
-setup-preset-deepseek-step-paste-detail = 把刚复制的密钥粘贴到下方输入框，然后继续下一步。
 # Provider runtime errors
 provider-test-success-detail = Mode: { $mode }
     ✅ 连接成功!
@@ -594,16 +557,7 @@ settings-templates-import-status-valid-single = JSON 格式有效（单模板：
 settings-templates-import-status-valid-collection = JSON 格式有效（包含 { $count } 份模板）
 settings-templates-import-status-invalid = JSON 格式错误：{ $message }
 
-# Phase 4: Unified Modals (Setup Wizard, Template Run Dialog, Collection Clean)
-setup-wizard-clean-title = 一键初始化配置
-setup-wizard-step-platform = 选择平台
-setup-wizard-step-configure = 配置密钥与模型
-setup-wizard-step-confirm = 确认并应用
-setup-wizard-show-key-label = 显示密钥
-setup-wizard-hide-key-label = 隐藏密钥
-setup-wizard-model-search-placeholder = 搜索模型 ID 或名称…
-setup-wizard-model-search-empty = 没有匹配的模型
-setup-wizard-model-count = 共 { $count } 个模型
+# Phase 4: Unified Modals (Template Run Dialog, Collection Clean)
 
 template-run-dialog-selected-count = 已选 { $count } / { $total }
 template-run-dialog-select-all = 全选
@@ -643,8 +597,7 @@ task-queue-clear-all-label = 清空全部任务
 task-queue-clear-all-confirm-title = 确认清空全部任务
 task-queue-clear-all-confirm-message = 将终止正在执行的任务并移除队列中的全部 { $count } 个任务。此操作不会删除已生成的笔记。
 task-queue-onboarding-title = 连接一个 AI 模型，即可开始自动读论文
-task-queue-onboarding-desc = 支持 DeepSeek、OpenAI、Google Gemini、Claude 与本地 Ollama。完成配置后，新入库论文将自动运行总结与精读。
-task-queue-onboarding-wizard-cta = 一键配置模型
+task-queue-onboarding-desc = 支持 DeepSeek、OpenAI、Google Gemini、Claude 与本地 Ollama。要自动处理新入库论文，请在「自动运行与调度」中配置自动运行流程并开启自动扫描。
 task-queue-onboarding-manual-cta = 手动添加端点
 task-queue-onboarding-feature-summary-title = AI 总结
 task-queue-onboarding-feature-summary-desc = 一分钟抓住核心问题与结论
@@ -857,7 +810,6 @@ settings-templates-v2-validation-pending = 存在待修正的字段
 
 # v2 Phase 3: Settings Pages (Model & Services, Automation, General)
 settings-services-v2-title = 模型与服务
-settings-services-v2-quick-setup = 快速配置
 settings-services-v2-add-service = 添加服务
 settings-services-v2-endpoints-title = 大模型端点
 settings-services-v2-endpoints-count = { $count } 个

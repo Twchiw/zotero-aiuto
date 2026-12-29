@@ -2,7 +2,7 @@
  * 模型与服务设置页面（v2 设计系统）
  *
  * 严格对照既有 v2 设计系统：
- * - 页头：标题「模型与服务」+ 单行副标题 + 保存指示 + 快速配置 + 添加服务
+ * - 页头：标题「模型与服务」+ 单行副标题 + 保存指示 + 添加服务
  * - 区块 1：大模型端点（外部同级分区头 + 独立端点卡片 + 降权全局默认参数折叠条）
  * - 区块 2：文档解析（外部同级分区头 + 白底圆角 .ai-v2-card：MinerU 云端/自建解析折叠配置 + PDF 默认读取方式 + 高级解析选项折叠栏）
  */
@@ -14,7 +14,6 @@ import {
   getMineruServiceConfig,
   isCustomMineruServer,
 } from "../../mineruConfig";
-import { showSetupWizard } from "../SetupWizard";
 import {
   createButton,
   createCollapsedAdvancedBar,
@@ -95,21 +94,6 @@ export class ModelPlatformSettingsPage {
     });
     this.endpointPanel = endpointPanel;
 
-    const wizardBtn = createButton({
-      label: getString("settings-services-v2-quick-setup"),
-      variant: "secondary",
-      size: "sm",
-      doc,
-      onClick: () => {
-        showSetupWizard(doc, {
-          onApplied: () => {
-            this.endpointPanel?.cancelPendingPersist();
-            this.render();
-          },
-        });
-      },
-    });
-
     const addBtn = createButton({
       id: "zotero-aiuto-add-endpoint-button",
       label: getString("settings-services-v2-add-service"),
@@ -133,7 +117,7 @@ export class ModelPlatformSettingsPage {
         }),
         createHtmlElement(doc, "div", {
           className: "ai-page__actions",
-          children: [saveIndicator.element, wizardBtn, addBtn],
+          children: [saveIndicator.element, addBtn],
         }),
       ],
     });

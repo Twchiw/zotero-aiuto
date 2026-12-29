@@ -70,15 +70,9 @@ export modelServicesV2Screen = frame : shell.appShellV2 {
 
       headerActs = frame {
         layout: {stack: {align-items: .center, item-gap: 8px}},
-        children: [saved, setup, add],
+        children: [saved, add],
 
         saved = frame : disp.saveIndicator {}
-
-        setup = frame : btn.buttonSecondarySm {
-          label {
-            contents: "快速配置"
-          }
-        }
 
         add = frame : btn.buttonPrimarySm {
           label {
