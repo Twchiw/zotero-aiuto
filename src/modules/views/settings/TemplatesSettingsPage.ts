@@ -736,8 +736,13 @@ export class TemplatesSettingsPage {
       },
     });
     titleInput.value = draft.name;
+    const titleMeasure = createHtmlElement(this.doc, "span", {
+      className: "ai-tpl-v2-title-measure",
+      attributes: { "aria-hidden": "true" },
+    });
     const resizeTitle = () => {
-      titleInput.size = Math.max(1, draft.name.length + 1);
+      titleMeasure.textContent = titleInput.value || "\u00a0";
+      titleInput.setAttribute("title", titleInput.value);
     };
     resizeTitle();
     titleInput.addEventListener("input", () => {
@@ -758,9 +763,13 @@ export class TemplatesSettingsPage {
       this.flushPendingSave();
     });
 
+    const titleWrap = createHtmlElement(this.doc, "div", {
+      className: "ai-tpl-v2-title-wrap",
+      children: [titleMeasure, titleInput],
+    });
     const left = createHtmlElement(this.doc, "div", {
       className: "ai-tpl-v2-header__left",
-      children: [titleInput],
+      children: [titleWrap],
     });
 
     if (draft.builtin) {

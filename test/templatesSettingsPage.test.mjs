@@ -846,6 +846,42 @@ test("Step options toggle independently and disclosure styles hide collapsed bod
   }
 });
 
+test("Title measurement follows editing, fallback and template switches", () => {
+  const { TemplatesSettingsPage, document, body } = loadPageModule();
+  const container = document.createElement("div");
+  body.appendChild(container);
+  const page = new TemplatesSettingsPage(container);
+  page.render();
+
+  let input = container.querySelector("#setting-tpl-name");
+  let measure = container.querySelector(".ai-tpl-v2-title-measure");
+  assert.equal(measure.textContent, input.value);
+  assert.equal(measure.getAttribute("aria-hidden"), "true");
+  input.value = "自动分类与 AI 标签混排";
+  input.dispatchEvent(new Event("input"));
+  assert.equal(measure.textContent, input.value);
+  assert.equal(input.getAttribute("title"), input.value);
+  input.value = "";
+  input.dispatchEvent(new Event("input"));
+  input.dispatchEvent(new Event("blur"));
+  assert.equal(measure.textContent, input.value);
+  assert.ok(input.value);
+
+  page.selectTemplate("builtin-deep-read");
+  input = container.querySelector("#setting-tpl-name");
+  measure = container.querySelector(".ai-tpl-v2-title-measure");
+  assert.equal(measure.textContent, "AI 精读");
+  assert.equal(input.getAttribute("title"), input.value);
+
+  const css = readFileSync(
+    new URL("../addon/content/zotero-aiuto-theme.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(css, /\.ai-tpl-v2-title-wrap\s*\{[^}]*min-width:\s*0/);
+  assert.match(css, /\.ai-tpl-v2-title-input\s*\{[^}]*position:\s*absolute/);
+  assert.match(css, /\.ai-tpl-v2-title-measure\s*\{[^}]*white-space:\s*pre/);
+});
+
 test("Autosave dispatches zotero-aiuto:templates-changed and never prompts on template switch", async () => {
   const {
     TemplatesSettingsPage,
