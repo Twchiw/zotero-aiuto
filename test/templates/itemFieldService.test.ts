@@ -503,6 +503,7 @@ describe("itemFieldService", function () {
     const original = "Summary:  keep me\n  second line";
     const mock = createMockItem({
       fields: { title: "  existing  ", extra: original },
+      itemTypeID: globalThis.Zotero?.ItemTypes?.getID("journalArticle") || 1,
     });
     const direct = await writeItemFieldValue(
       mock.item,
