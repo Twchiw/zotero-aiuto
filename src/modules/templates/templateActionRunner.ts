@@ -59,6 +59,7 @@ export async function executeActionList(params: {
   response?: LLMResponse;
   abortSignal?: LLMAbortSignal;
   actionHandlers?: TemplateActionHandlers;
+  automatic?: boolean;
   skipWriteNoteAction?: WriteNoteAction | null;
   existingNoteOverride?: Zotero.Item | null;
   existingNoteOverrideTarget?: WriteNoteAction | null;
@@ -106,6 +107,10 @@ export async function executeActionList(params: {
         action,
         context: params.contextSnapshot,
         markdown: content,
+        protection: {
+          automatic: params.automatic,
+          abortSignal: params.abortSignal,
+        },
         response: params.response,
         allowTagFallback:
           getTemplateWriteNoteActions(params.template).length === 1,
@@ -161,6 +166,10 @@ export async function executeActionList(params: {
         action,
         context: params.contextSnapshot,
         markdown: content,
+        protection: {
+          automatic: params.automatic,
+          abortSignal: params.abortSignal,
+        },
         allowTagFallback: attachmentMarkdownActionCount <= 1,
       });
       results.push({

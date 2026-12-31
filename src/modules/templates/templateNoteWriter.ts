@@ -1,3 +1,10 @@
+import {
+  conflict,
+  resolveConflict,
+  unchanged,
+  recordRevision,
+  type ArtifactWriteOptions,
+} from "./artifactProtection";
 import { artifactTagBelongsTo, getArtifactTags } from "./templateIdentity";
 /**
  * 模板笔记写入器与泛化 zab:slot 骨架笔记续跑辅助。
@@ -189,7 +196,7 @@ export function buildTemplateAppendBlockHtml(params: {
 }
 
 /**
- * 纯函数：按渲染后的标题或 `AI-Template:<id>` 标签匹配已有子笔记。
+ * 纯函数：按渲染后的标题和 `AI-Template:<id>` 标签匹配已有子笔记。
  * 优先级：明确归属优先，同归属按标题匹配；同优先级选最近修改。
  */
 export function findMatchingTemplateNoteCandidate<
@@ -221,9 +228,9 @@ export function findMatchingTemplateNoteCandidate<
     const tagMatched = note.tags.some((entry) =>
       artifactTagBelongsTo(entry.tag, ownTags),
     );
-    if (!titleMatched && options.allowTagFallback === false) continue;
+    if (!tagMatched || (!titleMatched && options.allowTagFallback === false))
+      continue;
     const score = (titleMatched ? 1 : 0) + (tagMatched ? 2 : 0);
-    if (score === 0) continue;
 
     if (
       score > bestScore ||
@@ -430,7 +437,7 @@ export async function listChildNoteRecords(
   const records: Array<TemplateNoteCandidate & { note: Zotero.Item }> = [];
   for (const nid of new Set(noteIDs)) {
     const note = await Zotero.Items.getAsync(nid);
-    if (!note || note.deleted) continue;
+    if (!note || note.deleted || note.parentID !== parentItem.id) continue;
     const html = String((note as Zotero.Item).getNote?.() || "");
     const tags = ((note as Zotero.Item).getTags?.() || []) as NoteTag[];
     const dateModifiedMs =
@@ -495,7 +502,15 @@ export function selectResumableNote<T extends TemplateNoteCandidate>(
     const titleMatched =
       renderedTitle &&
       normalizeTitleForMatch(extractNoteTitle(record.html)) === renderedTitle;
-    return Boolean(titleMatched);
+    const plan = extractTemplatePlanMetadata(record.html);
+    return Boolean(
+      titleMatched &&
+      (tagMatched ||
+        (plan &&
+          templateTags.some((tag) =>
+            artifactTagBelongsTo(getTemplateNoteTag(plan.templateId), [tag]),
+          ))),
+    );
   });
 
   if (!resumable.length) return null;
@@ -544,6 +559,49 @@ export async function findMatchingTemplateNoteForOverwrite(params: {
   return match?.note || null;
 }
 
+async function protectedNoteTarget(
+  parent: Zotero.Item,
+  templateId: string,
+  title: string,
+  owned: Zotero.Item | null,
+  protection: ArtifactWriteOptions = {},
+): Promise<Zotero.Item | null> {
+  const records = await listChildNoteRecords(parent);
+  const candidates = records.filter(
+    (record) =>
+      normalizeTitleForMatch(extractNoteTitle(record.html)) ===
+      normalizeTitleForMatch(title),
+  );
+  const target = owned
+    ? records.find((record) => record.note.id === owned.id)
+    : candidates[0];
+  if (!target) {
+    if (owned) conflict();
+    return null;
+  }
+  const tags = getArtifactTags(templateId);
+  const ids = getTemplateIdsFromNoteTags(target.tags);
+  const foreign = ids.some(
+    (id) => !artifactTagBelongsTo(getTemplateNoteTag(id), tags),
+  );
+  if (owned && (foreign || !ids.length)) conflict();
+  if (owned && (await unchanged(target.note, target.html))) return target.note;
+  const choice = await resolveConflict(
+    target.html,
+    !foreign && candidates.length <= 1,
+    protection,
+  );
+  if (choice === "copy") return null;
+  if (
+    target.note.parentID !== parent.id ||
+    target.note.deleted ||
+    target.note.getNote() !== target.html ||
+    JSON.stringify(target.note.getTags()) !== JSON.stringify(target.tags)
+  )
+    conflict();
+  return target.note;
+}
+
 /**
  * 在写锁保护下创建或更新 `chapter_loop` 骨架笔记。
  */
@@ -554,6 +612,7 @@ export async function saveTemplateSkeletonNote(params: {
   html: string;
   noteTags?: string[];
   existingNote?: Zotero.Item | null;
+  protection?: ArtifactWriteOptions;
 }): Promise<Zotero.Item> {
   const parentItem =
     (await AiNoteService.resolveParentItem(params.item)) || params.item;
@@ -561,11 +620,18 @@ export async function saveTemplateSkeletonNote(params: {
   const allTags = resolveTemplateNoteTags(params.templateId, params.noteTags);
 
   return AiNoteService.withNoteWriteLock(parentItem, lockScope, async () => {
-    const target = params.existingNote || null;
+    const target = await protectedNoteTarget(
+      parentItem,
+      params.templateId,
+      params.title,
+      params.existingNote || null,
+      params.protection,
+    );
     if (target) {
       target.setNote(params.html);
       ensureNoteTags(target, allTags, params.templateId);
       await target.saveTx();
+      await recordRevision(target, target.getNote());
       return target;
     }
 
@@ -577,6 +643,7 @@ export async function saveTemplateSkeletonNote(params: {
       note.addTag(tag);
     }
     await note.saveTx();
+    await recordRevision(note, note.getNote());
     return note;
   });
 }
@@ -609,6 +676,7 @@ export async function updateTemplateSlotNote(params: {
           throw error;
         }
       }
+      await recordRevision(params.note, params.note.getNote());
       return nextHtml;
     },
   );
@@ -651,6 +719,7 @@ export async function finalizeTemplateSlotNote(params: {
       ensureNoteTags(params.note, allTags, params.templateId);
       removeIncompleteNoteTag(params.note);
       await params.note.saveTx();
+      await recordRevision(params.note, params.note.getNote());
       return currentHtml;
     },
   );
@@ -667,6 +736,7 @@ export async function writeTemplateNote(params: {
   markdown: string;
   response?: LLMResponse | null;
   existingNoteOverride?: Zotero.Item | null;
+  protection?: ArtifactWriteOptions;
   allowTagFallback?: boolean;
 }): Promise<TemplateWriteResult> {
   const parentItem =
@@ -703,6 +773,15 @@ export async function writeTemplateNote(params: {
       }
     }
 
+    if (params.action.writeMode !== "createNew") {
+      matchedNote = await protectedNoteTarget(
+        parentItem,
+        params.templateId,
+        renderedTitle,
+        matchedNote,
+        params.protection,
+      );
+    }
     if (matchedNote && params.action.writeMode === "append") {
       const existingHtml = String(matchedNote.getNote?.() || "");
       const appendBlock = buildTemplateAppendBlockHtml({
@@ -720,6 +799,7 @@ export async function writeTemplateNote(params: {
       matchedNote.setNote(finalHtml);
       ensureNoteTags(matchedNote, allTags, params.templateId);
       await matchedNote.saveTx();
+      await recordRevision(matchedNote, matchedNote.getNote());
       return {
         note: matchedNote,
         noteId: matchedNote.id,
@@ -739,6 +819,7 @@ export async function writeTemplateNote(params: {
       matchedNote.setNote(fullHtml);
       ensureNoteTags(matchedNote, allTags, params.templateId);
       await matchedNote.saveTx();
+      await recordRevision(matchedNote, matchedNote.getNote());
       return {
         note: matchedNote,
         noteId: matchedNote.id,
@@ -756,6 +837,7 @@ export async function writeTemplateNote(params: {
       note.addTag(tag);
     }
     await note.saveTx();
+    await recordRevision(note, note.getNote());
     return {
       note,
       noteId: note.id,

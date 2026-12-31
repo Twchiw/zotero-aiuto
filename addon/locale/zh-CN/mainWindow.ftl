@@ -1083,3 +1083,8 @@ template-skip-note-exists = 已有任意笔记
 template-skip-empty-field-name = 未设置字段
 template-condition-matched = 命中 · { $label }
 template-condition-unmatched = 未命中 · { $label }
+
+artifact-conflict = 检测到产物冲突，原件已保留
+artifact-warning = 同名产物归属不明，或正文已修改。请检查原文，选择新建副本或明确关联并写入。
+artifact-copy = 新建副本
+artifact-associate = 关联并写入原件

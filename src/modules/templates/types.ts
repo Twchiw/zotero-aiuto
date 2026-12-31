@@ -416,6 +416,7 @@ export interface TemplatePipelineSharedContext {
 }
 
 export interface TemplateExecutionOptions {
+  automatic?: boolean;
   /** 强制重跑，忽略跳过规则 */
   forceOverwrite?: boolean;
   /** 中止信号 */

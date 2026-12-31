@@ -1083,3 +1083,8 @@ template-skip-note-exists = Any note exists
 template-skip-empty-field-name = No field selected
 template-condition-matched = Matched · { $label }
 template-condition-unmatched = Unmatched · { $label }
+
+artifact-conflict = Output conflict. Original preserved.
+artifact-warning = The output has an uncertain owner or edited content. Review the original before creating a copy or linking and writing to it.
+artifact-copy = Create copy
+artifact-associate = Link and write to original

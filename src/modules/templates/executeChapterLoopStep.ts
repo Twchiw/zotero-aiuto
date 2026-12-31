@@ -509,6 +509,7 @@ export async function executeChapterLoopStep(
         html: skeletonHtml,
         noteTags: slotResumeAction.noteTags,
         existingNote: overwriteTarget,
+        protection: options,
       });
       state.activeResumeHtml = skeletonHtml;
     } else {

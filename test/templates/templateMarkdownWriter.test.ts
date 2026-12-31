@@ -226,6 +226,8 @@ describe("templateMarkdownWriter", function () {
         },
         Attachments: {
           LINK_MODE_LINKED_URL: 3,
+          LINK_MODE_IMPORTED_FILE: 0,
+          LINK_MODE_LINKED_FILE: 2,
           importFromFile: async (opts: {
             file: string;
             parentItemID: number;
@@ -243,6 +245,7 @@ describe("templateMarkdownWriter", function () {
               attachmentFilename: opts.title,
               filePath: storedPath,
               attachmentLinkMode: 0,
+              parentID: opts.parentItemID,
               attachmentContentType: opts.contentType,
               isAttachment: () => true,
               getTags: () => att.tags,
@@ -486,7 +489,7 @@ describe("templateMarkdownWriter", function () {
       await writeTemplateMarkdown({
         item,
         templateId: other.id,
-        action,
+        action: { ...action, writeMode: "createNew" },
         context: ctx,
         markdown: "other",
       });
@@ -723,6 +726,55 @@ describe("templateMarkdownWriter", function () {
         await checkTemplateMarkdownArtifactsExist(tpl, item, ctx),
       ).to.equal(true);
       expect(hasTemplateMarkdownAttachmentsSync(tpl, item, ctx)).to.equal(true);
+    });
+
+    it("never writes linked files and rejects unowned or edited stored files", async function () {
+      const item = {
+        id: 2,
+        getAttachments: () => attachments.map((a) => a.id),
+      } as unknown as Zotero.Item;
+      const action: WriteMarkdownAction = {
+        type: "writeMarkdown",
+        destination: "attachment",
+        fileNameTemplate: "Report.md",
+        writeMode: "overwrite",
+        contentSource: "merged",
+      };
+      const write = () =>
+        writeTemplateMarkdown({
+          item,
+          templateId: "safe-md",
+          action,
+          context: makeContext(),
+          markdown: "new",
+          protection: { automatic: true },
+        });
+      const first = await write();
+      files.set(first.targetPath, "original");
+      await write().then(
+        () => expect.fail(),
+        (error) => expect(error.message).to.equal("artifact-conflict"),
+      );
+      attachments[0].tags = [];
+      await write().then(
+        () => expect.fail(),
+        (error) => expect(error.message).to.equal("artifact-conflict"),
+      );
+      attachments[0].attachmentLinkMode = 2;
+      await write().then(
+        () => expect.fail(),
+        (error) => expect(error.message).to.equal("artifact-conflict"),
+      );
+      const copy = await writeTemplateMarkdown({
+        item,
+        templateId: "safe-md",
+        action: { ...action, writeMode: "createNew" },
+        context: makeContext(),
+        markdown: "new",
+      });
+      expect(copy.targetPath).not.to.equal(first.targetPath);
+      expect(files.get(first.targetPath)).to.equal("original");
+      expect(attachments[0].tags).to.deep.equal([]);
     });
 
     it("ensures parent directory exists before overwriting an existing attachment", async function () {

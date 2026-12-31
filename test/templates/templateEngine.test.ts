@@ -1,5 +1,6 @@
 import { inspectTemplateRun } from "../../src/modules/templates/templateRunPolicy";
 import { listTemplateOutputs } from "../../src/modules/templates/templateOutputs";
+import { recordRevision } from "../../src/modules/templates/artifactProtection";
 import { expect } from "chai";
 import { config } from "../../package.json";
 import { executeActionList } from "../../src/modules/templates/templateActionRunner";
@@ -347,7 +348,7 @@ describe("templateEngine", function () {
     ).to.deep.equal([false, true]);
     paper._addExistingNote("<h1>Details</h1><p>Legacy</p>", []);
     expect((await inspectTemplateRun(template, item)).shouldSkip).to.equal(
-      true,
+      false,
     );
   });
 
@@ -463,7 +464,7 @@ describe("templateEngine", function () {
       await writeTemplateNote({
         item: paper as unknown as Zotero.Item,
         templateId: other.id,
-        action,
+        action: { ...action, writeMode: "createNew" },
         context,
         markdown: "other",
       });
@@ -473,6 +474,52 @@ describe("templateEngine", function () {
       setPref("processingTemplates", oldPrefs);
       setPref("deletedBuiltinTemplateIds", oldDeleted);
     }
+  });
+
+  it("preserves untagged and edited notes even on forced automatic writes", async function () {
+    const paper = env.createPaperItem({});
+    const template = createBlankProcessingTemplate("safe-note");
+    const item = paper as unknown as Zotero.Item;
+    const action = {
+      type: "writeNote" as const,
+      titleTemplate: "Report",
+      contentSource: "merged" as const,
+      writeMode: "overwrite" as const,
+    };
+    const context = buildEmptyContextSnapshot(
+      template.id,
+      template.name,
+      "2026-12-31",
+    );
+    const hand = paper._addExistingNote("<h1>Report</h1><p>HAND_NOTES</p>", []);
+    const write = () =>
+      writeTemplateNote({
+        item,
+        templateId: template.id,
+        action,
+        context,
+        markdown: "new",
+        protection: { automatic: true },
+      });
+    await write().then(
+      () => expect.fail(),
+      (error) => expect(error.message).to.equal("artifact-conflict"),
+    );
+    expect(hand.html).to.include("HAND_NOTES");
+    expect(hand.tags).to.deep.equal([]);
+    const owned = await writeTemplateNote({
+      item,
+      templateId: template.id,
+      action: { ...action, writeMode: "createNew" },
+      context,
+      markdown: "old",
+    });
+    owned.note.setNote("<h1>Report</h1><p>edited</p>");
+    await write().then(
+      () => expect.fail(),
+      (error) => expect(error.message).to.equal("artifact-conflict"),
+    );
+    expect(owned.note.getNote()).to.include("edited");
   });
 
   it("prefers historically owned notes over ordinary notes with the new title", async function () {
@@ -879,6 +926,7 @@ describe("templateEngine", function () {
     expect(skipped.status).to.equal("skipped");
     expect(skipped.skipResult?.shouldSkip).to.equal(true);
 
+    await recordRevision(existing as unknown as Zotero.Item, existing.html);
     const appended = await executeTemplate(
       baseTemplate,
       paper as unknown as Zotero.Item,

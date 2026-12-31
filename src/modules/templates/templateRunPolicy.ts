@@ -1,3 +1,4 @@
+import { artifactTagBelongsTo } from "./templateIdentity";
 import { getString } from "../../utils/locale";
 import {
   inspectZoteroAiutoNote,
@@ -253,7 +254,19 @@ export function decideTemplateRun(
       collectSkipContext(template.skipRules, item, {
         fields: {},
         extra: "",
-        notes: records,
+        notes: records.filter((record) => {
+          const tags = getTemplateIdentifiers(template).map(getTemplateNoteTag);
+          const ids = inspectZoteroAiutoNote(
+            record.tags,
+            record.html,
+          ).templateIds;
+          return (
+            ids.length > 0 &&
+            ids.every((id) =>
+              artifactTagBelongsTo(getTemplateNoteTag(id), tags),
+            )
+          );
+        }),
         itemTags: [],
         collectionIds: [],
         collectionNodes: [],

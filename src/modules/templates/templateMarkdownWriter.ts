@@ -7,6 +7,13 @@ import {
  * 模板 Markdown 文件与 Zotero 条目 .md 附件写入及产物检查工具。
  */
 
+import {
+  conflict,
+  resolveConflict,
+  unchanged,
+  recordRevision,
+  type ArtifactWriteOptions,
+} from "./artifactProtection";
 import { getString } from "../../utils/locale";
 import {
   hasPendingOutputVariable,
@@ -333,16 +340,8 @@ function isStoredMarkdownAttachment(att: Zotero.Item): boolean {
   if (!att || att.deleted || !att.isAttachment?.()) {
     return false;
   }
-  try {
-    const linkMode = (att as { attachmentLinkMode?: number })
-      .attachmentLinkMode;
-    const linkedUrlMode = Zotero?.Attachments?.LINK_MODE_LINKED_URL;
-    if (typeof linkedUrlMode === "number" && linkMode === linkedUrlMode) {
-      return false;
-    }
-  } catch {
-    // ignore
-  }
+  if (att.attachmentLinkMode !== Zotero.Attachments.LINK_MODE_IMPORTED_FILE)
+    return false;
   const fileName = getAttachmentFileName(att);
   const contentType = String(
     (att as { attachmentContentType?: unknown }).attachmentContentType ?? "",
@@ -386,6 +385,7 @@ async function ensureAttachmentTags(
 
 async function getItemMarkdownAttachmentsAsync(
   item: Zotero.Item,
+  includeLinked = false,
 ): Promise<Zotero.Item[]> {
   const ids = (item.getAttachments?.() || [])
     .map((id) => Number(id))
@@ -394,7 +394,15 @@ async function getItemMarkdownAttachmentsAsync(
   for (const id of ids) {
     try {
       const att = await Zotero.Items.getAsync(id);
-      if (att && isStoredMarkdownAttachment(att)) {
+      if (
+        att &&
+        !att.deleted &&
+        att.parentID === item.id &&
+        (isStoredMarkdownAttachment(att) ||
+          (includeLinked &&
+            att.attachmentLinkMode ===
+              Zotero.Attachments.LINK_MODE_LINKED_FILE))
+      ) {
         result.push(att);
       }
     } catch {
@@ -412,7 +420,7 @@ function getItemMarkdownAttachmentsSync(item: Zotero.Item): Zotero.Item[] {
   for (const id of ids) {
     try {
       const att = Zotero.Items.get?.(id);
-      if (att && isStoredMarkdownAttachment(att)) {
+      if (att && att.parentID === item.id && isStoredMarkdownAttachment(att)) {
         result.push(att);
       }
     } catch {
@@ -458,13 +466,6 @@ function findMatchingAttachment(
     );
     if (byTag) return byTag;
   }
-  const byNameWithoutOtherTemplateTag = attachments.find(
-    (att) =>
-      getAttachmentFileName(att).toLowerCase() === lowerName &&
-      !attachmentHasOtherTemplateTag(att, templateTags),
-  );
-  if (byNameWithoutOtherTemplateTag) return byNameWithoutOtherTemplateTag;
-
   return null;
 }
 
@@ -493,11 +494,14 @@ async function resolveUniqueLocalPath(
 }
 
 async function writeLocalMarkdown(params: {
+  item: Zotero.Item;
+  templateId: string;
+  protection?: ArtifactWriteOptions;
   action: WriteMarkdownAction;
   context: TemplateContextSnapshot;
   markdown: string;
 }): Promise<WriteMarkdownResult> {
-  const { action, context, markdown } = params;
+  const { action, context, markdown, item, templateId } = params;
   const targetPath = buildMarkdownTargetPath(
     action.folderPath || "",
     action.fileNameTemplate,
@@ -515,18 +519,26 @@ async function writeLocalMarkdown(params: {
   let finalFileName = fileName;
   let contentToWrite = markdown;
 
-  if (action.writeMode === "createNew") {
+  let copy = action.writeMode === "createNew";
+  const owner = templateId + ":" + (item.key || item.id);
+  if (!copy && (await IOUtils.exists(targetPath))) {
+    const existing = await IOUtils.readUTF8(targetPath);
+    if (!(await unchanged(item, existing, targetPath, owner))) {
+      copy =
+        (await resolveConflict(existing, true, params.protection || {})) ===
+        "copy";
+    }
+    if (!copy && (await IOUtils.readUTF8(targetPath)) !== existing) conflict();
+    if (!copy && action.writeMode === "append")
+      contentToWrite = mergeMarkdownContent(existing, markdown, "append");
+  }
+  if (copy) {
     const resolved = await resolveUniqueLocalPath(targetPath);
     finalPath = resolved.finalPath;
     finalFileName = resolved.fileName;
-  } else if (action.writeMode === "append") {
-    if (await IOUtils.exists(finalPath)) {
-      const existing = await IOUtils.readUTF8(finalPath);
-      contentToWrite = mergeMarkdownContent(existing, markdown, "append");
-    }
   }
-
   await IOUtils.writeUTF8(finalPath, contentToWrite);
+  await recordRevision(item, contentToWrite, finalPath, owner);
   return {
     destination: "localFolder",
     mode: action.writeMode,
@@ -542,6 +554,7 @@ async function writeAttachmentMarkdown(params: {
   context: TemplateContextSnapshot;
   markdown: string;
   allowTagFallback?: boolean;
+  protection?: ArtifactWriteOptions;
 }): Promise<WriteMarkdownResult> {
   const {
     item,
@@ -559,26 +572,51 @@ async function writeAttachmentMarkdown(params: {
     { allowSubdirectories: false },
   );
 
-  const existingAttachments = await getItemMarkdownAttachmentsAsync(item);
+  const existingAttachments = await getItemMarkdownAttachmentsAsync(item, true);
 
   if (action.writeMode !== "createNew") {
-    const matched = findMatchingAttachment(
-      existingAttachments,
+    let matched = findMatchingAttachment(
+      existingAttachments.filter(isStoredMarkdownAttachment),
       templateTags,
       baseFileName,
       allowTagFallback,
     );
-    if (matched) {
-      const existingPath = await matched.getFilePathAsync?.();
-      if (existingPath) {
-        let finalContent = markdown;
+    const sameName = existingAttachments.filter(
+      (att) =>
+        getAttachmentFileName(att).toLowerCase() === baseFileName.toLowerCase(),
+    );
+    const candidate = matched || sameName[0];
+    if (candidate) {
+      if (params.protection?.automatic && !matched) conflict();
+      const existingPath = await candidate.getFilePathAsync?.();
+      if (!existingPath) conflict();
+      const exists = await IOUtils.exists(existingPath);
+      const existing = exists ? await IOUtils.readUTF8(existingPath) : "";
+      const foreign = attachmentHasOtherTemplateTag(candidate, templateTags);
+      if (!matched || (exists && !(await unchanged(candidate, existing)))) {
+        const choice = await resolveConflict(
+          existing,
+          isStoredMarkdownAttachment(candidate) &&
+            !foreign &&
+            sameName.length <= 1,
+          params.protection || {},
+        );
+        matched = choice === "associate" ? candidate : null;
+      }
+      if (matched) {
         if (
-          action.writeMode === "append" &&
-          (await IOUtils.exists(existingPath))
-        ) {
-          const existing = await IOUtils.readUTF8(existingPath);
-          finalContent = mergeMarkdownContent(existing, markdown, "append");
-        }
+          !isStoredMarkdownAttachment(matched) ||
+          matched.parentID !== item.id ||
+          attachmentHasOtherTemplateTag(matched, templateTags) ||
+          (await matched.getFilePathAsync()) !== existingPath ||
+          (await IOUtils.exists(existingPath)) !== exists ||
+          (exists && (await IOUtils.readUTF8(existingPath)) !== existing)
+        )
+          conflict();
+        const finalContent =
+          action.writeMode === "append"
+            ? mergeMarkdownContent(existing, markdown, "append")
+            : markdown;
         const { parentDir } = splitParentAndFileName(existingPath);
         if (parentDir) {
           await IOUtils.makeDirectory(parentDir, {
@@ -588,6 +626,7 @@ async function writeAttachmentMarkdown(params: {
         }
         await IOUtils.writeUTF8(existingPath, finalContent);
         await ensureAttachmentTags(matched, targetTags, templateTags.slice(1));
+        await recordRevision(matched, finalContent);
         return {
           destination: "attachment",
           mode: action.writeMode,
@@ -600,7 +639,11 @@ async function writeAttachmentMarkdown(params: {
   }
 
   const finalFileName =
-    action.writeMode === "createNew"
+    action.writeMode === "createNew" ||
+    existingAttachments.some(
+      (att) =>
+        getAttachmentFileName(att).toLowerCase() === baseFileName.toLowerCase(),
+    )
       ? buildUniqueIndexedFileName(
           baseFileName,
           existingAttachments.map((att) => getAttachmentFileName(att)),
@@ -627,6 +670,7 @@ async function writeAttachmentMarkdown(params: {
     });
     if (imported) {
       await ensureAttachmentTags(imported, targetTags);
+      await recordRevision(imported, markdown);
     }
     const importedPath = (await imported?.getFilePathAsync?.()) || "";
     return {
@@ -658,6 +702,7 @@ export async function writeTemplateMarkdown(params: {
   context: TemplateContextSnapshot;
   markdown: string;
   allowTagFallback?: boolean;
+  protection?: ArtifactWriteOptions;
 }): Promise<WriteMarkdownResult> {
   if (params.action.destination === "attachment") {
     return writeAttachmentMarkdown(params);

@@ -135,6 +135,7 @@ export async function runStepActions(
     response: stepResponse,
     abortSignal: options.abortSignal,
     actionHandlers: options.actionHandlers,
+    automatic: options.automatic,
     skipWriteNoteAction: shouldFinalizeStepOwnedSlot ? slotResumeAction : null,
     existingNoteOverride: state.activeResumeNote,
     existingNoteOverrideTarget: slotResumeAction,

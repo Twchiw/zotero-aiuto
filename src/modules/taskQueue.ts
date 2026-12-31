@@ -1645,6 +1645,7 @@ export class TaskQueueManager {
 
         let extractionFallbackDetail = "";
         const executionOptions: TemplateExecutionOptions = {
+          automatic: task.options?.source === "auto",
           forceOverwrite: Boolean(
             task.forceOverwrite ?? task.options?.forceOverwrite,
           ),
