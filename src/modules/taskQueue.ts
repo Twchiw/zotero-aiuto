@@ -215,7 +215,8 @@ export class TaskQueueManager {
   private tasks: Map<string, TaskItem> = new Map();
 
   /** 当前正在处理的任务ID集合 */
-  private processingTasks: Set<string> = new Set();
+  // 移除任务后，执行器仍需持有条目和并发名额，直到实际退出。
+  private processingTasks = new Map<string, number>();
 
   /** 正在执行的总结任务中断控制器 */
   private taskAbortControllers: Map<string, TaskAbortController> = new Map();
@@ -316,25 +317,15 @@ export class TaskQueueManager {
   private startEnqueuedTask(taskId: string, priority: boolean): void {
     if (!this.isRunning) this.start();
     if (priority) {
-      const task = this.tasks.get(taskId);
-      if (
-        task &&
-        !this.isItemProcessing(task.itemId) &&
-        isTaskPipelineEligible(task, this.tasks.values())
-      ) {
-        this.executeTask(taskId).catch((error) => {
-          logTaskQueue(`优先任务立即执行失败: ${error}`);
-        });
-      }
+      this.executeTask(taskId).catch((error) => {
+        logTaskQueue(`优先任务立即执行失败: ${error}`);
+      });
     }
   }
 
   private isItemProcessing(itemId: number): boolean {
-    for (const processingId of this.processingTasks) {
-      const task = this.tasks.get(processingId);
-      if (task?.itemId === itemId) {
-        return true;
-      }
+    for (const activeItemId of this.processingTasks.values()) {
+      if (activeItemId === itemId) return true;
     }
     for (const task of this.tasks.values()) {
       if (task.itemId === itemId && task.status === TaskStatus.PROCESSING) {
@@ -748,7 +739,10 @@ export class TaskQueueManager {
 
     if (this.tasks.has(taskId)) {
       const existing = this.tasks.get(taskId)!;
-      if (existing.status === TaskStatus.PROCESSING) {
+      if (
+        this.processingTasks.has(taskId) ||
+        existing.status === TaskStatus.PROCESSING
+      ) {
         logTaskQueue(`模板任务正在执行，跳过重复入队: ${taskId}`);
         return taskId;
       }
@@ -977,7 +971,6 @@ export class TaskQueueManager {
       }
 
       this.tasks.delete(taskId);
-      this.processingTasks.delete(taskId);
       this.taskAbortControllers.delete(taskId);
       this.abortingTasks.delete(taskId);
       removedCount += 1;
@@ -1021,7 +1014,6 @@ export class TaskQueueManager {
     }
 
     this.tasks.delete(taskId);
-    this.processingTasks.delete(taskId);
     this.taskAbortControllers.delete(taskId);
     this.cleanupPipelineContext(task.itemId, task.pipelineRunId);
     await this.saveToStorage();
@@ -1064,7 +1056,6 @@ export class TaskQueueManager {
 
     // 清空队列
     this.tasks.clear();
-    this.processingTasks.clear();
     this.pipelineContexts.clear();
     this.pipelineGroupContexts.clear();
     this.lastCompletedStandaloneMeta = null;
@@ -1107,7 +1098,11 @@ export class TaskQueueManager {
    */
   public async retryTask(taskId: string): Promise<void> {
     const task = this.tasks.get(taskId);
-    if (!task || task.status !== TaskStatus.FAILED) {
+    if (
+      !task ||
+      task.status !== TaskStatus.FAILED ||
+      this.processingTasks.has(taskId)
+    ) {
       return;
     }
 
@@ -1478,36 +1473,39 @@ export class TaskQueueManager {
 
       if (!hasPending && this.processingTasks.size === 0 && this.isRunning) {
         this.stop();
-      } else if (!this.isShutDown && this.isRunning) {
-        const hasMoreInPipeline =
-          progressedPipelineIds.size > 0 &&
-          this.getAllTasks().some(
-            (task) =>
-              Boolean(task.pipelineRunId) &&
-              progressedPipelineIds.has(task.pipelineRunId!) &&
-              (task.status === TaskStatus.PRIORITY ||
-                task.status === TaskStatus.PENDING),
-          );
-        const hasRunnableTask =
-          getPref("enablePromptCacheOptimization") === true &&
-          this.getAllTasks().some(
-            (task) =>
-              (task.status === TaskStatus.PRIORITY ||
-                task.status === TaskStatus.PENDING) &&
-              isTaskPipelineEligible(task, this.tasks.values()) &&
-              !this.isItemProcessing(task.itemId),
-          );
-        if (
-          (hasMoreInPipeline || hasRunnableTask) &&
-          this.pipelineAdvanceTimerId === null
-        ) {
-          this.pipelineAdvanceTimerId = globalThis.setTimeout(() => {
-            this.pipelineAdvanceTimerId = null;
-            void this.executeNextBatch();
-          }, 0) as unknown as number;
-        }
+      } else {
+        this.scheduleNextBatch(progressedPipelineIds);
       }
     }
+  }
+
+  private scheduleNextBatch(progressedPipelineIds?: Set<string>): void {
+    if (
+      !this.isRunning ||
+      this.isShutDown ||
+      this.isBatchRunning ||
+      this.storage.error ||
+      this.pipelineAdvanceTimerId !== null ||
+      this.processingTasks.size >= this.batchSize
+    )
+      return;
+
+    const optimize = getPref("enablePromptCacheOptimization") === true;
+    const runnable = this.getAllTasks().some(
+      (task) =>
+        (task.status === TaskStatus.PRIORITY ||
+          (task.status === TaskStatus.PENDING &&
+            (optimize ||
+              (task.pipelineRunId &&
+                progressedPipelineIds?.has(task.pipelineRunId))))) &&
+        !this.isItemProcessing(task.itemId) &&
+        isTaskPipelineEligible(task, this.tasks.values()),
+    );
+    if (!runnable) return;
+    this.pipelineAdvanceTimerId = globalThis.setTimeout(() => {
+      this.pipelineAdvanceTimerId = null;
+      void this.executeNextBatch();
+    }, 0) as unknown as number;
   }
 
   /**
@@ -1522,17 +1520,11 @@ export class TaskQueueManager {
     if (!task) {
       return false;
     }
-    // 防止任务被重复执行（竞态条件保护）
-    // 如果任务已在处理中或已完成/已跳过/已阻断，跳过执行
     if (
-      task.status === TaskStatus.PROCESSING ||
-      task.status === TaskStatus.COMPLETED ||
-      task.status === TaskStatus.SKIPPED ||
-      task.status === TaskStatus.BLOCKED
-    ) {
-      logTaskQueue(`任务已处于终态或处理中，跳过重复执行: ${taskId}`);
+      task.status !== TaskStatus.PENDING &&
+      task.status !== TaskStatus.PRIORITY
+    )
       return false;
-    }
 
     // 执行前检查串联前置依赖是否已失败/阻断
     if (task.pipelineRunId) {
@@ -1550,7 +1542,19 @@ export class TaskQueueManager {
       }
     }
 
-    // 更新任务状态为处理中
+    // 所有入口在最后一次异步等待后同步检查并占用名额。
+    if (
+      this.isShutDown ||
+      this.storage.error ||
+      this.tasks.get(taskId) !== task ||
+      (task.status !== TaskStatus.PENDING &&
+        task.status !== TaskStatus.PRIORITY) ||
+      this.processingTasks.size >= this.batchSize ||
+      this.isItemProcessing(task.itemId) ||
+      !isTaskPipelineEligible(task, this.tasks.values())
+    )
+      return false;
+    this.processingTasks.set(taskId, task.itemId);
     const retryPending = task.retryPending;
     if (retryPending) {
       task.retryCount++;
@@ -1568,7 +1572,6 @@ export class TaskQueueManager {
     task.stageLabel = undefined;
     task.stageDetail = undefined;
     task.stageUpdatedAt = undefined;
-    this.processingTasks.add(taskId);
     this.abortingTasks.delete(taskId);
     const abortController = createTaskAbortController();
     this.taskAbortControllers.set(taskId, abortController);
@@ -1932,6 +1935,7 @@ export class TaskQueueManager {
       this.cleanupPipelineContext(task.itemId, task.pipelineRunId);
       if (!this.storage.error) {
         await this.saveToStorage();
+        this.scheduleNextBatch();
       }
     }
   }

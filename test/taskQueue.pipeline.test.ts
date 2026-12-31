@@ -208,6 +208,83 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     expect(prefs.has(queuePref)).to.equal(false);
   });
 
+  for (const action of ["abortTask", "removeTask", "fail"] as const) {
+    it(`holds the only slot until the executor settles after ${action}`, async function () {
+      const manager = createQueue(true);
+      manager.batchSize = 1;
+      manager.maxConcurrency = 1;
+      const started: number[] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      manager.runTemplate = async (tpl, item) => {
+        started.push(item.id);
+        if (item.id === 1) {
+          await gate;
+          throw new Error("API failed");
+        }
+        return makeCompletedResult(tpl);
+      };
+      try {
+        const first = await manager.addTemplateTask(addPaper(1), "tpl-a", {
+          priority: true,
+        });
+        for (const id of [2, 3, 4]) {
+          await manager.addTemplateTask(addPaper(id), "tpl-a", {
+            priority: true,
+          });
+        }
+        expect(started).to.deep.equal([1]);
+        if (action !== "fail") await manager[action](first);
+        await manager.addTemplateTask(addPaper(1), "tpl-b", { priority: true });
+        expect(started).to.deep.equal([1]);
+        release();
+        for (let i = 0; i < 50 && started.length < 5; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        expect(started).to.deep.equal([1, 2, 3, 4, 1]);
+      } finally {
+        release();
+        manager.stop();
+      }
+    });
+  }
+
+  it("shares three slots across priority, manual, automatic and retried tasks", async function () {
+    const manager = createQueue();
+    manager.batchSize = 3;
+    manager.maxConcurrency = 3;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started: number[] = [];
+    manager.runTemplate = async (tpl, item) => {
+      started.push(item.id);
+      await gate;
+      return makeCompletedResult(tpl);
+    };
+    try {
+      const retry = await manager.addTemplateTask(addPaper(1), "tpl-a");
+      manager.getTask(retry)!.status = TaskStatus.FAILED;
+      await manager.retryTask(retry);
+      await manager.addTemplateTask(addPaper(2), "tpl-a", { source: "auto" });
+      await manager.addTemplateTask(addPaper(3), "tpl-a");
+      await manager.addTemplateTask(addPaper(4), "tpl-a", { priority: true });
+      const batch = manager.executeNextBatch();
+      await manager.addTemplateTask(addPaper(5), "tpl-a", { priority: true });
+      expect(started).to.deep.equal([4, 1, 2]);
+      release();
+      await batch;
+      await manager.executeNextBatch();
+      expect(started).to.deep.equal([4, 1, 2, 5, 3]);
+    } finally {
+      release();
+      manager.stop();
+    }
+  });
+
   it("keeps priority tasks from running when their dependency has failed", function () {
     const predecessor = {
       id: "a",

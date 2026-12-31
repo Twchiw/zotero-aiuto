@@ -4,7 +4,7 @@ import { isTaskPipelineEligible } from "./taskQueueDependencies";
 
 export function selectTaskBatch(
   tasksById: Map<string, TaskItem>,
-  processingTasks: Set<string>,
+  processingTasks: Map<string, number>,
   batchSize: number,
   lastCompletedStandaloneMeta: { templateId: string } | null | undefined,
   isStandalonePureMetadataTask: (task: TaskItem) => boolean,
@@ -15,16 +15,13 @@ export function selectTaskBatch(
 } {
   const tasks = Array.from(tasksById.values());
   const progressedPipelineIds = new Set<string>();
-  const processingItemIds = new Set<number>();
+  const processingItemIds = new Set(processingTasks.values());
   for (const task of tasks) {
     if (task.status === TaskStatus.PROCESSING) {
       processingItemIds.add(task.itemId);
     }
   }
-  for (const processingId of processingTasks) {
-    const task = tasksById.get(processingId);
-    if (task) processingItemIds.add(task.itemId);
-  }
+  const available = batchSize - processingItemIds.size;
 
   // 获取待处理任务（按优先级、pipelineOrder、同纯元数据模板聚合、创建时间排序）
   const preferredMetaTemplateId =
@@ -80,7 +77,7 @@ export function selectTaskBatch(
   const tasksToExecute: TaskItem[] = [];
   const selectedItemIds = new Set<number>(processingItemIds);
   for (const candidate of pendingTasks) {
-    if (tasksToExecute.length >= batchSize) break;
+    if (tasksToExecute.length >= available) break;
     if (selectedItemIds.has(candidate.itemId)) continue;
     selectedItemIds.add(candidate.itemId);
     tasksToExecute.push(candidate);
