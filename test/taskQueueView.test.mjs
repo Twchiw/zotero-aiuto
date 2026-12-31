@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import vm from "node:vm";
 import { URL } from "node:url";
 import { transformSync } from "esbuild";
@@ -188,3 +189,188 @@ test("视图切换状态筛选并重置全部筛选控件", () => {
   assert.equal(refreshes, 4);
   assert.equal(view.getFilteredSortedTasks().length, 2);
 });
+
+function queueActions(tasks) {
+  const calls = [];
+  const { TaskQueueView } = load("TaskQueueView", {
+    "./BaseView": {
+      BaseView: class {
+        createElement() {
+          return new Node();
+        }
+        getDoc() {
+          return {};
+        }
+      },
+    },
+    "../taskQueue": { TaskStatus },
+    "./TaskQueueFilters": { filterAndSortTasks, countTaskStatuses },
+    "../../utils/locale": {
+      getString: (key, options) => key + ":" + (options?.args?.count ?? ""),
+    },
+    "./ui/components": {
+      createButton: (options) => {
+        const button = new Node();
+        button.disabled = options.disabled;
+        button.click = options.onClick;
+        button.lastElementChild = button.appendChild(new Node());
+        button.lastElementChild.textContent = options.label;
+        return button;
+      },
+      createPopoverMenu: (_, items) => {
+        view.menu = items;
+      },
+      openConfirmSheet: (options) => {
+        view.sheet = options;
+        return new Promise((resolve) => {
+          view.confirm = resolve;
+        });
+      },
+    },
+  });
+  const view = new TaskQueueView();
+  view.manager = {
+    refreshFromStorage() {},
+    getAllTasks: () => tasks,
+    getTask: (id) => tasks.find((t) => t.id === id),
+    canRetryTask(id) {
+      const current = this.getTask(id);
+      return current?.status === "failed" && !current.settling;
+    },
+    async retryTask(id) {
+      calls.push(id);
+      this.getTask(id).status = "priority";
+    },
+    async removeTask(id) {
+      calls.push(id);
+      tasks.splice(tasks.indexOf(this.getTask(id)), 1);
+    },
+  };
+  view.tasks = tasks;
+  const header = view.createHeaderTop({});
+  const retry = header.children[1].children[1];
+  view.taskListContainer = new Node();
+  view.createTaskCard = (t) => ({ root: new Node(), task: t });
+  view.updateTaskCard = () => {};
+  view.renderEmptyState = () => {};
+  view.taskListContainer.insertBefore = (node) =>
+    view.taskListContainer.appendChild(node);
+  view.taskListContainer.removeChild = (node) => {
+    const children = view.taskListContainer.children;
+    children.splice(children.indexOf(node), 1);
+  };
+  view.renderTaskList();
+  return { view, retry, calls };
+}
+
+test("终止后等待执行器释放的失败任务可清空，暂时不可重试", () => {
+  const a = task("1", "failed", { templateId: "a", settling: true });
+  const { view, retry } = queueActions([a]);
+  view.filterTasks("failed");
+  view.openQueueMoreMenu();
+  assert.equal(retry.disabled, true);
+  assert.equal(view.menu[0].disabled, false);
+  assert.equal(view.menu[2].disabled, true);
+  assert.equal(view.menu[2].label, "task-queue-retry-failed-short:0");
+  a.settling = false;
+  view.syncFromManager();
+  assert.equal(retry.disabled, false);
+  assert.equal(
+    retry.lastElementChild.textContent,
+    "task-queue-retry-filtered:1",
+  );
+});
+
+test("筛选模板 A 后重试只提交 A，模板 B 保持失败", async () => {
+  const a = task("1", "failed", { templateId: "a" });
+  const b = task("2", "failed", { templateId: "b" });
+  const { view, retry, calls } = queueActions([a, b]);
+  view.filterTemplateId = "a";
+  view.renderTaskList();
+  retry.click();
+  await setImmediate();
+  assert.deepEqual(calls, ["1"]);
+  assert.equal(b.status, "failed");
+});
+
+test("组合筛选更新当前操作数量，零结果禁用，菜单单列全队列总数", () => {
+  const { view, retry } = queueActions([
+    task("1", "failed", { templateId: "a", title: "PDF" }),
+    task("2", "failed", { templateId: "a" }),
+    task("3", "failed", { templateId: "b", title: "PDF" }),
+    task("4", "completed", { templateId: "a", title: "PDF" }),
+  ]);
+  assert.equal(
+    retry.lastElementChild.textContent,
+    "task-queue-retry-failed-short:3",
+  );
+  view.filterTemplateId = "a";
+  view.searchQuery = "pdf";
+  view.filterTasks("failed");
+  assert.equal(
+    retry.lastElementChild.textContent,
+    "task-queue-retry-filtered:1",
+  );
+  view.openQueueMoreMenu();
+  assert.deepEqual(
+    Array.from(view.menu, (entry) => entry.label).filter(Boolean),
+    [
+      "task-queue-clear-filtered-label:1",
+      "task-queue-retry-failed-short:3",
+      "task-queue-clear-failed-label:3",
+      "task-queue-clear-completed-label:1",
+      "task-queue-clear-all-label:4",
+    ],
+  );
+  view.filterTasks("completed");
+  assert.equal(retry.disabled, true);
+  assert.equal(
+    retry.lastElementChild.textContent,
+    "task-queue-retry-filtered:0",
+  );
+  view.openQueueMoreMenu();
+  assert.equal(view.menu[0].disabled, true);
+  view.searchQuery = "missing";
+  view.filterTasks("failed");
+  assert.equal(retry.disabled, true);
+  view.resetFilters();
+  assert.equal(retry.disabled, false);
+  assert.equal(
+    retry.lastElementChild.textContent,
+    "task-queue-retry-failed-short:3",
+  );
+});
+
+for (const scope of ["filtered", "failed"]) {
+  test(`清空 ${scope} 只移除确认前选中且仍失败的任务`, async () => {
+    const tasks = [
+      task("1", "failed", { templateId: "a" }),
+      task("2", "failed", { templateId: "a" }),
+      task("3", "failed", { templateId: "b" }),
+      task("4", "pending", { templateId: "a" }),
+    ];
+    const { view, calls } = queueActions(tasks);
+    view.filterTemplateId = "a";
+    view.renderTaskList();
+    view.openQueueMoreMenu();
+    view.menu
+      .find((entry) =>
+        entry.label?.startsWith(`task-queue-clear-${scope}-label`),
+      )
+      .onClick();
+    assert.equal(
+      view.sheet.message,
+      `task-queue-clear-${scope}-confirm-message:${scope === "filtered" ? 2 : 3}`,
+    );
+    tasks[1].status = "processing";
+    tasks[3].status = "failed";
+    view.resetFilters();
+    view.confirm(true);
+    await setImmediate();
+    assert.deepEqual(calls, scope === "filtered" ? ["1"] : ["1", "3"]);
+    assert.equal(tasks.find((t) => t.id === "2").status, "processing");
+    assert.equal(tasks.find((t) => t.id === "4").status, "failed");
+    if (scope === "filtered")
+      assert.equal(tasks.find((t) => t.id === "3").status, "failed");
+  });
+}

@@ -190,6 +190,25 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     return manager;
   }
 
+  it("keeps newly queued tasks and rechecks completed status when clearing a snapshot", async function () {
+    const manager = createQueue();
+    const a = await manager.addTemplateTask(addPaper(1), "tpl-a");
+    const b = await manager.addTemplateTask(addPaper(2), "tpl-b");
+    manager.getTask(a)!.status = TaskStatus.COMPLETED;
+    manager.getTask(b)!.status = TaskStatus.COMPLETED;
+    const snapshot = [a, b];
+    const c = await manager.addTemplateTask(addPaper(3), "tpl-c");
+    manager.getTask(c)!.status = TaskStatus.COMPLETED;
+    manager.getTask(b)!.status = TaskStatus.PENDING;
+    await manager.clearCompleted(snapshot);
+    expect(manager.getTask(a)).to.equal(undefined);
+    expect(manager.getTask(b)?.status).to.equal(TaskStatus.PENDING);
+    expect(manager.getTask(c)?.status).to.equal(TaskStatus.COMPLETED);
+    await manager.clearAll(snapshot);
+    expect(manager.getAllTasks().map((t) => t.id)).to.deep.equal([c]);
+    manager.stop();
+  });
+
   it("rejects failed batch saves and stops further enqueueing without dispatch", async function () {
     const manager = createQueue();
     const item = addPaper(91);
@@ -240,6 +259,10 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
         }
         expect(started).to.deep.equal([1]);
         if (action !== "fail") await manager[action](first);
+        if (action === "abortTask") {
+          expect(manager.getTask(first)?.status).to.equal(TaskStatus.FAILED);
+          expect(manager.canRetryTask(first)).to.equal(false);
+        }
         await manager.addTemplateTask(addPaper(1), "tpl-b", { priority: true });
         expect(started).to.deep.equal([1]);
         release();
@@ -247,6 +270,9 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
           await new Promise((resolve) => setTimeout(resolve, 10));
         }
         expect(started).to.deep.equal([1, 2, 3, 4, 1]);
+        if (action === "abortTask") {
+          expect(manager.canRetryTask(first)).to.equal(true);
+        }
       } finally {
         release();
         manager.stop();

@@ -28,6 +28,7 @@ import {
   createSelect,
   openConfirmSheet,
   type CustomSelectElement,
+  type PopoverMenuItem,
   type SearchInputHandle,
 } from "./ui/components";
 import { createIcon, type IconName } from "./ui/icons";
@@ -57,6 +58,29 @@ const ALL_STATUS_FILTERS: ReadonlyArray<TaskStatus | "all"> = [
   "skipped" as TaskStatus,
   "completed" as TaskStatus,
 ];
+
+const CLEAR_TASK_KEYS = {
+  filtered: {
+    label: "task-queue-clear-filtered-label",
+    title: "task-queue-clear-filtered-confirm-title",
+    message: "task-queue-clear-filtered-confirm-message",
+  },
+  failed: {
+    label: "task-queue-clear-failed-label",
+    title: "task-queue-clear-failed-confirm-title",
+    message: "task-queue-clear-failed-confirm-message",
+  },
+  completed: {
+    label: "task-queue-clear-completed-label",
+    title: "task-queue-clear-completed-confirm-title",
+    message: "task-queue-clear-completed-confirm-message",
+  },
+  all: {
+    label: "task-queue-clear-all-label",
+    title: "task-queue-clear-all-confirm-title",
+    message: "task-queue-clear-all-confirm-message",
+  },
+} as const;
 
 interface StatusPillRefs {
   button: HTMLButtonElement;
@@ -103,7 +127,9 @@ export class TaskQueueView extends BaseView {
 
   /** 顶栏批量操作按钮 */
   private retryStorageBtn: HTMLButtonElement | null = null;
-  private retryAllFailedBtn: HTMLButtonElement | null = null;
+  private visibleFailedIds: string[] = [];
+  private visibleRetryIds: string[] = [];
+  private retryFailedBtn: HTMLButtonElement | null = null;
   private moreActionsBtn: HTMLButtonElement | null = null;
 
   /** 搜索框与模板筛选下拉 */
@@ -313,15 +339,15 @@ export class TaskQueueView extends BaseView {
       className: "ai-task-header__actions",
     });
 
-    this.retryAllFailedBtn = createButton({
-      label: getString("task-queue-retry-failed-short"),
+    this.retryFailedBtn = createButton({
+      label: this.retryLabel(0),
       icon: "rotate-ccw",
       variant: "secondary",
       size: "sm",
       disabled: true,
       doc,
       onClick: () => {
-        void this.retryAllFailedTasks();
+        void this.retryFailedTasks(this.visibleRetryIds);
       },
     });
 
@@ -349,7 +375,7 @@ export class TaskQueueView extends BaseView {
     });
     this.retryStorageBtn.hidden = true;
     actions.appendChild(this.retryStorageBtn);
-    actions.appendChild(this.retryAllFailedBtn);
+    actions.appendChild(this.retryFailedBtn);
     actions.appendChild(this.moreActionsBtn);
     top.appendChild(title);
     top.appendChild(actions);
@@ -563,6 +589,17 @@ export class TaskQueueView extends BaseView {
     if (!container) return;
 
     const filteredTasks = this.getFilteredSortedTasks();
+    this.visibleFailedIds = filteredTasks
+      .filter((task) => task.status === TaskStatus.FAILED)
+      .map((task) => task.id);
+    this.visibleRetryIds = this.retryableIds(this.visibleFailedIds);
+    if (this.retryFailedBtn) {
+      const count = this.visibleRetryIds.length;
+      this.retryFailedBtn.disabled = count === 0;
+      const label = this.retryFailedBtn.lastElementChild;
+      const text = this.retryLabel(count);
+      if (label && label.textContent !== text) label.textContent = text;
+    }
 
     if (filteredTasks.length === 0) {
       // 移除所有现有卡片
@@ -824,130 +861,129 @@ export class TaskQueueView extends BaseView {
     this.deleteTask(task.id);
   }
 
+  private retryableIds(ids: string[]): string[] {
+    return ids.filter((id) => this.manager?.canRetryTask(id));
+  }
+
+  private retryLabel(count: number): string {
+    return getString(
+      this.hasActiveFilters()
+        ? "task-queue-retry-filtered"
+        : "task-queue-retry-failed-short",
+      { args: { count } },
+    );
+  }
+
   private openQueueMoreMenu(): void {
     if (!this.moreActionsBtn) return;
-    const completedCount = this.tasks.filter(
-      (t) => t.status === TaskStatus.COMPLETED,
-    ).length;
-    const failedCount = this.tasks.filter(
-      (t) => t.status === TaskStatus.FAILED,
-    ).length;
-    const totalCount = this.tasks.length;
-
-    createPopoverMenu(
-      this.moreActionsBtn,
-      [
+    // 菜单显示的数量和后续确认共用同一份 ID 快照。
+    const filtered = this.hasActiveFilters();
+    const visible = this.visibleFailedIds;
+    const failed = this.tasks
+      .filter((task) => task.status === TaskStatus.FAILED)
+      .map((task) => task.id);
+    const completed = this.tasks
+      .filter((task) => task.status === TaskStatus.COMPLETED)
+      .map((task) => task.id);
+    const all = this.tasks.map((task) => task.id);
+    const items: PopoverMenuItem[] = [];
+    if (filtered) {
+      const retryable = this.retryableIds(failed);
+      items.push(
         {
-          label: getString("task-queue-clear-completed-label"),
-          icon: "check-circle",
-          disabled: completedCount === 0,
-          onClick: () => {
-            void this.confirmClearCompletedTasks();
-          },
-        },
-        {
-          label: getString("task-queue-clear-failed-label"),
+          label: getString(CLEAR_TASK_KEYS.filtered.label, {
+            args: { count: visible.length },
+          }),
           icon: "alert-circle",
-          disabled: failedCount === 0,
-          onClick: () => {
-            void this.confirmClearFailedTasks();
-          },
+          disabled: visible.length === 0,
+          onClick: () => void this.confirmClearTasks(visible, "filtered"),
         },
         { separator: true },
         {
-          label: getString("task-queue-clear-all-label"),
-          icon: "trash",
-          danger: true,
-          disabled: totalCount === 0,
-          onClick: () => {
-            void this.confirmClearAllTasks();
-          },
+          label: getString("task-queue-retry-failed-short", {
+            args: { count: retryable.length },
+          }),
+          icon: "rotate-ccw",
+          disabled: retryable.length === 0,
+          onClick: () => void this.retryFailedTasks(retryable),
         },
-      ],
-      this.getDoc(),
+      );
+    }
+    items.push(
+      {
+        label: getString(CLEAR_TASK_KEYS.failed.label, {
+          args: { count: failed.length },
+        }),
+        icon: "alert-circle",
+        disabled: failed.length === 0,
+        onClick: () => void this.confirmClearTasks(failed, "failed"),
+      },
+      {
+        label: getString(CLEAR_TASK_KEYS.completed.label, {
+          args: { count: completed.length },
+        }),
+        icon: "check-circle",
+        disabled: completed.length === 0,
+        onClick: () => void this.confirmClearTasks(completed, "completed"),
+      },
+      { separator: true },
+      {
+        label: getString(CLEAR_TASK_KEYS.all.label, {
+          args: { count: all.length },
+        }),
+        icon: "trash",
+        danger: true,
+        disabled: all.length === 0,
+        onClick: () => void this.confirmClearTasks(all, "all"),
+      },
     );
+    createPopoverMenu(this.moreActionsBtn, items, this.getDoc());
   }
 
-  private async confirmClearFailedTasks(): Promise<void> {
-    const failedTasks = this.tasks.filter(
-      (t) => t.status === TaskStatus.FAILED,
-    );
-    if (failedTasks.length === 0) return;
-
+  private async confirmClearTasks(
+    ids: string[],
+    scope: keyof typeof CLEAR_TASK_KEYS,
+  ): Promise<void> {
+    const manager = this.manager;
+    if (!manager || !ids.length) return;
+    const keys = CLEAR_TASK_KEYS[scope];
+    const args = { count: ids.length };
     const confirmed = await openConfirmSheet({
-      title: getString("task-queue-clear-failed-confirm-title"),
-      message: getString("task-queue-clear-failed-confirm-message", {
-        args: { count: failedTasks.length },
-      }),
-      confirmLabel: getString("task-queue-clear-failed-label"),
+      title: getString(keys.title),
+      message: getString(keys.message, { args }),
+      confirmLabel: getString(keys.label, { args }),
       danger: true,
       doc: this.getDoc(),
     });
     if (!confirmed) return;
-
-    if (this.manager) {
-      for (const task of failedTasks) {
-        await this.manager.removeTask(task.id);
-      }
-    }
-    this.syncFromManager();
-  }
-
-  private async confirmClearAllTasks(): Promise<void> {
-    const totalCount = this.tasks.length;
-    if (totalCount === 0) return;
-
-    const confirmed = await openConfirmSheet({
-      title: getString("task-queue-clear-all-confirm-title"),
-      message: getString("task-queue-clear-all-confirm-message", {
-        args: { count: totalCount },
-      }),
-      confirmLabel: getString("task-queue-clear-all-label"),
-      danger: true,
-      doc: this.getDoc(),
-    });
-    if (!confirmed) return;
-
-    if (this.manager) {
-      await this.manager.clearAll();
-    }
-    this.syncFromManager();
-  }
-
-  private async confirmClearCompletedTasks(): Promise<void> {
-    const completedCount = this.tasks.filter(
-      (t) => t.status === TaskStatus.COMPLETED,
-    ).length;
-    if (completedCount === 0) return;
-
-    const confirmed = await openConfirmSheet({
-      title: getString("task-queue-clear-completed-confirm-title"),
-      message: getString("task-queue-clear-completed-confirm-message", {
-        args: { count: completedCount },
-      }),
-      confirmLabel: getString("task-queue-clear-completed-label"),
-      danger: true,
-      doc: this.getDoc(),
-    });
-    if (!confirmed) return;
-    await this.clearCompletedTasks();
-  }
-
-  private async retryAllFailedTasks(): Promise<void> {
-    const failedIds = this.tasks
-      .filter((t) => t.status === TaskStatus.FAILED)
-      .map((t) => t.id);
-    if (failedIds.length === 0) return;
-
-    if (this.retryAllFailedBtn) {
-      this.retryAllFailedBtn.disabled = true;
-    }
 
     try {
-      if (this.manager) {
-        for (const id of failedIds) {
-          await this.manager.retryTask(id);
+      manager.refreshFromStorage();
+      if (scope === "all") {
+        await manager.clearAll(ids);
+      } else if (scope === "completed") {
+        await manager.clearCompleted(ids);
+      } else {
+        for (const id of ids) {
+          if (manager.getTask(id)?.status === TaskStatus.FAILED) {
+            await manager.removeTask(id);
+          }
         }
+      }
+    } finally {
+      this.syncFromManager();
+    }
+  }
+
+  private async retryFailedTasks(ids: string[]): Promise<void> {
+    const manager = this.manager;
+    if (!manager || !ids.length) return;
+    if (this.retryFailedBtn) this.retryFailedBtn.disabled = true;
+
+    try {
+      manager.refreshFromStorage();
+      for (const id of ids) {
+        await manager.retryTask(id);
       }
     } finally {
       this.syncFromManager();
@@ -1062,9 +1098,6 @@ export class TaskQueueView extends BaseView {
       }
     }
 
-    if (this.retryAllFailedBtn) {
-      this.retryAllFailedBtn.disabled = counts[TaskStatus.FAILED] === 0;
-    }
     this.syncOnboardingVisibility();
   }
 
@@ -1356,7 +1389,9 @@ export class TaskQueueView extends BaseView {
     this.headerWrapperEl = null;
     this.onboardingEl = null;
     this.retryStorageBtn = null;
-    this.retryAllFailedBtn = null;
+    this.visibleFailedIds = [];
+    this.visibleRetryIds = [];
+    this.retryFailedBtn = null;
     this.moreActionsBtn = null;
     this.searchInputHandle = null;
     super.onDestroy();

@@ -469,9 +469,9 @@ ui-confirm-countdown = { $label } ({ $seconds }s)
 
 # Phase 2: Task Queue & Library Scanner macOS UI
 task-queue-heading = Task Queue
-task-queue-clear-completed-label = Clear Completed
+task-queue-clear-completed-label = Clear all completed ({ $count })
 task-queue-clear-completed-confirm-title = Clear Completed Tasks?
-task-queue-clear-completed-confirm-message = Remove { $count } completed tasks from the queue? Generated Zotero notes will not be deleted.
+task-queue-clear-completed-confirm-message = Remove all { $count } completed tasks from the entire queue? Generated Zotero notes will not be deleted.
 task-queue-delete-confirm-title = Delete Task?
 task-queue-delete-confirm-message = Remove “{ $title }” from the queue?
 task-queue-template-filter-all = All templates
@@ -594,11 +594,15 @@ sidebar-templates-empty = No templates
 sidebar-footer-about-title = About { $name }
 
 task-queue-more-actions = More queue actions
-task-queue-retry-failed-short = Retry Failed
-task-queue-clear-failed-label = Clear Failed Tasks
+task-queue-retry-failed-short = Retry all failed ({ $count })
+task-queue-retry-filtered = Retry failed in results ({ $count })
+task-queue-clear-filtered-label = Clear failed in results ({ $count })
+task-queue-clear-failed-label = Clear all failed ({ $count })
+task-queue-clear-filtered-confirm-title = Clear failed tasks in filtered results?
+task-queue-clear-filtered-confirm-message = Remove { $count } failed task(s) from the filtered results? Existing notes will be kept.
 task-queue-clear-failed-confirm-title = Clear Failed Tasks?
-task-queue-clear-failed-confirm-message = Remove { $count } failed task(s) from the queue? Existing notes will not be affected.
-task-queue-clear-all-label = Clear All Tasks
+task-queue-clear-failed-confirm-message = Remove all { $count } failed task(s) from the entire queue? Existing notes will not be affected.
+task-queue-clear-all-label = Clear entire queue ({ $count })
 task-queue-clear-all-confirm-title = Clear All Tasks?
 task-queue-clear-all-confirm-message = Abort running tasks and remove all { $count } task(s) from the queue? Generated notes will not be deleted.
 task-queue-onboarding-title = Connect an AI model to start reading papers automatically

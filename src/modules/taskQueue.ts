@@ -958,17 +958,20 @@ export class TaskQueueManager {
       return 0;
     }
 
-    const removedIds: string[] = [];
-    let removedCount = 0;
+    return this.removeMatchingTasks(
+      (task) =>
+        itemIdSet.has(task.itemId) &&
+        (!templateIdSet ||
+          (!!task.templateId && templateIdSet.has(task.templateId))),
+    );
+  }
 
+  private async removeMatchingTasks(
+    matches: (task: TaskItem) => boolean,
+  ): Promise<number> {
+    const removedIds: string[] = [];
     for (const [taskId, task] of Array.from(this.tasks.entries())) {
-      if (!itemIdSet.has(task.itemId)) continue;
-      if (
-        templateIdSet !== null &&
-        (!task.templateId || !templateIdSet.has(task.templateId))
-      ) {
-        continue;
-      }
+      if (!matches(task)) continue;
 
       if (task.status === TaskStatus.PROCESSING) {
         const controller = this.taskAbortControllers.get(taskId);
@@ -978,15 +981,14 @@ export class TaskQueueManager {
       this.tasks.delete(taskId);
       this.taskAbortControllers.delete(taskId);
       this.abortingTasks.delete(taskId);
-      removedCount += 1;
       removedIds.push(taskId);
     }
 
-    if (removedCount > 0) {
+    if (removedIds.length > 0) {
       this.cleanupOrphanedPipelineContexts();
       await this.saveToStorage();
       for (const id of removedIds) this.notifyRemoved(id);
-      logTaskQueue(`清空指定文献队列任务: ${removedCount} 个`);
+      logTaskQueue(`清空指定队列任务: ${removedIds.length} 个`);
 
       const hasPending = this.getAllTasks().some(
         (task) =>
@@ -998,7 +1000,7 @@ export class TaskQueueManager {
       }
     }
 
-    return removedCount;
+    return removedIds.length;
   }
 
   /**
@@ -1031,9 +1033,12 @@ export class TaskQueueManager {
   /**
    * 清空已完成的任务
    */
-  public async clearCompleted(): Promise<void> {
+  public async clearCompleted(ids?: string[]): Promise<void> {
+    const selected = ids && new Set(ids);
     const completedTasks = Array.from(this.tasks.values()).filter(
-      (task) => task.status === TaskStatus.COMPLETED,
+      (task) =>
+        task.status === TaskStatus.COMPLETED &&
+        (!selected || selected.has(task.id)),
     );
 
     for (const task of completedTasks) {
@@ -1048,8 +1053,16 @@ export class TaskQueueManager {
   /**
    * 清空所有任务
    */
-  public async clearAll(): Promise<void> {
+  public async clearAll(ids?: string[]): Promise<void> {
     const removedIds = [...this.tasks.keys()];
+    if (ids) {
+      const selected = new Set(ids);
+      // 确认期间新增的任务仍需保留执行器和关联的流水线上下文。
+      if (removedIds.some((id) => !selected.has(id))) {
+        await this.removeMatchingTasks((task) => selected.has(task.id));
+        return;
+      }
+    }
     // 停止执行器
     this.stop();
 
@@ -1096,20 +1109,17 @@ export class TaskQueueManager {
     }
   }
 
-  /**
-   * 重试失败任务
-   *
-   * @param taskId 任务ID
-   */
+  public canRetryTask(taskId: string): boolean {
+    return (
+      this.tasks.get(taskId)?.status === TaskStatus.FAILED &&
+      !this.processingTasks.has(taskId)
+    );
+  }
+
+  /** 重试失败任务 */
   public async retryTask(taskId: string): Promise<void> {
-    const task = this.tasks.get(taskId);
-    if (
-      !task ||
-      task.status !== TaskStatus.FAILED ||
-      this.processingTasks.has(taskId)
-    ) {
-      return;
-    }
+    if (!this.canRetryTask(taskId)) return;
+    const task = this.tasks.get(taskId)!;
 
     task.committedActions = undefined;
     // 重置任务状态

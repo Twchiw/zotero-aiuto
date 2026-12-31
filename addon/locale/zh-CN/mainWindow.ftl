@@ -469,9 +469,9 @@ ui-confirm-countdown = { $label } ({ $seconds }s)
 
 # Phase 2: Task Queue & Library Scanner macOS UI
 task-queue-heading = 任务队列
-task-queue-clear-completed-label = 清空已完成
+task-queue-clear-completed-label = 清空全部已完成任务（{ $count }）
 task-queue-clear-completed-confirm-title = 确认清空已完成任务
-task-queue-clear-completed-confirm-message = 将从队列中移除 { $count } 个已完成任务，此操作不会删除已生成的 Zotero 笔记。
+task-queue-clear-completed-confirm-message = 将从整个队列中移除全部 { $count } 个已完成任务，此操作不会删除已生成的 Zotero 笔记。
 task-queue-delete-confirm-title = 确认删除任务
 task-queue-delete-confirm-message = 确定从队列中移除「{ $title }」吗？
 task-queue-template-filter-all = 全部模板
@@ -594,11 +594,15 @@ sidebar-templates-empty = 暂无模板
 sidebar-footer-about-title = 关于 { $name }
 
 task-queue-more-actions = 更多队列操作
-task-queue-retry-failed-short = 重试失败
-task-queue-clear-failed-label = 清空失败任务
+task-queue-retry-failed-short = 重试全部失败（{ $count }）
+task-queue-retry-filtered = 重试当前结果中的失败任务（{ $count }）
+task-queue-clear-filtered-label = 清空当前结果中的失败任务（{ $count }）
+task-queue-clear-failed-label = 清空全部失败任务（{ $count }）
+task-queue-clear-filtered-confirm-title = 清空当前筛选结果中的失败任务？
+task-queue-clear-filtered-confirm-message = 将移除当前筛选结果中的 { $count } 个失败任务。已有笔记会保留。
 task-queue-clear-failed-confirm-title = 确认清空失败任务
-task-queue-clear-failed-confirm-message = 将从队列中移除 { $count } 个失败任务，此操作不会影响已有笔记。
-task-queue-clear-all-label = 清空全部任务
+task-queue-clear-failed-confirm-message = 将从整个队列中移除全部 { $count } 个失败任务，此操作不会影响已有笔记。
+task-queue-clear-all-label = 清空整个队列（{ $count }）
 task-queue-clear-all-confirm-title = 确认清空全部任务
 task-queue-clear-all-confirm-message = 将终止正在执行的任务并移除队列中的全部 { $count } 个任务。此操作不会删除已生成的笔记。
 task-queue-onboarding-title = 连接一个 AI 模型，即可开始自动读论文
