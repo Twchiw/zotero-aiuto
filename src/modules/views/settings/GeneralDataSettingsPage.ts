@@ -12,6 +12,7 @@ import { getPref, setPref, type PrefKey } from "../../../utils/prefs";
 import { isTemplateNote } from "../../aiNoteClassifier";
 import { AutoScanManager } from "../../autoScanManager";
 import { syncTemplateStatusColumns } from "../../libraryStatusColumn";
+import { LLMEndpointManager, type LLMEndpoint } from "../../llmEndpointManager";
 import { TaskQueueManager } from "../../taskQueue";
 import { TemplateStore } from "../../templates/templateStore";
 import {
@@ -89,6 +90,88 @@ const BOOLEAN_PREF_KEYS: ReadonlySet<PrefKey> = new Set<PrefKey>([
   "enablePdfSizeLimit",
   "openTaskPanelOnSummon",
 ]);
+
+const PRIVATE_PREF_KEYS = new Set<PrefKey>([
+  "mineruApiKey",
+  "mineruCustomApiKey",
+  "mineruCustomApiUrl",
+  "globalSystemPrompt",
+  "processingTemplates",
+  "deletedBuiltinTemplateIds",
+  "autoRunTemplateOrder",
+  "autoScanIncludeCollections",
+  "autoScanExcludeCollections",
+  "autoScan",
+]);
+
+type ExportMode = "shared" | "backup";
+
+function sharedEndpoints(raw: unknown) {
+  const endpoints = JSON.parse(String(raw ?? "[]"));
+  if (!Array.isArray(endpoints)) {
+    throw new Error(getString("settings-data-import-endpoint-invalid"));
+  }
+  return endpoints.map((endpoint: LLMEndpoint) => {
+    const { id, providerType, name, model, reasoningEffort, enabled } =
+      endpoint;
+    if (
+      typeof id !== "string" ||
+      !id.trim() ||
+      !LLMEndpointManager.providerTypes().includes(providerType) ||
+      typeof name !== "string" ||
+      typeof model !== "string" ||
+      typeof enabled !== "boolean" ||
+      (reasoningEffort !== undefined && typeof reasoningEffort !== "string")
+    ) {
+      throw new Error(getString("settings-data-import-endpoint-invalid"));
+    }
+    return {
+      id: id.trim(),
+      providerType,
+      name,
+      model,
+      reasoningEffort,
+      enabled,
+    };
+  });
+}
+
+function mergeSharedEndpoints(raw: unknown) {
+  const local = LLMEndpointManager.getEndpoints();
+  const byId = new Map(local.map((endpoint) => [endpoint.id, endpoint]));
+  const imported = sharedEndpoints(raw);
+  const ids = new Set<string>();
+  let needsSetup = false;
+  const merged = imported.map((endpoint) => {
+    const existing = byId.get(endpoint.id);
+    if (
+      ids.has(endpoint.id) ||
+      (existing && existing.providerType !== endpoint.providerType)
+    ) {
+      throw new Error(getString("settings-data-import-endpoint-conflict"));
+    }
+    ids.add(endpoint.id);
+    const result = {
+      ...existing,
+      ...endpoint,
+      apiUrl: existing?.apiUrl ?? "",
+      apiKey: existing?.apiKey ?? "",
+      customHeaders: existing?.customHeaders ?? "",
+    };
+    if (!existing || !LLMEndpointManager.isEndpointUsable(result)) {
+      result.enabled = false;
+      needsSetup = true;
+    }
+    return result;
+  });
+  return {
+    json: JSON.stringify([
+      ...merged,
+      ...local.filter((endpoint) => !ids.has(endpoint.id)),
+    ]),
+    needsSetup,
+  };
+}
 
 const INTEGER_PREF_KEYS: ReadonlySet<PrefKey> = new Set<PrefKey>([
   "mineruRetryCount",
@@ -417,11 +500,17 @@ export class GeneralDataSettingsPage {
       .catch(() => {});
   }
 
-  public buildExportJson(): string {
+  public buildExportJson(mode: ExportMode = "shared"): string {
     const data: Record<string, unknown> = {};
+    if (mode === "shared") data.exportMode = mode;
     EXPORT_PREF_KEYS.forEach((k) => {
+      if (mode === "shared" && PRIVATE_PREF_KEYS.has(k)) return;
       try {
-        data[k] = getPref(k);
+        const value = getPref(k);
+        data[k] =
+          mode === "shared" && k === "llmEndpoints"
+            ? JSON.stringify(sharedEndpoints(value))
+            : value;
       } catch {
         return;
       }
@@ -431,7 +520,7 @@ export class GeneralDataSettingsPage {
 
   public exportSettings(): void {
     const doc = this.getDoc();
-    const json = this.buildExportJson();
+    let json = this.buildExportJson();
 
     const body = createHtmlElement(doc, "div", {
       className: "ai-json-modal-body",
@@ -442,6 +531,30 @@ export class GeneralDataSettingsPage {
       attributes: { readonly: "true", spellcheck: "false" },
     });
     textarea.value = json;
+
+    const description = createHtmlElement(doc, "div", {
+      className: "ai-setting-row__desc",
+      textContent: getString("settings-data-export-shared-description"),
+    });
+    const modeControl = createSegmentedControl<ExportMode>({
+      doc,
+      ariaLabel: getString("settings-data-export-modal-title"),
+      value: "shared",
+      options: [
+        { value: "shared", label: getString("settings-data-export-shared") },
+        { value: "backup", label: getString("settings-data-export-backup") },
+      ],
+      onChange: (mode) => {
+        json = this.buildExportJson(mode);
+        textarea.value = json;
+        description.textContent = getString(
+          mode === "shared"
+            ? "settings-data-export-shared-description"
+            : "settings-data-export-backup-description",
+        );
+        statusEl.textContent = "";
+      },
+    });
 
     const statusEl = createHtmlElement(doc, "div", {
       className: "ai-json-status",
@@ -497,7 +610,7 @@ export class GeneralDataSettingsPage {
       children: [downloadBtn, copyBtn],
     });
 
-    body.append(toolbar, textarea, statusEl);
+    body.append(modeControl.element, description, toolbar, textarea, statusEl);
 
     const closeBtn = createButton({
       label: getString("settings-data-close"),
@@ -516,12 +629,28 @@ export class GeneralDataSettingsPage {
     closeBtn.addEventListener("click", () => handle.close());
   }
 
-  public applyImportedJson(rawJson: string): number {
+  public applyImportedJson(rawJson: string): {
+    count: number;
+    needsSetup: boolean;
+  } {
     const obj = JSON.parse(rawJson);
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
       throw new Error(getString("settings-data-import-object-required"));
     }
-    const entries = Object.entries(obj as Record<string, unknown>);
+    const shared = obj.exportMode === "shared";
+    let needsSetup = false;
+    if (shared && "llmEndpoints" in obj) {
+      const merged = mergeSharedEndpoints(obj.llmEndpoints);
+      obj.llmEndpoints = merged.json;
+      needsSetup = merged.needsSetup;
+    }
+    const entries = Object.entries(obj as Record<string, unknown>).filter(
+      ([key]) =>
+        key !== "exportMode" &&
+        (!shared ||
+          (EXPORT_PREF_KEYS.includes(key as PrefKey) &&
+            !PRIVATE_PREF_KEYS.has(key as PrefKey))),
+    );
     entries.forEach(([k, v]) => {
       try {
         const coerced = coerceImportedPrefValue(k, v);
@@ -549,7 +678,7 @@ export class GeneralDataSettingsPage {
         refreshTemplateContextMenus?.(),
       )
       .catch(() => {});
-    return entries.length;
+    return { count: entries.length, needsSetup };
   }
 
   public importSettings(): void {
@@ -680,12 +809,16 @@ export class GeneralDataSettingsPage {
     confirmBtn.addEventListener("click", () => {
       if (!validateJson()) return;
       try {
-        this.applyImportedJson(textarea.value.trim());
+        const { needsSetup } = this.applyImportedJson(textarea.value.trim());
         handle.close();
         new ztoolkit.ProgressWindow(getString("settings-data-import-title"))
           .createLine({
-            text: getString("settings-data-import-success"),
-            type: "success",
+            text: getString(
+              needsSetup
+                ? "settings-data-import-needs-setup"
+                : "settings-data-import-success",
+            ),
+            type: needsSetup ? "default" : "success",
           })
           .show();
         this.render();

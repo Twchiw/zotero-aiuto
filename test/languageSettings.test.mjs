@@ -165,8 +165,18 @@ function settingsFixture(initialPrefs, globalAdvanced = false) {
   const components = {
     ...rawComponents,
     openConfirmSheet: async () => true,
+    openModalSheet: () => ({ close() {} }),
   };
   const imports = {
+    "../../llmEndpointManager": load("modules/llmEndpointManager", {
+      "../utils/prefs": preferences,
+      "../utils/locale": locale,
+      "../utils/modelDefaults.json": {},
+      "./llmproviders/shared/reasoning": load(
+        "modules/llmproviders/shared/reasoning",
+        {},
+      ),
+    }),
     "../../taskQueue": { TaskQueueManager: { getInstance: () => queue } },
     "../../../utils/prefs": preferences,
     "../../../utils/prompts": prompts,
@@ -230,10 +240,32 @@ function settingsFixture(initialPrefs, globalAdvanced = false) {
     },
     importJSON(text) {
       importText = text;
-      dataPage.applyImportedJson(importText);
+      return dataPage.applyImportedJson(importText);
     },
   };
 }
+
+test("shared import rejects duplicate normalized IDs before writing preferences", () => {
+  const fixture = settingsFixture({ temperature: "0.7" });
+  const endpoint = {
+    id: "one",
+    providerType: "openai",
+    name: "Example",
+    model: "demo",
+    enabled: true,
+  };
+  const shared = {
+    exportMode: "shared",
+    temperature: "1",
+    llmEndpoints: JSON.stringify([endpoint, { ...endpoint, id: " one " }]),
+  };
+  assert.throws(
+    () => fixture.importJSON(JSON.stringify(shared)),
+    /settings-data-import-endpoint-conflict/,
+  );
+  assert.equal(fixture.prefs.get("temperature"), "0.7");
+  assert.equal(fixture.prefs.has("llmEndpoints"), false);
+});
 
 test("output language persists across export, reset, and import", async () => {
   const fixture = settingsFixture({});
@@ -247,6 +279,118 @@ test("output language persists across export, reset, and import", async () => {
   assert.equal(fixture.prefs.get("outputLanguage"), "");
   fixture.importJSON(JSON.stringify(saved));
   assert.equal(fixture.prefs.get("outputLanguage"), "日本語");
+});
+
+test("shareable preview, clipboard and file omit secrets and local paths", () => {
+  const endpoint = {
+    id: "one",
+    providerType: "openai",
+    name: "Example",
+    model: "demo",
+    enabled: true,
+    apiKey: "secret-key",
+    customHeaders: "Authorization: secret-header",
+    apiUrl:
+      "https://secret-user:secret-pass@example.org/secret-path?token=secret-query",
+    extra: { token: "secret-extra" },
+  };
+  const prefs = {
+    llmEndpoints: JSON.stringify([endpoint]),
+    mineruApiKey: "secret-official",
+    mineruCustomApiKey: "secret-custom",
+    mineruCustomApiUrl: "https://example.org/?key=secret-mineru",
+    processingTemplates: JSON.stringify([
+      { folderPath: "/Users/secret-local" },
+    ]),
+  };
+  const fixture = settingsFixture(prefs);
+  const button = (key) =>
+    fixture.elements.find(
+      (el) =>
+        el.tag === "button" &&
+        el.childNodes.some((node) => node.textContent === key),
+    );
+  let copied, downloaded;
+  fixture.dataPage.copyText = async (_, text) => {
+    copied = text;
+    return true;
+  };
+  fixture.dataPage.saveJsonFile = async (_, text) => {
+    downloaded = text;
+    return "saved";
+  };
+  const preview = fixture.exportJSON();
+  const checkOutputs = (expected) => {
+    button("settings-data-export-copy").click();
+    button("settings-data-export-download").click();
+    assert.equal(copied, expected);
+    assert.equal(downloaded, expected);
+  };
+  assert.doesNotMatch(preview, /secret-/);
+  assert.equal(JSON.parse(JSON.parse(preview).llmEndpoints)[0].model, "demo");
+  checkOutputs(preview);
+  button("settings-data-export-backup").click();
+  const textarea = fixture.elements.findLast((el) => el.tag === "textarea");
+  assert.deepEqual(JSON.parse(textarea.value), prefs);
+  assert.ok(
+    fixture.elements.some(
+      (el) => el.textContent === "settings-data-export-backup-description",
+    ),
+  );
+  checkOutputs(textarea.value);
+  button("settings-data-export-shared").click();
+  assert.equal(textarea.value, preview);
+  checkOutputs(preview);
+});
+
+test("shared import preserves local credentials and disables new endpoints", () => {
+  const local = {
+    id: "one",
+    providerType: "openai",
+    name: "Local",
+    model: "demo",
+    enabled: true,
+    apiKey: "local-key",
+    customHeaders: "X-Key: local-header",
+    apiUrl: "https://local.example.org/v1",
+  };
+  const fixture = settingsFixture({
+    llmEndpoints: JSON.stringify([local, { ...local, id: "other" }]),
+    mineruApiKey: "local-official",
+    mineruCustomApiKey: "local-custom",
+    mineruCustomApiUrl: "https://local.example.org/mineru",
+  });
+  const shared = {
+    exportMode: "shared",
+    mineruApiKey: "",
+    mineruCustomApiKey: "",
+    mineruCustomApiUrl: "",
+    llmEndpoints: JSON.stringify([
+      {
+        ...local,
+        model: "updated",
+        apiUrl: "https://remote.example.org",
+        apiKey: "",
+        customHeaders: "",
+      },
+      { ...local, id: "new" },
+    ]),
+  };
+  assert.equal(fixture.importJSON(JSON.stringify(shared)).needsSetup, true);
+  const [matched, added, other] = JSON.parse(fixture.prefs.get("llmEndpoints"));
+  assert.equal(matched.model, "updated");
+  assert.equal(matched.apiUrl, local.apiUrl);
+  assert.equal(matched.apiKey, local.apiKey);
+  assert.equal(matched.customHeaders, local.customHeaders);
+  assert.equal(added.enabled, false);
+  assert.equal(added.apiKey, "");
+  assert.equal(other.apiKey, local.apiKey);
+  assert.equal(fixture.prefs.get("mineruApiKey"), "local-official");
+  assert.equal(fixture.prefs.get("mineruCustomApiKey"), "local-custom");
+  assert.equal(
+    fixture.prefs.get("mineruCustomApiUrl"),
+    "https://local.example.org/mineru",
+  );
 });
 
 test("configuration exports omit the retired note rendering theme", () => {
