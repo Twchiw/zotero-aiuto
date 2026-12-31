@@ -37,16 +37,17 @@ export function shouldSuppressTaskRetry(
 
 export function isLikelyApiFailure(error: unknown, task?: TaskItem): boolean {
   if (PDFTextExtractionError.find(error)) return false;
-  const message = getTaskErrorMessage(error);
+  const message = getTaskErrorMessage(error).toLowerCase();
   const stack =
     typeof (error as { stack?: unknown })?.stack === "string"
       ? String((error as { stack?: string }).stack)
       : "";
-  const text = `${message}\n${stack}`.toLowerCase();
+  const text = `${message}\n${stack.toLowerCase()}`;
 
+  // 调用栈中的行号和 Gecko 的 setTimeout handler 不是 HTTP 状态或超时。
   if (
-    /\bhttp\s*(4\d\d|5\d\d)\b/.test(text) ||
-    /\b(400|401|403|404|408|409|429|500|502|503|504)\b/.test(text)
+    /\bhttp\s*(4\d\d|5\d\d)\b/.test(message) ||
+    /\b(400|401|403|404|408|409|429|500|502|503|504)\b/.test(message)
   ) {
     return true;
   }
@@ -61,7 +62,7 @@ export function isLikelyApiFailure(error: unknown, task?: TaskItem): boolean {
     text.includes("openrouter") ||
     text.includes("volcano") ||
     text.includes("networkerror") ||
-    text.includes("timeout") ||
+    message.includes("timeout") ||
     text.includes("xhr") ||
     text.includes("fetch") ||
     text.includes("request failed") ||

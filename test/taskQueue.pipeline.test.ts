@@ -8,7 +8,10 @@ import {
   type TaskItem,
 } from "../src/modules/taskQueue";
 import { isTaskPipelineEligible } from "../src/modules/taskQueueDependencies";
-import { applyRetryPolicy } from "../src/modules/taskQueueRetry";
+import {
+  applyRetryPolicy,
+  shouldSuppressTaskRetry,
+} from "../src/modules/taskQueueRetry";
 import {
   BUILTIN_DEEP_READ_TEMPLATE_ID,
   BUILTIN_SUMMARY_TEMPLATE_ID,
@@ -308,6 +311,16 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     expect(
       isTaskPipelineEligible(dependent, [predecessor, dependent]),
     ).to.equal(true);
+  });
+
+  it("distinguishes Gecko timer frames and source lines from request errors", function () {
+    const error = new Error("local processing failure");
+    error.stack =
+      "runTemplate@taskQueue.js:503:12\nsetTimeout handler*Runner.immediately@mocha.js:21514:26";
+    expect(shouldSuppressTaskRetry(error)).to.equal(false);
+    for (const message of ["request timeout", "HTTP 503"]) {
+      expect(shouldSuppressTaskRetry(new Error(message))).to.equal(true);
+    }
   });
 
   for (const pipeline of [false, true]) {
