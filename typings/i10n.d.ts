@@ -1073,6 +1073,8 @@ export type FluentMessageId =
   | 'taxonomy-error-no-json-found'
   | 'taxonomy-error-same-library-required'
   | 'taxonomy-error-top-level-required'
+  | 'taxonomy-history-unavailable'
+  | 'taxonomy-history-write-failed'
   | 'taxonomy-tags-result-empty'
   | 'taxonomy-tags-result-summary'
   | 'template-builtin-deep-read-desc'

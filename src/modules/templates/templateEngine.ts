@@ -1249,6 +1249,15 @@ export async function executeTemplate(
     }),
   });
 
+  for (const step of stepResults) {
+    for (const action of step.actionResults) {
+      if (action.warning) pushWarning(action.warning);
+    }
+  }
+  for (const action of finalActionResults) {
+    if (action.warning) pushWarning(action.warning);
+  }
+
   const cacheHitRate = computeCacheHitRate(accumulatedUsage);
   const usageSummary: TemplateUsageSummary | undefined =
     usageCalls > 0

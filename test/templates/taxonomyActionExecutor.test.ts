@@ -1,4 +1,8 @@
 import { expect } from "chai";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ContentExtractor } from "../../src/modules/contentExtractor";
 import LLMService from "../../src/modules/llmService";
 import { buildBuiltinAutoTaxonomyTemplate } from "../../src/modules/templates/builtinTemplates";
@@ -11,10 +15,17 @@ import {
   type AssignCollectionsActionData,
 } from "../../src/modules/templates/taxonomyActionExecutor";
 import { executeTemplate } from "../../src/modules/templates/templateEngine";
-import { hasTaxonomyResult } from "../../src/modules/templates/taxonomyHistory";
+import { inspectTemplateRun } from "../../src/modules/templates/templateRunPolicy";
+import {
+  closeTaxonomyHistory,
+  hasTaxonomyResult,
+  initializeTaxonomyHistory,
+} from "../../src/modules/templates/taxonomyHistory";
 import type { TemplateContextSnapshot } from "../../src/modules/templates/types";
 import type { FlatCollectionRecord } from "../../src/modules/zoteroItemTaxonomy";
 import { setPref } from "../../src/utils/prefs";
+
+const longTag = "生成式人工智能与地域公共品牌视觉系统".repeat(10);
 
 interface MockCollectionRecord extends FlatCollectionRecord {
   save: () => Promise<void>;
@@ -145,18 +156,49 @@ describe("taxonomyActionExecutor", function () {
   let host: ReturnType<typeof createMockHost> | null = null;
   let origGenerate: typeof LLMService.generate;
   let origExtract: typeof ContentExtractor.extractAnalyzableContentFromItem;
+  let databasePath: string;
+  let failWrite: boolean;
+  let originalZotero: typeof Zotero;
+  let originalPathUtils: typeof PathUtils;
 
-  beforeEach(function () {
+  beforeEach(async function () {
+    databasePath = ":memory:";
+    failWrite = false;
+    originalZotero = Zotero;
+    originalPathUtils = globalThis.PathUtils;
+    Object.assign(globalThis, { PathUtils: { join } });
+    const DBConnection = class {
+      db = new DatabaseSync(databasePath);
+      constructor(path: string) {
+        expect(path).to.equal(join(tmpdir(), "zotero-aiuto-taxonomy.sqlite"));
+      }
+      async queryAsync(sql: string, params: (string | number)[] = []) {
+        if (failWrite && sql.startsWith("INSERT")) throw new Error("disk full");
+        return this.db.prepare(sql).all(...params);
+      }
+      async closeDatabase() {
+        this.db.close();
+      }
+    };
+    globalThis.Zotero = {
+      ...originalZotero,
+      DBConnection,
+      DataDirectory: { dir: tmpdir() },
+    } as unknown as typeof Zotero;
+    await initializeTaxonomyHistory();
     setPref("enablePdfSizeLimit", false);
     setPref("enablePromptCacheOptimization", false);
     origGenerate = LLMService.generate;
     origExtract = ContentExtractor.extractAnalyzableContentFromItem;
   });
 
-  afterEach(function () {
+  afterEach(async function () {
+    await closeTaxonomyHistory();
     LLMService.generate = origGenerate;
     ContentExtractor.extractAnalyzableContentFromItem = origExtract;
     host?.restore();
+    globalThis.Zotero = originalZotero;
+    Object.assign(globalThis, { PathUtils: originalPathUtils });
     host = null;
   });
 
@@ -282,15 +324,11 @@ describe("taxonomyActionExecutor", function () {
 
     beforeEach(function () {
       host = createMockHost({
+        tags: [{ tag: longTag }],
         collections: [
           { id: 2, key: "C2", name: "AI", parentID: null, libraryID: 1 },
         ],
       });
-      const prefs = new Map<string, string>();
-      globalThis.Zotero.Prefs = {
-        get: (key: string) => prefs.get(key),
-        set: (key: string, value: string) => prefs.set(key, value),
-      } as unknown as typeof Zotero.Prefs;
     });
 
     it("requires a matching successful action and all accepted tags", async function () {
@@ -355,9 +393,7 @@ describe("taxonomyActionExecutor", function () {
         expect(error).to.have.property("message", "save failed");
       }
       expect(hasTaxonomyResult(item, context.templateId, tags)).to.equal(false);
-      globalThis.Zotero.Prefs.set = () => {
-        throw new Error("storage unavailable");
-      };
+      failWrite = true;
       const result = await executeAddTagsAction(
         tags,
         item,
@@ -365,7 +401,77 @@ describe("taxonomyActionExecutor", function () {
         context,
       );
       expect(result.status).to.equal("completed");
+      expect(result.warning).to.include("未能保存完成记录");
       expect(hasTaxonomyResult(item, context.templateId, tags)).to.equal(false);
+      failWrite = false;
+      await executeAddTagsAction(tags, item, { step: '["New"]' }, context);
+      expect(hasTaxonomyResult(item, context.templateId, tags)).to.equal(true);
+    });
+
+    it("restores both actions for the earliest 100 of 5,000 items from SQLite", async function () {
+      await closeTaxonomyHistory();
+      databasePath = join(
+        mkdtempSync(join(tmpdir(), "aiuto-taxonomy-")),
+        "history.sqlite",
+      );
+      await initializeTaxonomyHistory();
+      const template = buildBuiltinAutoTaxonomyTemplate();
+      const tagAction = template.finalActions.find(
+        (a) => a.type === "addTags",
+      )!;
+      const collectionAction = template.finalActions.find(
+        (a) => a.type === "assignCollections",
+      )!;
+      const tag = longTag;
+      const papers = Array.from({ length: 5000 }, (_, index) => ({
+        ...host!.createPaper(),
+        id: index + 1,
+        key: "A" + String(index + 1).padStart(7, "0"),
+      }));
+      const output = {
+        classify_taxonomy: JSON.stringify({ tags: [tag], collections: ["AI"] }),
+      };
+      const context = { templateId: template.id } as TemplateContextSnapshot;
+      const start = performance.now();
+      for (const paper of papers) {
+        const item = paper as unknown as Zotero.Item;
+        await executeAddTagsAction(tagAction, item, output, context);
+        await executeAssignCollectionsAction(
+          collectionAction,
+          item,
+          output,
+          context,
+        );
+      }
+      const elapsed = performance.now() - start;
+      await closeTaxonomyHistory();
+      expect(statSync(databasePath).size).to.be.greaterThan(512 * 1024);
+      await initializeTaxonomyHistory();
+      for (const paper of papers.slice(0, 100)) {
+        const decision = await inspectTemplateRun(
+          template,
+          paper as unknown as Zotero.Item,
+        );
+        expect(decision.shouldSkip).to.equal(true);
+        expect(decision.outputs.map((o) => o.exists)).to.deep.equal([
+          true,
+          true,
+        ]);
+      }
+      const paper = papers[0];
+      const item = paper as unknown as Zotero.Item;
+      paper.setTags([]);
+      expect(hasTaxonomyResult(item, template.id, tagAction)).to.equal(false);
+      expect(hasTaxonomyResult(item, template.id, collectionAction)).to.equal(
+        true,
+      );
+      paper.setTags([{ tag, type: 0 }]);
+      paper.removeFromCollection(2);
+      expect(hasTaxonomyResult(item, template.id, tagAction)).to.equal(true);
+      expect(hasTaxonomyResult(item, template.id, collectionAction)).to.equal(
+        false,
+      );
+      console.log(`    10,000 taxonomy writes: ${elapsed.toFixed(1)} ms`);
     });
   });
 

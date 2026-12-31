@@ -34,6 +34,10 @@ import { createButton, openModalSheet } from "./modules/views/ui/components";
 import { createHtmlElement } from "./modules/views/ui/theme";
 import { AutoScanManager } from "./modules/autoScanManager";
 import { TemplateStore } from "./modules/templates/templateStore";
+import {
+  closeTaxonomyHistory,
+  initializeTaxonomyHistory,
+} from "./modules/templates/taxonomyHistory";
 import { config } from "../package.json";
 import { getPref, setPref } from "./utils/prefs";
 import { LLMEndpointManager } from "./modules/llmEndpointManager";
@@ -58,6 +62,17 @@ async function onStartup(isAppStartup = false) {
     throw error;
   }
   await TaskQueueManager.getInstance().initializeStorage();
+  try {
+    await initializeTaxonomyHistory();
+    Zotero.addShutdownListener(closeTaxonomyHistory);
+  } catch (error) {
+    Zotero.logError(error as Error);
+    Services.prompt.alert(
+      Zotero.getMainWindow() as any,
+      config.addonName,
+      getString("taxonomy-history-unavailable"),
+    );
+  }
   registerPrefsPane();
 
   await Promise.all(
@@ -1352,7 +1367,7 @@ async function onMainWindowUnload(win: Window): Promise<void> {
   }
 }
 
-function onShutdown(): void {
+async function onShutdown(): Promise<void> {
   for (const win of windowListenerCleanups.keys())
     unregisterWindowListeners(win);
   for (const view of Array.from(libraryViewCleanups.keys())) {
@@ -1377,6 +1392,7 @@ function onShutdown(): void {
   addon.data.alive = false;
   // @ts-expect-error - Zotero 全局对象的插件实例属性未在类型定义中声明
   delete Zotero[addon.data.config.addonInstance];
+  await closeTaxonomyHistory();
 }
 
 async function onPrefsEvent(type: string, data: { [key: string]: any }) {

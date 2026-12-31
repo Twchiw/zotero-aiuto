@@ -367,9 +367,10 @@ export async function executeAddTagsAction(
     candidates,
     ...tagResult,
   };
+  let warning: string | undefined;
   if (context?.templateId) {
     const tags = [...tagResult.added, ...tagResult.alreadyPresent];
-    recordTaxonomyResult(
+    warning = await recordTaxonomyResult(
       item,
       context.templateId,
       action,
@@ -384,6 +385,7 @@ export async function executeAddTagsAction(
         ? "completed"
         : "skipped",
     valueChanged: tagResult.changed,
+    ...(warning ? { warning } : {}),
     detail: getString("taxonomy-tags-result-summary", {
       args: {
         added: tagResult.added.length,
@@ -449,8 +451,9 @@ export async function executeAssignCollectionsAction(
     candidates,
     ...assignResult,
   };
+  let warning: string | undefined;
   if (context?.templateId) {
-    recordTaxonomyResult(
+    warning = await recordTaxonomyResult(
       item,
       context.templateId,
       action,
@@ -462,6 +465,7 @@ export async function executeAssignCollectionsAction(
     type: "assignCollections",
     status: assignResult.assignedIds.length > 0 ? "completed" : "skipped",
     valueChanged: assignResult.changed,
+    ...(warning ? { warning } : {}),
     detail: getString("taxonomy-collections-result-summary", {
       args: {
         assigned: assignResult.assignedIds.length,

@@ -318,6 +318,7 @@ export interface TemplateActionExecutionContext {
 }
 
 export interface TemplateActionResult {
+  warning?: string;
   type: TemplateAction["type"];
   status: "completed" | "skipped" | "unsupported";
   detail?: string;
