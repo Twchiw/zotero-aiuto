@@ -13,6 +13,20 @@ import type {
 const TEMPLATE_VARIABLE_RE =
   /\{\{\s*([\p{L}\p{N}_.-]+(?:[ \t]+[\p{L}\p{N}_.-]+)*)\s*\}\}/gu;
 
+function outputStepId(token: string): string | undefined {
+  if (!token.startsWith("steps.") || !token.endsWith(".output")) return;
+  return token.slice("steps.".length, -".output".length).trim();
+}
+
+export function referencedOutputSteps(source: string): string[] {
+  const ids: string[] = [];
+  for (const [, raw] of source.matchAll(TEMPLATE_VARIABLE_RE)) {
+    const id = outputStepId(raw.trim());
+    if (id !== undefined) ids.push(id);
+  }
+  return ids;
+}
+
 /** 生成内容在输出检查时尚不可用，文库和笔记输入则在执行前按需加载。 */
 export function needsRuntimeContext(
   template: string,
@@ -24,7 +38,7 @@ export function needsRuntimeContext(
       token === "previousOutput" ||
       token === "mergedOutput" ||
       token.startsWith("chapter_") ||
-      (token.startsWith("steps.") && token.endsWith(".output"))
+      outputStepId(token) !== undefined
     )
       return true;
     if (
@@ -168,10 +182,8 @@ function resolveVariableValue(
     return lookupExtraValue(context.extraValues, keyName) ?? "";
   }
 
-  if (token.startsWith("steps.") && token.endsWith(".output")) {
-    const stepId = token
-      .slice("steps.".length, token.length - ".output".length)
-      .trim();
+  const stepId = outputStepId(token);
+  if (stepId !== undefined) {
     if (!stepId) return undefined;
     return context.stepOutputs[stepId] ?? "";
   }

@@ -213,30 +213,30 @@ function extractStringArrayConst(source, constName) {
 }
 
 /**
- * Guard 2: GeneralDataSettingsPage BOOLEAN_PREF_KEYS / INTEGER_PREF_KEYS / EXPORT_PREF_KEYS
+ * Guard 2: settingsImport BOOLEAN_PREF_KEYS / INTEGER_PREF_KEYS / EXPORT_PREF_KEYS
  * must stay aligned with addon/prefs.js types and keys.
  */
-export function checkGeneralDataPrefTypeSets(prefsJsSource, generalDataSource) {
+export function checkGeneralDataPrefTypeSets(
+  prefsJsSource,
+  settingsImportSource,
+) {
   const { prefs, errors } = parsePrefsJs(prefsJsSource);
   const boolKeys = extractStringArrayConst(
-    generalDataSource,
+    settingsImportSource,
     "BOOLEAN_PREF_KEYS",
   );
   const intKeys = extractStringArrayConst(
-    generalDataSource,
+    settingsImportSource,
     "INTEGER_PREF_KEYS",
   );
   const exportKeys = extractStringArrayConst(
-    generalDataSource,
+    settingsImportSource,
     "EXPORT_PREF_KEYS",
   );
 
-  if (!boolKeys)
-    errors.push("Missing BOOLEAN_PREF_KEYS in GeneralDataSettingsPage.ts");
-  if (!intKeys)
-    errors.push("Missing INTEGER_PREF_KEYS in GeneralDataSettingsPage.ts");
-  if (!exportKeys)
-    errors.push("Missing EXPORT_PREF_KEYS in GeneralDataSettingsPage.ts");
+  if (!boolKeys) errors.push("Missing BOOLEAN_PREF_KEYS in settingsImport.ts");
+  if (!intKeys) errors.push("Missing INTEGER_PREF_KEYS in settingsImport.ts");
+  if (!exportKeys) errors.push("Missing EXPORT_PREF_KEYS in settingsImport.ts");
   if (!boolKeys || !intKeys || !exportKeys) return errors;
 
   const boolSet = new Set(boolKeys);
@@ -245,7 +245,7 @@ export function checkGeneralDataPrefTypeSets(prefsJsSource, generalDataSource) {
   for (const [key, type] of prefs.entries()) {
     if (type === "boolean" && !boolSet.has(key)) {
       errors.push(
-        `Boolean pref "${key}" is missing from GeneralDataSettingsPage BOOLEAN_PREF_KEYS`,
+        `Boolean pref "${key}" is missing from settingsImport BOOLEAN_PREF_KEYS`,
       );
     }
     if (type === "number" && !intSet.has(key)) {
@@ -672,9 +672,7 @@ export function runAllRepoGuards(rootDir = REPO_ROOT) {
   const pkg = JSON.parse(pkgSource);
   const prefsJs = read("addon/prefs.js");
   const prefsDts = read("typings/prefs.d.ts");
-  const generalData = read(
-    "src/modules/views/settings/GeneralDataSettingsPage.ts",
-  );
+  const settingsImport = read("src/modules/views/settings/settingsImport.ts");
   const srcFiles = collectFiles(rootDir, "src", (name) => name.endsWith(".ts"));
   const workflowFiles = collectFiles(
     rootDir,
@@ -684,7 +682,7 @@ export function runAllRepoGuards(rootDir = REPO_ROOT) {
 
   return [
     ...checkPrefsParity(prefsJs, prefsDts),
-    ...checkGeneralDataPrefTypeSets(prefsJs, generalData),
+    ...checkGeneralDataPrefTypeSets(prefsJs, settingsImport),
     ...checkSourcePrefAndConfigDiscipline(srcFiles, pkg.config || {}),
     ...checkLlmArchitectureBoundaries(srcFiles),
     ...checkBootstrapAndManifestInvariants({

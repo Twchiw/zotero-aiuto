@@ -24,24 +24,7 @@ export function getMineruCustomApiFormat(): MineruApiFormat {
     : "file-parse";
 }
 
-/** Snapshot the selected server so an in-flight parse keeps using one service. */
-export function getMineruServiceConfig(): MineruServiceConfig {
-  if (!isCustomMineruServer()) {
-    const apiKey = String(getPref("mineruApiKey") || "").trim();
-    if (!apiKey) {
-      throw new MineruConfigurationError(
-        getString("mineru-error-api-key-missing"),
-      );
-    }
-    return { apiUrl: "https://mineru.net/api/v4", apiFormat: "v4", apiKey };
-  }
-
-  const rawUrl = String(getPref("mineruCustomApiUrl") || "").trim();
-  if (!rawUrl) {
-    throw new MineruConfigurationError(
-      getString("mineru-error-server-url-missing"),
-    );
-  }
+export function parseMineruServerUrl(rawUrl: string): URL {
   let url: URL;
   try {
     url = new URL(rawUrl);
@@ -65,6 +48,28 @@ export function getMineruServiceConfig(): MineruServiceConfig {
     );
   }
 
+  return url;
+}
+
+/** Snapshot the selected server so an in-flight parse keeps using one service. */
+export function getMineruServiceConfig(): MineruServiceConfig {
+  if (!isCustomMineruServer()) {
+    const apiKey = String(getPref("mineruApiKey") || "").trim();
+    if (!apiKey) {
+      throw new MineruConfigurationError(
+        getString("mineru-error-api-key-missing"),
+      );
+    }
+    return { apiUrl: "https://mineru.net/api/v4", apiFormat: "v4", apiKey };
+  }
+
+  const rawUrl = String(getPref("mineruCustomApiUrl") || "").trim();
+  if (!rawUrl) {
+    throw new MineruConfigurationError(
+      getString("mineru-error-server-url-missing"),
+    );
+  }
+  const url = parseMineruServerUrl(rawUrl);
   const apiFormat = getMineruCustomApiFormat();
   let apiUrl = url.href.replace(/\/+$/, "");
   if (apiFormat === "file-parse") {

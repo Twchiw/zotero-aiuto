@@ -8,11 +8,20 @@
  */
 
 import { getString } from "../../../utils/locale";
-import { getPref, setPref, type PrefKey } from "../../../utils/prefs";
+import { getPref, setPref } from "../../../utils/prefs";
 import { isTemplateNote } from "../../aiNoteClassifier";
 import { AutoScanManager } from "../../autoScanManager";
 import { syncTemplateStatusColumns } from "../../libraryStatusColumn";
-import { LLMEndpointManager, type LLMEndpoint } from "../../llmEndpointManager";
+import {
+  EXPORT_PREF_KEYS,
+  PRIVATE_PREF_KEYS,
+  sharedEndpoints,
+  type ExportMode,
+  previewSettings,
+  applySettings,
+  describeChanges,
+  type ImportPreview,
+} from "./settingsImport";
 import { TaskQueueManager } from "../../taskQueue";
 import { TemplateStore } from "../../templates/templateStore";
 import {
@@ -30,182 +39,12 @@ import { applyThemeToElement, createHtmlElement } from "../ui/theme";
 
 const DEFAULT_UI_THEME = "auto";
 
-const EXPORT_PREF_KEYS: readonly PrefKey[] = [
-  "llmEndpoints",
-  "llmRoutingStrategy",
-  "maxApiSwitchCount",
-  "temperature",
-  "enableTemperature",
-  "maxTokens",
-  "enableMaxTokens",
-  "topP",
-  "enableTopP",
-  "reasoningEffort",
-  "stream",
-  "enablePromptCacheOptimization",
-  "requestTimeout",
-  "autoContinuationRounds",
-  "mineruRetryCount",
-  "mineruFailureFallback",
-  "newTemplatePdfProcessMode",
-  "mineruServiceMode",
-  "mineruCustomApiUrl",
-  "mineruCustomApiFormat",
-  "mineruCustomApiKey",
-  "mineruApiKey",
-  "mineruModelVersion",
-  "mineruSaveMarkdown",
-  "mineruSaveAsAttachment",
-  "mineruFileNameMode",
-  "mineruMaxImages",
-  "globalSystemPrompt",
-  "outputLanguage",
-  "maxTextChars",
-  "processingTemplates",
-  "deletedBuiltinTemplateIds",
-  "autoRunTemplateOrder",
-  "autoScanIncludeCollections",
-  "autoScanExcludeCollections",
-  "maxRetries",
-  "batchSize",
-  "batchInterval",
-  "autoScan",
-  "autoDownloadMissingPdf",
-  "enablePdfSizeLimit",
-  "maxPdfSizeMB",
-  "theme",
-  "openTaskPanelOnSummon",
-];
-
-const BOOLEAN_PREF_KEYS: ReadonlySet<PrefKey> = new Set<PrefKey>([
-  "enableTemperature",
-  "enableMaxTokens",
-  "enableTopP",
-  "stream",
-  "enablePromptCacheOptimization",
-  "mineruSaveMarkdown",
-  "mineruSaveAsAttachment",
-  "autoScan",
-  "autoDownloadMissingPdf",
-  "enablePdfSizeLimit",
-  "openTaskPanelOnSummon",
-]);
-
-const PRIVATE_PREF_KEYS = new Set<PrefKey>([
-  "mineruApiKey",
-  "mineruCustomApiKey",
-  "mineruCustomApiUrl",
-  "globalSystemPrompt",
-  "processingTemplates",
-  "deletedBuiltinTemplateIds",
-  "autoRunTemplateOrder",
-  "autoScanIncludeCollections",
-  "autoScanExcludeCollections",
-  "autoScan",
-]);
-
-type ExportMode = "shared" | "backup";
-
-function sharedEndpoints(raw: unknown) {
-  const endpoints = JSON.parse(String(raw ?? "[]"));
-  if (!Array.isArray(endpoints)) {
-    throw new Error(getString("settings-data-import-endpoint-invalid"));
-  }
-  return endpoints.map((endpoint: LLMEndpoint) => {
-    const { id, providerType, name, model, reasoningEffort, enabled } =
-      endpoint;
-    if (
-      typeof id !== "string" ||
-      !id.trim() ||
-      !LLMEndpointManager.providerTypes().includes(providerType) ||
-      typeof name !== "string" ||
-      typeof model !== "string" ||
-      typeof enabled !== "boolean" ||
-      (reasoningEffort !== undefined && typeof reasoningEffort !== "string")
-    ) {
-      throw new Error(getString("settings-data-import-endpoint-invalid"));
-    }
-    return {
-      id: id.trim(),
-      providerType,
-      name,
-      model,
-      reasoningEffort,
-      enabled,
-    };
-  });
-}
-
-function mergeSharedEndpoints(raw: unknown) {
-  const local = LLMEndpointManager.getEndpoints();
-  const byId = new Map(local.map((endpoint) => [endpoint.id, endpoint]));
-  const imported = sharedEndpoints(raw);
-  const ids = new Set<string>();
-  let needsSetup = false;
-  const merged = imported.map((endpoint) => {
-    const existing = byId.get(endpoint.id);
-    if (
-      ids.has(endpoint.id) ||
-      (existing && existing.providerType !== endpoint.providerType)
-    ) {
-      throw new Error(getString("settings-data-import-endpoint-conflict"));
-    }
-    ids.add(endpoint.id);
-    const result = {
-      ...existing,
-      ...endpoint,
-      apiUrl: existing?.apiUrl ?? "",
-      apiKey: existing?.apiKey ?? "",
-      customHeaders: existing?.customHeaders ?? "",
-    };
-    if (!existing || !LLMEndpointManager.isEndpointUsable(result)) {
-      result.enabled = false;
-      needsSetup = true;
-    }
-    return result;
-  });
-  return {
-    json: JSON.stringify([
-      ...merged,
-      ...local.filter((endpoint) => !ids.has(endpoint.id)),
-    ]),
-    needsSetup,
-  };
-}
-
-const INTEGER_PREF_KEYS: ReadonlySet<PrefKey> = new Set<PrefKey>([
-  "mineruRetryCount",
-  "mineruMaxImages",
-  "maxTextChars",
-  "maxPdfSizeMB",
-]);
-
 function normalizeUiThemePref(raw: unknown): "auto" | "light" | "dark" {
   const val = String(raw || "")
     .trim()
     .toLowerCase();
   if (val === "light" || val === "dark") return val;
   return DEFAULT_UI_THEME;
-}
-
-function coerceImportedPrefValue(key: string, value: unknown): unknown {
-  if (BOOLEAN_PREF_KEYS.has(key as PrefKey)) {
-    if (typeof value === "boolean") return value;
-    if (typeof value === "string") {
-      const lower = value.trim().toLowerCase();
-      if (lower === "true") return true;
-      if (lower === "false") return false;
-    }
-    return Boolean(value);
-  }
-  if (INTEGER_PREF_KEYS.has(key as PrefKey)) {
-    const parsed =
-      typeof value === "number"
-        ? value
-        : Number.parseInt(String(value ?? "").trim(), 10);
-    return Number.isFinite(parsed) ? Math.round(parsed) : undefined;
-  }
-  return value === undefined || value === null ? "" : String(value);
 }
 
 export class GeneralDataSettingsPage {
@@ -633,33 +472,16 @@ export class GeneralDataSettingsPage {
     count: number;
     needsSetup: boolean;
   } {
-    const obj = JSON.parse(rawJson);
-    if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
-      throw new Error(getString("settings-data-import-object-required"));
-    }
-    const shared = obj.exportMode === "shared";
-    let needsSetup = false;
-    if (shared && "llmEndpoints" in obj) {
-      const merged = mergeSharedEndpoints(obj.llmEndpoints);
-      obj.llmEndpoints = merged.json;
-      needsSetup = merged.needsSetup;
-    }
-    const entries = Object.entries(obj as Record<string, unknown>).filter(
-      ([key]) =>
-        key !== "exportMode" &&
-        (!shared ||
-          (EXPORT_PREF_KEYS.includes(key as PrefKey) &&
-            !PRIVATE_PREF_KEYS.has(key as PrefKey))),
-    );
-    entries.forEach(([k, v]) => {
-      try {
-        const coerced = coerceImportedPrefValue(k, v);
-        if (coerced === undefined) return;
-        setPref(k as any, coerced as any);
-      } catch {
-        return;
-      }
-    });
+    return this.commitImport(previewSettings(rawJson));
+  }
+
+  private commitImport(preview: ImportPreview) {
+    const result = applySettings(preview);
+    if (result.count) this.reloadImportedSettings();
+    return result;
+  }
+
+  private reloadImportedSettings(): void {
     TaskQueueManager.getInstance().reloadSettings();
     this.applyLiveUiTheme(this.getDoc());
     try {
@@ -678,7 +500,6 @@ export class GeneralDataSettingsPage {
         refreshTemplateContextMenus?.(),
       )
       .catch(() => {});
-    return { count: entries.length, needsSetup };
   }
 
   public importSettings(): void {
@@ -722,7 +543,11 @@ export class GeneralDataSettingsPage {
       doc,
     });
 
-    const validateJson = (): boolean => {
+    let preview: ImportPreview | undefined;
+    let fileRequest = 0;
+    const validateJson = () => {
+      preview = undefined;
+      confirmBtn.disabled = true;
       const raw = textarea.value.trim();
       if (!raw) {
         statusEl.className = "ai-json-status";
@@ -731,17 +556,15 @@ export class GeneralDataSettingsPage {
         return false;
       }
       try {
-        const parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          throw new Error(getString("settings-data-import-object-required"));
-        }
-        const count = Object.keys(parsed).length;
+        preview = previewSettings(raw);
+        const count = preview.changes.length;
         statusEl.className = "ai-json-status ai-json-status--ok";
-        statusEl.textContent = getString("settings-data-import-valid", {
-          args: { count },
-        });
-        confirmBtn.disabled = false;
-        return true;
+        statusEl.textContent = count
+          ? getString("settings-data-import-valid", { args: { count } }) +
+            "\n" +
+            describeChanges(preview)
+          : getString("settings-data-import-unchanged");
+        confirmBtn.disabled = !count;
       } catch (e: any) {
         statusEl.className = "ai-json-status ai-json-status--error";
         statusEl.textContent = getString("settings-data-import-invalid", {
@@ -764,9 +587,13 @@ export class GeneralDataSettingsPage {
     fileInput.addEventListener("change", () => {
       const file = fileInput.files?.[0];
       if (!file) return;
+      const request = ++fileRequest;
+      preview = undefined;
+      confirmBtn.disabled = true;
       void file
         .text()
         .then((content) => {
+          if (request !== fileRequest) return;
           textarea.value = content;
           fileNameLabel.textContent = getString(
             "settings-data-import-file-loaded",
@@ -777,6 +604,7 @@ export class GeneralDataSettingsPage {
           validateJson();
         })
         .catch((error: any) => {
+          if (request !== fileRequest) return;
           statusEl.className = "ai-json-status ai-json-status--error";
           statusEl.textContent = getString(
             "settings-templates-import-file-read-failed",
@@ -787,7 +615,15 @@ export class GeneralDataSettingsPage {
         });
     });
 
-    textarea.addEventListener("input", validateJson);
+    textarea.addEventListener("input", () => {
+      fileRequest++;
+      validateJson();
+    });
+    statusEl.style.whiteSpace = "pre-wrap";
+    statusEl.style.overflowWrap = "anywhere";
+    statusEl.style.overflowY = "auto";
+    statusEl.style.maxHeight = "180px";
+    statusEl.style.display = "block";
 
     const toolbar = createHtmlElement(doc, "div", {
       className: "ai-json-modal-toolbar",
@@ -807,9 +643,12 @@ export class GeneralDataSettingsPage {
 
     cancelBtn.addEventListener("click", () => handle.close());
     confirmBtn.addEventListener("click", () => {
-      if (!validateJson()) return;
+      if (!preview || preview.raw !== textarea.value.trim()) {
+        validateJson();
+        return;
+      }
       try {
-        const { needsSetup } = this.applyImportedJson(textarea.value.trim());
+        const { count, needsSetup } = this.commitImport(preview);
         handle.close();
         new ztoolkit.ProgressWindow(getString("settings-data-import-title"))
           .createLine({
@@ -817,6 +656,7 @@ export class GeneralDataSettingsPage {
               needsSetup
                 ? "settings-data-import-needs-setup"
                 : "settings-data-import-success",
+              { args: { count } },
             ),
             type: needsSetup ? "default" : "success",
           })
@@ -824,6 +664,8 @@ export class GeneralDataSettingsPage {
         this.render();
       } catch (e: any) {
         statusEl.className = "ai-json-status ai-json-status--error";
+        confirmBtn.disabled = true;
+        preview = undefined;
         statusEl.textContent = getString("settings-data-import-parse-failed", {
           args: { message: e?.message || String(e) },
         });
