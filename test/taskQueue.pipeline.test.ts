@@ -260,7 +260,7 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
         expect(started).to.deep.equal([1]);
         if (action !== "fail") await manager[action](first);
         if (action === "abortTask") {
-          expect(manager.getTask(first)?.status).to.equal(TaskStatus.FAILED);
+          expect(manager.getTask(first)?.status).to.equal(TaskStatus.ABORTED);
           expect(manager.canRetryTask(first)).to.equal(false);
         }
         await manager.addTemplateTask(addPaper(1), "tpl-b", { priority: true });
@@ -271,7 +271,7 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
         }
         expect(started).to.deep.equal([1, 2, 3, 4, 1]);
         if (action === "abortTask") {
-          expect(manager.canRetryTask(first)).to.equal(true);
+          expect(manager.canRetryTask(first)).to.equal(false);
         }
       } finally {
         release();
@@ -902,6 +902,131 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     expect(manager.getStats().blocked).to.equal(2);
   });
 
+  it("reports skipped classification without counting a write", async function () {
+    const manager = createQueue();
+    manager.runTemplate = async (tpl) => ({
+      ...makeCompletedResult(tpl),
+      mergedOutput: "",
+      actionResults: [{ type: "addTags", status: "skipped", detail: "无候选" }],
+    });
+    const id = await manager.addTemplateTask(addPaper(1), "tpl-a");
+    manager.stop();
+    await manager.executeNextBatch();
+    const task = manager.getTask(id)!;
+    expect(task.outputSummary).to.equal(
+      "zotero-aiuto-task-output-empty:{} · zotero-aiuto-task-output-skipped:{} 1",
+    );
+    expect(task.outputs?.[0].reason).to.equal("无候选");
+  });
+
+  it("counts individual field mappings and step outputs once", async function () {
+    const manager = createQueue();
+    manager.runTemplate = async (tpl) => ({
+      ...makeCompletedResult(tpl),
+      stepResults: [
+        {
+          actionResults: [
+            {
+              type: "writeNote",
+              status: "completed",
+              noteId: 42,
+              detail: "created",
+            },
+          ],
+        },
+      ] as TemplateExecutionResult["stepResults"],
+      actionResults: [
+        {
+          type: "writeField",
+          status: "completed",
+          data: {
+            written: [
+              {
+                jsonKey: "title",
+                resolvedFieldName: "title",
+                previousValue: "old",
+              },
+            ],
+            unchanged: [{ jsonKey: "date", resolvedFieldName: "date" }],
+            skipped: [
+              { jsonKey: "url", fieldName: "url", reason: "missing-or-empty" },
+            ],
+          },
+        },
+      ],
+    });
+    const id = await manager.addTemplateTask(addPaper(1), "tpl-a");
+    manager.stop();
+    await manager.executeNextBatch();
+    const task = manager.getTask(id)!;
+    expect(task.outputSummary).to.equal(
+      "zotero-aiuto-task-output-added:{} 1 · zotero-aiuto-task-output-modified:{} 1 · zotero-aiuto-task-output-existing:{} 1 · zotero-aiuto-task-output-skipped:{} 1",
+    );
+    expect(task.outputs?.[0].itemId).to.equal(42);
+    expect(task.outputs?.[3].reason).to.equal(
+      "zotero-aiuto-task-output-missing-or-empty:{}",
+    );
+  });
+
+  it("counts a failed checkpoint after saving a note", async function () {
+    const manager = createQueue();
+    const id = await manager.addTemplateTask(addPaper(1), "tpl-a");
+    manager.stop();
+    manager.runTemplate = async (tpl, _item, opts) => {
+      const note = {
+        type: "writeNote",
+        status: "completed",
+        noteId: 42,
+        detail: "created",
+      } as const;
+      opts.onActionResult?.(note);
+      Zotero.Prefs.set = () => {
+        throw new Error("disk full");
+      };
+      await opts.onActionCommitted?.(note);
+      return makeCompletedResult(tpl);
+    };
+    await manager
+      .executeNextBatch()
+      .catch((error) => expect(error).to.equal(manager.storageError));
+    const task = manager.getTask(id)!;
+    expect(task.status).to.equal(TaskStatus.FAILED);
+    expect(task.outputSummary).to.equal(
+      "zotero-aiuto-task-output-added:{} 1 · zotero-aiuto-task-output-failed:{} 1",
+    );
+  });
+
+  it("preserves a committed note when a later action fails and clears it on retry", async function () {
+    const manager = createQueue();
+    manager.runTemplate = async (_tpl, _item, opts) => {
+      const note = {
+        type: "writeNote",
+        status: "completed",
+        noteId: 42,
+        detail: "created",
+      } as const;
+      opts.onActionResult?.(note);
+      await opts.onActionCommitted?.(note);
+      throw new Error("write error");
+    };
+    const id = await manager.addTemplateTask(addPaper(1), "tpl-a");
+    manager.stop();
+    await manager.executeNextBatch();
+    const task = manager.getTask(id)!;
+    expect(task.outputSummary).to.equal(
+      "zotero-aiuto-task-output-added:{} 1 · zotero-aiuto-task-output-failed:{} 1",
+    );
+    expect(task.outputs?.[0].itemId).to.equal(42);
+    manager.runTemplate = async () => {
+      throw Object.assign(new Error("failed"), { suppressTaskRetry: true });
+    };
+    await manager.retryTask(id);
+    await manager.executeNextBatch();
+    manager.stop();
+    expect(task.outputSummary).to.equal("zotero-aiuto-task-output-failed:{} 1");
+    expect(task.outputs).to.equal(undefined);
+  });
+
   it("persists a completed task's actual MinerU fallback details", async function () {
     const manager = createQueue();
     const paper = addPaper(1);
@@ -964,7 +1089,7 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     manager.stop();
     await manager.executeNextBatch();
     const task = manager.getTask(id)!;
-    expect(task.status).to.equal(TaskStatus.FAILED);
+    expect(task.status).to.equal(TaskStatus.ABORTED);
     expect(task.stage).to.equal("aborted");
     expect(task.errorDetails).to.contain(
       "/recovery/partial.md, attachment ID: 7",
@@ -1271,7 +1396,7 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
 
     const finished = manager.getTask(taskId);
     expect(seenStages).to.deep.equal(["deepread-planning"]);
-    expect(finished?.status).to.equal(TaskStatus.FAILED);
+    expect(finished?.status).to.equal(TaskStatus.ABORTED);
     expect(finished?.error).to.equal(
       "template-error-chapter-confirm-cancelled",
     );

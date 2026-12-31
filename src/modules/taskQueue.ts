@@ -1,3 +1,4 @@
+import { describeOutputs, summarizeOutputs } from "./taskOutputs";
 import {
   TaskStatus,
   type TaskSource,
@@ -297,6 +298,8 @@ export class TaskQueueManager {
     workflowStage?: string,
   ): void {
     task.committedActions = undefined;
+    task.outputs = undefined;
+    task.outputSummary = undefined;
     task.status = priority ? TaskStatus.PRIORITY : TaskStatus.PENDING;
     task.options = options;
     task.progress = 0;
@@ -648,25 +651,6 @@ export class TaskQueueManager {
     }
 
     return { pipelineContext: groupCtx, runContext: runCtx };
-  }
-
-  private buildTemplateOutputSummary(result: TemplateExecutionResult): string {
-    const actionCount =
-      (result.actionResults?.length || 0) +
-      (result.stepResults || []).reduce(
-        (sum, step) => sum + (step.actionResults?.length || 0),
-        0,
-      );
-    const snippet = (result.mergedOutput || "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 140);
-    if (snippet) {
-      return actionCount > 0 ? `[${actionCount} actions] ${snippet}` : snippet;
-    }
-    return actionCount > 0
-      ? `${actionCount} actions completed`
-      : result.templateName;
   }
 
   private notifyDependencyChanges({
@@ -1188,6 +1172,8 @@ export class TaskQueueManager {
     const task = this.tasks.get(taskId)!;
 
     task.committedActions = undefined;
+    task.outputs = undefined;
+    task.outputSummary = undefined;
     // 重置任务状态
     task.status = TaskStatus.PRIORITY; // 优先重试
     task.progress = 0;
@@ -1245,7 +1231,7 @@ export class TaskQueueManager {
 
     this.abortingTasks.add(taskId);
     const completedAt = new Date();
-    task.status = TaskStatus.FAILED;
+    task.status = TaskStatus.ABORTED;
     task.workflowStage = getString("progress-aborted");
     task.error = getString("provider-error-aborted");
     task.errorDetails = getTaskAbortDetail();
@@ -1309,6 +1295,7 @@ export class TaskQueueManager {
       skipped,
       blocked,
       failed,
+      aborted: tasks.filter((t) => t.status === TaskStatus.ABORTED).length,
       successRate,
     };
   }
@@ -1664,6 +1651,8 @@ export class TaskQueueManager {
     task.stageLabel = undefined;
     task.stageDetail = undefined;
     task.stageUpdatedAt = undefined;
+    task.outputs = undefined;
+    task.outputSummary = undefined;
     this.abortingTasks.delete(taskId);
     const abortController = createTaskAbortController();
     this.taskAbortControllers.set(taskId, abortController);
@@ -1704,7 +1693,8 @@ export class TaskQueueManager {
       }
 
       if (!isQueueableAiSourceItem(item)) {
-        task.status = TaskStatus.COMPLETED;
+        task.status = TaskStatus.SKIPPED;
+        task.skipReason = getInvalidAiSourceItemMessage();
         task.progress = 100;
         task.completedAt = new Date();
         task.workflowStage = getString("task-detail-non-paper-skipped");
@@ -1767,8 +1757,12 @@ export class TaskQueueManager {
         let extractionFallbackDetail = "";
         const executionOptions: TemplateExecutionOptions = {
           automatic: task.options?.source === "auto",
+          onActionResult: (action) => {
+            (task.outputs ??= []).push(...describeOutputs(action, task.itemId));
+          },
           onActionCommitted: async (action) => {
             (task.committedActions ??= []).push(action.type);
+            task.outputSummary = summarizeOutputs(task.outputs ?? []);
             await this.saveToStorage();
           },
           forceOverwrite: Boolean(
@@ -1857,17 +1851,21 @@ export class TaskQueueManager {
         }
 
         task.status = TaskStatus.COMPLETED;
-        task.committedActions = [
+        const actions = [
           ...result.stepResults.flatMap((step) => step.actionResults || []),
           ...result.actionResults,
-        ]
+        ];
+        task.outputs = actions.flatMap((action) =>
+          describeOutputs(action, task.itemId),
+        );
+        task.committedActions = actions
           .filter((action) => action.status === "completed")
           .map((action) => action.type);
         task.usageSummary = result.usageSummary;
         const cacheSummary = this.formatUsageCacheSummary(result.usageSummary);
         const warningDetails = (result.warnings || []).filter(Boolean);
         task.outputSummary = [
-          this.buildTemplateOutputSummary(result),
+          summarizeOutputs(task.outputs),
           cacheSummary,
           extractionFallbackDetail,
           ...warningDetails,
@@ -1913,6 +1911,7 @@ export class TaskQueueManager {
         if (task.status === TaskStatus.PROCESSING) {
           task.status = TaskStatus.FAILED;
           task.stage = "failed";
+          task.outputSummary = summarizeOutputs(task.outputs ?? [], true);
           task.error = getString("task-queue-storage-interrupted");
           task.errorDetails = [
             task.error,
@@ -1928,6 +1927,7 @@ export class TaskQueueManager {
         (error as { chapterConfirmCancelled?: unknown })
           ?.chapterConfirmCancelled === true;
       const isTaskAborted =
+        isChapterConfirmCancelled ||
         this.abortingTasks.has(taskId) ||
         abortController.signal.aborted ||
         isAbortError(error, abortController.signal);
@@ -1961,6 +1961,13 @@ export class TaskQueueManager {
           isTemplateNotFound ||
           suppressTaskRetry,
       );
+      if (isTaskAborted) task.status = TaskStatus.ABORTED;
+      if (retryDecision !== "retry") {
+        task.outputSummary = summarizeOutputs(
+          task.outputs ?? [],
+          !isTaskAborted,
+        );
+      }
       if (retryDecision === "suppressed") {
         logTaskQueue(
           isTaskAborted
@@ -2005,7 +2012,9 @@ export class TaskQueueManager {
       this.notifyComplete(taskId, false, task.error);
 
       if (
-        (task as TaskItem).status === TaskStatus.FAILED &&
+        [TaskStatus.FAILED, TaskStatus.ABORTED].includes(
+          (task as TaskItem).status,
+        ) &&
         task.pipelineRunId
       ) {
         const changes = propagatePipelineBlocking(

@@ -2101,6 +2101,7 @@
   background: var(--ai-warn);
 }
 
+.ai-status-dot--aborted,
 .ai-status-dot--skipped {
   background: var(--ai-text-tertiary);
 }

@@ -318,6 +318,7 @@ export interface TemplateActionExecutionContext {
 }
 
 export interface TemplateActionResult {
+  slotCreated?: boolean;
   warning?: string;
   type: TemplateAction["type"];
   status: "completed" | "skipped" | "unsupported";
@@ -421,6 +422,7 @@ export interface TemplatePipelineSharedContext {
 
 export interface TemplateExecutionOptions {
   automatic?: boolean;
+  onActionResult?: (action: TemplateActionResult) => void;
   onActionCommitted?: (action: TemplateActionResult) => Promise<void>;
   /** 强制重跑，忽略跳过规则 */
   forceOverwrite?: boolean;

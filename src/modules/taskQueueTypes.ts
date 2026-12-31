@@ -7,6 +7,7 @@ export enum TaskStatus {
   PENDING = "pending", // 待处理
   PROCESSING = "processing", // 处理中
   COMPLETED = "completed", // 已完成
+  ABORTED = "aborted",
   FAILED = "failed", // 失败
   PRIORITY = "priority", // 优先处理
   SKIPPED = "skipped", // 命中跳过规则
@@ -133,6 +134,7 @@ export interface TaskItem {
   /** 触发阻断的前置模板 ID 列表 */
   blockedByTemplateIds?: string[];
   /** 模板执行输出摘要 */
+  outputs?: import("./taskOutputs").TaskOutput[];
   outputSummary?: string;
   committedActions?: string[];
   /** 累计 token 用量与缓存命中率摘要 */
@@ -161,6 +163,7 @@ export interface QueueStats {
   completed: number; // 已完成数
   skipped: number; // 已跳过数
   blocked: number; // 已阻断数
+  aborted: number;
   failed: number; // 失败数
   successRate: number; // 成功率(%)
 }

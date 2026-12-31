@@ -206,6 +206,10 @@ describe("zoteroItemTaxonomy", function () {
       expect(res.added).to.deep.equal(["NLP", "Deep Learning"]);
       expect(res.alreadyPresent).to.deep.equal(["myoriginal"]);
       expect(res.skipped).to.deep.equal(["InventedTag", "AI-Summary"]);
+      expect(res.skippedReasons).to.deep.equal({
+        InventedTag: "creation-disabled",
+        "AI-Summary": "excluded-prefix",
+      });
       expect(res.finalTags).to.deep.equal([
         "MyOriginal",
         "NLP",

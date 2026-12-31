@@ -60,7 +60,9 @@ export async function executeActionList(params: {
   abortSignal?: LLMAbortSignal;
   actionHandlers?: TemplateActionHandlers;
   automatic?: boolean;
+  onActionResult?: (action: TemplateActionResult) => void;
   onActionCommitted?: (action: TemplateActionResult) => Promise<void>;
+  slotCreated?: boolean;
   skipWriteNoteAction?: WriteNoteAction | null;
   existingNoteOverride?: Zotero.Item | null;
   existingNoteOverrideTarget?: WriteNoteAction | null;
@@ -68,6 +70,8 @@ export async function executeActionList(params: {
   const results: TemplateActionResult[] = [];
   const checkpoint = async () => {
     const committed = results.at(-1);
+    if (committed?.slotCreated !== undefined) return;
+    if (committed) params.onActionResult?.(committed);
     if (committed?.status === "completed")
       await params.onActionCommitted?.(committed);
   };
@@ -80,6 +84,7 @@ export async function executeActionList(params: {
         status: "completed",
         noteId: params.existingNoteOverride?.id,
         detail: "slot-resume-updated",
+        slotCreated: params.slotCreated,
       });
       continue;
     }

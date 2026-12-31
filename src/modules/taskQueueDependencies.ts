@@ -124,7 +124,10 @@ function collectBlockers(tasks: TaskItem[], cleared?: ClearedDependencies) {
   const missing = new Set<string>();
   const blocked = new Set<string>();
   for (const task of tasks) {
-    if (task.status === TaskStatus.FAILED && task.templateId) {
+    if (
+      [TaskStatus.FAILED, TaskStatus.ABORTED].includes(task.status) &&
+      task.templateId
+    ) {
       blocked.add(task.templateId);
     }
     for (const dep of task.dependsOnTemplateIds || []) {

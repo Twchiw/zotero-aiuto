@@ -262,6 +262,7 @@ describe("TaskQueue settings reload and startup resume (#467)", function () {
       const processing = tasks.get("template-2")!;
       processing.status = TaskStatus.PROCESSING;
       processing.committedActions = ["writeMarkdown"];
+      processing.outputs = [{ outcome: "added", target: "test.md" }];
       await store.save(tasks);
       fail = true;
       tasks.set("template-10000", task(10000, TaskStatus.PENDING));
@@ -273,6 +274,9 @@ describe("TaskQueue settings reload and startup resume (#467)", function () {
       const restored = await restart();
       expect(restored.size).to.equal(10000);
       expect(restored.get(processing.id)?.status).to.equal(TaskStatus.FAILED);
+      expect(restored.get(processing.id)?.outputSummary).to.equal(
+        "新增 1 · 失败 1",
+      );
       expect(restored.get(processing.id)?.committedActions).to.deep.equal([
         "writeMarkdown",
       ]);

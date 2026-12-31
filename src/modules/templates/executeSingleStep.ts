@@ -27,6 +27,7 @@ import {
   type StepExecutionContext,
   withDynamicHeader,
   runStepActions,
+  recordSlotWrite,
 } from "./templateStepExecution";
 
 function isPureStructuredJsonStep(
@@ -170,6 +171,7 @@ export async function executeSingleStep(
 
   if (managedBySlot && state.activeResumeNote) {
     state.activeResumeHtml = await updateTemplateSlotNote({
+      onSaved: () => recordSlotWrite(state, options, false),
       parentItem,
       templateId: template.id,
       note: state.activeResumeNote,
@@ -225,6 +227,7 @@ export async function executeSingleStep(
 
     if (managedBySlot && state.activeResumeNote) {
       state.activeResumeHtml = await updateTemplateSlotNote({
+        onSaved: () => recordSlotWrite(state, options, false),
         parentItem,
         templateId: template.id,
         note: state.activeResumeNote,
@@ -267,6 +270,7 @@ export async function executeSingleStep(
       if (isAbortError(error, options.abortSignal)) {
         try {
           state.activeResumeHtml = await updateTemplateSlotNote({
+            onSaved: () => recordSlotWrite(state, options, false),
             parentItem,
             templateId: template.id,
             note: state.activeResumeNote,
@@ -279,6 +283,7 @@ export async function executeSingleStep(
         const message = error instanceof Error ? error.message : String(error);
         try {
           state.activeResumeHtml = await updateTemplateSlotNote({
+            onSaved: () => recordSlotWrite(state, options, false),
             parentItem,
             templateId: template.id,
             note: state.activeResumeNote,
@@ -295,6 +300,7 @@ export async function executeSingleStep(
         } catch {
           try {
             state.activeResumeHtml = await updateTemplateSlotNote({
+              onSaved: () => recordSlotWrite(state, options, false),
               parentItem,
               templateId: template.id,
               note: state.activeResumeNote,

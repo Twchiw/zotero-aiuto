@@ -44,6 +44,7 @@ const CORE_STATUS_FILTERS: ReadonlyArray<TaskStatus | "all"> = [
 
 const OPTIONAL_STATUS_FILTERS: ReadonlyArray<TaskStatus> = [
   "priority" as TaskStatus,
+  "aborted" as TaskStatus,
   "blocked" as TaskStatus,
   "skipped" as TaskStatus,
 ];
@@ -54,6 +55,7 @@ const ALL_STATUS_FILTERS: ReadonlyArray<TaskStatus | "all"> = [
   "processing" as TaskStatus,
   "pending" as TaskStatus,
   "failed" as TaskStatus,
+  "aborted" as TaskStatus,
   "blocked" as TaskStatus,
   "skipped" as TaskStatus,
   "completed" as TaskStatus,
@@ -400,6 +402,7 @@ export class TaskQueueView extends BaseView {
       [TaskStatus.PROCESSING]: getString("task-queue-status-processing"),
       [TaskStatus.PENDING]: getString("task-queue-status-pending"),
       [TaskStatus.COMPLETED]: getString("task-queue-status-completed"),
+      [TaskStatus.ABORTED]: getString("progress-aborted"),
       [TaskStatus.FAILED]: getString("task-queue-status-failed"),
       [TaskStatus.PRIORITY]: getString("task-queue-status-priority"),
       [TaskStatus.BLOCKED]: getString("task-queue-status-blocked"),
@@ -710,6 +713,8 @@ export class TaskQueueView extends BaseView {
   private getTaskStageLabel(task: TaskItem): string {
     if (task.status === TaskStatus.COMPLETED)
       return getString("task-queue-status-completed");
+    if (task.status === TaskStatus.ABORTED)
+      return getString("progress-aborted");
     if (task.status === TaskStatus.SKIPPED)
       return getString("task-queue-status-skipped");
     if (task.status === TaskStatus.BLOCKED)
@@ -730,6 +735,8 @@ export class TaskQueueView extends BaseView {
       return getString("task-queue-status-processing");
     if (task.status === TaskStatus.COMPLETED)
       return getString("task-queue-status-completed");
+    if (task.status === TaskStatus.ABORTED)
+      return getString("progress-aborted");
     if (task.status === TaskStatus.SKIPPED)
       return getString("task-queue-status-skipped");
     if (task.status === TaskStatus.BLOCKED)
@@ -882,7 +889,13 @@ export class TaskQueueView extends BaseView {
     if (!this.moreActionsBtn) return;
     // 菜单显示的数量和后续确认共用同一份 ID 快照。
     const filtered = this.hasActiveFilters();
-    const visible = this.visibleFailedIds;
+    const visible = this.getFilteredSortedTasks()
+      .filter(
+        (task) =>
+          task.status === TaskStatus.FAILED ||
+          task.status === TaskStatus.ABORTED,
+      )
+      .map((task) => task.id);
     const failed = this.tasks
       .filter((task) => task.status === TaskStatus.FAILED)
       .map((task) => task.id);
@@ -969,7 +982,11 @@ export class TaskQueueView extends BaseView {
         await manager.clearCompleted(ids);
       } else {
         for (const id of ids) {
-          if (manager.getTask(id)?.status === TaskStatus.FAILED) {
+          const status = manager.getTask(id)?.status;
+          if (
+            status === TaskStatus.FAILED ||
+            (scope === "filtered" && status === TaskStatus.ABORTED)
+          ) {
             await manager.removeTask(id);
           }
         }

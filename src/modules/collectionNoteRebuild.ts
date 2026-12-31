@@ -150,6 +150,7 @@ export async function rebuildNote(
     mergedOutput: result.mergedOutput,
     response: result.lastResponse,
     abortSignal: options.abortSignal,
+    onActionResult: options.onActionResult,
     onActionCommitted: options.onActionCommitted,
   });
   const saved =

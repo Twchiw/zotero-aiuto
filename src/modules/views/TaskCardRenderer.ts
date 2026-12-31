@@ -14,6 +14,7 @@ export interface TaskCardRefs {
   progressStageEl: HTMLElement;
   progressPctEl: HTMLElement;
   progressBar: HTMLElement;
+  outputs: HTMLElement;
   detailsWrap: HTMLElement;
   outputLine: HTMLElement;
   skipLine: HTMLElement;
@@ -176,7 +177,9 @@ export class TaskCardRenderer {
     const detailLine = this.host.createElement("div", {
       className: "ai-task-card__detail-line ai-task-card__detail-line--muted",
     });
+    const outputs = this.host.createElement("details", {});
     detailsWrap.appendChild(outputLine);
+    detailsWrap.appendChild(outputs);
     detailsWrap.appendChild(skipLine);
     detailsWrap.appendChild(blockedLine);
     detailsWrap.appendChild(stageLine);
@@ -316,6 +319,7 @@ export class TaskCardRenderer {
       progressStageEl,
       progressPctEl,
       progressBar,
+      outputs,
       detailsWrap,
       outputLine,
       skipLine,
@@ -376,6 +380,7 @@ export class TaskCardRenderer {
       [TaskStatus.COMPLETED]: getString("task-queue-status-completed"),
       [TaskStatus.SKIPPED]: getString("task-queue-status-skipped"),
       [TaskStatus.BLOCKED]: getString("task-queue-status-blocked"),
+      [TaskStatus.ABORTED]: getString("progress-aborted"),
       [TaskStatus.FAILED]: getString("task-queue-status-failed"),
       [TaskStatus.PRIORITY]: getString("task-queue-status-priority"),
     };
@@ -486,6 +491,7 @@ export class TaskCardRenderer {
     const inlineDetail = shouldShowInlineStage ? task.stageDetail || "" : "";
 
     const detailsKey = [
+      JSON.stringify(task.outputs),
       outputSummary,
       skipReason,
       blockedDeps,
@@ -504,6 +510,47 @@ export class TaskCardRenderer {
       );
       refs.detailsWrap.hidden = !hasAnyDetail;
 
+      refs.outputs.hidden = !task.outputs?.length;
+      refs.outputs.textContent = "";
+      if (task.outputs?.length) {
+        const summary = this.host.createElement("summary", {});
+        summary.textContent = getString("task-output-details");
+        refs.outputs.appendChild(summary);
+        for (const row of task.outputs) {
+          const line = this.host.createElement("div", {
+            className: "ai-task-card__detail-line",
+          });
+          line.textContent = [
+            getString("task-output-" + row.outcome),
+            row.target,
+            row.reason,
+          ]
+            .filter(Boolean)
+            .join(" · ");
+          if (row.itemId || row.path) {
+            line.appendChild(
+              createButton({
+                doc: this.host.getDoc(),
+                label: getString(
+                  row.itemId
+                    ? "task-queue-action-locate"
+                    : "task-output-copy-path",
+                ),
+                variant: "subtle",
+                size: "sm",
+                onClick: (event) => {
+                  event.stopPropagation();
+                  if (row.itemId)
+                    void this.host.locateTaskItem(row.itemId, row.target);
+                  else if (row.path)
+                    void this.host.copyTextToClipboard(row.path);
+                },
+              }),
+            );
+          }
+          refs.outputs.appendChild(line);
+        }
+      }
       refs.outputLine.hidden = !outputSummary;
       if (outputSummary) {
         refs.outputLine.textContent = `${getString("task-queue-output-summary-label")}: ${outputSummary}`;

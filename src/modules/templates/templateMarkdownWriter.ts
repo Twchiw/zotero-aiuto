@@ -50,6 +50,7 @@ export interface ResolveMarkdownPathOptions {
 export interface WriteMarkdownResult {
   destination: "localFolder" | "attachment";
   mode: MarkdownWriteMode;
+  created: boolean;
   targetPath: string;
   fileName: string;
   attachmentId?: number;
@@ -577,11 +578,13 @@ async function writeLocalMarkdown(params: {
   const finish = async (
     path: string,
     content: string,
+    created = true,
   ): Promise<WriteMarkdownResult> => {
     await recordRevision(item, content, path, owner);
     return {
       destination: "localFolder",
       mode: action.writeMode,
+      created,
       targetPath: path,
       fileName: splitParentAndFileName(path).fileName,
     };
@@ -611,7 +614,7 @@ async function writeLocalMarkdown(params: {
         action.writeMode,
       );
       await publishMarkdown(path, content, false);
-      return finish(path, content);
+      return finish(path, content, false);
     });
     if (result) return result;
   }
@@ -720,6 +723,7 @@ async function writeAttachmentMarkdown(params: {
         return {
           destination: "attachment",
           mode: action.writeMode,
+          created: false,
           targetPath: existingPath,
           fileName: getAttachmentFileName(matched) || baseFileName,
           attachmentId: matched.id,
@@ -766,6 +770,7 @@ async function writeAttachmentMarkdown(params: {
     return {
       destination: "attachment",
       mode: action.writeMode,
+      created: true,
       targetPath: importedPath,
       fileName: finalFileName,
       attachmentId: imported?.id,

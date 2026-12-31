@@ -105,6 +105,7 @@ export interface WriteTagsResult {
   alreadyPresent: string[];
   /** 被拦截/忽略的候选标签（命中排除前缀，或 allowCreateNew=false 且库内不存在） */
   skipped: string[];
+  skippedReasons?: Record<string, "excluded-prefix" | "creation-disabled">;
   finalTags: string[];
   changed: boolean;
 }
@@ -321,6 +322,8 @@ export function planTagWrite(
   const created: string[] = [];
   const alreadyPresent: string[] = [];
   const skipped: string[] = [];
+  const skippedReasons: NonNullable<WriteTagsResult["skippedReasons"]> =
+    Object.create(null);
   const seenIncoming = new Set<string>();
 
   for (const raw of incomingTags) {
@@ -336,6 +339,7 @@ export function planTagWrite(
       excludePrefixes.some((prefix) => key.startsWith(prefix))
     ) {
       skipped.push(candidate);
+      skippedReasons[candidate] = "excluded-prefix";
       continue;
     }
 
@@ -350,6 +354,7 @@ export function planTagWrite(
 
     if (!allowCreateNew && !canonical) {
       skipped.push(candidate);
+      skippedReasons[candidate] = "creation-disabled";
       continue;
     }
 
@@ -392,6 +397,7 @@ export function planTagWrite(
       created,
       alreadyPresent,
       skipped,
+      skippedReasons,
       finalTags,
       changed,
     },

@@ -4,6 +4,7 @@ const STATUS_SORT_ORDER: Record<string, number> = {
   priority: 0,
   processing: 1,
   pending: 2,
+  aborted: 3,
   failed: 3,
   blocked: 4,
   skipped: 5,
@@ -58,6 +59,7 @@ export function countTaskStatuses(
     [TaskStatus.COMPLETED]: 0,
     [TaskStatus.SKIPPED]: 0,
     [TaskStatus.BLOCKED]: 0,
+    [TaskStatus.ABORTED]: 0,
     [TaskStatus.FAILED]: 0,
   };
 

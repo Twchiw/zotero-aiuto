@@ -1,5 +1,6 @@
 import { getString } from "../utils/locale";
 import { getPref, setPref } from "../utils/prefs";
+import { summarizeOutputs } from "./taskOutputs";
 import { TaskStatus, type TaskItem } from "./taskQueueTypes";
 import { type ClearedDependencies } from "./taskQueueDependencies";
 
@@ -67,6 +68,7 @@ export class TaskQueueStorage {
         // 进程可能在写入产物与提交完成状态之间退出。等待人工核对，避免再次追加。
         task.status = TaskStatus.FAILED;
         task.stage = "failed";
+        task.outputSummary = summarizeOutputs(task.outputs ?? [], true);
         task.error = getString("task-queue-storage-interrupted");
         task.errorDetails = [task.error, ...(task.committedActions || [])].join(
           "\n",

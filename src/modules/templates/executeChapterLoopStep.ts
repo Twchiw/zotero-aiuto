@@ -64,6 +64,7 @@ import {
   type StepExecutionContext,
   withDynamicHeader,
   runStepActions,
+  recordSlotWrite,
 } from "./templateStepExecution";
 
 function resolveChapterSlotId(
@@ -502,7 +503,7 @@ export async function executeChapterLoopStep(
               context: contextSnapshot,
             })
           : null);
-      state.activeResumeNote = await saveTemplateSkeletonNote({
+      const saved = await saveTemplateSkeletonNote({
         item: parentItem,
         templateId: template.id,
         title: noteTitle,
@@ -511,9 +512,12 @@ export async function executeChapterLoopStep(
         existingNote: overwriteTarget,
         protection: options,
       });
+      state.activeResumeNote = saved.note;
       state.activeResumeHtml = skeletonHtml;
+      await recordSlotWrite(state, options, saved.created);
     } else {
       state.activeResumeHtml = await updateTemplateSlotNote({
+        onSaved: () => recordSlotWrite(state, options, false),
         parentItem,
         templateId: template.id,
         note: state.activeResumeNote,
@@ -638,6 +642,7 @@ export async function executeChapterLoopStep(
         throwIfAborted(effectiveSignal);
         try {
           state.activeResumeHtml = await updateTemplateSlotNote({
+            onSaved: () => recordSlotWrite(state, options, false),
             parentItem,
             templateId: template.id,
             note: state.activeResumeNote,
@@ -699,6 +704,7 @@ export async function executeChapterLoopStep(
         throwIfAborted(effectiveSignal);
         try {
           state.activeResumeHtml = await updateTemplateSlotNote({
+            onSaved: () => recordSlotWrite(state, options, false),
             parentItem,
             templateId: template.id,
             note: state.activeResumeNote,
@@ -760,6 +766,7 @@ export async function executeChapterLoopStep(
             error instanceof Error ? error.message : String(error);
           try {
             state.activeResumeHtml = await updateTemplateSlotNote({
+              onSaved: () => recordSlotWrite(state, options, false),
               parentItem,
               templateId: template.id,
               note: state.activeResumeNote,
@@ -784,6 +791,7 @@ export async function executeChapterLoopStep(
         if (isAbortError(error, options.abortSignal) || slotWriteFailed) {
           try {
             state.activeResumeHtml = await updateTemplateSlotNote({
+              onSaved: () => recordSlotWrite(state, options, false),
               parentItem,
               templateId: template.id,
               note: state.activeResumeNote,
@@ -797,6 +805,7 @@ export async function executeChapterLoopStep(
             error instanceof Error ? error.message : String(error);
           try {
             state.activeResumeHtml = await updateTemplateSlotNote({
+              onSaved: () => recordSlotWrite(state, options, false),
               parentItem,
               templateId: template.id,
               note: state.activeResumeNote,
@@ -814,6 +823,7 @@ export async function executeChapterLoopStep(
             // 写入 error 槽位失败时降级重置 running 状态，避免残留运行中标记，同时保持原始模型错误。
             try {
               state.activeResumeHtml = await updateTemplateSlotNote({
+                onSaved: () => recordSlotWrite(state, options, false),
                 parentItem,
                 templateId: template.id,
                 note: state.activeResumeNote,
@@ -946,6 +956,7 @@ export async function executeChapterLoopStep(
         if (chapterManagedBySlot && state.activeResumeNote) {
           try {
             state.activeResumeHtml = await updateTemplateSlotNote({
+              onSaved: () => recordSlotWrite(state, options, false),
               parentItem,
               templateId: template.id,
               note: state.activeResumeNote,

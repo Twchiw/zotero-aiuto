@@ -12,6 +12,7 @@ const TaskStatus = Object.fromEntries(
     "processing",
     "pending",
     "failed",
+    "aborted",
     "blocked",
     "skipped",
     "completed",
@@ -164,6 +165,25 @@ test("卡片操作使用最新任务，并随状态更新操作按钮", () => {
     ["delete", "2"],
     ["locate", 7, "2"],
   ]);
+  renderer.updateTaskCard(
+    refs,
+    task("2", "aborted", {
+      outputSummary: "新增 1",
+      outputs: [
+        { outcome: "added", target: "笔记 42", itemId: 42 },
+        { outcome: "skipped", target: "字段", reason: "缺少值" },
+      ],
+    }),
+  );
+  assert.equal(refs.retryBtn.hidden, true);
+  assert.equal(refs.outputs.hidden, false);
+  const [, note, field] = refs.outputs.children;
+  assert.match(field.textContent, /缺少值/);
+  assert.equal(field.children.length, 0);
+  note.children[0].options.onClick(event);
+  assert.deepEqual(calls.at(-1), ["locate", 42, "笔记 42"]);
+  renderer.updateTaskCard(refs, task("2", "pending"));
+  assert.equal(refs.outputs.hidden, true);
 });
 
 test("视图切换状态筛选并重置全部筛选控件", () => {
@@ -384,3 +404,18 @@ for (const scope of ["filtered", "failed"]) {
       assert.equal(tasks.find((t) => t.id === "3").status, "failed");
   });
 }
+
+test("筛选已终止任务后只清空选中的终止记录", async () => {
+  const { view, calls, retry } = queueActions([
+    task("1", "aborted"),
+    task("2", "failed"),
+  ]);
+  view.filterTasks("aborted");
+  view.openQueueMoreMenu();
+  assert.equal(retry.disabled, true);
+  assert.equal(view.menu[0].disabled, false);
+  view.menu[0].onClick();
+  view.confirm(true);
+  await setImmediate();
+  assert.deepEqual(calls, ["1"]);
+});

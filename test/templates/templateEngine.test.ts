@@ -20,6 +20,7 @@ import {
   fillDeepReadSlot,
   findResumableTemplateNote,
   writeTemplateNote,
+  updateTemplateSlotNote,
 } from "../../src/modules/templates/templateNoteWriter";
 import {
   CHAPTER_PLAN_RESPONSE_FORMAT,
@@ -1138,6 +1139,27 @@ describe("templateEngine", function () {
       forceOverwrite: true,
     });
     expect(paper.getNotes()).to.have.lengthOf(2);
+  });
+
+  it("only reports a slot update after saving changed content", async function () {
+    const parent = env.createPaperItem({});
+    const note = await env.createNote(parent, "<h1>Test</h1>", []);
+    let saves = 0;
+    const params = {
+      parentItem: parent as unknown as Zotero.Item,
+      templateId: "tpl-note",
+      note: note as unknown as Zotero.Item,
+      onSaved: async () => {
+        saves++;
+      },
+    };
+    await updateTemplateSlotNote({ ...params, updater: (html) => html });
+    expect(saves).to.equal(0);
+    await updateTemplateSlotNote({
+      ...params,
+      updater: (html) => html + "<p>Changed</p>",
+    });
+    expect(saves).to.equal(1);
   });
 
   it("resumes unfinished chapter_loop zab:slot skeleton notes even when skipRules are enabled", async function () {
@@ -2464,14 +2486,20 @@ describe("templateEngine", function () {
     };
 
     // First run fails at q_limits; chapter and q_core stay persisted as done
+    const saved: number[] = [];
     let firstError: Error | null = null;
     try {
-      await executeTemplate(template, paper as unknown as Zotero.Item);
+      await executeTemplate(template, paper as unknown as Zotero.Item, {
+        onActionResult: (result) => {
+          if (result.slotCreated && result.noteId) saved.push(result.noteId);
+        },
+      });
     } catch (error) {
       firstError = error as Error;
     }
     expect(firstError?.message).to.include("Transient failure on q_limits");
     expect(env.createdNotes).to.have.lengthOf(1);
+    expect(saved).to.deep.equal([env.createdNotes[0].id]);
     const note = env.createdNotes[0];
     note.addTag(INCOMPLETE_NOTE_TAG);
     expect(note.html).to.include("zab:slot:chapter_reading_ch1:done");
@@ -2818,15 +2846,24 @@ describe("templateEngine", function () {
     };
 
     mockChatForOneChapter();
-    await executeTemplate(overwriteTemplate, paper as unknown as Zotero.Item);
+    const first = await executeTemplate(
+      overwriteTemplate,
+      paper as unknown as Zotero.Item,
+    );
+    expect(first.actionResults[0].slotCreated).to.equal(true);
     expect(paper.getNotes()).to.have.lengthOf(1);
     const firstNoteId = paper.getNotes()[0];
 
     // Force overwrite rerun must reuse the exact same note id
     mockChatForOneChapter();
-    await executeTemplate(overwriteTemplate, paper as unknown as Zotero.Item, {
-      forceOverwrite: true,
-    });
+    const second = await executeTemplate(
+      overwriteTemplate,
+      paper as unknown as Zotero.Item,
+      {
+        forceOverwrite: true,
+      },
+    );
+    expect(second.actionResults[0].slotCreated).to.equal(false);
     expect(paper.getNotes()).to.have.lengthOf(1);
     expect(paper.getNotes()[0]).to.equal(firstNoteId);
 
@@ -3047,6 +3084,7 @@ describe("templateEngine", function () {
       status: "completed",
       noteId: stepNote.id,
       detail: "slot-resume-updated",
+      slotCreated: true,
     });
   });
 

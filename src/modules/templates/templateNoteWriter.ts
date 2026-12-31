@@ -613,7 +613,7 @@ export async function saveTemplateSkeletonNote(params: {
   noteTags?: string[];
   existingNote?: Zotero.Item | null;
   protection?: ArtifactWriteOptions;
-}): Promise<Zotero.Item> {
+}): Promise<{ note: Zotero.Item; created: boolean }> {
   const parentItem =
     (await AiNoteService.resolveParentItem(params.item)) || params.item;
   const lockScope = `template:${params.templateId}`;
@@ -632,7 +632,7 @@ export async function saveTemplateSkeletonNote(params: {
       ensureNoteTags(target, allTags, params.templateId);
       await target.saveTx();
       await recordRevision(target, target.getNote());
-      return target;
+      return { note: target, created: false };
     }
 
     const note = new Zotero.Item("note");
@@ -644,7 +644,7 @@ export async function saveTemplateSkeletonNote(params: {
     }
     await note.saveTx();
     await recordRevision(note, note.getNote());
-    return note;
+    return { note, created: true };
   });
 }
 
@@ -656,6 +656,7 @@ export async function updateTemplateSlotNote(params: {
   templateId: string;
   note: Zotero.Item;
   updater: (currentHtml: string) => string;
+  onSaved?: () => Promise<void>;
 }): Promise<string> {
   const lockScope = `template:${params.templateId}`;
   return AiNoteService.withNoteWriteLock(
@@ -675,6 +676,7 @@ export async function updateTemplateSlotNote(params: {
           params.note.setNote(currentHtml);
           throw error;
         }
+        await params.onSaved?.();
       }
       await recordRevision(params.note, params.note.getNote());
       return nextHtml;

@@ -39,6 +39,26 @@ export interface StepExecutionState {
   activeResumeNote: Zotero.Item | null;
   activeResumeHtml: string;
   slotNoteFinalized: boolean;
+  slotCreated?: boolean;
+}
+
+// 槽位笔记在模型调用前就已落盘，每轮执行只记录首次写入。
+export async function recordSlotWrite(
+  state: StepExecutionState,
+  options: TemplateExecutionOptions,
+  created: boolean,
+) {
+  if (state.slotCreated !== undefined || !state.activeResumeNote) return;
+  state.slotCreated = created;
+  const result = {
+    type: "writeNote",
+    status: "completed",
+    noteId: state.activeResumeNote.id,
+    detail: "slot-resume-updated",
+    slotCreated: created,
+  } as const;
+  options.onActionResult?.(result);
+  await options.onActionCommitted?.(result);
 }
 
 export interface StepExecutionContext {
@@ -122,6 +142,7 @@ export async function runStepActions(
       response: stepResponse,
     });
     state.slotNoteFinalized = true;
+    await recordSlotWrite(state, options, false);
   }
 
   return executeActionList({
@@ -136,7 +157,9 @@ export async function runStepActions(
     abortSignal: options.abortSignal,
     actionHandlers: options.actionHandlers,
     automatic: options.automatic,
+    onActionResult: options.onActionResult,
     onActionCommitted: options.onActionCommitted,
+    slotCreated: state.slotCreated,
     skipWriteNoteAction: shouldFinalizeStepOwnedSlot ? slotResumeAction : null,
     existingNoteOverride: state.activeResumeNote,
     existingNoteOverrideTarget: slotResumeAction,

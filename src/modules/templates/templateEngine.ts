@@ -75,6 +75,7 @@ import {
 import {
   type StepExecutionContext,
   type StepExecutionState,
+  recordSlotWrite,
   type ResolvedPrefixPlan,
 } from "./templateStepExecution";
 import { executeSingleStep } from "./executeSingleStep";
@@ -1222,6 +1223,7 @@ export async function executeTemplate(
       response: state.lastResponse,
     });
     state.slotNoteFinalized = true;
+    await recordSlotWrite(state, options, false);
   }
 
   const finalActionResults = await executeActionList({
@@ -1235,7 +1237,9 @@ export async function executeTemplate(
     abortSignal: options.abortSignal,
     actionHandlers: options.actionHandlers,
     automatic: options.automatic,
+    onActionResult: options.onActionResult,
     onActionCommitted: options.onActionCommitted,
+    slotCreated: state.slotCreated,
     skipWriteNoteAction: shouldFinalizeFinalSlotNote ? slotResumeAction : null,
     existingNoteOverride: state.activeResumeNote,
     existingNoteOverrideTarget: slotResumeAction,
