@@ -1,10 +1,21 @@
 {
   "repository": "Twchiw/zotero-aiuto",
-  "updatedAt": "2026-12-31T09:57:51.189Z",
-  "totalDownloads": 34,
-  "releaseCount": 17,
-  "assetCount": 16,
+  "updatedAt": "2026-12-31T10:29:38.648Z",
+  "totalDownloads": 36,
+  "releaseCount": 18,
+  "assetCount": 17,
   "releases": [
+    {
+      "tag": "v26.1231.5",
+      "prerelease": false,
+      "assets": [
+        {
+          "id": 977404901,
+          "name": "zotero-aiuto.xpi",
+          "downloads": 0
+        }
+      ]
+    },
     {
       "tag": "v26.1231.4",
       "prerelease": false,
@@ -12,7 +23,7 @@
         {
           "id": 977256917,
           "name": "zotero-aiuto.xpi",
-          "downloads": 0
+          "downloads": 1
         }
       ]
     },
@@ -23,7 +34,7 @@
         {
           "id": 977240050,
           "name": "zotero-aiuto.xpi",
-          "downloads": 0
+          "downloads": 1
         }
       ]
     },
