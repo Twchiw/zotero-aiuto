@@ -340,6 +340,163 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     ).to.equal(true);
   });
 
+  it("blocks a chain immediately on removal and keeps other runs independent across restart", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    const chain = [
+      { templateId: "tpl-a" },
+      { templateId: "tpl-b", dependsOnTemplateIds: ["tpl-a"] },
+      { templateId: "tpl-c", dependsOnTemplateIds: ["tpl-b"] },
+    ];
+    const [a, b, c] = await manager.addTemplatePipeline(paper, chain, {
+      pipelineRunId: "removed",
+    });
+    const [otherA, otherB] = await manager.addTemplatePipeline(
+      paper,
+      chain.slice(0, 2),
+      { pipelineRunId: "other" },
+    );
+    const [thirdA, thirdB] = await manager.addTemplatePipeline(
+      addPaper(2),
+      chain.slice(0, 2),
+      { pipelineRunId: "removed" },
+    );
+    manager.getTask(otherA)!.status = TaskStatus.COMPLETED;
+    manager.getTask(thirdA)!.status = TaskStatus.COMPLETED;
+    await manager.clearCompleted([otherA, thirdA]);
+    await manager.removeTask(a);
+    expect(manager.getTask(b)?.status).to.equal(TaskStatus.BLOCKED);
+    expect(manager.getTask(b)?.error)
+      .to.contain("task-error-missing-dependencies")
+      .and.contain("tpl-a");
+    expect(manager.getTask(c)?.blockedByTemplateIds).to.deep.equal(["tpl-b"]);
+    manager.stop();
+
+    const restored = createQueue();
+    restored.runTemplate = async (tpl) => makeCompletedResult(tpl);
+    await restored.executeNextBatch();
+    expect(restored.getTask(otherB)?.status).to.equal(TaskStatus.COMPLETED);
+    expect(restored.getTask(thirdB)?.status).to.equal(TaskStatus.COMPLETED);
+    expect(restored.getTask(b)?.status).to.equal(TaskStatus.BLOCKED);
+    expect(restored.getTask(c)?.status).to.equal(TaskStatus.BLOCKED);
+    await restored.removeTask(b);
+    expect(restored.getTask(c)?.error)
+      .to.contain("task-error-missing-dependencies")
+      .and.contain("tpl-b");
+    await restored.removeTask(c);
+    expect(restored.getTask(c)).to.equal(undefined);
+    restored.stop();
+  });
+
+  it("keeps a cleared failure as a blocker after retrying the other failed prerequisite", async function () {
+    const manager = createQueue();
+    const [a, b, c] = await manager.addTemplatePipeline(addPaper(1), [
+      { templateId: "tpl-a" },
+      { templateId: "tpl-b" },
+      { templateId: "tpl-c", dependsOnTemplateIds: ["tpl-a", "tpl-b"] },
+    ]);
+    manager.getTask(a)!.status = TaskStatus.FAILED;
+    manager.getTask(b)!.status = TaskStatus.FAILED;
+    await manager.executeNextBatch();
+    expect(manager.getTask(c)?.blockedByTemplateIds).to.deep.equal([
+      "tpl-a",
+      "tpl-b",
+    ]);
+    await manager.removeTask(a);
+    expect(manager.getTask(c)?.error)
+      .to.contain("task-error-missing-dependencies")
+      .and.contain("tpl-a");
+    await manager.retryTask(b);
+    expect(manager.getTask(c)?.blockedByTemplateIds).to.deep.equal(["tpl-a"]);
+    manager.stop();
+    const restored = createQueue();
+    restored.runTemplate = async (tpl) => makeCompletedResult(tpl);
+    await restored.executeNextBatch();
+    expect(restored.getTask(b)?.status).to.equal(TaskStatus.COMPLETED);
+    expect(restored.getTask(c)?.status).to.equal(TaskStatus.BLOCKED);
+    restored.stop();
+  });
+
+  it("honors a cleared prefix when the attachment suffix is enqueued later", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    const options = { pipelineRunId: "delayed", source: "auto" as const };
+    const [a] = await manager.addTemplatePipeline(
+      paper,
+      [{ templateId: "tpl-a" }],
+      options,
+    );
+    manager.getTask(a)!.status = TaskStatus.COMPLETED;
+    await manager.clearCompleted();
+    manager.stop();
+    const resumed = createQueue();
+    const [b] = await resumed.addTemplatePipeline(
+      paper,
+      [{ templateId: "tpl-b", dependsOnTemplateIds: ["tpl-a"] }],
+      { ...options, mayAppend: false },
+    );
+    resumed.stop();
+    const restored = createQueue();
+    restored.runTemplate = async (tpl) => makeCompletedResult(tpl);
+    await restored.executeNextBatch();
+    expect(restored.getTask(b)?.status).to.equal(TaskStatus.COMPLETED);
+    await restored.clearCompleted();
+    expect(
+      JSON.parse(String(prefs.get(queuePref))).clearedDependencies,
+    ).to.deep.equal({});
+    restored.stop();
+  });
+
+  it("resumes a blocked chain in order when the missing prerequisite is added back", async function () {
+    const manager = createQueue();
+    const paper = addPaper(1);
+    const options = { pipelineRunId: "repair" };
+    const [a, b, c] = await manager.addTemplatePipeline(
+      paper,
+      [
+        { templateId: "tpl-a" },
+        { templateId: "tpl-b", dependsOnTemplateIds: ["tpl-a"] },
+        { templateId: "tpl-c", dependsOnTemplateIds: ["tpl-b"] },
+      ],
+      options,
+    );
+    await manager.removeTask(a);
+    await manager.addTemplatePipeline(
+      paper,
+      [
+        { templateId: "tpl-a" },
+        { templateId: "tpl-d", dependsOnTemplateIds: ["tpl-c"] },
+      ],
+      options,
+    );
+    expect(manager.getTask(b)?.status).to.equal(TaskStatus.PENDING);
+    expect(manager.getTask(c)?.status).to.equal(TaskStatus.PENDING);
+    const ran: string[] = [];
+    manager.runTemplate = async (tpl) => {
+      ran.push(tpl.id);
+      return makeCompletedResult(tpl);
+    };
+    for (let i = 0; i < 4; i++) await manager.executeNextBatch();
+    expect(ran).to.deep.equal(["tpl-a", "tpl-b", "tpl-c", "tpl-d"]);
+    manager.stop();
+  });
+
+  it("discards a cleared prefix when attachment waiting ends without a suffix", async function () {
+    const manager = createQueue();
+    const [id] = await manager.addTemplatePipeline(
+      addPaper(1),
+      [{ templateId: "tpl-a" }],
+      { pipelineRunId: "expired", source: "auto", mayAppend: true },
+    );
+    manager.getTask(id)!.status = TaskStatus.COMPLETED;
+    await manager.clearCompleted();
+    await manager.finishPipeline(1, "expired");
+    expect(
+      JSON.parse(String(prefs.get(queuePref))).clearedDependencies,
+    ).to.deep.equal({});
+    manager.stop();
+  });
+
   it("distinguishes Gecko timer frames and source lines from request errors", function () {
     const error = new Error("local processing failure");
     error.stack =

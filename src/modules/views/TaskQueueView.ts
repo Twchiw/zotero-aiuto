@@ -853,7 +853,11 @@ export class TaskQueueView extends BaseView {
       message: getString("task-queue-delete-confirm-message", {
         args: { title: task.title },
       }),
-      confirmLabel: getString("task-queue-action-delete-label"),
+      confirmLabel: getString(
+        task.status === TaskStatus.BLOCKED
+          ? "task-queue-action-cancel-blocked"
+          : "task-queue-action-delete-label",
+      ),
       danger: true,
       doc: this.getDoc(),
     });

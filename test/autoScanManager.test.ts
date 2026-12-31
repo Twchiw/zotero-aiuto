@@ -122,6 +122,7 @@ describe("AutoScanManager (Phase 4A)", function () {
     TaskQueueManager.getInstance = () =>
       ({
         getAllTasks: () => [],
+        finishPipeline: async () => {},
         addTemplatePipeline: async (
           item: Zotero.Item,
           entries: TemplatePipelineEntry[],

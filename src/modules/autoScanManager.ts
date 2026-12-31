@@ -278,7 +278,7 @@ export class AutoScanManager {
     this.graceExpiredItems.clear();
     for (const timer of this.prefixCleanupTimers.values()) clearTimeout(timer);
     this.prefixCleanupTimers.clear();
-    this.pendingParents.clear();
+    for (const itemId of this.pendingParents.keys()) this.finishWaiting(itemId);
     this.dispatchedPrefixRuns.clear();
 
     if (!this.running) {
@@ -446,8 +446,19 @@ export class AutoScanManager {
     }
   }
 
-  private clearItemState(itemId: number): void {
+  private finishWaiting(itemId: number): void {
+    const state = this.pendingParents.get(itemId);
+    if (!state) return;
     this.pendingParents.delete(itemId);
+    void TaskQueueManager.getInstance()
+      .finishPipeline(itemId, state.pipelineRunId)
+      .catch((error) =>
+        logAutoScan(`[AutoScan] 保存流水线状态失败: ${String(error)}`),
+      );
+  }
+
+  private clearItemState(itemId: number): void {
+    this.finishWaiting(itemId);
     this.clearRetryTimer(itemId);
     this.clearPdfGraceTimer(itemId);
     this.graceExpiredItems.delete(itemId);
@@ -612,6 +623,7 @@ export class AutoScanManager {
         await tqm.addTemplatePipeline(item, entries, {
           source: "auto",
           pipelineRunId: runId,
+          mayAppend: false,
         });
         logAutoScan(
           `[AutoScan] 无需等待附件的模板链已立即入队: ${item.getField("title")}`,
@@ -653,6 +665,7 @@ export class AutoScanManager {
         await tqm.addTemplatePipeline(item, entries, {
           source: "auto",
           pipelineRunId: runId,
+          mayAppend: false,
         });
         logAutoScan(
           `[AutoScan] 无需等待附件的模板链已立即入队: ${item.getField("title")}`,
@@ -674,6 +687,7 @@ export class AutoScanManager {
         await tqm.addTemplatePipeline(item, allEntries, {
           source: "auto",
           pipelineRunId: runId,
+          mayAppend: false,
         });
         logAutoScan(`[AutoScan] 自动模板链已入队: ${item.getField("title")}`);
       }
@@ -725,6 +739,7 @@ export class AutoScanManager {
         await tqm.addTemplatePipeline(item, prefixEntries, {
           source: "auto",
           pipelineRunId: runId,
+          mayAppend: true,
         });
         logAutoScan(
           `[AutoScan] 无附件前缀模板已立即入队: ${item.getField("title")}`,
@@ -826,7 +841,13 @@ export class AutoScanManager {
       await tqm.addTemplatePipeline(item, activeEntries, {
         source: "auto",
         pipelineRunId: state.pipelineRunId,
+        mayAppend: waiting.length > 0,
       });
+    } else if (waiting.length === 0) {
+      await TaskQueueManager.getInstance().finishPipeline(
+        item.id,
+        state.pipelineRunId,
+      );
     }
     if (waiting.length > 0 && this.pendingParents.get(item.id) === state) {
       this.scheduleAttachmentRetry(state, gen);
@@ -841,7 +862,7 @@ export class AutoScanManager {
     if (gen !== this.lifecycleGeneration) return;
 
     if (state.attempts >= MAX_RETRY_ATTEMPTS) {
-      this.pendingParents.delete(state.itemId);
+      this.finishWaiting(state.itemId);
       this.clearPrefixCleanupTimer(state.itemId);
       this.dispatchedPrefixRuns.delete(state.itemId);
       logAutoScan(

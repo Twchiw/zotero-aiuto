@@ -1,8 +1,11 @@
 import { getString } from "../utils/locale";
 import { getPref, setPref } from "../utils/prefs";
 import { TaskStatus, type TaskItem } from "./taskQueueTypes";
+import { type ClearedDependencies } from "./taskQueueDependencies";
 
 export class TaskQueueStorage {
+  // 与任务在同一快照中保存，避免清理完成记录后丢失依赖结果。
+  readonly cleared: ClearedDependencies = new Map();
   private pending: Promise<void> = Promise.resolve();
   private failure?: Error;
   private committed = new Map<string, string>();
@@ -71,6 +74,13 @@ export class TaskQueueStorage {
       }
       restored.set(task.id, task);
     }
+    this.cleared.clear();
+    // 附件到达前，已清理的前缀可能是本次流水线唯一的记录。
+    for (const [key, ids] of Object.entries(data.clearedDependencies ?? {})) {
+      if (Array.isArray(ids) && ids.every((id) => typeof id === "string")) {
+        this.cleared.set(key, new Set(ids));
+      }
+    }
     tasks.clear();
     for (const [id, task] of restored) tasks.set(id, task);
     this.committed = committed;
@@ -88,6 +98,9 @@ export class TaskQueueStorage {
       const serialized = JSON.stringify({
         savedAt: new Date().toISOString(),
         tasks: snapshot,
+        clearedDependencies: Object.fromEntries(
+          Array.from(this.cleared, ([key, ids]) => [key, [...ids]]),
+        ),
       });
       const rows = new Map(
         snapshot.map((task) => [task.id, JSON.stringify(task)]),

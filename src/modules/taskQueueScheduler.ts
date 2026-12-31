@@ -1,6 +1,9 @@
 import { getPref } from "../utils/prefs";
 import { TaskStatus, type TaskItem } from "./taskQueueTypes";
-import { isTaskPipelineEligible } from "./taskQueueDependencies";
+import {
+  isTaskPipelineEligible,
+  type ClearedDependencies,
+} from "./taskQueueDependencies";
 
 export function selectTaskBatch(
   tasksById: Map<string, TaskItem>,
@@ -8,6 +11,7 @@ export function selectTaskBatch(
   batchSize: number,
   lastCompletedStandaloneMeta: { templateId: string } | null | undefined,
   isStandalonePureMetadataTask: (task: TaskItem) => boolean,
+  cleared?: ClearedDependencies,
 ): {
   tasksToExecute: TaskItem[];
   pendingCount: number;
@@ -34,7 +38,7 @@ export function selectTaskBatch(
       (task) =>
         (task.status === TaskStatus.PRIORITY ||
           task.status === TaskStatus.PENDING) &&
-        isTaskPipelineEligible(task, tasks),
+        isTaskPipelineEligible(task, tasks, cleared),
     )
     .sort((a, b) => {
       if (

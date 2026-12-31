@@ -601,6 +601,14 @@ export class TaskCardRenderer {
       );
     }
 
+    this.setButtonLabel(
+      refs.deleteBtn,
+      getString(
+        task.status === TaskStatus.BLOCKED
+          ? "task-queue-action-cancel-blocked"
+          : "task-queue-action-delete-label",
+      ),
+    );
     refs.retryBtn.hidden = task.status !== TaskStatus.FAILED;
 
     refs.prioritizeBtn.hidden = task.status !== TaskStatus.PENDING;

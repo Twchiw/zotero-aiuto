@@ -26,8 +26,8 @@ import {
 } from "./taskQueueRetry";
 import {
   isTaskPipelineEligible,
+  pipelineKey,
   propagatePipelineBlocking,
-  unblockPipelineDependents,
 } from "./taskQueueDependencies";
 import { LLMIncompleteError } from "./llmproviders/shared/completion";
 /**
@@ -395,7 +395,11 @@ export class TaskQueueManager {
         return false;
       }
     }
-    return isTaskPipelineEligible(task, this.tasks.values());
+    return isTaskPipelineEligible(
+      task,
+      this.tasks.values(),
+      this.storage.cleared,
+    );
   }
 
   private cleanupPipelineContext(itemId: number, pipelineRunId?: string): void {
@@ -665,10 +669,14 @@ export class TaskQueueManager {
       : result.templateName;
   }
 
-  private notifyBlockedTasks(
-    newlyBlocked: TaskItem[],
-    refreshed: TaskItem[],
-  ): void {
+  private notifyDependencyChanges({
+    newlyBlocked,
+    refreshed,
+    unblocked,
+  }: ReturnType<typeof propagatePipelineBlocking>): void {
+    for (const task of unblocked) {
+      this.notifyProgress(task.id, 0, task.workflowStage || "");
+    }
     for (const task of [...newlyBlocked, ...refreshed]) {
       this.notifyProgress(
         task.id,
@@ -839,14 +847,11 @@ export class TaskQueueManager {
     const maxRetries = parseMaxRetries(getPref("maxRetries"));
     const title = String(item.getField("title") || "");
 
-    const existingOrders = Array.from(this.tasks.values())
-      .filter(
-        (task) =>
-          task.pipelineRunId === pipelineRunId && task.itemId === item.id,
-      )
-      .map((task) => task.pipelineOrder ?? 0);
-    const startOrder =
-      existingOrders.length > 0 ? Math.max(...existingOrders) + 1 : 0;
+    const siblings = Array.from(this.tasks.values()).filter(
+      (task) => task.pipelineRunId === pipelineRunId && task.itemId === item.id,
+    );
+    const mayAppend = options?.mayAppend ?? Boolean(options?.pipelineRunId);
+    siblings.sort((a, b) => (a.pipelineOrder ?? 0) - (b.pipelineOrder ?? 0));
 
     const taskIds: string[] = [];
     for (let i = 0; i < resolved.length; i++) {
@@ -866,7 +871,7 @@ export class TaskQueueManager {
         templateName: template.name,
         forceOverwrite,
         pipelineRunId,
-        pipelineOrder: startOrder + i,
+        pipelineOrder: i,
         ...(dependsOnTemplateIds && dependsOnTemplateIds.length > 0
           ? { dependsOnTemplateIds }
           : {}),
@@ -878,14 +883,34 @@ export class TaskQueueManager {
           source,
         },
       };
+      // 单独插入每个前置，避免把同批新增的末尾任务也提到其依赖之前。
+      const previous = siblings.findIndex((sibling) => sibling.id === taskId);
+      if (previous >= 0) siblings.splice(previous, 1);
+      const dependent = siblings.findIndex((sibling) =>
+        sibling.dependsOnTemplateIds?.includes(template.id),
+      );
+      siblings.splice(dependent < 0 ? siblings.length : dependent, 0, task);
+      this.storage.cleared.get(pipelineKey(task))?.delete(template.id);
       this.tasks.set(taskId, task);
       taskIds.push(taskId);
     }
 
+    siblings.forEach((task, order) => {
+      task.pipelineOrder = order;
+      task.pipelineMayAppend = mayAppend || undefined;
+    });
+    const run = new Set([pipelineKey(siblings[0])]);
+    if (!mayAppend) this.pruneClearedDependencies(run);
+    const changes = propagatePipelineBlocking(
+      this.tasks.values(),
+      this.storage.cleared,
+      run,
+    );
     await this.saveToStorage();
+    this.notifyDependencyChanges(changes);
     for (const taskId of taskIds) {
       const enqueuedTask = this.tasks.get(taskId);
-      if (enqueuedTask) {
+      if (enqueuedTask && enqueuedTask.status !== TaskStatus.BLOCKED) {
         this.notifyProgress(taskId, 0, enqueuedTask.workflowStage || "");
       }
     }
@@ -966,10 +991,56 @@ export class TaskQueueManager {
     );
   }
 
+  /** 自动扫描取消等待时，释放未被现有任务引用的前缀记录。 */
+  public async finishPipeline(
+    itemId: number,
+    pipelineRunId: string,
+  ): Promise<void> {
+    const key = pipelineKey({ itemId, pipelineRunId });
+    let changed = this.storage.cleared.has(key);
+    for (const task of this.tasks.values()) {
+      if (
+        task.pipelineRunId === pipelineRunId &&
+        task.itemId === itemId &&
+        task.pipelineMayAppend
+      ) {
+        task.pipelineMayAppend = undefined;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    this.pruneClearedDependencies(new Set([key]));
+    await this.saveToStorage();
+  }
+
+  private pruneClearedDependencies(runs: Set<string>): void {
+    if (!runs.size || !this.storage.cleared.size) return;
+    const needed = new Map<string, Set<string>>();
+    for (const task of this.tasks.values()) {
+      if (!task.pipelineRunId || !task.dependsOnTemplateIds) continue;
+      const key = pipelineKey(task);
+      if (!runs.has(key)) continue;
+      const ids = needed.get(key) ?? new Set<string>();
+      for (const id of task.dependsOnTemplateIds) ids.add(id);
+      needed.set(key, ids);
+    }
+    for (const key of runs) {
+      const cleared = this.storage.cleared.get(key);
+      if (!cleared) continue;
+      for (const id of cleared) {
+        if (!needed.get(key)?.has(id)) cleared.delete(id);
+      }
+      if (!cleared.size) this.storage.cleared.delete(key);
+    }
+  }
+
   private async removeMatchingTasks(
     matches: (task: TaskItem) => boolean,
   ): Promise<number> {
     const removedIds: string[] = [];
+    const affectedRuns = new Set<string>();
+    const closedRuns = new Set<string>();
+
     for (const [taskId, task] of Array.from(this.tasks.entries())) {
       if (!matches(task)) continue;
 
@@ -978,6 +1049,19 @@ export class TaskQueueManager {
         controller?.abort(getString("provider-error-aborted"));
       }
 
+      if (task.pipelineRunId && task.templateId) {
+        const key = pipelineKey(task);
+        affectedRuns.add(key);
+        if (!task.pipelineMayAppend) closedRuns.add(key);
+        if (
+          task.status === TaskStatus.COMPLETED ||
+          task.status === TaskStatus.SKIPPED
+        ) {
+          const satisfied = this.storage.cleared.get(key) ?? new Set<string>();
+          satisfied.add(task.templateId);
+          this.storage.cleared.set(key, satisfied);
+        }
+      }
       this.tasks.delete(taskId);
       this.taskAbortControllers.delete(taskId);
       this.abortingTasks.delete(taskId);
@@ -985,8 +1069,17 @@ export class TaskQueueManager {
     }
 
     if (removedIds.length > 0) {
+      this.pruneClearedDependencies(closedRuns);
       this.cleanupOrphanedPipelineContexts();
+      const changes = affectedRuns.size
+        ? propagatePipelineBlocking(
+            this.tasks.values(),
+            this.storage.cleared,
+            affectedRuns,
+          )
+        : undefined;
       await this.saveToStorage();
+      if (changes) this.notifyDependencyChanges(changes);
       for (const id of removedIds) this.notifyRemoved(id);
       logTaskQueue(`清空指定队列任务: ${removedIds.length} 个`);
 
@@ -1009,45 +1102,17 @@ export class TaskQueueManager {
    * @param taskId 任务ID
    */
   public async removeTask(taskId: string): Promise<void> {
-    const task = this.tasks.get(taskId);
-    if (!task) {
-      return;
-    }
-
-    if (task.status === TaskStatus.PROCESSING) {
-      this.abortingTasks.add(taskId);
-      const controller = this.taskAbortControllers.get(taskId);
-      controller?.abort(getString("provider-error-aborted"));
-    }
-
-    this.tasks.delete(taskId);
-    this.taskAbortControllers.delete(taskId);
-    this.cleanupPipelineContext(task.itemId, task.pipelineRunId);
-    await this.saveToStorage();
-
-    this.notifyRemoved(taskId);
-
-    logTaskQueue(`删除任务: ${taskId}`);
+    await this.removeMatchingTasks((task) => task.id === taskId);
   }
 
-  /**
-   * 清空已完成的任务
-   */
+  /** 清空已完成的任务 */
   public async clearCompleted(ids?: string[]): Promise<void> {
     const selected = ids && new Set(ids);
-    const completedTasks = Array.from(this.tasks.values()).filter(
+    await this.removeMatchingTasks(
       (task) =>
         task.status === TaskStatus.COMPLETED &&
         (!selected || selected.has(task.id)),
     );
-
-    for (const task of completedTasks) {
-      this.tasks.delete(task.id);
-    }
-
-    await this.saveToStorage();
-    logTaskQueue(`清空已完成任务: ${completedTasks.length} 个`);
-    for (const task of completedTasks) this.notifyRemoved(task.id);
   }
 
   /**
@@ -1074,6 +1139,7 @@ export class TaskQueueManager {
 
     // 清空队列
     this.tasks.clear();
+    this.storage.cleared.clear();
     this.pipelineContexts.clear();
     this.pipelineGroupContexts.clear();
     this.lastCompletedStandaloneMeta = null;
@@ -1145,20 +1211,17 @@ export class TaskQueueManager {
       : undefined;
     this.abortingTasks.delete(taskId);
 
-    const { unblocked, refreshed } = task.pipelineRunId
-      ? unblockPipelineDependents(
+    const changes = task.pipelineRunId
+      ? propagatePipelineBlocking(
           this.tasks.values(),
-          task.pipelineRunId,
-          task.itemId,
+          this.storage.cleared,
+          new Set([pipelineKey(task)]),
         )
-      : { unblocked: [], refreshed: [] };
-
+      : undefined;
     await this.saveToStorage();
     this.notifyProgress(taskId, 0, task.workflowStage || "");
-    this.notifyBlockedTasks([], refreshed);
-    for (const dependent of unblocked) {
-      this.notifyProgress(dependent.id, 0, dependent.workflowStage || "");
-    }
+    if (changes) this.notifyDependencyChanges(changes);
+    const unblocked = changes?.unblocked ?? [];
     logTaskQueue(
       `重试任务: ${taskId}${unblocked.length > 0 ? `（已恢复 ${unblocked.length} 个下游阻断任务）` : ""}`,
     );
@@ -1392,12 +1455,17 @@ export class TaskQueueManager {
 
     try {
       // 先推进已失败/被阻断前置依赖的阻断传播
-      const { newlyBlocked, refreshed } = propagatePipelineBlocking(
+      const changes = propagatePipelineBlocking(
         this.tasks.values(),
+        this.storage.cleared,
       );
-      if (newlyBlocked.length || refreshed.length) {
+      if (
+        changes.newlyBlocked.length ||
+        changes.refreshed.length ||
+        changes.unblocked.length
+      ) {
         await this.saveToStorage();
-        this.notifyBlockedTasks(newlyBlocked, refreshed);
+        this.notifyDependencyChanges(changes);
       }
 
       const {
@@ -1410,6 +1478,7 @@ export class TaskQueueManager {
         this.batchSize,
         this.lastCompletedStandaloneMeta,
         (task) => this.isStandalonePureMetadataTask(task),
+        this.storage.cleared,
       );
       for (const id of selectedPipelineIds) progressedPipelineIds.add(id);
       if (pendingCount === 0) {
@@ -1518,7 +1587,7 @@ export class TaskQueueManager {
               (task.pipelineRunId &&
                 progressedPipelineIds?.has(task.pipelineRunId))))) &&
         !this.isItemProcessing(task.itemId) &&
-        isTaskPipelineEligible(task, this.tasks.values()),
+        isTaskPipelineEligible(task, this.tasks.values(), this.storage.cleared),
     );
     if (!runnable) return;
     this.pipelineAdvanceTimerId = globalThis.setTimeout(() => {
@@ -1547,14 +1616,18 @@ export class TaskQueueManager {
 
     // 执行前检查串联前置依赖是否已失败/阻断
     if (task.pipelineRunId) {
-      const { newlyBlocked, refreshed } = propagatePipelineBlocking(
+      const changes = propagatePipelineBlocking(
         this.tasks.values(),
-        task.pipelineRunId,
-        task.itemId,
+        this.storage.cleared,
+        new Set([pipelineKey(task)]),
       );
-      if (newlyBlocked.length || refreshed.length) {
+      if (
+        changes.newlyBlocked.length ||
+        changes.refreshed.length ||
+        changes.unblocked.length
+      ) {
         await this.saveToStorage();
-        this.notifyBlockedTasks(newlyBlocked, refreshed);
+        this.notifyDependencyChanges(changes);
       }
       if ((task.status as TaskStatus) === TaskStatus.BLOCKED) {
         return true;
@@ -1570,7 +1643,7 @@ export class TaskQueueManager {
         task.status !== TaskStatus.PRIORITY) ||
       this.processingTasks.size >= this.batchSize ||
       this.isItemProcessing(task.itemId) ||
-      !isTaskPipelineEligible(task, this.tasks.values())
+      !isTaskPipelineEligible(task, this.tasks.values(), this.storage.cleared)
     )
       return false;
     this.processingTasks.set(taskId, task.itemId);
@@ -1935,12 +2008,12 @@ export class TaskQueueManager {
         (task as TaskItem).status === TaskStatus.FAILED &&
         task.pipelineRunId
       ) {
-        const { newlyBlocked, refreshed } = propagatePipelineBlocking(
+        const changes = propagatePipelineBlocking(
           this.tasks.values(),
-          task.pipelineRunId,
-          task.itemId,
+          this.storage.cleared,
+          new Set([pipelineKey(task)]),
         );
-        this.notifyBlockedTasks(newlyBlocked, refreshed);
+        this.notifyDependencyChanges(changes);
       }
 
       return isNoPdfError; // 无 PDF 错误时返回 true，表示快速失败

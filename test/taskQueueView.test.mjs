@@ -135,7 +135,17 @@ test("卡片操作使用最新任务，并随状态更新操作按钮", () => {
   assert.equal(refs.retryBtn.hidden, false);
   assert.equal(refs.abortBtn.hidden, true);
   assert.equal(refs.prioritizeBtn.hidden, true);
+  renderer.updateTaskCard(
+    refs,
+    task("1", "blocked", {
+      blockedByTemplateIds: ["tpl-a"],
+      error: "缺少前置任务 tpl-a",
+    }),
+  );
+  assert.equal(refs.deleteBtn.textContent, "task-queue-action-cancel-blocked");
+  assert.equal(refs.errorTextEl.textContent, "缺少前置任务 tpl-a");
   renderer.updateTaskCard(refs, task("1", "pending"));
+  assert.equal(refs.deleteBtn.textContent, "task-queue-action-delete-label");
   assert.equal(refs.prioritizeBtn.hidden, false);
   assert.equal(refs.retryBtn.hidden, true);
   const next = task("2", "processing", { itemId: 7 });

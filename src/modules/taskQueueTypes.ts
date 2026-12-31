@@ -38,6 +38,8 @@ export interface AddTemplatePipelineOptions {
   forceOverwrite?: boolean;
   source?: TaskSource;
   pipelineRunId?: string;
+  /** 后续批次是否仍可能加入本次流水线 */
+  mayAppend?: boolean;
 }
 
 export interface AddAutoTemplatePipelineOptions {
@@ -122,6 +124,8 @@ export interface TaskItem {
   pipelineRunId?: string;
   /** 在同一 pipelineRunId 内的执行顺序（升序） */
   pipelineOrder?: number;
+  /** 等待后续批次时保留已清理的依赖结果 */
+  pipelineMayAppend?: boolean;
   /** 严格前置依赖模板 ID 列表 */
   dependsOnTemplateIds?: string[];
   /** 命中跳过规则的原因 */
