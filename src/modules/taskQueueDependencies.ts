@@ -32,11 +32,26 @@ export function isTaskPipelineEligible(
   return true;
 }
 
+// 先收集全部直接和间接阻断，再更新详情，避免依赖顺序影响结果。
+function expandBlockedIds(tasks: TaskItem[], blockedIds: Set<string>): void {
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const task of tasks) {
+      if (!task.templateId || blockedIds.has(task.templateId)) continue;
+      if (task.dependsOnTemplateIds?.some((id) => blockedIds.has(id))) {
+        blockedIds.add(task.templateId);
+        changed = true;
+      }
+    }
+  }
+}
+
 export function propagatePipelineBlocking(
   tasks: Iterable<TaskItem>,
   pipelineRunId?: string,
   itemId?: number,
-): TaskItem[] {
+): { newlyBlocked: TaskItem[]; refreshed: TaskItem[] } {
   const targetTasks = Array.from(tasks)
     .filter(
       (t) =>
@@ -45,8 +60,6 @@ export function propagatePipelineBlocking(
         (itemId === undefined || t.itemId === itemId),
     )
     .sort((a, b) => (a.pipelineOrder ?? 0) - (b.pipelineOrder ?? 0));
-
-  if (targetTasks.length === 0) return [];
 
   const byRun = new Map<string, TaskItem[]>();
   for (const task of targetTasks) {
@@ -57,6 +70,7 @@ export function propagatePipelineBlocking(
   }
 
   const newlyBlocked: TaskItem[] = [];
+  const refreshed: TaskItem[] = [];
   for (const pipelineTasks of byRun.values()) {
     const failedOrBlockedIds = new Set<string>();
     for (const task of pipelineTasks) {
@@ -71,40 +85,49 @@ export function propagatePipelineBlocking(
 
     if (failedOrBlockedIds.size === 0) continue;
 
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const task of pipelineTasks) {
-        if (
-          task.status !== TaskStatus.PENDING &&
-          task.status !== TaskStatus.PRIORITY
-        ) {
-          continue;
-        }
-        const deps = task.dependsOnTemplateIds || [];
-        const hit = deps.filter((depId) => failedOrBlockedIds.has(depId));
-        if (hit.length > 0) {
-          const now = new Date();
-          task.status = TaskStatus.BLOCKED;
-          updateBlockers(task, hit, now);
-          task.completedAt = now;
-          if (task.templateId) {
-            failedOrBlockedIds.add(task.templateId);
-          }
-          newlyBlocked.push(task);
-          changed = true;
-        }
+    const candidates = pipelineTasks.filter(
+      (task) =>
+        task.status === TaskStatus.PENDING ||
+        task.status === TaskStatus.PRIORITY ||
+        task.status === TaskStatus.BLOCKED,
+    );
+    expandBlockedIds(candidates, failedOrBlockedIds);
+    const now = new Date();
+    for (const task of candidates) {
+      const blockers = (task.dependsOnTemplateIds || []).filter((id) =>
+        failedOrBlockedIds.has(id),
+      );
+      if (blockers.length === 0) continue;
+      if (task.status === TaskStatus.BLOCKED) {
+        if (updateBlockers(task, blockers, now)) refreshed.push(task);
+      } else {
+        task.status = TaskStatus.BLOCKED;
+        task.completedAt = now;
+        updateBlockers(task, blockers, now);
+        newlyBlocked.push(task);
       }
     }
   }
 
-  return newlyBlocked;
+  return { newlyBlocked, refreshed };
 }
 
-function updateBlockers(task: TaskItem, blockers: string[], now: Date): void {
+function updateBlockers(
+  task: TaskItem,
+  blockers: string[],
+  now: Date,
+): boolean {
   const message = getString("task-error-blocked-by-dependencies", {
     args: { deps: blockers.join(", ") },
   });
+  if (
+    task.blockedByTemplateIds?.length === blockers.length &&
+    blockers.every((id, index) => task.blockedByTemplateIds?.[index] === id) &&
+    task.error === message &&
+    task.stageDetail === message
+  ) {
+    return false;
+  }
   task.blockedByTemplateIds = blockers;
   task.error = message;
   task.workflowStage = getString("task-queue-status-blocked");
@@ -112,6 +135,7 @@ function updateBlockers(task: TaskItem, blockers: string[], now: Date): void {
   task.stageLabel = task.workflowStage;
   task.stageDetail = message;
   task.stageUpdatedAt = now;
+  return true;
 }
 
 /**
@@ -121,7 +145,7 @@ export function unblockPipelineDependents(
   tasks: Iterable<TaskItem>,
   pipelineRunId: string,
   itemId: number,
-): TaskItem[] {
+): { unblocked: TaskItem[]; refreshed: TaskItem[] } {
   const pipelineTasks = Array.from(tasks)
     .filter((t) => t.pipelineRunId === pipelineRunId && t.itemId === itemId)
     .sort((a, b) => (a.pipelineOrder ?? 0) - (b.pipelineOrder ?? 0));
@@ -129,7 +153,7 @@ export function unblockPipelineDependents(
   const blockedTasks = pipelineTasks.filter(
     (t) => t.status === TaskStatus.BLOCKED,
   );
-  if (blockedTasks.length === 0) return [];
+  if (blockedTasks.length === 0) return { unblocked: [], refreshed: [] };
 
   // 从当前仍处于 FAILED 状态的任务出发，计算仍被真正阻断的集合
   const stillBlockedIds = new Set<string>();
@@ -139,20 +163,10 @@ export function unblockPipelineDependents(
     }
   }
 
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const t of blockedTasks) {
-      if (!t.templateId || stillBlockedIds.has(t.templateId)) continue;
-      const deps = t.dependsOnTemplateIds || [];
-      if (deps.some((depId) => stillBlockedIds.has(depId))) {
-        stillBlockedIds.add(t.templateId);
-        changed = true;
-      }
-    }
-  }
+  expandBlockedIds(blockedTasks, stillBlockedIds);
 
   const unblocked: TaskItem[] = [];
+  const refreshed: TaskItem[] = [];
   const now = new Date();
   for (const t of blockedTasks) {
     const deps = t.dependsOnTemplateIds || [];
@@ -160,7 +174,7 @@ export function unblockPipelineDependents(
       stillBlockedIds.has(depId),
     );
     if (remainingBlockers.length > 0) {
-      updateBlockers(t, remainingBlockers, now);
+      if (updateBlockers(t, remainingBlockers, now)) refreshed.push(t);
       continue;
     }
     t.status = TaskStatus.PENDING;
@@ -180,5 +194,5 @@ export function unblockPipelineDependents(
     unblocked.push(t);
   }
 
-  return unblocked;
+  return { unblocked, refreshed };
 }

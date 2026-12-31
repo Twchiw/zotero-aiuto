@@ -665,8 +665,11 @@ export class TaskQueueManager {
       : result.templateName;
   }
 
-  private notifyBlockedTasks(blockedTasks: TaskItem[]): void {
-    for (const task of blockedTasks) {
+  private notifyBlockedTasks(
+    newlyBlocked: TaskItem[],
+    refreshed: TaskItem[],
+  ): void {
+    for (const task of [...newlyBlocked, ...refreshed]) {
       this.notifyProgress(
         task.id,
         task.progress,
@@ -678,6 +681,8 @@ export class TaskQueueManager {
           updatedAt: task.stageUpdatedAt?.toISOString(),
         },
       );
+    }
+    for (const task of newlyBlocked) {
       this.notifyComplete(task.id, false, task.error);
     }
   }
@@ -1130,21 +1135,22 @@ export class TaskQueueManager {
       : undefined;
     this.abortingTasks.delete(taskId);
 
-    const unblockedTasks = task.pipelineRunId
+    const { unblocked, refreshed } = task.pipelineRunId
       ? unblockPipelineDependents(
           this.tasks.values(),
           task.pipelineRunId,
           task.itemId,
         )
-      : [];
+      : { unblocked: [], refreshed: [] };
 
     await this.saveToStorage();
     this.notifyProgress(taskId, 0, task.workflowStage || "");
-    for (const unblocked of unblockedTasks) {
-      this.notifyProgress(unblocked.id, 0, unblocked.workflowStage || "");
+    this.notifyBlockedTasks([], refreshed);
+    for (const dependent of unblocked) {
+      this.notifyProgress(dependent.id, 0, dependent.workflowStage || "");
     }
     logTaskQueue(
-      `重试任务: ${taskId}${unblockedTasks.length > 0 ? `（已恢复 ${unblockedTasks.length} 个下游阻断任务）` : ""}`,
+      `重试任务: ${taskId}${unblocked.length > 0 ? `（已恢复 ${unblocked.length} 个下游阻断任务）` : ""}`,
     );
 
     // 确保执行器正在运行
@@ -1376,10 +1382,12 @@ export class TaskQueueManager {
 
     try {
       // 先推进已失败/被阻断前置依赖的阻断传播
-      const preBlocked = propagatePipelineBlocking(this.tasks.values());
-      if (preBlocked.length > 0) {
+      const { newlyBlocked, refreshed } = propagatePipelineBlocking(
+        this.tasks.values(),
+      );
+      if (newlyBlocked.length || refreshed.length) {
         await this.saveToStorage();
-        this.notifyBlockedTasks(preBlocked);
+        this.notifyBlockedTasks(newlyBlocked, refreshed);
       }
 
       const {
@@ -1529,14 +1537,14 @@ export class TaskQueueManager {
 
     // 执行前检查串联前置依赖是否已失败/阻断
     if (task.pipelineRunId) {
-      const blockedList = propagatePipelineBlocking(
+      const { newlyBlocked, refreshed } = propagatePipelineBlocking(
         this.tasks.values(),
         task.pipelineRunId,
         task.itemId,
       );
-      if (blockedList.length > 0) {
+      if (newlyBlocked.length || refreshed.length) {
         await this.saveToStorage();
-        this.notifyBlockedTasks(blockedList);
+        this.notifyBlockedTasks(newlyBlocked, refreshed);
       }
       if ((task.status as TaskStatus) === TaskStatus.BLOCKED) {
         return true;
@@ -1917,14 +1925,12 @@ export class TaskQueueManager {
         (task as TaskItem).status === TaskStatus.FAILED &&
         task.pipelineRunId
       ) {
-        const newlyBlocked = propagatePipelineBlocking(
+        const { newlyBlocked, refreshed } = propagatePipelineBlocking(
           this.tasks.values(),
           task.pipelineRunId,
           task.itemId,
         );
-        if (newlyBlocked.length > 0) {
-          this.notifyBlockedTasks(newlyBlocked);
-        }
+        this.notifyBlockedTasks(newlyBlocked, refreshed);
       }
 
       return isNoPdfError; // 无 PDF 错误时返回 true，表示快速失败
