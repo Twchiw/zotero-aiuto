@@ -267,8 +267,7 @@ describe("TaskQueue settings reload and startup resume (#467)", function () {
       tasks.set("template-10000", task(10000, TaskStatus.PENDING));
       await store.save(tasks).then(
         () => expect.fail(),
-        (error) =>
-          expect(error.message).to.contain("task-queue-storage-failed"),
+        (error) => expect(error).to.equal(store.error),
       );
       expect(store.error).to.exist;
       const restored = await restart();

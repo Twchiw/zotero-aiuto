@@ -503,7 +503,7 @@ describe("templateEngine", function () {
       });
     await write().then(
       () => expect.fail(),
-      (error) => expect(error.message).to.equal("artifact-conflict"),
+      (error) => expect(error.message).to.equal(getString("artifact-conflict")),
     );
     expect(hand.html).to.include("HAND_NOTES");
     expect(hand.tags).to.deep.equal([]);
@@ -517,7 +517,7 @@ describe("templateEngine", function () {
     owned.note.setNote("<h1>Report</h1><p>edited</p>");
     await write().then(
       () => expect.fail(),
-      (error) => expect(error.message).to.equal("artifact-conflict"),
+      (error) => expect(error.message).to.equal(getString("artifact-conflict")),
     );
     expect(owned.note.getNote()).to.include("edited");
   });

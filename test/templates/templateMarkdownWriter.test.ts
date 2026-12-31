@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import { TemplateStore } from "../../src/modules/templates/templateStore";
 import { createBlankProcessingTemplate } from "../../src/modules/templates/builtinTemplates";
+import { getString } from "../../src/utils/locale";
 import { setPref } from "../../src/utils/prefs";
 import {
   buildMarkdownTargetPath,
@@ -753,17 +754,20 @@ describe("templateMarkdownWriter", function () {
       files.set(first.targetPath, "original");
       await write().then(
         () => expect.fail(),
-        (error) => expect(error.message).to.equal("artifact-conflict"),
+        (error) =>
+          expect(error.message).to.equal(getString("artifact-conflict")),
       );
       attachments[0].tags = [];
       await write().then(
         () => expect.fail(),
-        (error) => expect(error.message).to.equal("artifact-conflict"),
+        (error) =>
+          expect(error.message).to.equal(getString("artifact-conflict")),
       );
       attachments[0].attachmentLinkMode = 2;
       await write().then(
         () => expect.fail(),
-        (error) => expect(error.message).to.equal("artifact-conflict"),
+        (error) =>
+          expect(error.message).to.equal(getString("artifact-conflict")),
       );
       const copy = await writeTemplateMarkdown({
         item,
