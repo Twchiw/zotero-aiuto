@@ -187,6 +187,27 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     return manager;
   }
 
+  it("rejects failed batch saves and stops further enqueueing without dispatch", async function () {
+    const manager = createQueue();
+    const item = addPaper(91);
+    const entries = [{ templateId: "tpl-a" }, { templateId: "tpl-b" }];
+    Zotero.Prefs.set = () => {
+      throw new Error("disk full");
+    };
+    await manager.addTemplatePipeline(item, entries).then(
+      () => expect.fail(),
+      (error) => expect(error.message).to.contain('"count":2'),
+    );
+    expect(manager.isRunning).to.equal(false);
+    expect(manager.storageError?.message).to.contain("disk full");
+    await manager.addTemplateTask(addPaper(92), "tpl-a").then(
+      () => expect.fail(),
+      (error) => expect(error).to.equal(manager.storageError),
+    );
+    expect(manager.getAllTasks()).to.have.lengthOf(2);
+    expect(prefs.has(queuePref)).to.equal(false);
+  });
+
   it("keeps priority tasks from running when their dependency has failed", function () {
     const predecessor = {
       id: "a",

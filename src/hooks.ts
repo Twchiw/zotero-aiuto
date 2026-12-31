@@ -56,6 +56,7 @@ async function onStartup(isAppStartup = false) {
     );
     throw error;
   }
+  await TaskQueueManager.getInstance().initializeStorage();
   registerPrefsPane();
 
   await Promise.all(

@@ -150,6 +150,7 @@ export async function rebuildNote(
     mergedOutput: result.mergedOutput,
     response: result.lastResponse,
     abortSignal: options.abortSignal,
+    onActionCommitted: options.onActionCommitted,
   });
   const saved =
     writes[0]?.noteId && (await Zotero.Items.getAsync(writes[0].noteId));

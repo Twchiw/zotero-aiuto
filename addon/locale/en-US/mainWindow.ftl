@@ -1088,3 +1088,10 @@ artifact-conflict = Output conflict. Original preserved.
 artifact-warning = The output has an uncertain owner or edited content. Review the original before creating a copy or linking and writing to it.
 artifact-copy = Create copy
 artifact-associate = Link and write to original
+
+task-queue-storage-invalid = The queue snapshot is invalid. Loading paused.
+task-queue-storage-interrupted = The previous run was interrupted. Check the outputs before retrying.
+task-queue-storage-failed = Unsaved changes affect { $count } tasks. Execution and enqueueing are paused. Check the data directory and retry.
+    { $error }
+task-queue-storage-title = Failed to save queue
+task-queue-storage-retry = Retry saving

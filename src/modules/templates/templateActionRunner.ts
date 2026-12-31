@@ -60,12 +60,19 @@ export async function executeActionList(params: {
   abortSignal?: LLMAbortSignal;
   actionHandlers?: TemplateActionHandlers;
   automatic?: boolean;
+  onActionCommitted?: (action: TemplateActionResult) => Promise<void>;
   skipWriteNoteAction?: WriteNoteAction | null;
   existingNoteOverride?: Zotero.Item | null;
   existingNoteOverrideTarget?: WriteNoteAction | null;
 }): Promise<TemplateActionResult[]> {
   const results: TemplateActionResult[] = [];
+  const checkpoint = async () => {
+    const committed = results.at(-1);
+    if (committed?.status === "completed")
+      await params.onActionCommitted?.(committed);
+  };
   for (const action of params.actions) {
+    await checkpoint();
     throwIfAborted(params.abortSignal);
     if (params.skipWriteNoteAction && action === params.skipWriteNoteAction) {
       results.push({
@@ -320,5 +327,6 @@ export async function executeActionList(params: {
       }
     }
   }
+  await checkpoint();
   return results;
 }

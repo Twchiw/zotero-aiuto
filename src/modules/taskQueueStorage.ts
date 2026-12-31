@@ -1,78 +1,124 @@
+import { getString } from "../utils/locale";
 import { getPref, setPref } from "../utils/prefs";
 import { TaskStatus, type TaskItem } from "./taskQueueTypes";
 
 export class TaskQueueStorage {
-  private lastLoadedSnapshotAt: string | null = null;
+  private pending: Promise<void> = Promise.resolve();
+  private failure?: Error;
+  private committed = new Map<string, string>();
+
   constructor(private readonly log: (message: string) => void) {}
-  load(tasks: Map<string, TaskItem>, resetProcessingTasks: boolean): void {
-    try {
-      const stored = getPref("taskQueue");
-      if (!stored) {
-        return;
-      }
 
-      const data = JSON.parse(stored);
-      const snapshotAt =
-        typeof data?.savedAt === "string" ? data.savedAt : undefined;
+  private get path(): string | undefined {
+    if (!Zotero.DataDirectory?.dir) return undefined;
+    return PathUtils.join(
+      Zotero.DataDirectory.dir,
+      "zotero-aiuto-task-queue.json",
+    );
+  }
 
-      // 快照未变化时无需重复覆盖内存状态
-      if (
-        snapshotAt &&
-        this.lastLoadedSnapshotAt &&
-        snapshotAt === this.lastLoadedSnapshotAt
-      ) {
-        return;
-      }
-
-      // 只恢复当前模板任务格式。
-      tasks.clear();
-      for (const taskData of data.tasks || []) {
-        if (taskData?.taskType !== "template" || !taskData?.templateId) {
-          continue;
-        }
-        const task: TaskItem = {
-          ...taskData,
-          taskType: "template",
-          createdAt: new Date(taskData.createdAt),
-          startedAt: taskData.startedAt
-            ? new Date(taskData.startedAt)
-            : undefined,
-          completedAt: taskData.completedAt
-            ? new Date(taskData.completedAt)
-            : undefined,
-          stageUpdatedAt: taskData.stageUpdatedAt
-            ? new Date(taskData.stageUpdatedAt)
-            : undefined,
-        };
-
-        if (resetProcessingTasks && task.status === TaskStatus.PROCESSING) {
-          task.status = TaskStatus.PENDING;
-          task.progress = 0;
-        }
-
-        tasks.set(task.id, task);
-      }
-
-      this.lastLoadedSnapshotAt = snapshotAt || null;
-
-      this.log(`从存储加载 ${tasks.size} 个任务`);
-    } catch (error) {
-      this.log(`加载任务队列失败: ${error}`);
+  // 先完成宿主文件读取，再开放自动扫描和队列执行。
+  async initialize(tasks: Map<string, TaskItem>): Promise<void> {
+    const path = this.path;
+    if (path && (await IOUtils.exists(path))) {
+      this.restore(tasks, await IOUtils.readUTF8(path), true);
+    } else {
+      this.load(tasks, true);
     }
   }
 
-  async save(tasks: Map<string, TaskItem>): Promise<void> {
-    try {
-      const savedAt = new Date().toISOString();
-      const data = {
-        tasks: Array.from(tasks.values()),
-        savedAt,
-      };
+  load(tasks: Map<string, TaskItem>, resetProcessingTasks: boolean): void {
+    // 旧版本快照及无宿主文件系统的测试环境。
+    const stored = getPref("taskQueue");
+    if (stored && stored !== "[]")
+      this.restore(tasks, stored, resetProcessingTasks);
+  }
 
-      setPref("taskQueue", JSON.stringify(data));
-      this.lastLoadedSnapshotAt = savedAt;
-    } catch (error) {
-      this.log(`保存任务队列失败: ${error}`);
+  private restore(
+    tasks: Map<string, TaskItem>,
+    stored: string,
+    resetProcessingTasks: boolean,
+  ): void {
+    const data = JSON.parse(stored);
+    if (!Array.isArray(data.tasks))
+      throw new Error(getString("task-queue-storage-invalid"));
+    const restored = new Map<string, TaskItem>();
+    const committed = new Map<string, string>();
+    for (const entry of data.tasks) {
+      if (entry.taskType !== "template" || !entry.templateId) continue;
+      if (!entry.id || restored.has(entry.id))
+        throw new Error(getString("task-queue-storage-invalid"));
+      committed.set(entry.id, JSON.stringify(entry));
+      const task: TaskItem = {
+        ...entry,
+        createdAt: new Date(entry.createdAt),
+        startedAt: entry.startedAt ? new Date(entry.startedAt) : undefined,
+        completedAt: entry.completedAt
+          ? new Date(entry.completedAt)
+          : undefined,
+        stageUpdatedAt: entry.stageUpdatedAt
+          ? new Date(entry.stageUpdatedAt)
+          : undefined,
+      };
+      if (resetProcessingTasks && task.status === TaskStatus.PROCESSING) {
+        // 进程可能在写入产物与提交完成状态之间退出。等待人工核对，避免再次追加。
+        task.status = TaskStatus.FAILED;
+        task.stage = "failed";
+        task.error = getString("task-queue-storage-interrupted");
+        task.errorDetails = [task.error, ...(task.committedActions || [])].join(
+          "\n",
+        );
+      }
+      restored.set(task.id, task);
     }
+    tasks.clear();
+    for (const [id, task] of restored) tasks.set(id, task);
+    this.committed = committed;
+    this.log(`从存储加载 ${tasks.size} 个任务`);
+  }
+
+  get error(): Error | undefined {
+    return this.failure;
+  }
+
+  async save(tasks: Map<string, TaskItem>, retry = false): Promise<void> {
+    const operation = this.pending.then(async () => {
+      if (this.failure && !retry) throw this.failure;
+      const snapshot = Array.from(tasks.values());
+      const serialized = JSON.stringify({
+        savedAt: new Date().toISOString(),
+        tasks: snapshot,
+      });
+      const rows = new Map(
+        snapshot.map((task) => [task.id, JSON.stringify(task)]),
+      );
+      try {
+        const path = this.path;
+        if (path) {
+          await IOUtils.writeUTF8(path, serialized, {
+            tmpPath: path + ".tmp",
+            flush: true,
+          });
+        } else {
+          setPref("taskQueue", serialized);
+        }
+        this.committed = rows;
+        this.failure = undefined;
+      } catch (error) {
+        let count = 0;
+        for (const [id, row] of rows)
+          if (this.committed.get(id) !== row) count++;
+        for (const id of this.committed.keys()) if (!rows.has(id)) count++;
+        this.failure = new Error(
+          getString("task-queue-storage-failed", {
+            args: { count, error: String(error) },
+          }),
+        );
+        this.log(this.failure.message);
+        throw this.failure;
+      }
+    });
+    this.pending = operation.catch(() => {});
+    return operation;
   }
 }

@@ -102,6 +102,7 @@ export class TaskQueueView extends BaseView {
   private onboardingEl: HTMLElement | null = null;
 
   /** 顶栏批量操作按钮 */
+  private retryStorageBtn: HTMLButtonElement | null = null;
   private retryAllFailedBtn: HTMLButtonElement | null = null;
   private moreActionsBtn: HTMLButtonElement | null = null;
 
@@ -340,6 +341,14 @@ export class TaskQueueView extends BaseView {
     this.moreActionsBtn.setAttribute("aria-haspopup", "menu");
     this.moreActionsBtn.setAttribute("aria-expanded", "false");
 
+    this.retryStorageBtn = createButton({
+      doc,
+      label: getString("task-queue-storage-retry"),
+      size: "sm",
+      onClick: () => void this.manager?.offerStorageRetry(),
+    });
+    this.retryStorageBtn.hidden = true;
+    actions.appendChild(this.retryStorageBtn);
     actions.appendChild(this.retryAllFailedBtn);
     actions.appendChild(this.moreActionsBtn);
     top.appendChild(title);
@@ -1312,6 +1321,10 @@ export class TaskQueueView extends BaseView {
   private syncFromManager(): void {
     if (!this.manager) return;
     this.manager.refreshFromStorage();
+    if (this.retryStorageBtn) {
+      this.retryStorageBtn.hidden = !this.manager.storageError;
+      this.retryStorageBtn.title = this.manager.storageError?.message || "";
+    }
     this.tasks = this.manager
       .getAllTasks()
       .map((task) => this.normalizeTerminalTaskForDisplay(task));
@@ -1342,6 +1355,7 @@ export class TaskQueueView extends BaseView {
     this.lastEmptyMode = "none";
     this.headerWrapperEl = null;
     this.onboardingEl = null;
+    this.retryStorageBtn = null;
     this.retryAllFailedBtn = null;
     this.moreActionsBtn = null;
     this.searchInputHandle = null;

@@ -1235,6 +1235,7 @@ export async function executeTemplate(
     abortSignal: options.abortSignal,
     actionHandlers: options.actionHandlers,
     automatic: options.automatic,
+    onActionCommitted: options.onActionCommitted,
     skipWriteNoteAction: shouldFinalizeFinalSlotNote ? slotResumeAction : null,
     existingNoteOverride: state.activeResumeNote,
     existingNoteOverrideTarget: slotResumeAction,

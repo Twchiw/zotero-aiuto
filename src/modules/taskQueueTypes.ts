@@ -129,6 +129,7 @@ export interface TaskItem {
   blockedByTemplateIds?: string[];
   /** 模板执行输出摘要 */
   outputSummary?: string;
+  committedActions?: string[];
   /** 累计 token 用量与缓存命中率摘要 */
   usageSummary?: TemplateUsageSummary;
   /** 工作流阶段/当前状态标签 */

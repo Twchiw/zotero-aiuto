@@ -1088,3 +1088,10 @@ artifact-conflict = 检测到产物冲突，原件已保留
 artifact-warning = 同名产物归属不明，或正文已修改。请检查原文，选择新建副本或明确关联并写入。
 artifact-copy = 新建副本
 artifact-associate = 关联并写入原件
+
+task-queue-storage-invalid = 队列快照损坏，已暂停加载。
+task-queue-storage-interrupted = 上次运行中断，请核对已写入的产物后再决定是否重试。
+task-queue-storage-failed = 有 { $count } 项任务变更尚未保存，执行和入队已暂停。请检查数据目录后重试保存。
+    { $error }
+task-queue-storage-title = 任务队列保存失败
+task-queue-storage-retry = 重试保存

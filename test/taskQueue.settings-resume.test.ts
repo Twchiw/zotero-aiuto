@@ -1,3 +1,4 @@
+import { TaskQueueStorage } from "../src/modules/taskQueueStorage";
 import { expect } from "chai";
 import { config } from "../package.json";
 import {
@@ -205,6 +206,88 @@ describe("TaskQueue settings reload and startup resume (#467)", function () {
     expect(manager.resumePendingTasks()).to.equal(false);
     expect(starts).to.equal(0);
     expect(manager.isRunning).to.equal(false);
+  });
+
+  it("atomically restores large Chinese queues and pauses interrupted writes", async function () {
+    const oldIO = globals.IOUtils;
+    const oldPaths = globals.PathUtils;
+    const files = new Map<string, string>();
+    let fail = false;
+    globals.PathUtils = { join: (...parts: string[]) => parts.join("/") };
+    Object.assign(Zotero, { DataDirectory: { dir: "/isolated" } });
+    globals.IOUtils = {
+      exists: async (path: string) => files.has(path),
+      readUTF8: async (path: string) => files.get(path),
+      writeUTF8: async (
+        path: string,
+        data: string,
+        options: { tmpPath: string; flush: boolean },
+      ) => {
+        expect(options.flush).to.equal(true);
+        expect(options.tmpPath).to.equal(path + ".tmp");
+        files.set(options.tmpPath, data);
+        if (fail) throw new Error("disk full");
+        files.set(path, data);
+      },
+    };
+    try {
+      const store = new TaskQueueStorage(() => {});
+      const tasks = new Map<string, TaskItem>();
+      const restart = async () => {
+        const restored = new Map<string, TaskItem>();
+        await new TaskQueueStorage(() => {}).initialize(restored);
+        return restored;
+      };
+      for (const count of [2000, 10000]) {
+        for (let i = tasks.size; i < count; i++) {
+          const row = task(
+            i,
+            i === 1 ? TaskStatus.COMPLETED : TaskStatus.PENDING,
+          );
+          row.title = "文献标题 " + i;
+          row.pipelineRunId = "pipeline-" + i;
+          row.dependsOnTemplateIds = ["first"];
+          row.retryCount = i % 3;
+          row.committedActions = i === 1 ? ["writeNote"] : [];
+          if (i === 0) row.errorDetails = "长错误".repeat(400000);
+          tasks.set(row.id, row);
+        }
+        await store.save(tasks);
+        const restored = await restart();
+        expect(JSON.stringify([...restored])).to.equal(
+          JSON.stringify([...tasks]),
+        );
+        expect(restored.get("template-0")?.createdAt).to.be.instanceOf(Date);
+      }
+      const processing = tasks.get("template-2")!;
+      processing.status = TaskStatus.PROCESSING;
+      processing.committedActions = ["writeMarkdown"];
+      await store.save(tasks);
+      fail = true;
+      tasks.set("template-10000", task(10000, TaskStatus.PENDING));
+      await store.save(tasks).then(
+        () => expect.fail(),
+        (error) =>
+          expect(error.message).to.contain("task-queue-storage-failed"),
+      );
+      expect(store.error).to.exist;
+      const restored = await restart();
+      expect(restored.size).to.equal(10000);
+      expect(restored.get(processing.id)?.status).to.equal(TaskStatus.FAILED);
+      expect(restored.get(processing.id)?.committedActions).to.deep.equal([
+        "writeMarkdown",
+      ]);
+      fail = false;
+      tasks.delete("template-1");
+      await store.save(tasks, true);
+      expect(store.error).to.equal(undefined);
+      const cleaned = await restart();
+      expect(cleaned.has("template-1")).to.equal(false);
+      expect(cleaned.has("template-10000")).to.equal(true);
+    } finally {
+      globals.IOUtils = oldIO;
+      globals.PathUtils = oldPaths;
+    }
   });
 
   it("aborts in-flight work on unload and preserves the successor's snapshot", async function () {

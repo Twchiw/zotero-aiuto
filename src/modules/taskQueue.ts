@@ -56,6 +56,7 @@ import { LLMIncompleteError } from "./llmproviders/shared/completion";
  * @author AI-Butler Team
  */
 
+import { openConfirmSheet } from "./views/ui/components";
 import { getString } from "../utils/locale";
 import { getPref } from "../utils/prefs";
 import { ContentExtractor } from "./contentExtractor";
@@ -273,7 +274,7 @@ export class TaskQueueManager {
    * 私有构造函数(单例模式)
    */
   private constructor() {
-    this.loadFromStorage(true);
+    if (!Zotero.DataDirectory?.dir) this.loadFromStorage(true);
     this.loadSettings();
   }
 
@@ -293,6 +294,7 @@ export class TaskQueueManager {
     options?: TaskItem["options"],
     workflowStage?: string,
   ): void {
+    task.committedActions = undefined;
     task.status = priority ? TaskStatus.PRIORITY : TaskStatus.PENDING;
     task.options = options;
     task.progress = 0;
@@ -697,6 +699,7 @@ export class TaskQueueManager {
     templateId: string,
     options?: AddTemplateTaskOptions,
   ): Promise<string> {
+    if (this.storage.error) throw this.storage.error;
     if (!isQueueableAiSourceItem(item)) {
       logTaskQueue(`[zotero-aiuto] 跳过非顶层文献模板任务: ${item.id}`);
       throw new Error(getInvalidAiSourceItemMessage());
@@ -803,6 +806,7 @@ export class TaskQueueManager {
     entries: TemplatePipelineEntry[],
     options?: AddTemplatePipelineOptions,
   ): Promise<string[]> {
+    if (this.storage.error) throw this.storage.error;
     if (!isQueueableAiSourceItem(item)) {
       logTaskQueue(`[zotero-aiuto] 跳过非顶层文献模板流水线: ${item.id}`);
       throw new Error(getInvalidAiSourceItemMessage());
@@ -1105,6 +1109,7 @@ export class TaskQueueManager {
       return;
     }
 
+    task.committedActions = undefined;
     // 重置任务状态
     task.status = TaskStatus.PRIORITY; // 优先重试
     task.progress = 0;
@@ -1261,7 +1266,7 @@ export class TaskQueueManager {
    * 启动队列执行器
    */
   public start(): void {
-    if (this.isShutDown) return;
+    if (this.isShutDown || this.storage?.error) return;
     if (this.isRunning) {
       logTaskQueue("队列执行器已在运行");
       return;
@@ -1335,7 +1340,7 @@ export class TaskQueueManager {
    * @returns 是否启动了执行器
    */
   public resumePendingTasks(): boolean {
-    if (this.isShutDown || this.isRunning) {
+    if (this.isShutDown || this.isRunning || this.storage?.error) {
       return false;
     }
 
@@ -1363,7 +1368,7 @@ export class TaskQueueManager {
    * - 同一 pipelineRunId 下的任务严格按 pipelineOrder 升序出队
    */
   private async executeNextBatch(): Promise<void> {
-    if (this.isShutDown || this.isBatchRunning) {
+    if (this.isShutDown || this.isBatchRunning || this.storage?.error) {
       return;
     }
 
@@ -1457,6 +1462,8 @@ export class TaskQueueManager {
       logTaskQueue(
         `批次执行完成，实际处理 ${llmTasksProcessed} 个任务，快速失败 ${quickFailCount} 个`,
       );
+    } catch (error) {
+      if (!this.storage.error) throw error;
     } finally {
       this.isBatchRunning = false;
 
@@ -1557,7 +1564,14 @@ export class TaskQueueManager {
     this.abortingTasks.delete(taskId);
     const abortController = createTaskAbortController();
     this.taskAbortControllers.set(taskId, abortController);
-    await this.saveToStorage();
+    try {
+      await this.saveToStorage();
+    } catch (error) {
+      task.status = TaskStatus.PENDING;
+      this.processingTasks.delete(taskId);
+      this.taskAbortControllers.delete(taskId);
+      throw error;
+    }
     const isTemplateTask = task.taskType === "template";
     const startedMessage = getString("task-started-template", {
       args: { name: task.templateName || task.templateId || "" },
@@ -1646,6 +1660,10 @@ export class TaskQueueManager {
         let extractionFallbackDetail = "";
         const executionOptions: TemplateExecutionOptions = {
           automatic: task.options?.source === "auto",
+          onActionCommitted: async (action) => {
+            (task.committedActions ??= []).push(action.type);
+            await this.saveToStorage();
+          },
           forceOverwrite: Boolean(
             task.forceOverwrite ?? task.options?.forceOverwrite,
           ),
@@ -1732,6 +1750,12 @@ export class TaskQueueManager {
         }
 
         task.status = TaskStatus.COMPLETED;
+        task.committedActions = [
+          ...result.stepResults.flatMap((step) => step.actionResults || []),
+          ...result.actionResults,
+        ]
+          .filter((action) => action.status === "completed")
+          .map((action) => action.type);
         task.usageSummary = result.usageSummary;
         const cacheSummary = this.formatUsageCacheSummary(result.usageSummary);
         const warningDetails = (result.warnings || []).filter(Boolean);
@@ -1778,6 +1802,18 @@ export class TaskQueueManager {
         }),
       );
     } catch (error: any) {
+      if (this.storage.error) {
+        if (task.status === TaskStatus.PROCESSING) {
+          task.status = TaskStatus.FAILED;
+          task.stage = "failed";
+          task.error = getString("task-queue-storage-interrupted");
+          task.errorDetails = [
+            task.error,
+            ...(task.committedActions || []),
+          ].join("\n");
+        }
+        throw error;
+      }
       // 任务失败
       if (error instanceof LLMIncompleteError)
         task.progress = Math.min(task.progress || 0, 95);
@@ -1795,9 +1831,13 @@ export class TaskQueueManager {
           : getString("template-error-chapter-confirm-cancelled")
         : "";
       task.error = isTaskAborted
-        ? customCancelMessage || getString("provider-error-aborted")
+        ? customCancelMessage ||
+          getTaskErrorMessage(error) ||
+          getString("provider-error-aborted")
         : getTaskErrorMessage(error);
-      const suppressTaskRetry = shouldSuppressTaskRetry(error, task);
+      const suppressTaskRetry =
+        Boolean(task.committedActions?.length) ||
+        shouldSuppressTaskRetry(error, task);
 
       // 无 PDF 附件错误直接标记失败，不重试（用户需要手动添加 PDF）
       const isNoPdfError = task.error === getNoPdfErrorMessage();
@@ -1878,7 +1918,9 @@ export class TaskQueueManager {
       this.taskAbortControllers.delete(taskId);
       this.abortingTasks.delete(taskId);
       this.cleanupPipelineContext(task.itemId, task.pipelineRunId);
-      await this.saveToStorage();
+      if (!this.storage.error) {
+        await this.saveToStorage();
+      }
     }
   }
 
@@ -2132,14 +2174,58 @@ export class TaskQueueManager {
     if (this.processingTasks.size > 0) {
       return;
     }
-    this.loadFromStorage(false);
+    if (!Zotero.DataDirectory?.dir && !this.storage.error)
+      this.loadFromStorage(false);
   }
 
-  /**
-   * 保存任务队列到 localStorage
-   */
+  public get storageError(): Error | undefined {
+    return this.storage.error;
+  }
+
+  public async initializeStorage(): Promise<void> {
+    await this.storage.initialize(this.tasks);
+  }
+
   private async saveToStorage(): Promise<void> {
-    if (!this.isShutDown) await this.storage.save(this.tasks);
+    if (this.isShutDown) return;
+    const priorError = this.storage.error;
+    try {
+      await this.storage.save(this.tasks);
+    } catch (error) {
+      this.stop();
+      if (!priorError && typeof Zotero.getMainWindow === "function")
+        void this.offerStorageRetry();
+      throw error;
+    }
+  }
+
+  private retryDialogOpen = false;
+
+  public async offerStorageRetry(): Promise<void> {
+    if (this.retryDialogOpen) return;
+    this.retryDialogOpen = true;
+    try {
+      await this.promptForStorageRetry();
+    } finally {
+      this.retryDialogOpen = false;
+    }
+  }
+
+  private async promptForStorageRetry(): Promise<void> {
+    while (this.storage.error && !this.isShutDown) {
+      const retry = await openConfirmSheet({
+        title: getString("task-queue-storage-title"),
+        message: this.storage.error.message,
+        confirmLabel: getString("task-queue-storage-retry"),
+      });
+      if (!retry || this.isShutDown) return;
+      try {
+        await this.storage.save(this.tasks, true);
+        this.resumePendingTasks();
+      } catch (error) {
+        logTaskQueue(String(error));
+      }
+    }
   }
 
   /**
