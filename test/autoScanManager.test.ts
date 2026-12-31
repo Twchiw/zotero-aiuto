@@ -191,6 +191,18 @@ describe("AutoScanManager (Phase 4A)", function () {
     return item;
   }
 
+  function pauseAttachmentCheck() {
+    let finish!: (ready: boolean) => void;
+    const started = new Promise<void>((resolve) => {
+      ContentExtractor.hasUsableAnalyzableAttachment = () =>
+        new Promise<boolean>((complete) => {
+          finish = complete;
+          resolve();
+        });
+    });
+    return { started, finish: (ready: boolean) => finish(ready) };
+  }
+
   it("applies include/exclude collection filters with subcollections and exclude precedence", function () {
     const nodes = [
       makeNode(10, "IncludeRoot", null),
@@ -455,6 +467,7 @@ describe("AutoScanManager (Phase 4A)", function () {
     const scanner = AutoScanManager.getInstance();
     const scannerInternals = scanner as unknown as { pdfGraceDelayMs: number };
     const prevGrace = scannerInternals.pdfGraceDelayMs;
+    const handleCandidate = scanner.handleCandidateItem;
     scannerInternals.pdfGraceDelayMs = 80;
     scanner.stop();
     try {
@@ -478,7 +491,16 @@ describe("AutoScanManager (Phase 4A)", function () {
       createPaper(11, [10]);
       await scanner.handleCandidateItem(11);
       expect(enqueued).to.have.length(0);
-      await new Promise((r) => setTimeout(r, 120));
+      // The timer starts a second async check. Wait for it to register
+      // the pending suffix as well as enqueueing the prefix.
+      await new Promise<void>((resolve) => {
+        scanner.handleCandidateItem = (id) => {
+          const check = handleCandidate.call(scanner, id);
+          resolve(check);
+          return check;
+        };
+      });
+      scanner.handleCandidateItem = handleCandidate;
       expect(enqueued).to.have.length(1);
       expect(enqueued[0].entries.map((e) => e.templateId)).to.deep.equal([
         "tpl-meta",
@@ -503,6 +525,7 @@ describe("AutoScanManager (Phase 4A)", function () {
       ]);
       expect(scanner.getPendingParentIds()).to.include(12);
     } finally {
+      scanner.handleCandidateItem = handleCandidate;
       scannerInternals.pdfGraceDelayMs = prevGrace;
       (globals.Zotero as { Prefs: { get: (k: string) => unknown } }).Prefs.get =
         prevPrefsGet;
@@ -590,18 +613,14 @@ describe("AutoScanManager (Phase 4A)", function () {
     scanner.stop();
     try {
       // Case 1: stop() during in-flight async hasUsableAnalyzableAttachment must prevent enqueue
-      let resolveCheck!: (val: boolean) => void;
-      ContentExtractor.hasUsableAnalyzableAttachment = () =>
-        new Promise<boolean>((resolve) => {
-          resolveCheck = resolve;
-        });
+      const check = pauseAttachmentCheck();
 
       createPaper(40, [10]);
       includeCols = [10];
       const pending = scanner.handleCandidateItem(40);
-      await new Promise((r) => setTimeout(r, 5));
+      await check.started;
       scanner.stop();
-      resolveCheck(true);
+      check.finish(true);
       await pending;
       expect(enqueued).to.have.length(0);
       expect(scanner.getPendingParentIds()).to.deep.equal([]);
@@ -681,16 +700,12 @@ describe("AutoScanManager (Phase 4A)", function () {
         { templateId: "tpl-summary", enabled: true },
         { templateId: "tpl-post", enabled: true },
       ];
-      let resolveInitialCheck!: (ready: boolean) => void;
-      ContentExtractor.hasUsableAnalyzableAttachment = () =>
-        new Promise<boolean>((resolve) => {
-          resolveInitialCheck = resolve;
-        });
+      const check = pauseAttachmentCheck();
       createPaper(52, [10]);
       const pendingInitial = scanner.handleCandidateItem(52);
-      await new Promise((r) => setTimeout(r, 5));
+      await check.started;
       TemplateStore.getAutoRunTemplateOrder = () => [];
-      resolveInitialCheck(true);
+      check.finish(true);
       await pendingInitial;
       expect(enqueued).to.have.length(0);
       expect(scanner.getPendingParentIds()).to.not.include(52);

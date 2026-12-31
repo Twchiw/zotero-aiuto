@@ -1,3 +1,4 @@
+import { testFixture } from "./test-fixture.mjs";
 import { build } from "esbuild";
 import { mkdir } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -33,16 +34,7 @@ await build({
   platform: "node",
   format: "cjs",
   define: { __env__: '"test"' },
-  banner: {
-    js: `const fixturePrefs = new Map();
-globalThis.Zotero = { Prefs: {
-  get: (key) => fixturePrefs.get(key),
-  set: (key, value) => fixturePrefs.set(key, value),
-  clear: (key) => fixturePrefs.delete(key),
-} };
-globalThis.addon = { data: {} };
-globalThis.ztoolkit = { log() {} };`,
-  },
+  banner: { js: testFixture },
   logLevel: "silent",
 });
 const result = spawnSync(
