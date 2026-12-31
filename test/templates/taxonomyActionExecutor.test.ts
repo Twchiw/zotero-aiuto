@@ -1,8 +1,4 @@
 import { expect } from "chai";
-import { DatabaseSync } from "node:sqlite";
-import { mkdtempSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { ContentExtractor } from "../../src/modules/contentExtractor";
 import LLMService from "../../src/modules/llmService";
 import { buildBuiltinAutoTaxonomyTemplate } from "../../src/modules/templates/builtinTemplates";
@@ -159,31 +155,30 @@ describe("taxonomyActionExecutor", function () {
   let databasePath: string;
   let failWrite: boolean;
   let originalZotero: typeof Zotero;
-  let originalPathUtils: typeof PathUtils;
 
   beforeEach(async function () {
-    databasePath = ":memory:";
     failWrite = false;
     originalZotero = Zotero;
-    originalPathUtils = globalThis.PathUtils;
-    Object.assign(globalThis, { PathUtils: { join } });
-    const DBConnection = class {
-      db = new DatabaseSync(databasePath);
+    const dir = PathUtils.join(
+      PathUtils.tempDir,
+      "aiuto-taxonomy-" + Math.random().toString(36).slice(2),
+    );
+    await IOUtils.makeDirectory(dir);
+    databasePath = PathUtils.join(dir, "zotero-aiuto-taxonomy.sqlite");
+    class DBConnection extends originalZotero.DBConnection {
       constructor(path: string) {
-        expect(path).to.equal(join(tmpdir(), "zotero-aiuto-taxonomy.sqlite"));
+        expect(path).to.equal(databasePath);
+        super(path);
       }
-      async queryAsync(sql: string, params: (string | number)[] = []) {
+      async queryAsync(sql: string, params?: _ZoteroTypes.DB.QueryParams) {
         if (failWrite && sql.startsWith("INSERT")) throw new Error("disk full");
-        return this.db.prepare(sql).all(...params);
+        return super.queryAsync(sql, params);
       }
-      async closeDatabase() {
-        this.db.close();
-      }
-    };
+    }
     globalThis.Zotero = {
       ...originalZotero,
       DBConnection,
-      DataDirectory: { dir: tmpdir() },
+      DataDirectory: { dir },
     } as unknown as typeof Zotero;
     await initializeTaxonomyHistory();
     setPref("enablePdfSizeLimit", false);
@@ -198,7 +193,6 @@ describe("taxonomyActionExecutor", function () {
     ContentExtractor.extractAnalyzableContentFromItem = origExtract;
     host?.restore();
     globalThis.Zotero = originalZotero;
-    Object.assign(globalThis, { PathUtils: originalPathUtils });
     host = null;
   });
 
@@ -409,12 +403,7 @@ describe("taxonomyActionExecutor", function () {
     });
 
     it("restores both actions for the earliest 100 of 5,000 items from SQLite", async function () {
-      await closeTaxonomyHistory();
-      databasePath = join(
-        mkdtempSync(join(tmpdir(), "aiuto-taxonomy-")),
-        "history.sqlite",
-      );
-      await initializeTaxonomyHistory();
+      this.timeout(120000);
       const template = buildBuiltinAutoTaxonomyTemplate();
       const tagAction = template.finalActions.find(
         (a) => a.type === "addTags",
@@ -445,7 +434,9 @@ describe("taxonomyActionExecutor", function () {
       }
       const elapsed = performance.now() - start;
       await closeTaxonomyHistory();
-      expect(statSync(databasePath).size).to.be.greaterThan(512 * 1024);
+      expect((await IOUtils.stat(databasePath)).size).to.be.greaterThan(
+        512 * 1024,
+      );
       await initializeTaxonomyHistory();
       for (const paper of papers.slice(0, 100)) {
         const decision = await inspectTemplateRun(

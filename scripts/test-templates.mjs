@@ -34,7 +34,32 @@ await build({
   platform: "node",
   format: "cjs",
   define: { __env__: '"test"' },
-  banner: { js: testFixture },
+  banner: {
+    js:
+      testFixture +
+      `
+      (() => {
+        const { DatabaseSync } = require("node:sqlite");
+        const { mkdir, stat } = require("node:fs/promises");
+        globalThis.PathUtils = {
+          join: require("node:path").join,
+          tempDir: require("node:os").tmpdir(),
+        };
+        globalThis.IOUtils = { makeDirectory: mkdir, stat };
+        Zotero.DBConnection = class {
+          constructor(path) {
+            this.db = new DatabaseSync(path);
+          }
+          async queryAsync(sql, params = []) {
+            return this.db.prepare(sql).all(...params);
+          }
+          async closeDatabase() {
+            this.db.close();
+          }
+        };
+      })();
+    `,
+  },
   logLevel: "silent",
 });
 const result = spawnSync(
