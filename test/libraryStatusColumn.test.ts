@@ -380,6 +380,75 @@ describe("library status column (Phase 4A)", function () {
     ).to.equal(false);
   });
 
+  it("shares collection trees across rows and columns until the hierarchy changes", async function () {
+    const template = makeTemplate("tpl-root", "Root", {
+      runStrategy: "custom",
+      skipRules: {
+        enabled: true,
+        logic: "OR",
+        conditions: [
+          { enabled: true, type: "inTargetCollections", rootCollectionId: 10 },
+        ],
+      },
+    });
+    const originalSnapshot = TemplateStore.listTemplatesSnapshot;
+    TemplateStore.listTemplates = () => [template];
+    TemplateStore.listTemplatesSnapshot = () => [template];
+    const reads: number[] = [];
+    let parentID: number | null = 10;
+    type Observer = Parameters<typeof Zotero.Notifier.registerObserver>[0];
+    let notify!: Observer["notify"];
+    globals.Zotero = {
+      ...Zotero,
+      Notifier: {
+        ...Zotero.Notifier,
+        registerObserver(observer: Observer, types: string[]) {
+          if (types.includes("collection")) notify = observer.notify;
+          return "obs-1";
+        },
+      },
+      Collections: {
+        getByLibrary(libraryID: number) {
+          reads.push(libraryID);
+          return [
+            { id: 10, key: "C10", name: "Root", libraryID, parentID: null },
+            { id: 11, key: "C11", name: "Child", libraryID, parentID },
+          ];
+        },
+      },
+    };
+    try {
+      registerLibraryStatusColumn();
+      const keys = [
+        OVERALL_STATUS_COLUMN_DATA_KEY,
+        getTemplateStatusColumnDataKey(template.id),
+      ];
+      const read = (id: number, libraryID: number) =>
+        keys.map((key) => {
+          const column = registeredCols.get(key) as unknown as {
+            dataProvider: (item: Zotero.Item) => string;
+          };
+          const item = {
+            id,
+            libraryID,
+            isRegularItem: () => true,
+            getCollections: () => [11],
+          } as unknown as Zotero.Item;
+          return JSON.parse(column.dataProvider(item)).status;
+        });
+      for (const id of [1, 2, 3, 4])
+        expect(read(id, 1)).to.deep.equal(["skipped", "skipped"]);
+      read(5, 2);
+      expect(reads).to.deep.equal([1, 2]);
+      parentID = null;
+      await notify("move", "collection", [11], {});
+      expect(read(1, 1)).to.deep.equal(["idle", "idle"]);
+      expect(reads).to.deep.equal([1, 2, 1]);
+    } finally {
+      TemplateStore.listTemplatesSnapshot = originalSnapshot;
+    }
+  });
+
   it("shares one Markdown read between columns and ignores stale asynchronous checks", async function () {
     const template = makeTemplate("tpl-md", "MD", {
       finalActions: [

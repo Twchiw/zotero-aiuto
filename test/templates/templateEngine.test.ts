@@ -1,4 +1,5 @@
 import { inspectTemplateRun } from "../../src/modules/templates/templateRunPolicy";
+import { resolveTemplateStatusFromTasks } from "../../src/modules/libraryStatusColumn";
 import { listTemplateOutputs } from "../../src/modules/templates/templateOutputs";
 import { recordRevision } from "../../src/modules/templates/artifactProtection";
 import { expect } from "chai";
@@ -41,6 +42,7 @@ import {
 import type {
   ProcessingTemplate,
   TemplatePipelineSharedContext,
+  WriteMarkdownAction,
 } from "../../src/modules/templates/types";
 import { getString } from "../../src/utils/locale";
 import { getGlobalSystemPrompt } from "../../src/utils/prompts";
@@ -573,6 +575,171 @@ describe("templateEngine", function () {
       setPref("processingTemplates", oldPrefs);
       setPref("deletedBuiltinTemplateIds", oldDeleted);
     }
+  });
+
+  it("defers library filenames until execution and skips an existing design.md without a model call", async function () {
+    const template = createBlankProcessingTemplate("library-filename");
+    template.inputs.libraryAllTags = true;
+    template.inputs.libraryAllCollections = true;
+    template.inputs.existingNotes = { enabled: true };
+    const action: WriteMarkdownAction = {
+      type: "writeMarkdown",
+      destination: "localFolder",
+      folderPath: "/vault",
+      fileNameTemplate: "{{allTags}}.md",
+      contentSource: "merged",
+      writeMode: "overwrite",
+    };
+    template.finalActions = [action];
+    const paper = env.createPaperItem({
+      fields: { title: "paper" },
+    });
+    paper._addExistingNote("<h1>design</h1><p>text</p>", []);
+    const item = paper as unknown as Zotero.Item;
+    const originalIO = globals.IOUtils;
+    const originalPath = globals.PathUtils;
+    const probes: string[] = [];
+    let reads = 0;
+    globals.PathUtils = { join: (...parts: string[]) => parts.join("/") };
+    globals.IOUtils = {
+      exists: async (path: string) => {
+        probes.push(path);
+        return [
+          "/vault/design.md",
+          "/vault/AI.md",
+          "/vault/### design_design_text.md",
+        ].includes(path);
+      },
+      stat: async () => ({ size: 42 }),
+    };
+    globals.Zotero = {
+      ...Zotero,
+      Collections: {
+        getByLibrary: () => [
+          { id: 10, key: "C10", name: "AI", parentID: null, libraryID: 1 },
+        ],
+      },
+      Tags: {
+        getAll: async () => {
+          reads++;
+          return [{ tag: "design", type: 0 }];
+        },
+      },
+    };
+    try {
+      const preview = await inspectTemplateRun(template, item);
+      expect(preview.outputs[0].targetUnknown).to.equal(true);
+      expect(preview.decisionPending).to.equal(true);
+      expect(
+        resolveTemplateStatusFromTasks([], template, preview).tooltip,
+      ).to.include("运行时确定");
+      expect(preview.shouldSkip).to.equal(false);
+      expect(probes).to.deep.equal([]);
+      expect(reads).to.equal(0);
+      const result = await executeTemplate(template, item);
+      expect(result.status).to.equal("skipped");
+      expect(result.stepResults).to.deep.equal([]);
+      expect(result.actionResults).to.deep.equal([]);
+      expect(probes).to.deep.equal(["/vault/design.md"]);
+      expect(reads).to.equal(1);
+      for (const name of ["allCollections", "existingNotes"]) {
+        action.fileNameTemplate = "{{" + name + "}}.md";
+        expect((await executeTemplate(template, item)).status).to.equal(
+          "skipped",
+        );
+      }
+      expect(probes.slice(1)).to.deep.equal([
+        "/vault/AI.md",
+        "/vault/### design_design_text.md",
+      ]);
+      probes.length = 0;
+      reads = 0;
+      template.finalActions = [
+        ...[
+          "allCollections",
+          "existingNotes",
+          "steps.step-1.output",
+          "chapter_index",
+        ].map((name) => ({
+          ...action,
+          fileNameTemplate: "prefix-{{ " + name + " }}.md",
+        })),
+        { ...action, fileNameTemplate: "{{title}}.md" },
+      ];
+      const mixed = await inspectTemplateRun(template, item);
+      expect(mixed.outputs.map((o) => o.targetUnknown)).to.deep.equal([
+        true,
+        true,
+        true,
+        true,
+        undefined,
+      ]);
+      expect(mixed.decisionPending).to.equal(false);
+      expect(probes).to.deep.equal(["/vault/paper.md"]);
+      expect(reads).to.equal(0);
+      template.runStrategy = "custom";
+      template.skipRules = {
+        enabled: true,
+        logic: "OR",
+        conditions: [{ enabled: true, type: "anyOutput" }],
+      };
+      const custom = await inspectTemplateRun(template, item);
+      expect(custom.decisionPending).to.equal(true);
+      expect(custom.checks?.[0].unknown).to.equal(true);
+      template.skipRules.logic = "AND";
+      template.skipRules.conditions.push({
+        enabled: true,
+        type: "fieldEmpty",
+        targetType: "standardField",
+        fieldName: "title",
+      });
+      expect(
+        (await inspectTemplateRun(template, item)).decisionPending,
+      ).to.equal(false);
+    } finally {
+      globals.IOUtils = originalIO;
+      globals.PathUtils = originalPath;
+    }
+  });
+
+  it("shares a root collection tree across batch rows only within the same library", async function () {
+    const template = createBlankProcessingTemplate("root-collection");
+    template.runStrategy = "custom";
+    template.skipRules = {
+      enabled: true,
+      logic: "OR",
+      conditions: [
+        { type: "inTargetCollections", enabled: true, rootCollectionId: 10 },
+      ],
+    };
+    const cache = new Map();
+    const reads: number[] = [];
+    const getByLibrary = Zotero.Collections.getByLibrary;
+    globals.Zotero = {
+      ...Zotero,
+      Collections: {
+        getByLibrary: (id: number) => {
+          reads.push(id);
+          return id === 1 ? getByLibrary(id) : [];
+        },
+      },
+    };
+    for (const libraryID of [1, 1, 2, 2]) {
+      const item = {
+        ...env.createPaperItem({ collections: [11] }),
+        libraryID,
+      } as unknown as Zotero.Item;
+      const decision = await inspectTemplateRun(
+        template,
+        item,
+        undefined,
+        false,
+        [],
+        cache,
+      );
+      expect(decision.shouldSkip).to.equal(libraryID === 1);
+    }
+    expect(reads).to.deep.equal([1, 2]);
   });
 
   it("does not skip dynamic note targets based on a fallback title or shared tag", async function () {

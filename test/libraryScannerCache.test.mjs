@@ -65,7 +65,13 @@ function setup() {
     },
     "../taskQueue": { TaskQueueManager: { getInstance: () => taskQueue } },
     "../templates/templateStore": {
-      TemplateStore: { listTemplates: () => [{ id: "note" }, { id: "skip" }] },
+      TemplateStore: {
+        listTemplates: () => [
+          { id: "note" },
+          { id: "skip" },
+          { id: "pending" },
+        ],
+      },
     },
     "../templates/templateRenderer": { formatIsoDate: () => "2026-12-30" },
     "../templates/templateContext": { buildItemContext: () => ({}) },
@@ -74,6 +80,7 @@ function setup() {
       inspectTemplateRun: async (template) => ({
         complete: template.id === "note",
         shouldSkip: template.id === "skip",
+        decisionPending: template.id === "pending",
       }),
     },
     "../templates/templateCompletion": {
@@ -461,6 +468,14 @@ test("scan loads regular papers and builds nested, shared and unfiled nodes", as
   assert.equal(copy.name, "A B");
   assert.deepEqual([...copy.completedTemplateIds], ["note"]);
   assert.deepEqual([...copy.skippedTemplateIds], ["skip"]);
+  assert.deepEqual([...copy.pendingTemplateIds], ["pending"]);
+  const pill = view.computeItemStatusPill(
+    copy.completedTemplateIds,
+    copy.skippedTemplateIds,
+    copy.pendingTemplateIds,
+    [{ id: "pending", name: "Dynamic" }],
+  );
+  assert.equal(pill.label, "batch-run-status-pending");
   assert.equal(unfiled.children[0].name, "Fallback");
   assert.equal(unfiled.children[0].parentNode, unfiled);
 });

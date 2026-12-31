@@ -379,6 +379,7 @@ export async function buildTemplateContextSnapshot(
     }
   }
 
+  snapshot.runtimeInputsResolved = true;
   return snapshot;
 }
 

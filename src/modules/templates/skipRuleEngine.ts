@@ -9,7 +9,7 @@ import {
   readExtraKeyValue,
   readItemFieldValue,
 } from "./itemFieldService";
-import { renderTemplateString } from "./templateRenderer";
+import { needsRuntimeContext, renderTemplateString } from "./templateRenderer";
 import type {
   SkipCondition,
   SkipEvaluationContext,
@@ -89,7 +89,7 @@ function collectSubtreeCollectionIds(
 function evaluateCondition(
   condition: SkipCondition,
   context: SkipEvaluationContext,
-): { matched: boolean; label: string } {
+): { matched: boolean; label: string; unknown?: boolean } {
   switch (condition.type) {
     case "allOutputs":
     case "anyOutput":
@@ -103,17 +103,20 @@ function evaluateCondition(
       if (condition.type === "outputExists") {
         const output = outputs.find((o) => o.key === condition.outputKey);
         return {
+          unknown: output?.targetUnknown,
           matched: Boolean(output?.exists),
           label: output?.label || getString("template-skip-output-removed"),
         };
       }
-      return {
-        matched:
-          condition.type === "allOutputs"
-            ? outputs.length > 0 && outputs.every((o) => o.exists)
-            : outputs.some((o) => o.exists),
-        label,
-      };
+      const all = condition.type === "allOutputs";
+      const matched = all
+        ? outputs.length > 0 && outputs.every((o) => o.exists)
+        : outputs.some((o) => o.exists);
+      const unknown =
+        !matched &&
+        outputs.some((o) => o.targetUnknown) &&
+        (!all || outputs.every((o) => o.exists || o.targetUnknown));
+      return { matched, unknown, label };
     }
     case "fieldEmpty":
     case "fieldContains":
@@ -186,6 +189,9 @@ function evaluateCondition(
         return { matched, label };
       }
 
+      if (needsRuntimeContext(rawPattern, context.templateContext)) {
+        return { matched: false, unknown: true, label };
+      }
       const rendered = renderTemplateString(
         rawPattern,
         context.templateContext,
@@ -270,8 +276,14 @@ function evaluateCondition(
 
     case "markdownExists": {
       const matched = Boolean(context.markdownArtifactsExist);
+      const markdown =
+        context.outputs?.filter((o) => o.type === "writeMarkdown") || [];
       return {
         matched,
+        unknown:
+          !matched &&
+          markdown.some((o) => o.targetUnknown) &&
+          markdown.every((o) => o.exists || o.targetUnknown),
         label: getString("template-skip-condition-markdown"),
       };
     }
@@ -317,7 +329,10 @@ export function evaluateSkipRulesPure(
       : matchedCount > 0;
 
   if (!shouldSkip) {
-    return { shouldSkip: false, matchedConditions, checks };
+    const decisionPending =
+      checks.some((c) => c.unknown) &&
+      (skipRules.logic === "OR" || checks.every((c) => c.matched || c.unknown));
+    return { shouldSkip: false, matchedConditions, checks, decisionPending };
   }
 
   const joined = matchedConditions.join("; ");
@@ -340,6 +355,7 @@ export function collectSkipContext(
   skipRules: TemplateSkipRules,
   item: Zotero.Item,
   context: SkipEvaluationContext,
+  collectionCache?: Map<number, CollectionNode[]>,
 ): SkipEvaluationContext {
   const active = skipRules.conditions.filter((c) => c.enabled);
   for (const condition of active) {
@@ -373,7 +389,11 @@ export function collectSkipContext(
   ) {
     context.collectionIds = [...(item.getCollections?.() || [])];
     if (active.some((c) => "rootCollectionId" in c && c.rootCollectionId)) {
-      context.collectionNodes = listLibraryCollections(item.libraryID);
+      const cached = collectionCache?.get(item.libraryID);
+      context.collectionNodes =
+        cached ?? listLibraryCollections(item.libraryID);
+      if (!cached)
+        collectionCache?.set(item.libraryID, context.collectionNodes);
     }
   }
   return context;

@@ -784,6 +784,7 @@ export class LibraryScannerView extends BaseView {
   private computeItemStatusPill(
     completedTemplateIds: ReadonlySet<string>,
     skippedTemplateIds: ReadonlySet<string>,
+    pendingTemplateIds: ReadonlySet<string>,
     activeTemplates: ProcessingTemplate[],
   ): TreeNode["statusPill"] {
     if (!activeTemplates.length) return undefined;
@@ -793,7 +794,12 @@ export class LibraryScannerView extends BaseView {
     const skipped = activeTemplates.filter(
       (t) => !this.forceOverwrite && skippedTemplateIds.has(t.id),
     );
-    const runnable = activeTemplates.filter((t) => !skipped.includes(t));
+    const pending = activeTemplates.filter(
+      (t) => !this.forceOverwrite && pendingTemplateIds.has(t.id),
+    );
+    const runnable = activeTemplates.filter(
+      (t) => !skipped.includes(t) && !pending.includes(t),
+    );
     const separator = getString("batch-run-status-name-separator");
     const names = (templates: ProcessingTemplate[]) =>
       templates.map((t) => t.name).join(separator) ||
@@ -803,8 +809,16 @@ export class LibraryScannerView extends BaseView {
         completed: names(completed),
         skipped: names(skipped),
         runnable: names(runnable),
+        pending: names(pending),
       },
     });
+    if (pending.length) {
+      return {
+        label: getString("batch-run-status-pending"),
+        title,
+        tone: "info",
+      };
+    }
     if (!runnable.length && completed.length < activeTemplates.length) {
       return {
         label: getString("task-queue-status-skipped"),
@@ -1269,6 +1283,7 @@ export class LibraryScannerView extends BaseView {
         node.statusPill = this.computeItemStatusPill(
           node.completedTemplateIds || new Set(),
           node.skippedTemplateIds || new Set(),
+          node.pendingTemplateIds || new Set(),
           activeTemplates,
         );
         this.treeRenderer.syncStatusPill(node);

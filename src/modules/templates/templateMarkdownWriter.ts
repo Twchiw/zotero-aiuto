@@ -15,10 +15,7 @@ import {
   type ArtifactWriteOptions,
 } from "./artifactProtection";
 import { getString } from "../../utils/locale";
-import {
-  hasPendingOutputVariable,
-  renderTemplateString,
-} from "./templateRenderer";
+import { needsRuntimeContext, renderTemplateString } from "./templateRenderer";
 import { outputContext } from "./templateOutputs";
 import {
   type MarkdownWriteMode,
@@ -861,7 +858,11 @@ export function hasTemplateMarkdownAttachmentsSync(
   const allowTagFallback = shouldAllowAttachmentTagFallback(template);
 
   return actions.every((action) => {
-    if (action.destination !== "attachment") return false;
+    if (
+      action.destination !== "attachment" ||
+      needsRuntimeContext(action.fileNameTemplate, context)
+    )
+      return false;
     const targetFileName = resolveMarkdownRelativePath(
       action.fileNameTemplate,
       outputContext(template, action, context),
@@ -928,7 +929,7 @@ export async function checkMarkdownOutputs(
   let attachments: Zotero.Item[] | undefined;
   const results: boolean[] = [];
   for (const action of actions) {
-    if (hasPendingOutputVariable(action.fileNameTemplate)) {
+    if (needsRuntimeContext(action.fileNameTemplate, context)) {
       results.push(false);
       continue;
     }

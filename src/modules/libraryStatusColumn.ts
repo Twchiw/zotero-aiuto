@@ -14,6 +14,7 @@ import {
   type TemplateRunDecision,
 } from "./templates/templateRunPolicy";
 import { TemplateStore } from "./templates/templateStore";
+import type { CollectionNode } from "./zoteroItemTaxonomy";
 import {
   templateHasWriteMarkdownAction,
   type ProcessingTemplate,
@@ -94,7 +95,11 @@ const DEFAULT_REFRESH_DELAY_MS = 1500;
 const pendingRefreshItemIDs = new Set<number>();
 let forceRefreshAll = false;
 type ArtifactState =
-  boolean | Pick<TemplateRunDecision, "complete" | "shouldSkip" | "reason">;
+  | boolean
+  | Pick<
+      TemplateRunDecision,
+      "complete" | "shouldSkip" | "reason" | "decisionPending"
+    >;
 interface MarkdownCacheEntry {
   results: boolean[];
   checkedAt: number;
@@ -105,6 +110,7 @@ const templateArtifactCache = new Map<
   Map<string, MarkdownCacheEntry>
 >();
 const MARKDOWN_CACHE_REVALIDATE_MS = 5000;
+const collectionCache = new Map<number, CollectionNode[]>();
 
 function getMarkdownResults(
   item: Zotero.Item,
@@ -279,9 +285,14 @@ export function resolveTemplateStatusFromTasks(
   return {
     status: "idle",
     progress: 0,
-    tooltip: getString("library-status-tooltip-idle", {
-      args: { label },
-    }),
+    tooltip: getString(
+      typeof artifacts !== "boolean" && artifacts.decisionPending
+        ? "library-status-tooltip-pending"
+        : "library-status-tooltip-idle",
+      {
+        args: { label },
+      },
+    ),
   };
 }
 
@@ -612,6 +623,7 @@ export function unregisterLibraryStatusColumn(): void {
   pendingRefreshItemIDs.clear();
   forceRefreshAll = false;
   templateArtifactCache.clear();
+  collectionCache.clear();
 }
 
 function provideOverallStatusData(item: Zotero.Item): string {
@@ -893,7 +905,15 @@ function hasTemplateArtifactSync(
   const markdown = templateHasWriteMarkdownAction(template)
     ? getMarkdownResults(item, template, context)
     : [];
-  return decideTemplateRun(template, item, context, notes, markdown);
+  return decideTemplateRun(
+    template,
+    item,
+    context,
+    notes,
+    markdown,
+    false,
+    collectionCache,
+  );
 }
 
 function getNoteIds(item: Zotero.Item): number[] {
@@ -930,6 +950,11 @@ function bindNoteRefreshNotifier(): void {
   notifierID = Zotero.Notifier.registerObserver(
     {
       notify: async (event, type, ids) => {
+        if (type === "collection") {
+          collectionCache.clear();
+          scheduleRefreshAll();
+          return;
+        }
         if (!["add", "modify", "delete", "trash", "remove"].includes(event)) {
           return;
         }
@@ -960,7 +985,7 @@ function bindNoteRefreshNotifier(): void {
         await refreshItemsAndParents(itemIDs, event);
       },
     },
-    ["item", "item-tag", "collection-item"],
+    ["item", "item-tag", "collection-item", "collection"],
     "zotero-aiuto-library-status-column",
   );
 }

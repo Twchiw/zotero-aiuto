@@ -2,6 +2,7 @@ import { editorFold, editorMenu } from "./TemplateEditorControls";
 import { createIcon } from "../ui/icons";
 import { getString } from "../../../utils/locale";
 import { listStandardFieldOptions } from "../../templates/itemFieldService";
+import { needsRuntimeContext } from "../../templates/templateRenderer";
 import {
   nextNoteTitleTemplate,
   type ProcessingTemplate,
@@ -493,6 +494,16 @@ export function renderOutputCard(
         ),
       );
       card.appendChild(fileErrorEl);
+      const variableHint = createHtmlElement(doc, "div", {
+        className: "ai-tpl-v2-hint",
+        textContent: getString("settings-templates-v2-action-md-variable-hint"),
+      });
+      const updateHint = () => {
+        variableHint.hidden = !needsRuntimeContext(fileInput.value);
+      };
+      updateHint();
+      fileInput.addEventListener("input", updateHint);
+      card.appendChild(variableHint);
 
       if (action.destination === "localFolder") {
         card.appendChild(

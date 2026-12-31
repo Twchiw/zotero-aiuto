@@ -242,6 +242,8 @@ export interface AutoRunTemplateEntry {
 }
 
 export interface TemplateContextSnapshot {
+  /** 按模板配置完成文库和笔记输入采集后置位，区分空结果与尚未读取。 */
+  runtimeInputsResolved?: boolean;
   templateId: string;
   templateName: string;
   date: string;
@@ -298,7 +300,8 @@ export interface TemplateOutputCheck {
 export interface SkipEvaluationResult {
   shouldSkip: boolean;
   matchedConditions: string[];
-  checks?: { label: string; matched: boolean }[];
+  checks?: { label: string; matched: boolean; unknown?: boolean }[];
+  decisionPending?: boolean;
   reason?: string;
 }
 

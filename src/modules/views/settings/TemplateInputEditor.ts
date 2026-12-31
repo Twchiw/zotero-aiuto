@@ -413,12 +413,16 @@ export function renderInputCard(
             ? "template-run-skip"
             : decision.resume
               ? "template-run-resume"
-              : "template-run-execute";
+              : decision.decisionPending
+                ? "template-run-pending"
+                : "template-run-execute";
           const checks = (decision.checks || []).map((c) =>
             getString(
-              c.matched
-                ? "template-condition-matched"
-                : "template-condition-unmatched",
+              c.unknown
+                ? "template-output-pending"
+                : c.matched
+                  ? "template-condition-matched"
+                  : "template-condition-unmatched",
               { args: { label: c.label } },
             ),
           );

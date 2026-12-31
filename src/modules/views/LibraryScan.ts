@@ -3,6 +3,7 @@ import { listChildNoteRecords } from "../templates/templateNoteWriter";
 import { buildItemContext } from "../templates/templateContext";
 import { formatIsoDate } from "../templates/templateRenderer";
 import type { ProcessingTemplate } from "../templates/types";
+import type { CollectionNode } from "../zoteroItemTaxonomy";
 import { toSafeDOMText } from "./LibraryText";
 import { getString } from "../../utils/locale";
 import type { TreeNode } from "./LibraryTreeSelection";
@@ -18,7 +19,11 @@ interface ScanHost {
 export class LibraryScan {
   private readonly results = new Map<
     number,
-    { completedTemplateIds: Set<string>; skippedTemplateIds: Set<string> }
+    {
+      completedTemplateIds: Set<string>;
+      skippedTemplateIds: Set<string>;
+      pendingTemplateIds: Set<string>;
+    }
   >();
 
   constructor(
@@ -214,12 +219,14 @@ export class LibraryScan {
     scanId: number,
   ): Promise<void> {
     const today = formatIsoDate();
+    const collectionCache = new Map<number, CollectionNode[]>();
     const readNotes = this.templates.some(needsNotes);
     let count = 0;
     for (const item of items.values()) {
       if (!this.host.isCurrentScan(scanId)) return;
       const completedTemplateIds = new Set<string>();
       const skippedTemplateIds = new Set<string>();
+      const pendingTemplateIds = new Set<string>();
       const notes = readNotes ? await listChildNoteRecords(item) : [];
       for (const template of this.templates) {
         if (!this.host.isCurrentScan(scanId)) return;
@@ -230,11 +237,17 @@ export class LibraryScan {
           context,
           false,
           notes,
+          collectionCache,
         );
         if (decision.complete) completedTemplateIds.add(template.id);
         if (decision.shouldSkip) skippedTemplateIds.add(template.id);
+        if (decision.decisionPending) pendingTemplateIds.add(template.id);
       }
-      this.results.set(item.id, { completedTemplateIds, skippedTemplateIds });
+      this.results.set(item.id, {
+        completedTemplateIds,
+        skippedTemplateIds,
+        pendingTemplateIds,
+      });
       if (++count % 20 === 0) await this.host.yieldToUI();
     }
   }

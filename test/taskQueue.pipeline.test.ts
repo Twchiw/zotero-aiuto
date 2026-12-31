@@ -545,6 +545,64 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     }
   });
 
+  it("skips a library-derived Markdown target without a PDF in single and pipeline tasks", async function () {
+    const manager = createQueue();
+    const template = makeTemplate("tpl-a", "Summary", true);
+    template.inputs.libraryAllTags = true;
+    template.finalActions = [
+      {
+        type: "writeMarkdown",
+        destination: "localFolder",
+        folderPath: "/vault",
+        fileNameTemplate: "{{allTags}}.md",
+        writeMode: "overwrite",
+        contentSource: "merged",
+      },
+    ];
+    templates.set(template.id, template);
+    const usable = ContentExtractor.hasUsableAnalyzableAttachment;
+    const available = ContentExtractor.hasAnalyzableAttachment;
+    const originalIO = globals.IOUtils;
+    let reads = 0;
+    globals.Zotero = {
+      ...Zotero,
+      Tags: {
+        getAll: async () => {
+          reads++;
+          return [{ tag: "design", type: 0 }];
+        },
+      },
+    };
+    globals.IOUtils = {
+      exists: async (path: string) => path === "/vault/design.md",
+      stat: async () => ({ size: 10 }),
+    };
+    ContentExtractor.hasUsableAnalyzableAttachment = async () => false;
+    ContentExtractor.hasAnalyzableAttachment = async () => false;
+    try {
+      const single = await manager.addTemplateTask(addPaper(1), template.id);
+      const [batch] = await manager.addTemplatePipeline(addPaper(2), [
+        { templateId: template.id },
+      ]);
+      manager.stop();
+      await manager.executeNextBatch();
+      expect(manager.getTask(single)?.status).to.equal(TaskStatus.SKIPPED);
+      expect(manager.getTask(batch)?.status).to.equal(TaskStatus.SKIPPED);
+      const before = reads;
+      await manager
+        .addTemplateTask(addPaper(3), template.id, { forceOverwrite: true })
+        .then(
+          () => expect.fail("forced run must require an attachment"),
+          (error) => expect(error).to.be.instanceOf(Error),
+        );
+      expect(reads).to.equal(before);
+    } finally {
+      globals.IOUtils = originalIO;
+      ContentExtractor.hasUsableAnalyzableAttachment = usable;
+      ContentExtractor.hasAnalyzableAttachment = available;
+    }
+  });
+
   for (const hasRecord of [false, true]) {
     const scenario = hasRecord
       ? "the local PDF is missing"

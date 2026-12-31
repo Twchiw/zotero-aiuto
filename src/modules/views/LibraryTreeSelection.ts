@@ -23,6 +23,7 @@ export interface TreeNode {
   childrenRendered?: boolean;
   completedTemplateIds?: Set<string>;
   skippedTemplateIds?: Set<string>;
+  pendingTemplateIds?: Set<string>;
   statusElement?: HTMLElement;
 }
 

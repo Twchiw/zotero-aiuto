@@ -285,6 +285,43 @@ describe("AutoScanManager (Phase 4A)", function () {
     expect(scanner.getPendingParentIds()).to.deep.equal([]);
   });
 
+  it("does not wait for a PDF when the library-derived output is already present", async function () {
+    const scanner = AutoScanManager.getInstance();
+    scanner.stop();
+    createPaper(1);
+    TemplateStore.getAutoRunTemplateOrder = () => [
+      { templateId: "tpl-summary", enabled: true },
+    ];
+    const template = templates.get("tpl-summary")!;
+    template.inputs.libraryAllTags = true;
+    template.finalActions = [
+      {
+        type: "writeMarkdown",
+        destination: "localFolder",
+        folderPath: "/vault",
+        fileNameTemplate: "{{allTags}}.md",
+        writeMode: "overwrite",
+        contentSource: "merged",
+      },
+    ];
+    const originalIO = globals.IOUtils;
+    globals.Zotero = {
+      ...Zotero,
+      Tags: { getAll: async () => [{ tag: "design", type: 0 }] },
+    };
+    globals.IOUtils = {
+      exists: async (path: string) => path === "/vault/design.md",
+      stat: async () => ({ size: 10 }),
+    };
+    try {
+      await scanner.handleCandidateItem(1);
+      expect(scanner.getPendingParentIds()).to.deep.equal([]);
+      expect(enqueued).to.have.length(0);
+    } finally {
+      globals.IOUtils = originalIO;
+    }
+  });
+
   for (const strict of [true, false]) {
     it(`rechecks completed fulltext without PDF (strict dependencies: ${strict})`, async function () {
       const scanner = AutoScanManager.getInstance();

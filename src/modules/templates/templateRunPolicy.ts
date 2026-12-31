@@ -16,7 +16,11 @@ import {
 import { collectSkipContext, evaluateSkipRulesPure } from "./skipRuleEngine";
 import { hasTaxonomyResult } from "./taxonomyHistory";
 import { hasGeneratedBody } from "./templateCompletion";
-import { buildItemContext } from "./templateContext";
+import {
+  buildItemContext,
+  buildTemplateContextSnapshot,
+} from "./templateContext";
+import type { CollectionNode } from "../zoteroItemTaxonomy";
 import { checkMarkdownOutputs } from "./templateMarkdownWriter";
 import {
   extractTemplatePlanMetadata,
@@ -26,10 +30,7 @@ import {
   type TemplateNoteCandidate,
 } from "./templateNoteWriter";
 import { listTemplateOutputs, outputContext } from "./templateOutputs";
-import {
-  hasPendingOutputVariable,
-  renderTemplateString,
-} from "./templateRenderer";
+import { needsRuntimeContext, renderTemplateString } from "./templateRenderer";
 import {
   findSlotResumeNoteBinding,
   isStepManagedBySlotResume,
@@ -88,7 +89,7 @@ function findResume(
     return null;
   }
   const templateTags = getTemplateIdentifiers(template).map(getTemplateNoteTag);
-  if (hasPendingOutputVariable(binding.action.titleTemplate)) return null;
+  if (needsRuntimeContext(binding.action.titleTemplate, context)) return null;
   const candidate = selectResumableNote(
     records,
     templateTags,
@@ -146,7 +147,7 @@ function checkTemplateOutputs(
     let targetUnknown = false;
     switch (action.type) {
       case "writeNote": {
-        targetUnknown = hasPendingOutputVariable(action.titleTemplate);
+        targetUnknown = needsRuntimeContext(action.titleTemplate, context);
         if (targetUnknown) break;
         const renderedTitle =
           renderTemplateString(
@@ -168,7 +169,7 @@ function checkTemplateOutputs(
         break;
       }
       case "writeMarkdown":
-        targetUnknown = hasPendingOutputVariable(action.fileNameTemplate);
+        targetUnknown = needsRuntimeContext(action.fileNameTemplate, context);
         exists =
           markdown[markdownIndex++] === true &&
           !targetUnknown &&
@@ -223,6 +224,7 @@ export function decideTemplateRun(
   records: NoteRecord[],
   markdown: boolean[],
   forceOverwrite = false,
+  collectionCache?: Map<number, CollectionNode[]>,
 ): TemplateRunDecision {
   const pending = findResume(template, context, records);
   const resume = forceOverwrite ? null : pending?.resume || null;
@@ -236,6 +238,9 @@ export function decideTemplateRun(
   );
   const complete =
     outputs.length > 0 && outputs.every((output) => output.exists);
+  const decisionPending =
+    outputs.some((output) => output.targetUnknown) &&
+    outputs.every((output) => output.exists || output.targetUnknown);
   const result = {
     complete,
     outputs,
@@ -251,42 +256,55 @@ export function decideTemplateRun(
     const md = outputs.filter((o) => o.type === "writeMarkdown");
     const evaluated = evaluateSkipRulesPure(
       template.skipRules,
-      collectSkipContext(template.skipRules, item, {
-        fields: {},
-        extra: "",
-        notes: records.filter((record) => {
-          const tags = getTemplateIdentifiers(template).map(getTemplateNoteTag);
-          const ids = inspectZoteroAiutoNote(
-            record.tags,
-            record.html,
-          ).templateIds;
-          return (
-            ids.length > 0 &&
-            ids.every((id) =>
-              artifactTagBelongsTo(getTemplateNoteTag(id), tags),
-            )
-          );
-        }),
-        itemTags: [],
-        collectionIds: [],
-        collectionNodes: [],
-        templateContext: context,
-        outputs,
-        markdownArtifactsExist: md.length > 0 && md.every((o) => o.exists),
-      }),
+      collectSkipContext(
+        template.skipRules,
+        item,
+        {
+          fields: {},
+          extra: "",
+          notes: records.filter((record) => {
+            const tags =
+              getTemplateIdentifiers(template).map(getTemplateNoteTag);
+            const ids = inspectZoteroAiutoNote(
+              record.tags,
+              record.html,
+            ).templateIds;
+            return (
+              ids.length > 0 &&
+              ids.every((id) =>
+                artifactTagBelongsTo(getTemplateNoteTag(id), tags),
+              )
+            );
+          }),
+          itemTags: [],
+          collectionIds: [],
+          collectionNodes: [],
+          templateContext: context,
+          outputs,
+          markdownArtifactsExist: md.length > 0 && md.every((o) => o.exists),
+        },
+        collectionCache,
+      ),
     );
     return {
       ...result,
       ...evaluated,
-      reason: evaluated.reason || getString("template-run-unmatched"),
+      reason:
+        evaluated.reason ||
+        (evaluated.decisionPending
+          ? undefined
+          : getString("template-run-unmatched")),
     };
   }
   return {
     ...result,
     shouldSkip: complete,
-    reason: getString(
-      complete ? "template-skip-all-outputs" : "template-run-missing",
-    ),
+    decisionPending,
+    reason: decisionPending
+      ? undefined
+      : getString(
+          complete ? "template-skip-all-outputs" : "template-run-missing",
+        ),
   };
 }
 
@@ -297,6 +315,7 @@ export async function inspectTemplateRun(
   context = buildItemContext(template, item),
   forceOverwrite = false,
   notes?: NoteRecord[],
+  collectionCache?: Map<number, CollectionNode[]>,
 ): Promise<TemplateRunDecision> {
   const records = needsNotes(template)
     ? (notes ?? (await listChildNoteRecords(item)))
@@ -311,6 +330,7 @@ export async function inspectTemplateRun(
     records,
     markdown,
     forceOverwrite,
+    collectionCache,
   );
 }
 
@@ -333,8 +353,28 @@ export async function evaluateTemplateExecution(
   const pending = forceOverwrite
     ? null
     : findResume(template, context, records);
-  return (
-    priorityDecision(template, pending?.resume || null, forceOverwrite) ??
-    inspectTemplateRun(template, item, context, false, records)
+  const priority = priorityDecision(
+    template,
+    pending?.resume || null,
+    forceOverwrite,
   );
+  if (priority) return priority;
+  const decision = await inspectTemplateRun(
+    template,
+    item,
+    context,
+    false,
+    records,
+  );
+  // 队列和自动扫描需要在判断附件是否必需前确认可跳过的输出。
+  if (!decision.decisionPending || context.runtimeInputsResolved)
+    return decision;
+  const { libraryAllTags, libraryAllCollections, existingNotes } =
+    template.inputs;
+  if (!libraryAllTags && !libraryAllCollections && !existingNotes?.enabled)
+    return decision;
+  const resolved = await buildTemplateContextSnapshot(template, item, {
+    date: context.date,
+  });
+  return inspectTemplateRun(template, item, resolved, false, records);
 }

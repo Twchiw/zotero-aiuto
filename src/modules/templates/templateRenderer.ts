@@ -13,28 +13,23 @@ import type {
 const TEMPLATE_VARIABLE_RE =
   /\{\{\s*([\p{L}\p{N}_.-]+(?:[ \t]+[\p{L}\p{N}_.-]+)*)\s*\}\}/gu;
 
-/** 运行前尚未生成的内容不能用于确认输出目标。 */
-export function hasPendingOutputVariable(template: string): boolean {
+/** 生成内容在输出检查时尚不可用，文库和笔记输入则在执行前按需加载。 */
+export function needsRuntimeContext(
+  template: string,
+  context?: TemplateContextSnapshot,
+): boolean {
   for (const [, raw] of template.matchAll(TEMPLATE_VARIABLE_RE)) {
     const token = raw.trim();
     if (
       token === "previousOutput" ||
       token === "mergedOutput" ||
+      token.startsWith("chapter_") ||
       (token.startsWith("steps.") && token.endsWith(".output"))
     )
       return true;
-  }
-  return false;
-}
-
-/** 批量预检只读条目元数据，跳过依赖运行时上下文的文件名。 */
-export function needsRuntimeContext(template: string): boolean {
-  if (hasPendingOutputVariable(template)) return true;
-  for (const [, raw] of template.matchAll(TEMPLATE_VARIABLE_RE)) {
-    const token = raw.trim();
     if (
-      ["allTags", "allCollections", "existingNotes"].includes(token) ||
-      token.startsWith("chapter_")
+      !context?.runtimeInputsResolved &&
+      ["allTags", "allCollections", "existingNotes"].includes(token)
     )
       return true;
   }

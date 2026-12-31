@@ -649,6 +649,11 @@ function loadPageModule(options = {}) {
           },
         };
       }
+      if (specifier.endsWith("/templates/templateRenderer")) {
+        return {
+          needsRuntimeContext: (value) => value.includes("{{allTags}}"),
+        };
+      }
       if (specifier.endsWith("/templates/templateOutputs")) {
         return loadTs("../src/modules/templates/templateOutputs.ts");
       }
@@ -3068,6 +3073,19 @@ test("Step 3 writeMarkdown leaves skip rules unchanged, validates folderPath, an
   assert.ok(folderErrEl);
   assert.equal(folderErrEl.hidden, false);
   assert.equal(fileInput.value, "{{citationKey}} - {{title}}.md");
+  const hint = container
+    .querySelectorAll(".ai-tpl-v2-hint")
+    .find(
+      (el) =>
+        el.textContent === "settings-templates-v2-action-md-variable-hint",
+    );
+  assert.equal(hint.hidden, true);
+  fileInput.value = "{{allTags}}.md";
+  fileInput.dispatchEvent(new Event("input"));
+  assert.equal(hint.hidden, false);
+  fileInput.value = "{{citationKey}} - {{title}}.md";
+  fileInput.dispatchEvent(new Event("input"));
+  assert.equal(hint.hidden, true);
 
   folderInput.value = "/tmp/md-out";
   folderInput.dispatchEvent(new Event("input"));
