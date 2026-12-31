@@ -133,6 +133,10 @@ test("卡片操作使用最新任务，并随状态更新操作按钮", () => {
   const refs = renderer.createTaskCard(task("1", "failed"));
   assert.equal(refs.retryBtn.hidden, false);
   assert.equal(refs.abortBtn.hidden, true);
+  assert.equal(refs.prioritizeBtn.hidden, true);
+  renderer.updateTaskCard(refs, task("1", "pending"));
+  assert.equal(refs.prioritizeBtn.hidden, false);
+  assert.equal(refs.retryBtn.hidden, true);
   const next = task("2", "processing", { itemId: 7 });
   renderer.updateTaskCard(refs, next);
   assert.equal(refs.retryBtn.hidden, true);

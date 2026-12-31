@@ -603,8 +603,6 @@ export class TaskCardRenderer {
 
     refs.retryBtn.hidden = task.status !== TaskStatus.FAILED;
 
-    const canPrioritize =
-      task.status === TaskStatus.PENDING || task.status === TaskStatus.FAILED;
-    refs.prioritizeBtn.hidden = !canPrioritize;
+    refs.prioritizeBtn.hidden = task.status !== TaskStatus.PENDING;
   }
 }

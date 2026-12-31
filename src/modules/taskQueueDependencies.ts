@@ -85,17 +85,8 @@ export function propagatePipelineBlocking(
         const hit = deps.filter((depId) => failedOrBlockedIds.has(depId));
         if (hit.length > 0) {
           const now = new Date();
-          const message = getString("task-error-blocked-by-dependencies", {
-            args: { deps: hit.join(", ") },
-          });
           task.status = TaskStatus.BLOCKED;
-          task.blockedByTemplateIds = hit;
-          task.error = message;
-          task.workflowStage = getString("task-queue-status-blocked");
-          task.stage = "blocked";
-          task.stageLabel = getString("task-queue-status-blocked");
-          task.stageDetail = message;
-          task.stageUpdatedAt = now;
+          updateBlockers(task, hit, now);
           task.completedAt = now;
           if (task.templateId) {
             failedOrBlockedIds.add(task.templateId);
@@ -108,6 +99,19 @@ export function propagatePipelineBlocking(
   }
 
   return newlyBlocked;
+}
+
+function updateBlockers(task: TaskItem, blockers: string[], now: Date): void {
+  const message = getString("task-error-blocked-by-dependencies", {
+    args: { deps: blockers.join(", ") },
+  });
+  task.blockedByTemplateIds = blockers;
+  task.error = message;
+  task.workflowStage = getString("task-queue-status-blocked");
+  task.stage = "blocked";
+  task.stageLabel = task.workflowStage;
+  task.stageDetail = message;
+  task.stageUpdatedAt = now;
 }
 
 /**
@@ -156,7 +160,7 @@ export function unblockPipelineDependents(
       stillBlockedIds.has(depId),
     );
     if (remainingBlockers.length > 0) {
-      t.blockedByTemplateIds = remainingBlockers;
+      updateBlockers(t, remainingBlockers, now);
       continue;
     }
     t.status = TaskStatus.PENDING;

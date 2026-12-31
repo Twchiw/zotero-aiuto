@@ -271,6 +271,7 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     try {
       const retry = await manager.addTemplateTask(addPaper(1), "tpl-a");
       manager.getTask(retry)!.status = TaskStatus.FAILED;
+      await manager.setTaskPriority(retry, true);
       await manager.retryTask(retry);
       await manager.addTemplateTask(addPaper(2), "tpl-a", { source: "auto" });
       await manager.addTemplateTask(addPaper(3), "tpl-a");
@@ -833,6 +834,53 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
       TaskStatus.COMPLETED,
       TaskStatus.COMPLETED,
     ]);
+  });
+
+  it("starts an idle queue on failed priority and retains only the remaining blocker", async function () {
+    const manager = createQueue();
+    const [first, second, downstream] = await manager.addTemplatePipeline(
+      addPaper(1),
+      [
+        { templateId: "tpl-a" },
+        { templateId: "tpl-b" },
+        { templateId: "tpl-c", dependsOnTemplateIds: ["tpl-a", "tpl-b"] },
+      ],
+      { pipelineRunId: "run-retry-two-failures" },
+    );
+    manager.stop();
+    for (const id of [first, second]) {
+      Object.assign(manager.getTask(id)!, {
+        status: TaskStatus.FAILED,
+        error: "failure",
+        errorDetails: "details",
+      });
+    }
+    await manager.executeNextBatch();
+    const blocked = manager.getTask(downstream)!;
+    expect(blocked.blockedByTemplateIds).to.deep.equal(["tpl-a", "tpl-b"]);
+
+    const ran: string[] = [];
+    manager.runTemplate = async (tpl) => {
+      ran.push(tpl.id);
+      return makeCompletedResult(tpl);
+    };
+    manager.start = TaskQueueManager.prototype.start;
+    try {
+      await manager.setTaskPriority(first, true);
+      expect(manager.isRunning).to.equal(true);
+      expect(manager.getTask(first)!.errorDetails).to.equal(undefined);
+      expect(blocked.status).to.equal(TaskStatus.BLOCKED);
+      expect(blocked.blockedByTemplateIds).to.deep.equal(["tpl-b"]);
+      expect(blocked.error).to.contain("tpl-b").and.not.contain("tpl-a");
+      expect(blocked.stageDetail).to.equal(blocked.error);
+      for (let i = 0; i < 50 && manager.isRunning; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(ran).to.deep.equal(["tpl-a"]);
+      expect(manager.getTask(first)!.status).to.equal(TaskStatus.COMPLETED);
+    } finally {
+      manager.stop();
+    }
   });
 
   it("unblocks downstream BLOCKED tasks when retrying a failed predecessor in a pipeline", async function () {

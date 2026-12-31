@@ -1080,11 +1080,11 @@ export class TaskQueueManager {
       return;
     }
 
-    // 只有待处理或失败的任务可以调整优先级
-    if (
-      task.status === TaskStatus.PENDING ||
-      task.status === TaskStatus.FAILED
-    ) {
+    if (task.status === TaskStatus.FAILED && priority) {
+      return this.retryTask(taskId);
+    }
+
+    if (task.status === TaskStatus.PENDING) {
       task.status = priority ? TaskStatus.PRIORITY : TaskStatus.PENDING;
       await this.saveToStorage();
       logTaskQueue(`任务 ${taskId} 优先级已更新: ${priority}`);
@@ -1122,6 +1122,7 @@ export class TaskQueueManager {
     task.stage = undefined;
     task.stageLabel = undefined;
     task.stageDetail = undefined;
+    task.stageUpdatedAt = undefined;
     task.workflowStage = task.templateName
       ? getString("task-stage-waiting-template", {
           args: { name: task.templateName },
