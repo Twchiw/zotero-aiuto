@@ -37,7 +37,9 @@ import { config } from "../../package.json";
  * 插件偏好设置映射类型
  * 定义了所有可用的配置项及其类型
  */
-export type PluginPrefsMap = _ZoteroTypes.Prefs["PluginPrefsMap"];
+export type PluginPrefsMap = _ZoteroTypes.Prefs["PluginPrefsMap"] & {
+  [key: `artifactRevision.${string}`]: string;
+};
 export type PrefKey = keyof PluginPrefsMap;
 
 /**

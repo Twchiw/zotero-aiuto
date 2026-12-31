@@ -1,4 +1,4 @@
-import { config } from "../../../package.json";
+import { getPref, setPref } from "../../utils/prefs";
 import { getString } from "../../utils/locale";
 import {
   LLMRequestAbortError,
@@ -90,11 +90,14 @@ async function digest(text: string): Promise<string> {
 }
 
 // 每个产物只保存摘要，避免把用户正文写入配置或额外添加可见标签。
-async function revisionKey(item: Zotero.Item, path?: string): Promise<string> {
+async function revisionKey(
+  item: Zotero.Item,
+  path?: string,
+): Promise<`artifactRevision.${string}`> {
   const identity = path
     ? "path:" + path
     : "item:" + item.libraryID + ":" + (item.key || item.id);
-  return config.prefsPrefix + ".artifactRevision." + (await digest(identity));
+  return `artifactRevision.${await digest(identity)}`;
 }
 
 export async function unchanged(
@@ -104,7 +107,7 @@ export async function unchanged(
   owner = "",
 ): Promise<boolean> {
   const key = await revisionKey(item, path);
-  return Zotero.Prefs.get(key, true) === (await digest(owner + "\0" + content));
+  return getPref(key) === (await digest(owner + "\0" + content));
 }
 
 export async function recordRevision(
@@ -114,5 +117,5 @@ export async function recordRevision(
   owner = "",
 ): Promise<void> {
   const key = await revisionKey(item, path);
-  Zotero.Prefs.set(key, await digest(owner + "\0" + content), true);
+  setPref(key, await digest(owner + "\0" + content));
 }
