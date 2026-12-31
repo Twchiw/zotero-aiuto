@@ -107,6 +107,7 @@ export interface TaskItem {
   error?: string; // 错误信息
   errorDetails?: string; // 可复制的完整错误诊断信息
   retryCount: number; // 已重试次数
+  retryPending?: boolean; // 已安排自动重试，等待执行
   maxRetries: number; // 最大重试次数
   duration?: number; // 处理耗时(秒)
   /** 任务类型 */

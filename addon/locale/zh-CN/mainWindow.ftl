@@ -909,7 +909,7 @@ settings-auto-v2-batch-label = 每批数量
 settings-auto-v2-batch-unit = 个
 settings-auto-v2-interval-label = 批次间隔
 settings-auto-v2-interval-unit = 秒
-settings-auto-v2-retry-label = 失败自动重试
+settings-auto-v2-retry-label = 失败自动重试（不含首次执行）
 settings-auto-v2-retry-unit = 次
 
 settings-general-v2-title = 通用

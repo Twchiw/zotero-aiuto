@@ -909,7 +909,7 @@ settings-auto-v2-batch-label = Batch Size
 settings-auto-v2-batch-unit = items
 settings-auto-v2-interval-label = Batch Interval
 settings-auto-v2-interval-unit = s
-settings-auto-v2-retry-label = Auto Retry
+settings-auto-v2-retry-label = Auto retries (after first attempt)
 settings-auto-v2-retry-unit = tries
 
 settings-general-v2-title = General

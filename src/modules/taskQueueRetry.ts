@@ -75,6 +75,12 @@ export function isLikelyApiFailure(error: unknown, task?: TaskItem): boolean {
   return (task?.progress || 0) >= 40;
 }
 
+export function parseMaxRetries(value: unknown): number {
+  const raw = String(value ?? "").trim();
+  const count = Number(raw);
+  return raw && Number.isSafeInteger(count) && count >= 0 ? count : 3;
+}
+
 export function applyRetryPolicy(
   task: TaskItem,
   suppress: boolean,
@@ -84,8 +90,8 @@ export function applyRetryPolicy(
     task.completedAt = new Date();
     return "suppressed";
   }
-  task.retryCount++;
   if (task.retryCount < task.maxRetries) {
+    task.retryPending = true;
     task.status = TaskStatus.PENDING;
     task.progress = 0;
     return "retry";

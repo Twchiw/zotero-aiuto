@@ -233,6 +233,74 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     ).to.equal(true);
   });
 
+  for (const pipeline of [false, true]) {
+    for (const limit of [0, 1, 3]) {
+      it(`counts only started retries with limit ${limit} (pipeline: ${pipeline})`, async function () {
+        prefs.set(`${config.prefsPrefix}.maxRetries`, String(limit));
+        const paper = addPaper(1);
+        let manager = createQueue();
+        const id = pipeline
+          ? (
+              await manager.addTemplatePipeline(paper, [
+                { templateId: "tpl-a" },
+                { templateId: "tpl-b", dependsOnTemplateIds: ["tpl-a"] },
+              ])
+            )[0]
+          : await manager.addTemplateTask(paper, "tpl-a");
+        manager.stop();
+        let calls = 0;
+        for (let attempt = 0; attempt <= limit; attempt++) {
+          manager = createQueue();
+          expect(manager.getTask(id)).to.include({
+            maxRetries: limit,
+            retryCount: attempt === 0 ? 0 : attempt - 1,
+          });
+          manager.runTemplate = async () => {
+            calls++;
+            throw new Error("local processing failure");
+          };
+          await manager.executeNextBatch();
+          expect(manager.getTask(id)).to.include({
+            retryCount: attempt,
+            status: attempt === limit ? TaskStatus.FAILED : TaskStatus.PENDING,
+          });
+        }
+        expect(calls).to.equal(limit + 1);
+        expect(createQueue().getTask(id)?.retryCount).to.equal(limit);
+      });
+    }
+  }
+
+  it("falls back to three retries for invalid limits", async function () {
+    const manager = createQueue();
+    for (const [index, value] of ["", "-1", "1.5", "2x"].entries()) {
+      prefs.set(`${config.prefsPrefix}.maxRetries`, value);
+      const id = await manager.addTemplateTask(addPaper(index + 1), "tpl-a");
+      expect(manager.getTask(id)?.maxRetries).to.equal(3);
+    }
+    manager.stop();
+  });
+
+  it("stops after the first successful retry", async function () {
+    prefs.set(`${config.prefsPrefix}.maxRetries`, "3");
+    const manager = createQueue();
+    let calls = 0;
+    manager.runTemplate = async (tpl) => {
+      if (++calls === 1) throw new Error("local processing failure");
+      return makeCompletedResult(tpl);
+    };
+    const id = await manager.addTemplateTask(addPaper(1), "tpl-a");
+    manager.stop();
+    await manager.executeNextBatch();
+    await manager.executeNextBatch();
+    await manager.executeNextBatch();
+    expect(calls).to.equal(2);
+    expect(manager.getTask(id)).to.include({
+      status: TaskStatus.COMPLETED,
+      retryCount: 1,
+    });
+  });
+
   it("preserves retry limits and does not increment suppressed failures", function () {
     const task = {
       status: TaskStatus.PROCESSING,
@@ -243,9 +311,10 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
     expect(applyRetryPolicy(task, false)).to.equal("retry");
     expect(task).to.include({
       status: TaskStatus.PENDING,
-      retryCount: 1,
+      retryCount: 0,
       progress: 0,
     });
+    task.retryCount = 2;
     expect(applyRetryPolicy(task, false)).to.equal("failed");
     expect(task).to.include({ status: TaskStatus.FAILED, retryCount: 2 });
     expect(applyRetryPolicy(task, true)).to.equal("suppressed");

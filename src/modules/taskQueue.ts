@@ -19,6 +19,7 @@ import { rebuildNote } from "./collectionNoteRebuild";
 import { TaskQueueStorage } from "./taskQueueStorage";
 import {
   applyRetryPolicy,
+  parseMaxRetries,
   getTaskErrorMessage,
   isLikelyApiFailure,
   shouldSuppressTaskRetry,
@@ -301,6 +302,7 @@ export class TaskQueueManager {
     task.error = undefined;
     task.errorDetails = undefined;
     task.retryCount = 0;
+    task.retryPending = undefined;
     task.startedAt = undefined;
     task.completedAt = undefined;
     task.duration = undefined;
@@ -779,7 +781,7 @@ export class TaskQueueManager {
       progress: 0,
       createdAt: new Date(),
       retryCount: 0,
-      maxRetries: parsePositiveIntPref(getPref("maxRetries"), 3),
+      maxRetries: parseMaxRetries(getPref("maxRetries")),
       taskType: "template",
       templateId: template.id,
       templateName: template.name,
@@ -835,7 +837,7 @@ export class TaskQueueManager {
     const pipelineRunId =
       options?.pipelineRunId?.trim() || generatePipelineRunId(item.id);
     const baseTime = Date.now();
-    const maxRetries = parsePositiveIntPref(getPref("maxRetries"), 3);
+    const maxRetries = parseMaxRetries(getPref("maxRetries"));
     const title = String(item.getField("title") || "");
 
     const existingOrders = Array.from(this.tasks.values())
@@ -1116,6 +1118,7 @@ export class TaskQueueManager {
     task.error = undefined;
     task.errorDetails = undefined;
     task.retryCount = 0;
+    task.retryPending = undefined;
     task.startedAt = undefined;
     task.completedAt = undefined;
     task.duration = undefined;
@@ -1548,6 +1551,11 @@ export class TaskQueueManager {
     }
 
     // 更新任务状态为处理中
+    const retryPending = task.retryPending;
+    if (retryPending) {
+      task.retryCount++;
+      task.retryPending = undefined;
+    }
     task.status = TaskStatus.PROCESSING;
     task.startedAt = new Date();
     task.progress = 0;
@@ -1568,6 +1576,10 @@ export class TaskQueueManager {
       await this.saveToStorage();
     } catch (error) {
       task.status = TaskStatus.PENDING;
+      if (retryPending) {
+        task.retryCount--;
+        task.retryPending = true;
+      }
       this.processingTasks.delete(taskId);
       this.taskAbortControllers.delete(taskId);
       throw error;
@@ -1864,7 +1876,7 @@ export class TaskQueueManager {
         );
       } else if (retryDecision === "retry") {
         logTaskQueue(
-          `任务失败,将重试 (${task.retryCount}/${task.maxRetries}): ${task.title}`,
+          `任务失败,将重试 (${task.retryCount + 1}/${task.maxRetries}): ${task.title}`,
         );
       } else {
         logTaskQueue(`任务最终失败: ${task.title} - ${task.error}`);

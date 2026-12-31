@@ -11,6 +11,7 @@ import { getString } from "../../../utils/locale";
 import { getPref, setPref } from "../../../utils/prefs";
 import { AutoScanManager } from "../../autoScanManager";
 import { TaskQueueManager } from "../../taskQueue";
+import { parseMaxRetries } from "../../taskQueueRetry";
 import { TemplateStore } from "../../templates/templateStore";
 import type {
   AutoRunTemplateEntry,
@@ -48,6 +49,7 @@ function getAllCollections(): CollectionNode[] {
 }
 
 function normalizePositiveInt(raw: string, fallback: number, min = 1): number {
+  if (min === 0) return parseMaxRetries(raw);
   const parsed = Number.parseInt(raw.trim(), 10);
   if (!Number.isFinite(parsed) || parsed < min) return fallback;
   return parsed;
