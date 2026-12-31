@@ -389,14 +389,11 @@ function getRegenerationTemplateCounts(
 ): Record<string, number> {
   const counts: Record<string, number> = {};
 
-  for (const itemPlan of plan.itemPlans) {
-    const uniqueIds = new Set(itemPlan.templateIds);
-    for (const templateId of uniqueIds) {
-      if (!TemplateStore.getTemplate(templateId)) continue;
-      counts[templateId] = (counts[templateId] || 0) + 1;
-    }
+  for (const record of plan.notes) {
+    if (!record.rebuildable) continue;
+    const [id] = record.templateIds;
+    counts[id] = (counts[id] || 0) + 1;
   }
-
   return counts;
 }
 
@@ -823,20 +820,45 @@ function buildFinalConfirmDetails(
         counts: formatPlanTemplateCounts(plan),
       },
     }),
-    getString("collection-clean-confirm-detail-clear-queue"),
+    getString("collection-clean-confirm-detail-running", {
+      args: { count: plan.runningTasks },
+    }),
   ];
 
   if (action === "deleteAndRegenerate") {
     details.push(
       getString("collection-clean-confirm-detail-regenerate", {
         args: {
+          ready: plan.notes.filter((note) => note.rebuildable).length,
+          skipped: plan.notes.filter((note) => !note.rebuildable).length,
           counts: formatRegenerationTemplateCounts(
             getRegenerationTemplateCounts(plan),
           ),
         },
       }),
     );
+    const skipped = plan.notes.filter((note) => !note.rebuildable);
+    if (skipped.length) {
+      details.push(
+        getString("collection-clean-confirm-detail-skipped", {
+          args: {
+            examples: formatLocalizedList(
+              skipped
+                .slice(0, 3)
+                .map(
+                  (note) =>
+                    truncateForDialog(note.itemTitle) +
+                    " · " +
+                    note.templateIds.map(getTemplateLabel).join(" / "),
+                ),
+            ),
+          },
+        }),
+      );
+    }
     details.push(getString("collection-clean-confirm-detail-token-cost"));
+  } else {
+    details.push(getString("collection-clean-confirm-detail-clear-queue"));
   }
 
   const examples = buildPlanExamples(plan);
@@ -1386,6 +1408,7 @@ async function handleClearCollectionAiNotes() {
     const plan = await CollectionAiNoteCleaner.inspectCollection(
       collection,
       choice.scope,
+      choice.action,
     );
 
     if (plan.notes.length === 0) {
@@ -1417,12 +1440,17 @@ async function handleClearCollectionAiNotes() {
     if (!confirmed) return;
 
     const result = await CollectionAiNoteCleaner.applyPlan(plan, choice.action);
-    const queuedText =
-      choice.action === "deleteAndRegenerate"
-        ? getString("collection-clean-toast-queued", {
-            args: { counts: formatAppliedRegenerationCounts(result) },
-          })
-        : "";
+    if (choice.action === "deleteAndRegenerate") {
+      const skipped = plan.notes.length - result.queuedCount;
+      showZoteroAiutoToast(
+        getString("collection-clean-toast-queued", {
+          args: { counts: formatAppliedRegenerationCounts(result), skipped },
+        }),
+        skipped ? "warning" : "success",
+        5200,
+      );
+      return;
+    }
     const failedText =
       result.failedDeletes > 0
         ? getString("collection-clean-toast-failed-deletes", {
@@ -1435,7 +1463,7 @@ async function handleClearCollectionAiNotes() {
         args: {
           deleted: result.deletedNotes,
           tasks: result.clearedTasks,
-          queued: queuedText,
+          queued: "",
           failed: failedText,
         },
       }),

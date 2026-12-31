@@ -27,6 +27,7 @@ export interface TemplatePipelineEntry {
 }
 
 export interface AddTemplateTaskOptions {
+  rebuild?: import("./collectionNoteRebuild").NoteRevision;
   priority?: boolean;
   forceOverwrite?: boolean;
   source?: TaskSource;
@@ -46,6 +47,7 @@ export interface AddAutoTemplatePipelineOptions {
 }
 
 export interface TaskOptions {
+  rebuild?: import("./collectionNoteRebuild").NoteRevision;
   forceOverwrite?: boolean;
   /** auto 表示自动扫描创建；用户手动/批量扫描不设置或设为 manual。 */
   source?: TaskCreationSource;

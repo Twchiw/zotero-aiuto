@@ -15,6 +15,7 @@ import {
 } from "./taskQueueTypes";
 export * from "./taskQueueTypes";
 import { selectTaskBatch } from "./taskQueueScheduler";
+import { rebuildNote } from "./collectionNoteRebuild";
 import { TaskQueueStorage } from "./taskQueueStorage";
 import {
   applyRetryPolicy,
@@ -724,8 +725,18 @@ export class TaskQueueManager {
     const priority = Boolean(options?.priority);
     const forceOverwrite = Boolean(options?.forceOverwrite);
     const source: TaskSource = options?.source ?? "manual";
-    const taskId = getTemplateTaskId(item.id, template.id);
+    const taskId = options?.rebuild
+      ? getTemplateTaskId(
+          item.id,
+          template.id,
+          "rebuild-" + options.rebuild.noteId,
+        )
+      : getTemplateTaskId(item.id, template.id);
+    if (options?.rebuild && this.tasks.has(taskId)) {
+      throw new Error(getString("collection-clean-rebuild-invalid"));
+    }
     const taskOptions: TaskOptions = {
+      ...(options?.rebuild && { rebuild: options.rebuild }),
       forceOverwrite,
       source,
     };
@@ -1633,7 +1644,7 @@ export class TaskQueueManager {
             );
 
         let extractionFallbackDetail = "";
-        const result = await this.runTemplate(template, item, {
+        const executionOptions: TemplateExecutionOptions = {
           forceOverwrite: Boolean(
             task.forceOverwrite ?? task.options?.forceOverwrite,
           ),
@@ -1665,7 +1676,16 @@ export class TaskQueueManager {
               totalRounds: info.chapterTotal,
             });
           },
-        });
+        };
+        const result = task.options?.rebuild
+          ? await rebuildNote(
+              item,
+              template,
+              task.options.rebuild,
+              executionOptions,
+              this.runTemplate.bind(this),
+            )
+          : await this.runTemplate(template, item, executionOptions);
 
         if (this.abortingTasks.has(taskId) || abortController.signal.aborted) {
           throw new Error(getString("provider-error-aborted"));

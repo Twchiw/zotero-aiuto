@@ -1,6 +1,12 @@
 import { getTemplateIdentifiers } from "./templates/types";
 import { getTemplateIdsFromNoteTags, type NoteTag } from "./aiNoteClassifier";
-import { TaskQueueManager } from "./taskQueue";
+import {
+  canRebuild,
+  currentDraft,
+  noteRevision,
+  type NoteRevision,
+} from "./collectionNoteRebuild";
+import { TaskQueueManager, TaskStatus } from "./taskQueue";
 import { TemplateStore } from "./templates/templateStore";
 import { getString } from "../utils/locale";
 
@@ -10,6 +16,8 @@ export type CollectionAiNoteCleanAction = "delete" | "deleteAndRegenerate";
 
 export interface CollectionAiNoteRecord {
   noteId: number;
+  revision: NoteRevision;
+  rebuildable: boolean;
   itemId: number;
   itemTitle: string;
   templateIds: string[];
@@ -25,6 +33,7 @@ export interface CollectionAiNoteCleanPlan {
   collectionId: number;
   collectionName: string;
   scope: CollectionAiNoteCleanScope;
+  runningTasks: number;
   scannedItemCount: number;
   notes: CollectionAiNoteRecord[];
   itemPlans: CollectionAiNoteItemPlan[];
@@ -60,6 +69,7 @@ export class CollectionAiNoteCleaner {
   public static async inspectCollection(
     collection: Zotero.Collection,
     scope: CollectionAiNoteCleanScope,
+    action: CollectionAiNoteCleanAction = "delete",
   ): Promise<CollectionAiNoteCleanPlan> {
     const items = await this.collectRegularItemsFromCollectionTree(collection);
     const targetTemplateIds =
@@ -112,6 +122,8 @@ export class CollectionAiNoteCleaner {
 
         notes.push({
           noteId,
+          revision: await noteRevision(note),
+          rebuildable: false,
           itemId: item.id,
           itemTitle,
           templateIds: matchedTemplateIds,
@@ -138,7 +150,56 @@ export class CollectionAiNoteCleaner {
       }
     }
 
+    const tasks = TaskQueueManager.getInstance()
+      .getAllTasks()
+      .filter(
+        (task) =>
+          itemPlanMap.has(task.itemId) &&
+          (!targetTemplateIds || targetTemplateIds.has(task.templateId || "")),
+      );
+    if (action === "deleteAndRegenerate") {
+      const owners = new Map<string, number>();
+      for (const record of notes) {
+        for (const id of record.templateIds) {
+          const key = record.itemId + ":" + id;
+          owners.set(key, (owners.get(key) || 0) + 1);
+        }
+      }
+      for (const record of notes) {
+        const [id] = record.templateIds;
+        if (
+          record.templateIds.length !== 1 ||
+          owners.get(record.itemId + ":" + id) !== 1
+        )
+          continue;
+        if (
+          tasks.some(
+            (task) =>
+              task.itemId === record.itemId &&
+              task.templateId === id &&
+              (task.options?.rebuild?.noteId === record.noteId ||
+                [
+                  TaskStatus.PROCESSING,
+                  TaskStatus.PENDING,
+                  TaskStatus.PRIORITY,
+                ].includes(task.status)),
+          )
+        )
+          continue;
+        const item = await Zotero.Items.getAsync(record.itemId);
+        try {
+          record.rebuildable = Boolean(
+            item && (await canRebuild(item, TemplateStore.getTemplate(id))),
+          );
+        } catch (error) {
+          ztoolkit.log("[zotero-aiuto] 重建预检失败", record.noteId, error);
+        }
+      }
+    }
     return {
+      runningTasks: tasks.filter(
+        (task) => task.status === TaskStatus.PROCESSING,
+      ).length,
       collectionId: collection.id,
       collectionName: collection.name,
       scope,
@@ -154,6 +215,40 @@ export class CollectionAiNoteCleaner {
     action: CollectionAiNoteCleanAction,
   ): Promise<CollectionAiNoteCleanResult> {
     const manager = TaskQueueManager.getInstance();
+    const queuedTemplateCounts: Record<string, number> = {};
+    let queuedCount = 0;
+    if (action === "deleteAndRegenerate") {
+      for (const record of plan.notes) {
+        if (!record.rebuildable) continue;
+        const [templateId] = record.templateIds;
+        try {
+          const item = await Zotero.Items.getAsync(record.itemId);
+          if (
+            !item ||
+            !(await currentDraft(item, record.revision)) ||
+            !(await canRebuild(item, TemplateStore.getTemplate(templateId)))
+          )
+            continue;
+          await manager.addTemplateTask(item, templateId, {
+            forceOverwrite: true,
+            source: "manual",
+            rebuild: record.revision,
+          });
+          queuedCount++;
+          queuedTemplateCounts[templateId] =
+            (queuedTemplateCounts[templateId] || 0) + 1;
+        } catch (error) {
+          ztoolkit.log("[zotero-aiuto] 重建入队失败", record.noteId, error);
+        }
+      }
+      return {
+        deletedNotes: 0,
+        failedDeletes: 0,
+        clearedTasks: 0,
+        queuedCount,
+        queuedTemplateCounts,
+      };
+    }
     const targetItemIds = plan.itemPlans
       .filter((itemPlan) => itemPlan.templateIds.length > 0)
       .map((itemPlan) => itemPlan.itemId);
@@ -172,8 +267,12 @@ export class CollectionAiNoteCleaner {
 
     for (const noteRecord of plan.notes) {
       try {
-        const note = await Zotero.Items.getAsync(noteRecord.noteId);
-        if (!note) continue;
+        const item = await Zotero.Items.getAsync(noteRecord.itemId);
+        const note = item && (await currentDraft(item, noteRecord.revision));
+        if (!note) {
+          failedDeletes++;
+          continue;
+        }
 
         const eraseTx = (
           note as unknown as { eraseTx?: () => Promise<boolean | void> }
@@ -193,29 +292,6 @@ export class CollectionAiNoteCleaner {
           `[zotero-aiuto] 删除 zotero-aiuto 笔记失败: ${noteRecord.noteId}`,
           error,
         );
-      }
-    }
-
-    let queuedCount = 0;
-    const queuedTemplateCounts: Record<string, number> = {};
-    if (action === "deleteAndRegenerate") {
-      for (const itemPlan of plan.itemPlans) {
-        const item = await Zotero.Items.getAsync(itemPlan.itemId);
-        if (!item || !item.isRegularItem()) continue;
-
-        const uniqueTemplateIds = Array.from(
-          normalizeTemplateIdSet(itemPlan.templateIds),
-        );
-        for (const templateId of uniqueTemplateIds) {
-          if (!TemplateStore.getTemplate(templateId)) continue;
-          await manager.addTemplateTask(item, templateId, {
-            forceOverwrite: true,
-            source: "manual",
-          });
-          queuedCount += 1;
-          queuedTemplateCounts[templateId] =
-            (queuedTemplateCounts[templateId] || 0) + 1;
-        }
       }
     }
 
