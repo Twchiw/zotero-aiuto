@@ -95,15 +95,15 @@
 ## 本地开发与构建
 
 ```bash
-npm install
+npm ci                   # 使用 Node.js 22，按锁文件安装依赖
 npm start                # 启动本地热重载调试
 npm run build            # 运行 i18n、架构守卫、esbuild 打包与 tsc --noEmit，产物位于 .scaffold/build/zotero-aiuto.xpi
 npm run lint:check       # Prettier 与 ESLint 检查
-npm run test:guards      # 架构与配置一致性守卫
-npm run test:templates && npm run test:task-queue && npm run test:notes && npm run test:ui
+npm run test:node        # 测试类型检查、i18n 和全部 Node 测试
+npm test                 # 在独立测试配置和文献库中运行 Zotero 11 宿主测试
 ```
 
-其他模块测试命令：`test:llm-completion`、`test:mineru`、`test:pdf`、`test:epub`、`test:headers`、`test:i18n`。
+本地运行宿主测试前，在 `.env` 中设置 `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` 指向 Zotero 11 可执行文件。单独检查模块时可使用 `npm run test:templates`、`npm run test:task-queue`、`npm run test:notes` 等命令。
 
 ### 目录概览
 

@@ -8,11 +8,12 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest
-    env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,16 +23,23 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install deps
-        run: npm install
+        run: npm ci
       - name: Run Lint
         run: npm run lint:check
-      - name: Check download statistics
-        run: node --test test/downloadStats.test.mjs
+
+  node-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:node
 
   build:
     runs-on: ubuntu-latest
-    env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -41,27 +49,9 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install deps
-        run: npm install
+        run: npm ci
       - name: Run Build
         run: npm run build
-      - name: Check repository architectural guards
-        run: npm run test:guards
-      - name: Check note classification, metadata, slot HTML, and markdown
-        run: npm run test:notes
-      - name: Check PDF extraction recovery
-        run: npm run test:pdf
-      - name: Check EPUB extraction and compatibility
-        run: npm run test:epub
-      - name: Check LLM completion, providers, and request headers
-        run: npm run test:llm-completion
-      - name: Check MinerU integration
-        run: npm run test:mineru
-      - name: Check unified template engine and integration
-        run: npm run test:templates
-      - name: Check task queue and pipeline orchestration
-        run: npm run test:task-queue
-      - name: Check UI layout and settings regressions
-        run: npm run test:ui
       - name: Upload build result
         uses: actions/upload-artifact@v4
         with:
@@ -70,13 +60,23 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
-    needs:
-      - build
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm install
-      - run: npm run test
+      - run: npm ci
+      - name: Run Zotero tests and verify completion
+        shell: bash
+        env:
+          NO_COLOR: "1"
+          ZOTERO_AIUTO_LIVE_PROVIDER_TESTS: "0"
+        run: |
+          npm test 2>&1 | tee "$RUNNER_TEMP/zotero-test.log"
+          # Scaffold can exit successfully before its reporter receives the end event.
+          if ! grep -Eq 'Test run completed - [1-9][0-9]* passed$' "$RUNNER_TEMP/zotero-test.log"; then
+            echo "::error::Zotero did not report a completed test run with passing tests."
+            exit 1
+          fi

@@ -94,15 +94,15 @@ Each template is configured in three stages:
 ## Development & Build
 
 ```bash
-npm install
+npm ci                   # Install locked dependencies with Node.js 22
 npm start                # Start local live-reload debugging
 npm run build            # Run i18n checks, repo guards, esbuild bundle, and tsc --noEmit -> .scaffold/build/zotero-aiuto.xpi
 npm run lint:check       # Prettier and ESLint checks
-npm run test:guards      # Architecture and preference parity guards
-npm run test:templates && npm run test:task-queue && npm run test:notes && npm run test:ui
+npm run test:node        # Test type checks, i18n checks and all Node tests
+npm test                 # Run Zotero 11 tests with an isolated profile and library
 ```
 
-Additional module test scripts: `test:llm-completion`, `test:mineru`, `test:pdf`, `test:epub`, `test:headers`, and `test:i18n`.
+For local host tests, set `ZOTERO_PLUGIN_ZOTERO_BIN_PATH` in `.env` to the Zotero 11 executable. To run individual suites, use commands such as `npm run test:templates`, `npm run test:task-queue` or `npm run test:notes`.
 
 ### Repository Layout
 

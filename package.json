@@ -30,6 +30,8 @@
     "release": "zotero-plugin release",
     "pretest": "node ./scripts/check-i18n.mjs && node ./scripts/gen-env-setup.mjs",
     "test": "zotero-plugin test --exit-on-finish",
+    "test:types": "tsc --noEmit -p test/tsconfig.json",
+    "test:node": "npm run test:types && npm run test:i18n && node --test \"test/**/*.test.mjs\" && npm run test:notes && npm run test:llm-completion && npm run test:mineru && npm run test:templates && npm run test:task-queue",
     "test:guards": "node --test test/repoGuards.test.mjs",
     "test:notes": "node ./scripts/test-notes.mjs",
     "test:ui": "node --test test/aboutPage.test.mjs test/languageSettings.test.mjs test/modelPlatformSettingsLayout.test.mjs test/providerOptIn.test.mjs test/templatesSettingsPage.test.mjs test/libraryScannerCache.test.mjs test/taskQueueView.test.mjs",
