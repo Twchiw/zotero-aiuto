@@ -1508,6 +1508,7 @@ export function openConfirmSheet(
     const body = doc.createElementNS(HTML_NS, "p") as HTMLParagraphElement;
     body.style.margin = "0";
     body.style.whiteSpace = "pre-line";
+    body.style.overflowWrap = "anywhere";
     body.textContent = options.message;
 
     const cancelBtn = createButton({

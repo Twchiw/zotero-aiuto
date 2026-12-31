@@ -451,6 +451,8 @@ template-run-dialog-desc = Select templates and adjust their execution order. Te
 template-run-dialog-disabled-tag = Disabled
 template-run-dialog-force-overwrite = Ignore skip rules (force rerun)
 template-run-dialog-confirm = Run Now
+batch-markdown-collision-title = Duplicate Markdown paths
+batch-markdown-collision-message = These outputs share a file path. New files are numbered automatically. Append and overwrite check file ownership. Continue?
 template-run-dialog-no-items = Please select at least one regular item first
 template-run-dialog-enqueued = Queued { $count } template task(s) for { $items } item(s)
 

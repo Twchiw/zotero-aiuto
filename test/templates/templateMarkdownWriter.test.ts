@@ -3,6 +3,7 @@ import { TemplateStore } from "../../src/modules/templates/templateStore";
 import { createBlankProcessingTemplate } from "../../src/modules/templates/builtinTemplates";
 import { getString } from "../../src/utils/locale";
 import { setPref } from "../../src/utils/prefs";
+import { findMarkdownCollisions } from "../../src/modules/views/MarkdownBatchPreflight";
 import {
   buildMarkdownTargetPath,
   buildUniqueIndexedFileName,
@@ -167,6 +168,8 @@ describe("templateMarkdownWriter", function () {
     let originalZotero: typeof Zotero;
 
     let files = new Map<string, string>();
+    let beforeWrite: (path: string, options: WriteOptions) => Promise<void>;
+    let beforeMove: (path: string) => Promise<void>;
     let madeDirs: string[] = [];
     let attachments: Array<{
       id: number;
@@ -190,12 +193,15 @@ describe("templateMarkdownWriter", function () {
       originalPathUtils = (globalThis as Record<string, unknown>).PathUtils;
       originalZotero = globalThis.Zotero;
       files = new Map<string, string>();
+      beforeWrite = async () => {};
+      beforeMove = async () => {};
       madeDirs = [];
       attachments = [];
       nextAttId = 100;
 
       (globalThis as Record<string, unknown>).PathUtils = {
         tempDir: "/tmp",
+        normalize: (path: string) => path.replace(/\/\.(?=\/|$)/g, ""),
         join: (...parts: string[]) => parts.join("/").replace(/\/+/g, "/"),
       };
       (globalThis as Record<string, unknown>).IOUtils = {
@@ -203,12 +209,36 @@ describe("templateMarkdownWriter", function () {
           madeDirs.push(dir);
         },
         exists: async (p: string) => files.has(p),
+        getChildren: async (dir: string) =>
+          [...files.keys()].filter((path) => path.startsWith(dir + "/")),
         stat: async (p: string) => ({
           size: new TextEncoder().encode(files.get(p) || "").byteLength,
         }),
         readUTF8: async (p: string) => files.get(p) || "",
-        writeUTF8: async (p: string, content: string) => {
+        writeUTF8: async (
+          p: string,
+          content: string,
+          options: WriteOptions = {},
+        ) => {
+          await beforeWrite(p, options);
+          if (options.mode === "create" && files.has(p)) {
+            throw new DOMException(
+              "already exists",
+              "NoModificationAllowedError",
+            );
+          }
           files.set(p, content);
+        },
+        move: async (source: string, target: string, options: MoveOptions) => {
+          await beforeMove(target);
+          if (options.noOverwrite && files.has(target)) {
+            throw new DOMException(
+              "already exists",
+              "NoModificationAllowedError",
+            );
+          }
+          files.set(target, files.get(source)!);
+          files.delete(source);
         },
         remove: async (p: string) => {
           for (const key of Array.from(files.keys())) {
@@ -273,6 +303,222 @@ describe("templateMarkdownWriter", function () {
       (globalThis as Record<string, unknown>).IOUtils = originalIOUtils;
       (globalThis as Record<string, unknown>).PathUtils = originalPathUtils;
       globalThis.Zotero = originalZotero;
+    });
+
+    function writeLocal(
+      markdown: string,
+      writeMode: WriteMarkdownAction["writeMode"],
+      folderPath = "/vault",
+      fileNameTemplate = "same.md",
+      id = 1,
+      libraryID = 1,
+    ) {
+      return writeTemplateMarkdown({
+        item: { id, libraryID, key: "ITEM" + id } as Zotero.Item,
+        templateId: "concurrent-md",
+        action: {
+          type: "writeMarkdown",
+          destination: "localFolder",
+          folderPath,
+          fileNameTemplate,
+          writeMode,
+          contentSource: "merged",
+        },
+        context: makeContext(),
+        markdown,
+        protection: { automatic: true },
+      });
+    }
+
+    it("keeps all 20 concurrent creates after simultaneous negative existence checks", async function () {
+      const exists = IOUtils.exists;
+      let release!: () => void;
+      const barrier = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let checks = 0;
+      IOUtils.exists = async (path) => {
+        const found = await exists(path);
+        if (path === "/vault/same.md" && ++checks <= 2) {
+          if (checks === 2) release();
+          await barrier;
+        }
+        return found;
+      };
+      const markers = Array.from({ length: 20 }, (_, i) => "create-" + i);
+      const results = await Promise.all(
+        markers.map((marker) => writeLocal(marker, "createNew")),
+      );
+      expect(checks).to.be.at.least(2);
+      expect(new Set(results.map((result) => result.targetPath)).size).to.equal(
+        20,
+      );
+      expect(
+        results.map((result) => files.get(result.targetPath)),
+      ).to.deep.equal(markers);
+    });
+
+    it("retries an occupied numbered path and preserves a concurrent foreign owner", async function () {
+      files.set("/vault/same.md", "original");
+      beforeMove = async (path) => {
+        if (path === "/vault/same (2).md") files.set(path, "external");
+      };
+      const result = await writeLocal("own", "createNew");
+      expect(result.fileName).to.equal("same (3).md");
+      expect(files.get("/vault/same (2).md")).to.equal("external");
+      expect(files.size).to.equal(3);
+      const writes = await Promise.allSettled([
+        writeLocal("first", "append", "/vault", "shared", 1),
+        writeLocal("second", "append", "/vault", "shared", 2),
+      ]);
+      expect(writes.map((write) => write.status)).to.deep.equal([
+        "fulfilled",
+        "rejected",
+      ]);
+      expect(files.get("/vault/shared.md")).to.equal("first");
+    });
+
+    it("groups cleaned and truncated local targets across steps without guessing runtime filenames", function () {
+      const template = createBlankProcessingTemplate("batch-md");
+      const action: WriteMarkdownAction = {
+        type: "writeMarkdown",
+        destination: "localFolder",
+        folderPath: "/vault/.",
+        fileNameTemplate: "{{stepName}}/{{title}}",
+        writeMode: "createNew",
+        contentSource: "merged",
+      };
+      template.steps[0].name = "Summary";
+      template.steps[0].actions = [action];
+      template.finalActions = [
+        { ...action, fileNameTemplate: "{{mergedOutput}}" },
+        { ...action, fileNameTemplate: "{{allTags}}" },
+        { ...action, destination: "attachment" },
+      ];
+      const titles = [
+        "A:B",
+        "A?B",
+        "x".repeat(120) + "a",
+        "x".repeat(120) + "b",
+        "unique",
+      ];
+      const items = titles.map(
+        (title, id) =>
+          ({
+            id,
+            getField: (name: string) => (name === "title" ? title : ""),
+          }) as unknown as Zotero.Item,
+      );
+      const groups = findMarkdownCollisions(items, [template]);
+      expect(groups.map((group) => group.path)).to.deep.equal([
+        "/vault/Summary/A_B.md",
+        "/vault/Summary/" + "x".repeat(117) + ".md",
+      ]);
+      expect(groups.map((group) => group.sources.length)).to.deep.equal([2, 2]);
+    });
+
+    it("serializes 20 appends through normalized aliases and preserves the original", async function () {
+      await writeLocal("OLD", "overwrite");
+      const markers = Array.from({ length: 20 }, (_, i) => "append-" + i);
+      await Promise.all(
+        markers.map((marker, i) =>
+          writeLocal(marker, "append", i % 2 ? "/vault/." : "/vault"),
+        ),
+      );
+      const parts = files.get("/vault/same.md")!.split("\n\n---\n\n");
+      expect(parts.shift()).to.equal("OLD");
+      expect(parts).to.have.members(markers);
+      expect(parts).to.have.lengthOf(20);
+    });
+
+    it("uses the actual filename for ownership checks and distinguishes libraries", async function () {
+      await writeLocal("OLD", "overwrite", "/vault", "Same.md");
+      const exists = IOUtils.exists;
+      IOUtils.exists = (path) =>
+        exists(path === "/vault/same.md" ? "/vault/Same.md" : path);
+      await writeLocal("A", "append");
+      const path = "/vault/Same.md";
+      expect(files.get(path)).to.equal("OLD\n\n---\n\nA");
+      await writeLocal("B", "overwrite", "/vault", "Same.md", 1, 2).then(
+        () => expect.fail(),
+        (error) =>
+          expect(error.message).to.equal(getString("artifact-conflict")),
+      );
+      files.set(path, "edited");
+      for (const mode of ["append", "overwrite"] as const) {
+        await writeLocal("B", mode).then(
+          () => expect.fail(),
+          (error) =>
+            expect(error.message).to.equal(getString("artifact-conflict")),
+        );
+      }
+      expect(files.get(path)).to.equal("edited");
+    });
+
+    it("keeps a file created during staging and retries the next name", async function () {
+      beforeWrite = async () => {
+        files.set("/vault/same.md", "edited");
+      };
+      const result = await writeLocal("A", "createNew");
+      expect(result.fileName).to.equal("same (2).md");
+      expect(files.get("/vault/same.md")).to.equal("edited");
+      expect(files.get(result.targetPath)).to.equal("A");
+      expect(files.size).to.equal(2);
+    });
+
+    it("removes a failed staging file and permits an automatic retry", async function () {
+      beforeWrite = async (path, options) => {
+        files.set(options.tmpPath || path, "partial");
+        throw new Error("disk full");
+      };
+      await writeLocal("A", "overwrite").then(
+        () => expect.fail(),
+        (error) => expect(error.message).to.equal("disk full"),
+      );
+      expect(files.size).to.equal(0);
+      beforeWrite = async () => {};
+      await writeLocal("A", "overwrite");
+      expect(files.get("/vault/same.md")).to.equal("A");
+    });
+
+    it("preserves the previous file on replacement failure and releases the path for retry", async function () {
+      await writeLocal("OLD", "overwrite");
+      beforeWrite = async (path, options) => {
+        files.set(options.tmpPath || path, "partial");
+        throw new Error("replace failed");
+      };
+      await writeLocal("A", "append").then(
+        () => expect.fail(),
+        (error) => expect(error.message).to.equal("replace failed"),
+      );
+      expect(files.get("/vault/same.md")).to.equal("OLD");
+      expect(files.size).to.equal(1);
+      beforeWrite = async () => {};
+      await writeLocal("A", "append");
+      expect(files.get("/vault/same.md")).to.equal("OLD\n\n---\n\nA");
+    });
+
+    it("allows another path to finish while the first write is blocked", async function () {
+      let release!: () => void;
+      const barrier = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let started!: () => void;
+      const writing = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      beforeMove = async (path) => {
+        if (path === "/vault/same.md") {
+          started();
+          await barrier;
+        }
+      };
+      const first = writeLocal("A", "overwrite");
+      await writing;
+      await writeLocal("B", "overwrite", "/vault", "other.md");
+      release();
+      await first;
+      expect(files.get("/vault/other.md")).to.equal("B");
     });
 
     it("does not treat fallback files or tagged attachments as generated output paths", async function () {

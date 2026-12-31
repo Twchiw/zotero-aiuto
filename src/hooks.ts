@@ -29,6 +29,7 @@ import {
 } from "./modules/collectionAiNoteCleaner";
 import { MainWindow } from "./modules/views/MainWindow";
 import { openTemplateRunDialog } from "./modules/views/TemplateRunDialog";
+import { confirmMarkdownBatch } from "./modules/views/MarkdownBatchPreflight";
 import { createButton, openModalSheet } from "./modules/views/ui/components";
 import { createHtmlElement } from "./modules/views/ui/theme";
 import { AutoScanManager } from "./modules/autoScanManager";
@@ -1198,6 +1199,15 @@ async function handleRunAutoPipeline(): Promise<void> {
   }
 
   try {
+    if (
+      items.length > 1 &&
+      !(await confirmMarkdownBatch(
+        Zotero.getMainWindow().document,
+        items,
+        TemplateStore.listEnabledAutoRunTemplates(),
+      ))
+    )
+      return;
     const manager = TaskQueueManager.getInstance();
     const priority = items.length === 1;
     let enqueued = 0;
@@ -1268,6 +1278,13 @@ async function handleRunSingleTemplate(templateId: string): Promise<void> {
   }
 
   try {
+    if (
+      items.length > 1 &&
+      !(await confirmMarkdownBatch(Zotero.getMainWindow().document, items, [
+        template,
+      ]))
+    )
+      return;
     const manager = TaskQueueManager.getInstance();
     const priority = items.length === 1;
     let enqueued = 0;

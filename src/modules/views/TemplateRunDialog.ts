@@ -12,6 +12,7 @@ import { TaskQueueManager } from "../taskQueue";
 import { TemplateStore } from "../templates/templateStore";
 import type { ProcessingTemplate } from "../templates/types";
 import { MainWindow } from "./MainWindow";
+import { confirmMarkdownBatch } from "./MarkdownBatchPreflight";
 import {
   createButton,
   createNotice,
@@ -389,15 +390,21 @@ export function openTemplateRunDialog(options: TemplateRunDialogOptions): void {
 
     submitted = true;
     const forceOverwrite = forceToggle.getChecked();
-    sheet.close();
-
     void (async () => {
       try {
+        const regularItems = items.filter((item) => item.isRegularItem());
+        if (
+          !(await confirmMarkdownBatch(doc, regularItems, selectedTemplates)) ||
+          isClosed
+        ) {
+          submitted = false;
+          return;
+        }
+        sheet.close();
         const manager = TaskQueueManager.getInstance();
         const priority = items.length === 1;
         let totalEnqueued = 0;
-        for (const item of items) {
-          if (!item.isRegularItem()) continue;
+        for (const item of regularItems) {
           const ids = await manager.addTemplatePipeline(item, selectedEntries, {
             priority,
             forceOverwrite,
@@ -423,6 +430,7 @@ export function openTemplateRunDialog(options: TemplateRunDialogOptions): void {
           .show();
         onEnqueued?.(totalEnqueued);
       } catch (error: any) {
+        submitted = false;
         ztoolkit.log("[zotero-aiuto] 组合运行入队失败:", error);
         new ztoolkit.ProgressWindow("zotero-aiuto", {
           closeOnClick: true,

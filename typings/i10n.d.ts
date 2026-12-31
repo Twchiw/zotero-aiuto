@@ -8,6 +8,8 @@ export type FluentMessageId =
   | 'artifact-conflict'
   | 'artifact-copy'
   | 'artifact-warning'
+  | 'batch-markdown-collision-message'
+  | 'batch-markdown-collision-title'
   | 'batch-run-adjust-apply'
   | 'batch-run-adjust-auto-hint'
   | 'batch-run-adjust-modal-desc'

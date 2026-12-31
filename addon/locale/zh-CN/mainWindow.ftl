@@ -451,6 +451,8 @@ template-run-dialog-desc = 勾选要运行的模板并调整串联顺序；同�
 template-run-dialog-disabled-tag = 已禁用
 template-run-dialog-force-overwrite = 忽略跳过规则（强制重跑）
 template-run-dialog-confirm = 开始运行
+batch-markdown-collision-title = Markdown 输出路径重名
+batch-markdown-collision-message = 以下输出将使用相同的文件路径。新建模式会自动编号，追加和覆盖模式会检查文件归属。请确认是否继续。
 template-run-dialog-no-items = 请先选择至少一篇常规文献条目
 template-run-dialog-enqueued = 已为 { $items } 篇文献加入 { $count } 个模板任务
 

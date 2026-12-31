@@ -1080,6 +1080,16 @@ export class TemplateStore {
     }
   }
 
+  public static listEnabledAutoRunTemplates(): ProcessingTemplate[] {
+    const active: ProcessingTemplate[] = [];
+    for (const entry of this.getAutoRunTemplateOrder()) {
+      if (!entry.enabled) continue;
+      const template = this.getTemplate(entry.templateId);
+      if (template?.enabled) active.push(template);
+    }
+    return active;
+  }
+
   public static saveAutoRunTemplateOrder(
     entries: AutoRunTemplateEntry[],
   ): AutoRunTemplateEntry[] {

@@ -21,6 +21,7 @@ import { BaseView } from "./BaseView";
 import { TreeSelection, type TreeNode } from "./LibraryTreeSelection";
 import { toSafeDOMText } from "./LibraryText";
 import { LibraryScan } from "./LibraryScan";
+import { confirmMarkdownBatch } from "./MarkdownBatchPreflight";
 import { LLMEndpointManager } from "../llmEndpointManager";
 import { TaskQueueManager } from "../taskQueue";
 import { TemplateStore } from "../templates/templateStore";
@@ -128,15 +129,7 @@ export class LibraryScannerView extends BaseView {
         .filter((d) => d.selected)
         .map((d) => d.template);
     }
-    const active: ProcessingTemplate[] = [];
-    for (const entry of TemplateStore.getAutoRunTemplateOrder()) {
-      if (!entry.enabled) continue;
-      const tpl = TemplateStore.getTemplate(entry.templateId);
-      if (tpl && tpl.enabled) {
-        active.push(tpl);
-      }
-    }
-    return active;
+    return TemplateStore.listEnabledAutoRunTemplates();
   }
 
   private getScanTargetLabel(): string {
@@ -1489,12 +1482,7 @@ export class LibraryScannerView extends BaseView {
     try {
       // 新模板扫描模式：自动模板链 / 自定义有序模板组合
       if (this.runMode === "auto") {
-        const activeAutoTemplates: ProcessingTemplate[] = [];
-        for (const entry of TemplateStore.getAutoRunTemplateOrder()) {
-          if (!entry.enabled) continue;
-          const tpl = TemplateStore.getTemplate(entry.templateId);
-          if (tpl && tpl.enabled) activeAutoTemplates.push(tpl);
-        }
+        const activeAutoTemplates = TemplateStore.listEnabledAutoRunTemplates();
         if (activeAutoTemplates.length === 0) {
           new ztoolkit.ProgressWindow(getString("app-name"))
             .createLine({
@@ -1516,6 +1504,14 @@ export class LibraryScannerView extends BaseView {
             .show();
           return;
         }
+        if (
+          !(await confirmMarkdownBatch(
+            this.getDoc(),
+            selectedItems,
+            activeAutoTemplates,
+          ))
+        )
+          return;
         let totalEnqueued = 0;
         for (const item of selectedItems) {
           const ids = await this.taskQueueManager.addAutoTemplatePipeline(
@@ -1578,6 +1574,14 @@ export class LibraryScannerView extends BaseView {
             .show();
           return;
         }
+        if (
+          !(await confirmMarkdownBatch(
+            this.getDoc(),
+            selectedItems,
+            selectedTemplates,
+          ))
+        )
+          return;
         let totalEnqueued = 0;
         for (const item of selectedItems) {
           const ids = await this.taskQueueManager.addTemplatePipeline(

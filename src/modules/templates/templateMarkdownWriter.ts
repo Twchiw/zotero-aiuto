@@ -287,7 +287,9 @@ function splitParentAndFileName(fullPath: string): {
     return { parentDir: "", fileName: fullPath, sep };
   }
   return {
-    parentDir: fullPath.slice(0, lastSlash) || sep,
+    parentDir: /^[A-Za-z]:$/.test(fullPath.slice(0, lastSlash))
+      ? fullPath.slice(0, lastSlash + 1)
+      : fullPath.slice(0, lastSlash) || sep,
     fileName: fullPath.slice(lastSlash + 1),
     sep,
   };
@@ -469,28 +471,84 @@ function findMatchingAttachment(
   return null;
 }
 
-async function resolveUniqueLocalPath(
-  targetPath: string,
-): Promise<{ finalPath: string; fileName: string }> {
-  const { parentDir, fileName, sep } = splitParentAndFileName(targetPath);
-  let candidateName = fileName;
-  const stem = fileName.replace(/\.md$/i, "");
-  let index = 2;
-  while (index < 10000) {
-    const candidatePath = parentDir.endsWith(sep)
-      ? `${parentDir}${candidateName}`
-      : `${parentDir}${sep}${candidateName}`;
-    if (!(await IOUtils.exists(candidatePath))) {
-      return { finalPath: candidatePath, fileName: candidateName };
-    }
-    candidateName = `${stem} (${index}).md`;
-    index++;
+const localWrites = new Map<string, Promise<void>>();
+
+/** 目标文件可能尚未创建。只解析已存在的父目录，保留用户指定的文件名。 */
+export function normalizeMarkdownTarget(path: string): string {
+  const { parentDir, fileName } = splitParentAndFileName(path);
+  return PathUtils.join(PathUtils.normalize(parentDir), fileName);
+}
+
+export function markdownPathKey(path: string): string {
+  return path.normalize("NFC").toLowerCase();
+}
+
+async function withLocalWrite<T>(
+  path: string,
+  write: () => Promise<T>,
+): Promise<T> {
+  const key = markdownPathKey(path);
+  const previous = localWrites.get(key);
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  localWrites.set(key, current);
+  await previous;
+  try {
+    return await write();
+  } finally {
+    release();
+    if (localWrites.get(key) === current) localWrites.delete(key);
   }
-  const fallbackName = `${stem} (${Date.now()}).md`;
-  const fallbackPath = parentDir.endsWith(sep)
-    ? `${parentDir}${fallbackName}`
-    : `${parentDir}${sep}${fallbackName}`;
-  return { finalPath: fallbackPath, fileName: fallbackName };
+}
+
+async function publishMarkdown(
+  path: string,
+  markdown: string,
+  create: boolean,
+): Promise<boolean> {
+  const { parentDir } = splitParentAndFileName(path);
+  const tmpPath = PathUtils.join(
+    parentDir,
+    `.aiuto-${crypto.randomUUID()}.tmp`,
+  );
+  let published = false;
+  try {
+    if (create) {
+      // tmpPath 会无条件替换目标。新建时先排他写入临时文件，再禁止覆盖地发布。
+      await IOUtils.writeUTF8(tmpPath, markdown, { mode: "create" });
+      // Gecko 会将文件移入同名目录，因此发布前也要排除目录占用。
+      if (await IOUtils.exists(path)) return false;
+      try {
+        await IOUtils.move(tmpPath, path, { noOverwrite: true });
+      } catch (error) {
+        if ((error as Error).name === "NoModificationAllowedError")
+          return false;
+        throw error;
+      }
+    } else {
+      await IOUtils.writeUTF8(path, markdown, { tmpPath });
+    }
+    published = true;
+    return true;
+  } finally {
+    if (!published) {
+      await IOUtils.remove(tmpPath, { ignoreAbsent: true }).catch(() => {});
+    }
+  }
+}
+
+/** 文件系统可能保留原始大小写，也可能允许同目录存在大小写不同的文件。 */
+async function existingMarkdownPath(path: string): Promise<string> {
+  const entries = await IOUtils.getChildren(
+    splitParentAndFileName(path).parentDir,
+  );
+  if (entries.includes(path)) return path;
+  const key = markdownPathKey(path);
+  const matches = entries.filter((entry) => markdownPathKey(entry) === key);
+  if (matches.length !== 1) conflict();
+  return matches[0];
 }
 
 async function writeLocalMarkdown(params: {
@@ -502,49 +560,84 @@ async function writeLocalMarkdown(params: {
   markdown: string;
 }): Promise<WriteMarkdownResult> {
   const { action, context, markdown, item, templateId } = params;
-  const targetPath = buildMarkdownTargetPath(
+  const requestedPath = buildMarkdownTargetPath(
     action.folderPath || "",
     action.fileNameTemplate,
     context,
   );
-  const { parentDir, fileName } = splitParentAndFileName(targetPath);
-  if (parentDir) {
-    await IOUtils.makeDirectory(parentDir, {
-      createAncestors: true,
-      ignoreExisting: true,
-    });
-  }
-
-  let finalPath = targetPath;
-  let finalFileName = fileName;
-  let contentToWrite = markdown;
-
-  let copy = action.writeMode === "createNew";
-  const owner = templateId + ":" + (item.key || item.id);
-  if (!copy && (await IOUtils.exists(targetPath))) {
-    const existing = await IOUtils.readUTF8(targetPath);
-    if (!(await unchanged(item, existing, targetPath, owner))) {
-      copy =
-        (await resolveConflict(existing, true, params.protection || {})) ===
-        "copy";
-    }
-    if (!copy && (await IOUtils.readUTF8(targetPath)) !== existing) conflict();
-    if (!copy && action.writeMode === "append")
-      contentToWrite = mergeMarkdownContent(existing, markdown, "append");
-  }
-  if (copy) {
-    const resolved = await resolveUniqueLocalPath(targetPath);
-    finalPath = resolved.finalPath;
-    finalFileName = resolved.fileName;
-  }
-  await IOUtils.writeUTF8(finalPath, contentToWrite);
-  await recordRevision(item, contentToWrite, finalPath, owner);
-  return {
-    destination: "localFolder",
-    mode: action.writeMode,
-    targetPath: finalPath,
-    fileName: finalFileName,
+  const { parentDir, fileName } = splitParentAndFileName(requestedPath);
+  await IOUtils.makeDirectory(parentDir, {
+    createAncestors: true,
+    ignoreExisting: true,
+  });
+  const targetPath = normalizeMarkdownTarget(requestedPath);
+  const directory = splitParentAndFileName(targetPath).parentDir;
+  const owner = JSON.stringify([
+    templateId,
+    item.libraryID,
+    item.key || item.id,
+  ]);
+  const finish = async (
+    path: string,
+    content: string,
+  ): Promise<WriteMarkdownResult> => {
+    await recordRevision(item, content, path, owner);
+    return {
+      destination: "localFolder",
+      mode: action.writeMode,
+      targetPath: path,
+      fileName: splitParentAndFileName(path).fileName,
+    };
   };
+
+  if (action.writeMode !== "createNew") {
+    const result = await withLocalWrite(targetPath, async () => {
+      if (!(await IOUtils.exists(targetPath))) {
+        if (await publishMarkdown(targetPath, markdown, true))
+          return finish(targetPath, markdown);
+        // 检查后有其他写入者创建了文件，重新按已有产物检查归属。
+      }
+      const path = await existingMarkdownPath(targetPath);
+      const existing = await IOUtils.readUTF8(path);
+      if (!(await unchanged(item, existing, path, owner))) {
+        const choice = await resolveConflict(
+          existing,
+          true,
+          params.protection || {},
+        );
+        if (choice === "copy") return null;
+      }
+      if ((await IOUtils.readUTF8(path)) !== existing) conflict();
+      const content = mergeMarkdownContent(
+        existing,
+        markdown,
+        action.writeMode,
+      );
+      await publishMarkdown(path, content, false);
+      return finish(path, content);
+    });
+    if (result) return result;
+  }
+
+  // 存在性检查仅用于快速跳过已占用的编号，最终由排他创建决定。
+  const stem = fileName.replace(/\.md$/i, "");
+  for (let index = 1; index <= 10000; index++) {
+    const candidate =
+      index === 1
+        ? targetPath
+        : PathUtils.join(
+            directory,
+            `${stem} (${index === 10000 ? Date.now() : index}).md`,
+          );
+    if (await IOUtils.exists(candidate)) continue;
+    const result = await withLocalWrite(candidate, async () => {
+      if (await publishMarkdown(candidate, markdown, true))
+        return finish(candidate, markdown);
+      return null;
+    });
+    if (result) return result;
+  }
+  conflict();
 }
 
 async function writeAttachmentMarkdown(params: {

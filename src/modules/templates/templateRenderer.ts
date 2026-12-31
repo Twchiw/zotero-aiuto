@@ -27,6 +27,20 @@ export function hasPendingOutputVariable(template: string): boolean {
   return false;
 }
 
+/** 批量预检只读条目元数据，跳过依赖运行时上下文的文件名。 */
+export function needsRuntimeContext(template: string): boolean {
+  if (hasPendingOutputVariable(template)) return true;
+  for (const [, raw] of template.matchAll(TEMPLATE_VARIABLE_RE)) {
+    const token = raw.trim();
+    if (
+      ["allTags", "allCollections", "existingNotes"].includes(token) ||
+      token.startsWith("chapter_")
+    )
+      return true;
+  }
+  return false;
+}
+
 export interface RenderTemplateOptions {
   /** 为 true 时保留未识别的占位符原样，否则替换为空字符串（默认 false） */
   keepUnknown?: boolean;
