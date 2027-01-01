@@ -27,7 +27,7 @@
     "postbuild": "node ./scripts/check-i18n-build.mjs",
     "lint:check": "prettier --check . && node --require ./scripts/eslint-typescript-compat.cjs ./node_modules/eslint/bin/eslint.js .",
     "lint:fix": "prettier --write . && node --require ./scripts/eslint-typescript-compat.cjs ./node_modules/eslint/bin/eslint.js . --fix",
-    "release": "zotero-plugin release",
+    "release": "node scripts/publish-release.mjs",
     "pretest": "node ./scripts/check-i18n.mjs && node ./scripts/gen-env-setup.mjs",
     "test": "zotero-plugin test --exit-on-finish",
     "test:types": "tsc --noEmit -p test/tsconfig.json",

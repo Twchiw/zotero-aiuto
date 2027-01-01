@@ -5,6 +5,10 @@ on:
     tags:
       - v**
 
+concurrency:
+  group: zotero-release
+  cancel-in-progress: false
+
 permissions:
   contents: write
   issues: write
@@ -27,16 +31,14 @@ jobs:
           node-version: 22
 
       - name: Install deps
-        run: npm install
+        run: npm ci
 
       - name: Build
         run: |
           npm run build
 
       - name: Release to GitHub
-        run: |
-          npm run release
-          sleep 1s
+        run: npm run release
 
       - name: Notify release
         uses: apexskier/github-release-commenter@v1
