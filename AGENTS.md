@@ -22,5 +22,5 @@
 
 ## 发版与版本号规范
 
-- **版本号格式**：采用「年(YY).月日(MMDD).当日发布序号(R)」，例如 2026-12-27 当日首次发布为 `26.1227.1`，对应 Git tag 为 `v26.1227.1`。
+- **版本号格式**：采用「年(YY).月日(MDD).当日发布序号(R)」，月份不补零，日期固定两位。2027-01-01 当日两次发布为 `27.101.1`、`27.101.2`，对应 Git tag 为 `v27.101.1`、`v27.101.2`。
 - **发版步骤**：同步更新 `package.json`、`package-lock.json`（根字段与 `packages[""].version`）和 `CITATION.cff` 的顶层 `version`（不改动 `preferred-citation.version`），提交后推送 `main` 与带注解的 `v<version>` tag，由 `.github/workflows/release.yml` 自动构建并发布。

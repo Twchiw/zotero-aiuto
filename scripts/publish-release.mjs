@@ -9,7 +9,7 @@ const version = pkg.version;
 const tag = "v" + version;
 const repo = process.env.GITHUB_REPOSITORY;
 const dryRun = process.argv.includes("--dry-run");
-const versionPattern = /^\d{2}\.\d{4}\.[1-9]\d*$/;
+const versionPattern = /^\d{2}\.(?:[1-9]|1[0-2])\d{2}\.[1-9]\d*$/;
 const build = ".scaffold/build";
 const xpi = pkg.config.addonRef + ".xpi";
 const manifests = ["update.json", "update-beta.json"];
@@ -35,17 +35,13 @@ function validate() {
     repo && process.env.GITHUB_REF === "refs/tags/" + tag,
     "Expected a matching GitHub tag",
   );
-  check(versionPattern.test(version), "Expected YY.MMDD.R");
-  const date = new Date(
-    Date.UTC(
-      2000 + Number(version.slice(0, 2)),
-      Number(version.slice(3, 5)) - 1,
-      Number(version.slice(5, 7)),
-    ),
-  );
+  check(versionPattern.test(version), "Expected YY.MDD.R");
+  const [year, monthDay] = version.split(".");
+  const month = Number(monthDay.slice(0, -2));
+  const day = Number(monthDay.slice(-2));
+  const date = new Date(Date.UTC(2000 + Number(year), month - 1, day));
   check(
-    date.toISOString().slice(2, 10).replaceAll("-", "") ===
-      version.slice(0, 7).replace(".", ""),
+    date.getUTCMonth() === month - 1 && date.getUTCDate() === day,
     "Invalid release date",
   );
   check(
@@ -107,10 +103,15 @@ function publish() {
       !versionPattern.test(other)
     )
       return false;
+    const [year, monthDay, revision] = other.split(".").map(Number);
+    const [currentYear, currentMonthDay, currentRevision] = version
+      .split(".")
+      .map(Number);
     return (
-      other.slice(0, 7) > version.slice(0, 7) ||
-      (other.slice(0, 7) === version.slice(0, 7) &&
-        Number(other.slice(8)) > Number(version.slice(8)))
+      year > currentYear ||
+      (year === currentYear &&
+        (monthDay > currentMonthDay ||
+          (monthDay === currentMonthDay && revision > currentRevision)))
     );
   });
   check(!newer, "A newer release already exists");
