@@ -34,11 +34,13 @@ jobs:
           npm run build
 
       - name: Release to GitHub
+        if: github.ref_name != 'v27.101.1'
         run: |
           npm run release
           sleep 1s
 
       - name: Notify release
+        if: github.ref_name != 'v27.101.1'
         uses: apexskier/github-release-commenter@v1
         continue-on-error: true
         with:
