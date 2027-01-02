@@ -319,6 +319,49 @@ function collectAttachmentTags(
   return result;
 }
 
+export interface MarkdownAttachmentCandidate {
+  id: number;
+  fileName: string;
+  contentType: string;
+  tags: Array<{ tag: string }>;
+}
+
+export interface MarkdownOutputCheckOptions {
+  attachments?: MarkdownAttachmentCandidate[];
+  attachmentExistsCache?: Map<number, boolean>;
+  localFileExistsCache?: Map<string, boolean>;
+  resolveAttachmentFilePath?: (attachmentId: number) => Promise<string>;
+}
+
+/**
+ * 与 Zotero 11 `item.attachmentFilename` getter 保持一致，从 `itemAttachments.path` 提取文件名，
+ * 必要时回退到附件标题。
+ */
+export function extractAttachmentFileNameFromPath(
+  path: string,
+  title = "",
+): string {
+  const rawPath = String(path ?? "");
+  if (rawPath) {
+    const prefixed = rawPath.match(/^(?:attachments|storage):(.*)$/s);
+    if (prefixed) {
+      const name = (prefixed[1].split("/").pop() || "").trim();
+      if (name) return name;
+    }
+  }
+  return String(title ?? "").trim();
+}
+
+export function isMarkdownAttachmentFile(
+  fileName: string,
+  contentType: string,
+): boolean {
+  return (
+    /\.md$/i.test(fileName) ||
+    String(contentType ?? "").toLowerCase() === "text/markdown"
+  );
+}
+
 function getAttachmentFileName(att: Zotero.Item): string {
   try {
     const direct = String(
@@ -347,16 +390,23 @@ function isStoredMarkdownAttachment(att: Zotero.Item): boolean {
   const contentType = String(
     (att as { attachmentContentType?: unknown }).attachmentContentType ?? "",
   ).toLowerCase();
-  return /\.md$/i.test(fileName) || contentType === "text/markdown";
+  return isMarkdownAttachmentFile(fileName, contentType);
 }
 
-function attachmentHasTag(att: Zotero.Item, targetTag: string): boolean {
-  const tags = ((att.getTags?.() || []) as Array<{ tag?: string }>) || [];
+function tagsIncludeTarget(
+  tags: ReadonlyArray<{ tag?: string }>,
+  targetTag: string,
+): boolean {
   return tags.some((entry) =>
     artifactTagKey(targetTag)
       ? artifactTagBelongsTo(String(entry?.tag || ""), [targetTag])
       : String(entry?.tag || "").trim() === targetTag,
   );
+}
+
+function attachmentHasTag(att: Zotero.Item, targetTag: string): boolean {
+  const tags = ((att.getTags?.() || []) as Array<{ tag?: string }>) || [];
+  return tagsIncludeTarget(tags, targetTag);
 }
 
 async function ensureAttachmentTags(
@@ -431,11 +481,10 @@ function getItemMarkdownAttachmentsSync(item: Zotero.Item): Zotero.Item[] {
   return result;
 }
 
-function attachmentHasOtherTemplateTag(
-  att: Zotero.Item,
+function tagsHaveOtherTemplateTag(
+  tags: ReadonlyArray<{ tag?: string }>,
   templateTags: string[],
 ): boolean {
-  const tags = ((att.getTags?.() || []) as Array<{ tag?: string }>) || [];
   return tags.some((entry) => {
     const tag = String(entry?.tag || "").trim();
     return (
@@ -444,30 +493,65 @@ function attachmentHasOtherTemplateTag(
   });
 }
 
+function attachmentHasOtherTemplateTag(
+  att: Zotero.Item,
+  templateTags: string[],
+): boolean {
+  const tags = ((att.getTags?.() || []) as Array<{ tag?: string }>) || [];
+  return tagsHaveOtherTemplateTag(tags, templateTags);
+}
+
+function findMatchingMarkdownCandidate(
+  candidates: MarkdownAttachmentCandidate[],
+  templateTags: string[],
+  targetFileName: string,
+  allowTagFallback = true,
+): MarkdownAttachmentCandidate | null {
+  const lowerName = targetFileName.toLowerCase();
+  const byTagAndName = candidates.find(
+    (cand) =>
+      templateTags.some((tag) => tagsIncludeTarget(cand.tags, tag)) &&
+      !tagsHaveOtherTemplateTag(cand.tags, templateTags) &&
+      cand.fileName.toLowerCase() === lowerName,
+  );
+  if (byTagAndName) return byTagAndName;
+
+  if (allowTagFallback) {
+    const byTag = candidates.find(
+      (cand) =>
+        templateTags.some((tag) => tagsIncludeTarget(cand.tags, tag)) &&
+        !tagsHaveOtherTemplateTag(cand.tags, templateTags),
+    );
+    if (byTag) return byTag;
+  }
+  return null;
+}
+
 function findMatchingAttachment(
   attachments: Zotero.Item[],
   templateTags: string[],
   targetFileName: string,
   allowTagFallback = true,
 ): Zotero.Item | null {
-  const lowerName = targetFileName.toLowerCase();
-  const byTagAndName = attachments.find(
-    (att) =>
-      templateTags.some((tag) => attachmentHasTag(att, tag)) &&
-      !attachmentHasOtherTemplateTag(att, templateTags) &&
-      getAttachmentFileName(att).toLowerCase() === lowerName,
+  const candidates: MarkdownAttachmentCandidate[] = attachments.map((att) => ({
+    id: att.id,
+    fileName: getAttachmentFileName(att),
+    contentType: String(
+      (att as { attachmentContentType?: unknown }).attachmentContentType ?? "",
+    ),
+    tags: ((att.getTags?.() || []) as Array<{ tag?: string }>).map((entry) => ({
+      tag: String(entry?.tag || ""),
+    })),
+  }));
+  const matched = findMatchingMarkdownCandidate(
+    candidates,
+    templateTags,
+    targetFileName,
+    allowTagFallback,
   );
-  if (byTagAndName) return byTagAndName;
-
-  if (allowTagFallback) {
-    const byTag = attachments.find(
-      (att) =>
-        templateTags.some((tag) => attachmentHasTag(att, tag)) &&
-        !attachmentHasOtherTemplateTag(att, templateTags),
-    );
-    if (byTag) return byTag;
-  }
-  return null;
+  return matched
+    ? attachments.find((att) => att.id === matched.id) || null
+    : null;
 }
 
 const localWrites = new Map<string, Promise<void>>();
@@ -967,11 +1051,23 @@ export async function checkMarkdownOutputs(
     Partial<Pick<ProcessingTemplate, "steps">>,
   item: Zotero.Item,
   context: TemplateContextSnapshot,
+  options?: MarkdownOutputCheckOptions,
 ): Promise<boolean[]> {
   const actions = getTemplateWriteMarkdownActions(template);
   const templateTags = getTemplateIdentifiers(template).map(getTemplateNoteTag);
   const allowTagFallback = shouldAllowAttachmentTagFallback(template);
-  let attachments: Zotero.Item[] | undefined;
+  let attachments: MarkdownAttachmentCandidate[] | undefined =
+    options?.attachments;
+  let loadedAttachments: Zotero.Item[] | undefined;
+  const attachmentExistsCache = options?.attachmentExistsCache;
+  const localFileExistsCache = options?.localFileExistsCache;
+  const checkLocalPath = async (targetPath: string): Promise<boolean> => {
+    const cached = localFileExistsCache?.get(targetPath);
+    if (cached !== undefined) return cached;
+    const exists = await checkNonEmptyFile(targetPath);
+    localFileExistsCache?.set(targetPath, exists);
+    return exists;
+  };
   const results: boolean[] = [];
   for (const action of actions) {
     if (needsRuntimeContext(action.fileNameTemplate, context)) {
@@ -982,7 +1078,7 @@ export async function checkMarkdownOutputs(
     const targetContext = outputContext(template, action, context);
     try {
       if (action.destination === "localFolder" && action.folderPath?.trim()) {
-        exists = await checkNonEmptyFile(
+        exists = await checkLocalPath(
           buildMarkdownTargetPath(
             action.folderPath,
             action.fileNameTemplate,
@@ -990,20 +1086,52 @@ export async function checkMarkdownOutputs(
           ),
         );
       } else if (action.destination === "attachment") {
-        attachments ??= await getItemMarkdownAttachmentsAsync(item);
+        if (!attachments) {
+          loadedAttachments = await getItemMarkdownAttachmentsAsync(item);
+          attachments = loadedAttachments.map((att) => ({
+            id: att.id,
+            fileName: getAttachmentFileName(att),
+            contentType: String(
+              (att as { attachmentContentType?: unknown })
+                .attachmentContentType ?? "",
+            ),
+            tags: ((att.getTags?.() || []) as Array<{ tag?: string }>).map(
+              (entry) => ({ tag: String(entry?.tag || "") }),
+            ),
+          }));
+        }
         const name = resolveMarkdownRelativePath(
           action.fileNameTemplate,
           targetContext,
           { allowSubdirectories: false },
         );
-        const matched = findMatchingAttachment(
+        const matched = findMatchingMarkdownCandidate(
           attachments,
           templateTags,
           name,
           allowTagFallback,
         );
-        const path = await matched?.getFilePathAsync?.();
-        exists = Boolean(path && (await checkNonEmptyFile(path)));
+        if (matched) {
+          const cached = attachmentExistsCache?.get(matched.id);
+          if (cached !== undefined) {
+            exists = cached;
+          } else {
+            let path = "";
+            if (options?.resolveAttachmentFilePath) {
+              path = await options.resolveAttachmentFilePath(matched.id);
+            } else {
+              const attItem =
+                loadedAttachments?.find((att) => att.id === matched.id) ||
+                (await Zotero.Items.getAsync(matched.id));
+              path =
+                attItem && !attItem.deleted
+                  ? (await attItem.getFilePathAsync?.()) || ""
+                  : "";
+            }
+            exists = Boolean(path && (await checkNonEmptyFile(path)));
+            attachmentExistsCache?.set(matched.id, exists);
+          }
+        }
       }
     } catch {
       // 路径不可读时只影响对应输出。

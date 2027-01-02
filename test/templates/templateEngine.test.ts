@@ -1,4 +1,7 @@
-import { inspectTemplateRun } from "../../src/modules/templates/templateRunPolicy";
+import {
+  decideTemplateRun,
+  inspectTemplateRun,
+} from "../../src/modules/templates/templateRunPolicy";
 import { resolveTemplateStatusFromTasks } from "../../src/modules/libraryStatusColumn";
 import { listTemplateOutputs } from "../../src/modules/templates/templateOutputs";
 import { recordRevision } from "../../src/modules/templates/artifactProtection";
@@ -800,6 +803,70 @@ describe("templateEngine", function () {
     const result = await inspectTemplateRun(template, params.item);
     expect(result.complete).to.equal(true);
     expect(result.shouldSkip).to.equal(true);
+  });
+
+  it("treats note-less resumable zab:slot candidates as resumable in decideTemplateRun", function () {
+    const template = createBlankProcessingTemplate("slot-resume-scan");
+    template.runStrategy = "custom";
+    template.skipRules = {
+      enabled: true,
+      logic: "OR",
+      conditions: [{ type: "noteExists", enabled: true }],
+    };
+    template.finalActions = [
+      {
+        type: "writeNote",
+        titleTemplate: "[AI] {{title}}",
+        writeMode: "overwrite",
+        contentSource: "merged",
+        enableSlotResume: true,
+      },
+    ];
+    template.steps = [
+      {
+        id: "ch",
+        name: "Chapters",
+        mode: "chapter_loop",
+        includeInMergedOutput: true,
+        promptTemplate: "Read {{chapter_title_zh}}",
+      },
+    ];
+    const skeletonHtml = buildTemplateChapterSkeletonHtml({
+      title: "[AI] Transformer Paper",
+      templateId: template.id,
+      stepId: "ch",
+      chapters: [
+        { id: "ch1", chapter_title_zh: "引言", chapter_title_en: "Intro" },
+      ],
+      slots: [{ id: "ch1", title: "引言" }],
+    });
+    const paper = env.createPaperItem({}) as unknown as Zotero.Item;
+    const context = {
+      ...buildEmptyContextSnapshot(template.id, template.name, "2027-01-02"),
+      title: "Transformer Paper",
+    };
+    const decision = decideTemplateRun(
+      template,
+      paper,
+      context,
+      [
+        {
+          id: 42,
+          html: skeletonHtml,
+          tags: [
+            { tag: getTemplateNoteTag(template.id) },
+            { tag: INCOMPLETE_NOTE_TAG },
+          ],
+          dateModifiedMs: 1000,
+        },
+      ],
+      [],
+      false,
+    );
+    expect(decision.shouldSkip).to.equal(false);
+    expect(decision.complete).to.equal(false);
+    expect(decision.resume).to.equal(null);
+    expect(decision.reason).to.equal(getString("template-run-resume"));
   });
 
   it("stops remaining result writes after an action fails or cancels", async function () {

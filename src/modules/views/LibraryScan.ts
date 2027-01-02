@@ -1,5 +1,15 @@
-import { inspectTemplateRun, needsNotes } from "../templates/templateRunPolicy";
-import { listChildNoteRecords } from "../templates/templateNoteWriter";
+import {
+  inspectTemplateRun,
+  needsNotes,
+  type CachedNoteInspection,
+  type TemplateNoteRecord,
+} from "../templates/templateRunPolicy";
+import {
+  extractAttachmentFileNameFromPath,
+  getTemplateWriteMarkdownActions,
+  isMarkdownAttachmentFile,
+  type MarkdownAttachmentCandidate,
+} from "../templates/templateMarkdownWriter";
 import { buildItemContext } from "../templates/templateContext";
 import { formatIsoDate } from "../templates/templateRenderer";
 import type { ProcessingTemplate } from "../templates/types";
@@ -7,6 +17,13 @@ import type { CollectionNode } from "../zoteroItemTaxonomy";
 import { toSafeDOMText } from "./LibraryText";
 import { getString } from "../../utils/locale";
 import type { TreeNode } from "./LibraryTreeSelection";
+
+const ITEM_LOAD_BATCH_SIZE = 500;
+const SQL_ID_BATCH_SIZE = 500;
+const UI_YIELD_INTERVAL_MS = 16;
+// 与 Zotero 11 Zotero.Item.prototype._dataTypes 顺序保持一致：creators/tags 须在 itemData 前加载，
+// 确保 _loadItemData() 更新缓存的 displayTitle 时数据完整。
+const SCAN_ITEM_DATA_TYPES = ["creators", "tags", "itemData", "collections"];
 
 interface ScanHost {
   hasScanResult(): boolean;
@@ -25,6 +42,7 @@ export class LibraryScan {
       pendingTemplateIds: Set<string>;
     }
   >();
+  private readonly titleCache = new Map<number, string>();
 
   constructor(
     private readonly host: ScanHost,
@@ -82,7 +100,12 @@ export class LibraryScan {
         );
         if (!host.isCurrentScan(scanId)) return { tree, total };
 
-        await this.collectTemplateResults(unprocessedItems, scanId);
+        await this.collectTemplateResults(
+          libraryID,
+          libraryLabel,
+          unprocessedItems,
+          scanId,
+        );
         if (!host.isCurrentScan(scanId)) return { tree, total };
 
         total += unprocessedItems.size;
@@ -201,10 +224,15 @@ export class LibraryScan {
 
   private buildItemNode(item: Zotero.Item): TreeNode | null {
     if (!this.shouldScanItem(item)) return null;
+    let name = this.titleCache.get(item.id);
+    if (name === undefined) {
+      name = this.getItemTitle(item);
+      this.titleCache.set(item.id, name);
+    }
     return {
       id: `item-${item.id}`,
       type: "item",
-      name: this.getItemTitle(item),
+      name,
       item,
       children: [],
       checked: false,
@@ -215,19 +243,64 @@ export class LibraryScan {
   }
 
   private async collectTemplateResults(
+    libraryID: number,
+    libraryLabel: string,
     items: Map<number, Zotero.Item>,
     scanId: number,
   ): Promise<void> {
+    if (items.size === 0 || this.templates.length === 0) return;
+
     const today = formatIsoDate();
     const collectionCache = new Map<number, CollectionNode[]>();
+    const attachmentExistsCache = new Map<number, boolean>();
+    const localFileExistsCache = new Map<string, boolean>();
+    const noteInspectionCache = new Map<number, CachedNoteInspection>();
     const readNotes = this.templates.some(needsNotes);
+    const readAttachmentMarkdown = this.templates.some((template) =>
+      getTemplateWriteMarkdownActions(template).some(
+        (action) => action.destination === "attachment",
+      ),
+    );
+
+    const preloadNotesStartedAt = Date.now();
+    const notesByParent = readNotes
+      ? await this.loadChildNoteRecordsByParent(libraryID, items)
+      : new Map<number, TemplateNoteRecord[]>();
+    if (!this.host.isCurrentScan(scanId)) return;
+    if (readNotes) {
+      this.host.log(
+        `[LibraryScanner] 批量加载子笔记完成: library="${libraryLabel}", parentsWithNotes=${notesByParent.size}, elapsedMs=${Date.now() - preloadNotesStartedAt}`,
+      );
+    }
+
+    const preloadAttachmentsStartedAt = Date.now();
+    const markdownAttachmentsByParent = readAttachmentMarkdown
+      ? await this.loadMarkdownAttachmentsByParent(libraryID, items)
+      : new Map<number, MarkdownAttachmentCandidate[]>();
+    if (!this.host.isCurrentScan(scanId)) return;
+    if (readAttachmentMarkdown) {
+      this.host.log(
+        `[LibraryScanner] 批量加载 Markdown 附件完成: library="${libraryLabel}", parentsWithAttachments=${markdownAttachmentsByParent.size}, elapsedMs=${Date.now() - preloadAttachmentsStartedAt}`,
+      );
+    }
+
+    const evaluateStartedAt = Date.now();
     let count = 0;
+    let lastYieldAt = Date.now();
+    const total = items.size;
     for (const item of items.values()) {
       if (!this.host.isCurrentScan(scanId)) return;
       const completedTemplateIds = new Set<string>();
       const skippedTemplateIds = new Set<string>();
       const pendingTemplateIds = new Set<string>();
-      const notes = readNotes ? await listChildNoteRecords(item) : [];
+      const notes = readNotes ? notesByParent.get(item.id) || [] : [];
+      const markdownOptions = {
+        attachments: readAttachmentMarkdown
+          ? markdownAttachmentsByParent.get(item.id) || []
+          : undefined,
+        attachmentExistsCache,
+        localFileExistsCache,
+      };
       for (const template of this.templates) {
         if (!this.host.isCurrentScan(scanId)) return;
         const context = buildItemContext(template, item, today);
@@ -238,6 +311,10 @@ export class LibraryScan {
           false,
           notes,
           collectionCache,
+          {
+            markdown: markdownOptions,
+            noteInspectionCache,
+          },
         );
         if (decision.complete) completedTemplateIds.add(template.id);
         if (decision.shouldSkip) skippedTemplateIds.add(template.id);
@@ -248,8 +325,219 @@ export class LibraryScan {
         skippedTemplateIds,
         pendingTemplateIds,
       });
-      if (++count % 20 === 0) await this.host.yieldToUI();
+      count++;
+      if (Date.now() - lastYieldAt >= UI_YIELD_INTERVAL_MS) {
+        if (!this.host.hasScanResult()) {
+          this.host.setInfo(
+            getString("library-scanner-scanning-library-progress", {
+              args: {
+                library: libraryLabel,
+                current: count,
+                total,
+              },
+            }),
+          );
+        }
+        await this.host.yieldToUI();
+        lastYieldAt = Date.now();
+      }
     }
+    this.host.log(
+      `[LibraryScanner] 模板状态评估完成: library="${libraryLabel}", items=${count}, templates=${this.templates.length}, elapsedMs=${Date.now() - evaluateStartedAt}`,
+    );
+  }
+
+  /**
+   * 通过两条扁平 SQL 一次性读取库内所有有效子笔记及其标签，避免逐篇串行 getAsync 引发 N+1。
+   */
+  private async loadChildNoteRecordsByParent(
+    libraryID: number,
+    items: Map<number, Zotero.Item>,
+  ): Promise<Map<number, TemplateNoteRecord[]>> {
+    const byParent = new Map<number, TemplateNoteRecord[]>();
+    const tagsByNoteId = new Map<number, Array<{ tag: string }>>();
+    const seenNoteIds = new Set<number>();
+
+    try {
+      const tagRows =
+        (await Zotero.DB.queryAsync(
+          `SELECT IT.itemID AS itemID, T.name AS tag
+           FROM itemTags IT
+           JOIN tags T ON T.tagID = IT.tagID
+           JOIN itemNotes N ON N.itemID = IT.itemID
+           JOIN items I ON I.itemID = N.itemID
+           LEFT JOIN deletedItems DI ON DI.itemID = N.itemID
+           WHERE I.libraryID = ?
+             AND N.parentItemID IS NOT NULL
+             AND DI.itemID IS NULL`,
+          [libraryID],
+        )) || [];
+
+      for (const row of tagRows) {
+        const itemID = Number(row.itemID);
+        if (!Number.isInteger(itemID) || itemID <= 0) continue;
+        if (row.tag === undefined || row.tag === null) continue;
+        let tags = tagsByNoteId.get(itemID);
+        if (!tags) {
+          tags = [];
+          tagsByNoteId.set(itemID, tags);
+        }
+        tags.push({ tag: String(row.tag) });
+      }
+
+      const noteRows =
+        (await Zotero.DB.queryAsync(
+          `SELECT N.parentItemID AS parentItemID, N.itemID AS itemID, N.note AS note, I.dateModified AS dateModified
+           FROM itemNotes N
+           JOIN items I ON I.itemID = N.itemID
+           LEFT JOIN deletedItems DI ON DI.itemID = N.itemID
+           WHERE I.libraryID = ?
+             AND N.parentItemID IS NOT NULL
+             AND DI.itemID IS NULL`,
+          [libraryID],
+        )) || [];
+
+      for (const row of noteRows) {
+        const parentID = Number(row.parentItemID);
+        const noteID = Number(row.itemID);
+        if (!items.has(parentID) || !Number.isInteger(noteID) || noteID <= 0) {
+          continue;
+        }
+        if (seenNoteIds.has(noteID)) continue;
+        seenNoteIds.add(noteID);
+
+        let list = byParent.get(parentID);
+        if (!list) {
+          list = [];
+          byParent.set(parentID, list);
+        }
+        list.push({
+          id: noteID,
+          html: String(row.note || ""),
+          tags: tagsByNoteId.get(noteID) || [],
+          dateModifiedMs: Date.parse(String(row.dateModified || "")) || 0,
+        });
+      }
+    } catch (error) {
+      this.host.log(
+        `[LibraryScanner] 批量读取子笔记失败: libraryID=${libraryID}`,
+        error,
+      );
+      throw error;
+    }
+
+    return byParent;
+  }
+
+  /**
+   * 通过批量 SQL 读取库内所有可能是 Markdown 的已导入子附件及其标签，
+   * 仅对实际命中模板规则的附件按需解析磁盘路径与存在性。
+   */
+  private async loadMarkdownAttachmentsByParent(
+    libraryID: number,
+    items: Map<number, Zotero.Item>,
+  ): Promise<Map<number, MarkdownAttachmentCandidate[]>> {
+    const byParent = new Map<number, MarkdownAttachmentCandidate[]>();
+
+    try {
+      const titleFieldID = Zotero.ItemFields.getID("title");
+      const linkMode = Zotero.Attachments.LINK_MODE_IMPORTED_FILE;
+      const rows =
+        (await Zotero.DB.queryAsync(
+          `SELECT A.parentItemID AS parentItemID, A.itemID AS itemID, A.contentType AS contentType, A.path AS path, IDV.value AS title
+           FROM itemAttachments A
+           JOIN items I ON I.itemID = A.itemID
+           LEFT JOIN deletedItems DI ON DI.itemID = A.itemID
+           LEFT JOIN itemData ID ON ID.itemID = A.itemID AND ID.fieldID = ?
+           LEFT JOIN itemDataValues IDV ON IDV.valueID = ID.valueID
+           WHERE I.libraryID = ?
+             AND A.parentItemID IS NOT NULL
+             AND DI.itemID IS NULL
+             AND A.linkMode = ?
+             AND (
+               LOWER(COALESCE(A.contentType, '')) = 'text/markdown'
+               OR LOWER(COALESCE(A.path, '')) LIKE '%.md'
+               OR LOWER(COALESCE(IDV.value, '')) LIKE '%.md'
+             )`,
+          [titleFieldID, libraryID, linkMode],
+        )) || [];
+
+      const candidates: Array<{
+        parentID: number;
+        id: number;
+        fileName: string;
+        contentType: string;
+      }> = [];
+      const seenIds = new Set<number>();
+
+      for (const row of rows) {
+        const parentID = Number(row.parentItemID);
+        const attID = Number(row.itemID);
+        if (!items.has(parentID) || !Number.isInteger(attID) || attID <= 0) {
+          continue;
+        }
+        if (seenIds.has(attID)) continue;
+        const contentType = String(row.contentType || "");
+        const fileName = extractAttachmentFileNameFromPath(
+          String(row.path || ""),
+          String(row.title || ""),
+        );
+        if (!isMarkdownAttachmentFile(fileName, contentType)) continue;
+        seenIds.add(attID);
+        candidates.push({ parentID, id: attID, fileName, contentType });
+      }
+
+      if (candidates.length === 0) return byParent;
+
+      const tagsByAttId = new Map<number, Array<{ tag: string }>>();
+      for (let i = 0; i < candidates.length; i += SQL_ID_BATCH_SIZE) {
+        const batchIds = candidates
+          .slice(i, i + SQL_ID_BATCH_SIZE)
+          .map((c) => c.id);
+        const placeholders = batchIds.map(() => "?").join(", ");
+        const tagRows =
+          (await Zotero.DB.queryAsync(
+            `SELECT IT.itemID AS itemID, T.name AS tag
+             FROM itemTags IT
+             JOIN tags T ON T.tagID = IT.tagID
+             WHERE IT.itemID IN (${placeholders})`,
+            batchIds,
+          )) || [];
+        for (const row of tagRows) {
+          const attID = Number(row.itemID);
+          if (!Number.isInteger(attID) || attID <= 0) continue;
+          if (row.tag === undefined || row.tag === null) continue;
+          let tags = tagsByAttId.get(attID);
+          if (!tags) {
+            tags = [];
+            tagsByAttId.set(attID, tags);
+          }
+          tags.push({ tag: String(row.tag) });
+        }
+      }
+
+      for (const candidate of candidates) {
+        let list = byParent.get(candidate.parentID);
+        if (!list) {
+          list = [];
+          byParent.set(candidate.parentID, list);
+        }
+        list.push({
+          id: candidate.id,
+          fileName: candidate.fileName,
+          contentType: candidate.contentType,
+          tags: tagsByAttId.get(candidate.id) || [],
+        });
+      }
+    } catch (error) {
+      this.host.log(
+        `[LibraryScanner] 批量读取 Markdown 附件失败: libraryID=${libraryID}`,
+        error,
+      );
+      throw error;
+    }
+
+    return byParent;
   }
 
   /**
@@ -282,39 +570,89 @@ export class LibraryScan {
     libraryLabel: string,
     scanId: number,
   ): Promise<Map<number, Zotero.Item>> {
+    const startedAt = Date.now();
     const result = new Map<number, Zotero.Item>();
     let checkedCount = 0;
     let skippedCount = 0;
+    let missingCount = 0;
 
-    for (const itemID of itemIDs) {
+    for (let i = 0; i < itemIDs.length; i += ITEM_LOAD_BATCH_SIZE) {
       if (!this.host.isCurrentScan(scanId)) return result;
 
-      checkedCount++;
-      if (checkedCount === 1 || checkedCount % 100 === 0) {
-        if (!this.host.hasScanResult())
-          this.host.setInfo(
-            getString("library-scanner-scanning-library-progress", {
-              args: {
-                library: libraryLabel,
-                current: checkedCount,
-                total: itemIDs.length,
-              },
-            }),
+      const batchIDs = itemIDs.slice(i, i + ITEM_LOAD_BATCH_SIZE);
+      if (!this.host.hasScanResult()) {
+        this.host.setInfo(
+          getString("library-scanner-scanning-library-progress", {
+            args: {
+              library: libraryLabel,
+              current: Math.min(i + 1, itemIDs.length),
+              total: itemIDs.length,
+            },
+          }),
+        );
+      }
+      await this.host.yieldToUI();
+
+      let loadedItems: Zotero.Item[];
+      try {
+        loadedItems = (await Zotero.Items.getAsync(batchIDs)) || [];
+      } catch (error) {
+        this.host.log(
+          `[LibraryScanner] 批量获取条目失败: offset=${i}, count=${batchIDs.length}`,
+          error,
+        );
+        throw error;
+      }
+
+      const byId = new Map<number, Zotero.Item>();
+      for (const item of loadedItems) {
+        if (item) byId.set(item.id, item);
+      }
+
+      const candidates: Zotero.Item[] = [];
+      for (const itemID of batchIDs) {
+        checkedCount++;
+        const item = byId.get(itemID);
+        if (!item) {
+          missingCount++;
+          skippedCount++;
+          continue;
+        }
+        if (!this.shouldScanItem(item)) {
+          skippedCount++;
+          continue;
+        }
+        candidates.push(item);
+      }
+
+      if (candidates.length > 0) {
+        try {
+          await Zotero.Items.loadDataTypes(candidates, SCAN_ITEM_DATA_TYPES);
+        } catch (error) {
+          this.host.log(
+            `[LibraryScanner] 批量加载条目数据失败: offset=${i}, count=${candidates.length}`,
+            error,
           );
-        await this.host.yieldToUI();
-      }
+          throw error;
+        }
 
-      const item = await this.getLoadedItem(itemID);
-      if (!item || !this.shouldScanItem(item)) {
-        skippedCount++;
-        continue;
+        for (const item of candidates) {
+          if (!this.shouldScanItem(item)) {
+            skippedCount++;
+            continue;
+          }
+          result.set(item.id, item);
+        }
       }
-
-      result.set(itemID, item);
     }
 
+    if (missingCount > 0) {
+      this.host.log(
+        `[LibraryScanner] 跳过不存在的条目: library="${libraryLabel}", missing=${missingCount}`,
+      );
+    }
     this.host.log(
-      `[LibraryScanner] 条目检查完成: library="${libraryLabel}", checked=${checkedCount}, skipped=${skippedCount}, candidates=${result.size}`,
+      `[LibraryScanner] 条目检查完成: library="${libraryLabel}", checked=${checkedCount}, skipped=${skippedCount}, candidates=${result.size}, elapsedMs=${Date.now() - startedAt}`,
     );
     return result;
   }
@@ -350,42 +688,6 @@ export class LibraryScan {
       );
       throw error;
     }
-  }
-
-  private async getLoadedItem(itemID: number): Promise<Zotero.Item | null> {
-    let item: Zotero.Item | null;
-
-    try {
-      item = (await Zotero.Items.getAsync(itemID)) || null;
-    } catch (error) {
-      this.host.log(`[LibraryScanner] 获取条目失败: itemID=${itemID}`, error);
-      throw error;
-    }
-
-    if (!item) {
-      this.host.log(`[LibraryScanner] 条目不存在，跳过: itemID=${itemID}`);
-      return null;
-    }
-
-    if (!this.shouldScanItem(item)) {
-      return null;
-    }
-
-    try {
-      await item.loadAllData();
-    } catch (error) {
-      this.host.log(
-        `[LibraryScanner] 条目完整数据加载失败: itemID=${itemID}, item=${this.getItemDebugID(item)}`,
-        error,
-      );
-      throw error;
-    }
-
-    if (!this.shouldScanItem(item)) {
-      return null;
-    }
-
-    return item;
   }
 
   private getChildCollections(

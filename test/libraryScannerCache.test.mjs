@@ -57,6 +57,9 @@ function setup() {
   const Zotero = {
     Libraries: { getAll: () => [] },
     Promise: { delay: async () => {} },
+    ItemFields: { getID: (name) => (name === "title" ? 1 : 0) },
+    Attachments: { LINK_MODE_IMPORTED_FILE: 0 },
+    DB: { queryAsync: async () => [] },
   };
   const imports = {
     "./BaseView": { BaseView },
@@ -75,6 +78,26 @@ function setup() {
     },
     "../templates/templateRenderer": { formatIsoDate: () => "2026-12-30" },
     "../templates/templateContext": { buildItemContext: () => ({}) },
+    "../templates/templateMarkdownWriter": {
+      extractAttachmentFileNameFromPath: (path, title = "") => {
+        const match = String(path ?? "").match(
+          /^(?:attachments|storage):(.*)$/s,
+        );
+        if (match) {
+          const name = (match[1].split("/").pop() || "").trim();
+          if (name) return name;
+        }
+        return String(title ?? "").trim();
+      },
+      isMarkdownAttachmentFile: (fileName, contentType) =>
+        /\.md$/i.test(fileName) ||
+        String(contentType ?? "").toLowerCase() === "text/markdown",
+      getTemplateWriteMarkdownActions: (template) =>
+        [
+          ...(template.steps || []).flatMap((step) => step.actions || []),
+          ...(template.finalActions || []),
+        ].filter((action) => action?.type === "writeMarkdown"),
+    },
     "../templates/templateRunPolicy": {
       needsNotes: () => false,
       inspectTemplateRun: async (template) => ({
@@ -343,7 +366,7 @@ test("a newly preselected collection reveals its path under a collapsed parent",
 
 for (const method of [
   "getAsync",
-  "loadAllData",
+  "loadDataTypes",
   "getCollections",
   "isRegularItem",
 ]) {
@@ -357,15 +380,21 @@ for (const method of [
     const paper = {
       id: 1,
       isRegularItem: () => true,
-      loadAllData: async () => {},
       getCollections: () => [],
     };
     Zotero.Libraries.getAll = () => [
       { libraryType: "user", libraryID: 1, name: "test" },
     ];
     Zotero.Collections = { getByLibrary: () => [] };
-    Zotero.Items = { getAll: async () => [1], getAsync: async () => paper };
-    const target = method === "getAsync" ? Zotero.Items : paper;
+    Zotero.Items = {
+      getAll: async () => [1],
+      getAsync: async (ids) => (Array.isArray(ids) ? [paper] : paper),
+      loadDataTypes: async () => {},
+    };
+    const target =
+      method === "getAsync" || method === "loadDataTypes"
+        ? Zotero.Items
+        : paper;
     target[method] = () => {
       throw new Error("read failed");
     };
@@ -374,7 +403,8 @@ for (const method of [
     assert.equal(view.treeRoot[0].children[0].checked, true);
     assert.equal(view.scanResultIsFresh, false);
     assert.equal(view.lastError.message, "read failed");
-    Zotero.Items.getAsync = async () => null;
+    Zotero.Items.getAsync = async (ids) => (Array.isArray(ids) ? [] : false);
+    Zotero.Items.loadDataTypes = async () => {};
     await view.runScan();
     assert.equal(view.treeRoot.length, 0);
     assert.equal(view.totalUnprocessed, 0);
@@ -432,27 +462,37 @@ test("scan loads regular papers and builds nested, shared and unfiled nodes", as
   };
   const loaded = [],
     libraries = [];
+  let loadedDataTypes = null;
+  const makeItem = (id) => ({
+    id,
+    isRegularItem: () => id !== 3,
+    parentItemID: id === 4 ? 1 : null,
+    getCollections: () => (id === 1 ? [10, 11] : []),
+    getDisplayTitle: () => (id === 1 ? "A\u0000B" : ""),
+    getField: () => "Fallback",
+    getNotes: () => [7],
+  });
   Zotero.Items = {
     getAll: async (id) => {
       libraries.push(id);
       return [1, 2, 3, 4];
     },
-    getAsync: async (id) => ({
-      id,
-      isRegularItem: () => id !== 3,
-      parentItemID: id === 4 ? 1 : null,
-      loadAllData: async () => loaded.push(id),
-      getCollections: () => (id === 1 ? [10, 11] : []),
-      getDisplayTitle: () => (id === 1 ? "A\u0000B" : ""),
-      getField: () => "Fallback",
-      getNotes: () => [7],
-    }),
+    getAsync: async (ids) =>
+      Array.isArray(ids) ? ids.map(makeItem) : makeItem(ids),
+    loadDataTypes: async (items, dataTypes) => {
+      loadedDataTypes = dataTypes;
+      loaded.push(...items.map((entry) => entry.id));
+    },
     get: () => ({ isNote: () => true, getNote: () => "note" }),
   };
   await view.runScan();
   assert.ifError(view.lastError);
   assert.deepEqual(libraries, [9]);
   assert.deepEqual(loaded, [1, 2]);
+  assert.deepEqual(
+    [...loadedDataTypes],
+    ["creators", "tags", "itemData", "collections"],
+  );
   assert.equal(view.totalUnprocessed, 2);
   const [library] = view.treeRoot;
   assert.deepEqual(
@@ -569,4 +609,369 @@ test("search renders only matches and keeps filtered expansion and selection sco
   assert.equal(first.children[0].rowElement, undefined);
   assert.equal(second.children[1].checkboxElement.checked, false);
   assert.equal(second.checkboxElement.indeterminate, true);
+});
+
+function createScanModule(customImports = {}) {
+  const Zotero = {
+    Libraries: { getAll: () => [] },
+    Collections: { getByLibrary: () => [], getByParent: () => [] },
+    Items: {
+      getAll: async () => [],
+      getAsync: async () => [],
+      loadDataTypes: async () => {},
+    },
+    ItemFields: { getID: (name) => (name === "title" ? 1 : 0) },
+    Attachments: { LINK_MODE_IMPORTED_FILE: 0 },
+    DB: { queryAsync: async () => [] },
+    Promise: { delay: async () => {} },
+  };
+  const imports = {
+    "../templates/templateRenderer": { formatIsoDate: () => "2027-01-02" },
+    "../templates/templateContext": { buildItemContext: () => ({}) },
+    "../templates/templateMarkdownWriter": {
+      extractAttachmentFileNameFromPath: (path, title = "") => {
+        const match = String(path ?? "").match(
+          /^(?:attachments|storage):(.*)$/s,
+        );
+        if (match) {
+          const name = (match[1].split("/").pop() || "").trim();
+          if (name) return name;
+        }
+        return String(title ?? "").trim();
+      },
+      isMarkdownAttachmentFile: (fileName, contentType) =>
+        /\.md$/i.test(fileName) ||
+        String(contentType ?? "").toLowerCase() === "text/markdown",
+      getTemplateWriteMarkdownActions: (template) =>
+        [
+          ...(template.steps || []).flatMap((step) => step.actions || []),
+          ...(template.finalActions || []),
+        ].filter((action) => action?.type === "writeMarkdown"),
+    },
+    "../templates/templateRunPolicy": {
+      needsNotes: () => false,
+      inspectTemplateRun: async () => ({
+        complete: false,
+        shouldSkip: false,
+        decisionPending: false,
+      }),
+    },
+    "../../utils/locale": { getString: (key) => key },
+    ...customImports,
+  };
+  for (const name of ["LibraryText", "LibraryScan"]) {
+    const module = { exports: {} };
+    vm.runInNewContext(
+      compile(name),
+      {
+        module,
+        exports: module.exports,
+        require: (id) => imports[id] || {},
+        Zotero,
+        console,
+        Date,
+        Error,
+        Map,
+        Set,
+      },
+      { filename: name + ".ts" },
+    );
+    imports["./" + name] = module.exports;
+  }
+  return { LibraryScan: imports["./LibraryScan"].LibraryScan, Zotero };
+}
+
+test("scan bulk-loads 1,579 items and notes without N+1 DB round-trips", async () => {
+  const inspectCalls = [];
+  const { LibraryScan, Zotero } = createScanModule({
+    "../templates/templateRunPolicy": {
+      needsNotes: () => true,
+      inspectTemplateRun: async (
+        template,
+        item,
+        _context,
+        _force,
+        notes,
+        _collectionCache,
+        options,
+      ) => {
+        inspectCalls.push({
+          templateId: template.id,
+          itemId: item.id,
+          noteIds: notes.map((n) => n.id),
+          noteTags: notes.map((n) => n.tags.map((t) => t.tag)),
+          hasCache: options?.noteInspectionCache instanceof Map,
+          hasLocalCache: options?.markdown?.localFileExistsCache instanceof Map,
+          attachments: options?.markdown?.attachments,
+        });
+        return { complete: false, shouldSkip: false, decisionPending: false };
+      },
+    },
+  });
+
+  const totalItems = 1579;
+  const allIds = Array.from({ length: totalItems }, (_, i) => i + 1);
+  const itemsById = new Map(
+    allIds.map((id) => [
+      id,
+      {
+        id,
+        isRegularItem: () => true,
+        isTopLevelItem: () => true,
+        getCollections: () => [],
+        getDisplayTitle: () => `Paper ${id}`,
+      },
+    ]),
+  );
+
+  const getAsyncBatchSizes = [];
+  const loadDataTypesCalls = [];
+  const dbQueries = [];
+  let yieldCount = 0;
+
+  Zotero.Libraries.getAll = () => [
+    { libraryType: "user", libraryID: 1, name: "My Library" },
+  ];
+  Zotero.Items = {
+    getAll: async () => allIds,
+    getAsync: async (ids) => {
+      assert.equal(Array.isArray(ids), true, "expected batched getAsync(ids)");
+      getAsyncBatchSizes.push(ids.length);
+      return ids.map((id) => itemsById.get(id));
+    },
+    loadDataTypes: async (items, dataTypes) => {
+      loadDataTypesCalls.push({ count: items.length, dataTypes });
+    },
+  };
+  Zotero.DB.queryAsync = async (sql, params) => {
+    dbQueries.push({ sql, params });
+    if (sql.includes("FROM itemTags IT")) {
+      return [
+        { itemID: 10001, tag: "AI-Template:t1" },
+        { itemID: 10001, tag: "AI-Incomplete" },
+      ];
+    }
+    if (sql.includes("FROM itemNotes N")) {
+      return [
+        {
+          parentItemID: 1,
+          itemID: 10001,
+          note: "<h1>S</h1><p>Body</p>",
+          dateModified: "2027-01-01 00:00:00",
+        },
+        // Duplicate row for same noteID should be deduplicated
+        {
+          parentItemID: 1,
+          itemID: 10001,
+          note: "<h1>S</h1><p>Body</p>",
+          dateModified: "2027-01-01 00:00:00",
+        },
+        // Note belonging to non-candidate parent should be ignored
+        {
+          parentItemID: 99999,
+          itemID: 10002,
+          note: "ignored",
+          dateModified: "2027-01-01 00:00:00",
+        },
+      ];
+    }
+    assert.fail(`Unexpected SQL query: ${sql}`);
+  };
+
+  const templates = Array.from({ length: 6 }, (_, i) => ({
+    id: `t${i + 1}`,
+    finalActions: [],
+    steps: [],
+  }));
+  const host = {
+    hasScanResult: () => false,
+    isCurrentScan: () => true,
+    log: () => {},
+    setInfo: () => {},
+    yieldToUI: async () => {
+      yieldCount++;
+    },
+  };
+
+  const result = await new LibraryScan(host, templates).run(1);
+  assert.equal(result.total, totalItems);
+  // 1,579 items in batches of 500 -> 4 getAsync calls & 4 loadDataTypes calls
+  assert.deepEqual(getAsyncBatchSizes, [500, 500, 500, 79]);
+  assert.deepEqual(
+    loadDataTypesCalls.map((c) => c.count),
+    [500, 500, 500, 79],
+  );
+  // 2 SQL queries total for notes (no markdown attachment SQL when unused)
+  assert.equal(dbQueries.length, 2);
+  assert.equal(inspectCalls.length, totalItems * templates.length);
+  const firstCall = inspectCalls[0];
+  assert.deepEqual([...firstCall.noteIds], [10001]);
+  assert.deepEqual(
+    Array.from(firstCall.noteTags, (tags) => [...tags]),
+    [["AI-Template:t1", "AI-Incomplete"]],
+  );
+  assert.equal(firstCall.hasCache, true);
+  assert.equal(firstCall.hasLocalCache, true);
+  assert.equal(firstCall.attachments, undefined);
+  assert.ok(
+    yieldCount >= 4 && yieldCount < 50,
+    `unexpected yields: ${yieldCount}`,
+  );
+});
+
+test("scan preloads markdown attachments via bulk SQL only when needed", async () => {
+  const seenByItem = new Map();
+  const { LibraryScan, Zotero } = createScanModule({
+    "../templates/templateRunPolicy": {
+      needsNotes: () => false,
+      inspectTemplateRun: async (
+        _template,
+        item,
+        _context,
+        _force,
+        _notes,
+        _collectionCache,
+        options,
+      ) => {
+        seenByItem.set(item.id, options?.markdown?.attachments);
+        return { complete: false, shouldSkip: false, decisionPending: false };
+      },
+    },
+  });
+
+  const paper1 = {
+    id: 1,
+    isRegularItem: () => true,
+    isTopLevelItem: () => true,
+    getCollections: () => [],
+    getDisplayTitle: () => "Paper 1",
+  };
+  const paper2 = {
+    id: 2,
+    isRegularItem: () => true,
+    isTopLevelItem: () => true,
+    getCollections: () => [],
+    getDisplayTitle: () => "Paper 2",
+  };
+  const queries = [];
+
+  Zotero.Libraries.getAll = () => [
+    { libraryType: "user", libraryID: 1, name: "Lib" },
+  ];
+  Zotero.Items = {
+    getAll: async () => [1, 2, 999],
+    getAsync: async () => [paper1, paper2],
+    loadDataTypes: async (items) => {
+      // Simulate item 2 turning out non-regular after loading itemData
+      assert.equal(items.length, 2);
+    },
+  };
+  Zotero.DB.queryAsync = async (sql, params) => {
+    queries.push({ sql, params });
+    if (sql.includes("FROM itemAttachments A")) {
+      return [
+        {
+          parentItemID: 1,
+          itemID: 501,
+          contentType: "text/markdown",
+          path: "storage:summary.md",
+          title: "Summary",
+        },
+        {
+          parentItemID: 1,
+          itemID: 502,
+          contentType: "application/pdf",
+          path: "storage:paper.pdf",
+          title: "fake.md",
+        },
+      ];
+    }
+    if (sql.includes("WHERE IT.itemID IN")) {
+      return [{ itemID: 501, tag: "AI-Template:md-tpl" }];
+    }
+    return [];
+  };
+
+  const templates = [
+    {
+      id: "md-tpl",
+      steps: [],
+      finalActions: [
+        {
+          type: "writeMarkdown",
+          destination: "attachment",
+          fileNameTemplate: "summary.md",
+          contentSource: "merged",
+          writeMode: "overwrite",
+        },
+      ],
+    },
+  ];
+  const host = {
+    hasScanResult: () => false,
+    isCurrentScan: () => true,
+    log: () => {},
+    setInfo: () => {},
+    yieldToUI: async () => {},
+  };
+
+  const result = await new LibraryScan(host, templates).run(1);
+  assert.equal(result.total, 2);
+  assert.equal(queries.length, 2);
+  assert.deepEqual([...queries[0].params], [1, 1, 0]);
+  assert.deepEqual([...queries[1].params], [501]);
+  assert.deepEqual(JSON.parse(JSON.stringify(seenByItem.get(1))), [
+    {
+      id: 501,
+      fileName: "summary.md",
+      contentType: "text/markdown",
+      tags: [{ tag: "AI-Template:md-tpl" }],
+    },
+  ]);
+  assert.deepEqual([...seenByItem.get(2)], []);
+});
+
+test("scan rejects cleanly when bulk DB note query fails", async () => {
+  const { LibraryScan, Zotero } = createScanModule({
+    "../templates/templateRunPolicy": {
+      needsNotes: () => true,
+      inspectTemplateRun: async () => ({
+        complete: false,
+        shouldSkip: false,
+        decisionPending: false,
+      }),
+    },
+  });
+
+  Zotero.Libraries.getAll = () => [
+    { libraryType: "user", libraryID: 1, name: "Lib" },
+  ];
+  Zotero.Items = {
+    getAll: async () => [1],
+    getAsync: async () => [
+      {
+        id: 1,
+        isRegularItem: () => true,
+        isTopLevelItem: () => true,
+        getCollections: () => [],
+        getDisplayTitle: () => "Paper 1",
+      },
+    ],
+    loadDataTypes: async () => {},
+  };
+  Zotero.DB.queryAsync = async () => {
+    throw new Error("db locked");
+  };
+  const host = {
+    hasScanResult: () => false,
+    isCurrentScan: () => true,
+    log: () => {},
+    setInfo: () => {},
+    yieldToUI: async () => {},
+  };
+
+  await assert.rejects(
+    new LibraryScan(host, [{ id: "t1", steps: [], finalActions: [] }]).run(1),
+    /db locked/,
+  );
 });

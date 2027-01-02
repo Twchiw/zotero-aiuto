@@ -9,7 +9,9 @@ import {
   buildUniqueIndexedFileName,
   checkTemplateMarkdownArtifactsExist,
   checkMarkdownOutputs,
+  extractAttachmentFileNameFromPath,
   hasTemplateMarkdownAttachmentsSync,
+  isMarkdownAttachmentFile,
   mergeMarkdownContent,
   resolveMarkdownRelativePath,
   writeTemplateMarkdown,
@@ -606,6 +608,88 @@ describe("templateMarkdownWriter", function () {
       files.set(attachments[0].filePath, "");
       expect(await checkMarkdownOutputs(template, item, context)).to.deep.equal(
         [false, true],
+      );
+    });
+
+    it("uses preloaded markdown candidates and caches file checks without calling getAttachments", async function () {
+      const item = {
+        id: 1,
+        getAttachments: () => {
+          throw new Error("should not call getAttachments when preloaded");
+        },
+      } as unknown as Zotero.Item;
+      const context = makeContext();
+      const template = createBlankProcessingTemplate("tpl-md");
+      const attAction: WriteMarkdownAction = {
+        type: "writeMarkdown",
+        destination: "attachment",
+        fileNameTemplate: "cached.md",
+        contentSource: "merged",
+        writeMode: "overwrite",
+      };
+      const localAction: WriteMarkdownAction = {
+        type: "writeMarkdown",
+        destination: "localFolder",
+        folderPath: "/vault",
+        fileNameTemplate: "cached-local.md",
+        contentSource: "merged",
+        writeMode: "overwrite",
+      };
+      template.steps[0].actions = [attAction];
+      template.finalActions = [localAction];
+      files.set("/vault/cached-local.md", "ok");
+
+      let resolveCalls = 0;
+      const attachmentExistsCache = new Map<number, boolean>();
+      const localFileExistsCache = new Map<string, boolean>();
+      const options = {
+        attachments: [
+          {
+            id: 777,
+            fileName: "cached.md",
+            contentType: "text/markdown",
+            tags: [{ tag: "AI-Template:tpl-md" }],
+          },
+        ],
+        attachmentExistsCache,
+        localFileExistsCache,
+        resolveAttachmentFilePath: async (id: number) => {
+          resolveCalls++;
+          expect(id).to.equal(777);
+          files.set("/storage/777/cached.md", "content");
+          return "/storage/777/cached.md";
+        },
+      };
+
+      expect(
+        await checkMarkdownOutputs(template, item, context, options),
+      ).to.deep.equal([true, true]);
+      expect(resolveCalls).to.equal(1);
+      // Second check hits both caches
+      expect(
+        await checkMarkdownOutputs(template, item, context, options),
+      ).to.deep.equal([true, true]);
+      expect(resolveCalls).to.equal(1);
+      // Preloaded empty list short-circuits without touching getAttachments
+      expect(
+        await checkMarkdownOutputs(template, item, context, {
+          ...options,
+          attachments: [],
+        }),
+      ).to.deep.equal([false, true]);
+      expect(
+        extractAttachmentFileNameFromPath("storage:dir/note.md", "Fallback"),
+      ).to.equal("note.md");
+      expect(
+        extractAttachmentFileNameFromPath("attachments:my.md", "Fallback"),
+      ).to.equal("my.md");
+      expect(extractAttachmentFileNameFromPath("", "Fallback.md")).to.equal(
+        "Fallback.md",
+      );
+      expect(isMarkdownAttachmentFile("a.MD", "")).to.equal(true);
+      expect(isMarkdownAttachmentFile("a.pdf", "text/markdown")).to.equal(true);
+      expect(isMarkdownAttachmentFile("a.pdf", "application/pdf")).to.equal(
+        false,
       );
     });
 

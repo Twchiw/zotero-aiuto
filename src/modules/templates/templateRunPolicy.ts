@@ -21,7 +21,10 @@ import {
   buildTemplateContextSnapshot,
 } from "./templateContext";
 import type { CollectionNode } from "../zoteroItemTaxonomy";
-import { checkMarkdownOutputs } from "./templateMarkdownWriter";
+import {
+  checkMarkdownOutputs,
+  type MarkdownOutputCheckOptions,
+} from "./templateMarkdownWriter";
 import {
   extractTemplatePlanMetadata,
   findMatchingTemplateNoteCandidate,
@@ -58,7 +61,39 @@ export interface TemplateRunDecision extends SkipEvaluationResult {
   } | null;
 }
 
-type NoteRecord = TemplateNoteCandidate & { note: Zotero.Item };
+export type TemplateNoteRecord = TemplateNoteCandidate & {
+  note?: Zotero.Item;
+};
+
+export interface CachedNoteInspection {
+  inspection: ReturnType<typeof inspectZoteroAiutoNote>;
+  hasBody: boolean;
+  incompleteDeepRead: boolean;
+}
+
+export interface InspectTemplateRunOptions {
+  markdown?: MarkdownOutputCheckOptions;
+  noteInspectionCache?: Map<number, CachedNoteInspection>;
+}
+
+function getCachedNoteInspection(
+  record: TemplateNoteRecord,
+  cache?: Map<number, CachedNoteInspection>,
+): CachedNoteInspection {
+  if (cache) {
+    const cached = cache.get(record.id);
+    if (cached) return cached;
+  }
+  const inspection = inspectZoteroAiutoNote(record.tags, record.html);
+  const entry: CachedNoteInspection = {
+    inspection,
+    hasBody: hasGeneratedBody(record.html),
+    incompleteDeepRead:
+      !inspection.hasSlots && hasIncompleteDeepReadContent(record.html),
+  };
+  cache?.set(record.id, entry);
+  return entry;
+}
 
 export function needsNotes(template: ProcessingTemplate): boolean {
   return (
@@ -75,7 +110,7 @@ export function needsNotes(template: ProcessingTemplate): boolean {
 function findResume(
   template: ProcessingTemplate,
   context: TemplateContextSnapshot,
-  records: NoteRecord[],
+  records: TemplateNoteRecord[],
 ) {
   const binding = findSlotResumeNoteBinding(template);
   if (
@@ -103,26 +138,31 @@ function findResume(
     extractTemplatePlanMetadata(candidate.html)?.restrictedEndpointId?.trim() ||
     "";
   const boundEndpoint = template.endpointId?.trim();
-  const resume =
+  const allowed =
     !boundEndpoint ||
     !restrictedEndpointId ||
-    boundEndpoint === restrictedEndpointId
-      ? {
-          note: candidate.note,
-          html: repairDeepReadSlotMath(candidate.html),
-          restrictedEndpointId,
-        }
-      : null;
-  return { action: binding.action, resume };
+    boundEndpoint === restrictedEndpointId;
+  if (!allowed) {
+    return { action: binding.action, hasResume: false, resume: null };
+  }
+  const resume = candidate.note
+    ? {
+        note: candidate.note,
+        html: repairDeepReadSlotMath(candidate.html),
+        restrictedEndpointId,
+      }
+    : null;
+  return { action: binding.action, hasResume: true, resume };
 }
 
 function checkTemplateOutputs(
   template: ProcessingTemplate,
   item: Zotero.Item,
   context: TemplateContextSnapshot,
-  records: NoteRecord[],
+  records: TemplateNoteRecord[],
   markdown: boolean[],
   pending: ReturnType<typeof findResume>,
+  noteInspectionCache?: Map<number, CachedNoteInspection>,
 ): TemplateOutputCheck[] {
   const descriptors = listTemplateOutputs(template);
   const templateTags = getTemplateIdentifiers(template).map(getTemplateNoteTag);
@@ -131,13 +171,14 @@ function checkTemplateOutputs(
   ).length;
   const availableNotes = noteCount
     ? records.filter((record) => {
-        const inspection = inspectZoteroAiutoNote(record.tags, record.html);
+        const { inspection, hasBody, incompleteDeepRead } =
+          getCachedNoteInspection(record, noteInspectionCache);
         return (
-          hasGeneratedBody(record.html) &&
+          hasBody &&
           (inspection.category
             ? inspection.isComplete
             : !hasNoteTag(record.tags, INCOMPLETE_NOTE_TAG)) &&
-          (inspection.hasSlots || !hasIncompleteDeepReadContent(record.html))
+          !incompleteDeepRead
         );
       })
     : [];
@@ -206,11 +247,12 @@ function priorityDecision(
   template: ProcessingTemplate,
   resume: TemplateRunDecision["resume"],
   forceOverwrite: boolean,
+  hasResume = Boolean(resume),
 ) {
   const run = { shouldSkip: false, resume: null, matchedConditions: [] };
   if (forceOverwrite)
     return { ...run, reason: getString("template-run-force") };
-  if (resume)
+  if (hasResume)
     return { ...run, resume, reason: getString("template-run-resume") };
   if (template.runStrategy === "always")
     return { ...run, reason: getString("template-run-always") };
@@ -221,13 +263,15 @@ export function decideTemplateRun(
   template: ProcessingTemplate,
   item: Zotero.Item,
   context: TemplateContextSnapshot,
-  records: NoteRecord[],
+  records: TemplateNoteRecord[],
   markdown: boolean[],
   forceOverwrite = false,
   collectionCache?: Map<number, CollectionNode[]>,
+  noteInspectionCache?: Map<number, CachedNoteInspection>,
 ): TemplateRunDecision {
   const pending = findResume(template, context, records);
   const resume = forceOverwrite ? null : pending?.resume || null;
+  const hasResume = !forceOverwrite && Boolean(pending?.hasResume);
   const outputs = checkTemplateOutputs(
     template,
     item,
@@ -235,6 +279,7 @@ export function decideTemplateRun(
     records,
     markdown,
     pending,
+    noteInspectionCache,
   );
   const complete =
     outputs.length > 0 && outputs.every((output) => output.exists);
@@ -248,7 +293,12 @@ export function decideTemplateRun(
     shouldSkip: false,
     matchedConditions: [],
   };
-  const priority = priorityDecision(template, resume, forceOverwrite);
+  const priority = priorityDecision(
+    template,
+    resume,
+    forceOverwrite,
+    hasResume,
+  );
   if (priority) return { ...result, ...priority };
   if (template.runStrategy === "custom") {
     if (!template.skipRules.enabled)
@@ -265,10 +315,8 @@ export function decideTemplateRun(
           notes: records.filter((record) => {
             const tags =
               getTemplateIdentifiers(template).map(getTemplateNoteTag);
-            const ids = inspectZoteroAiutoNote(
-              record.tags,
-              record.html,
-            ).templateIds;
+            const ids = getCachedNoteInspection(record, noteInspectionCache)
+              .inspection.templateIds;
             return (
               ids.length > 0 &&
               ids.every((id) =>
@@ -314,14 +362,15 @@ export async function inspectTemplateRun(
   item: Zotero.Item,
   context = buildItemContext(template, item),
   forceOverwrite = false,
-  notes?: NoteRecord[],
+  notes?: TemplateNoteRecord[],
   collectionCache?: Map<number, CollectionNode[]>,
+  options?: InspectTemplateRunOptions,
 ): Promise<TemplateRunDecision> {
   const records = needsNotes(template)
     ? (notes ?? (await listChildNoteRecords(item)))
     : [];
   const markdown = templateHasWriteMarkdownAction(template)
-    ? await checkMarkdownOutputs(template, item, context)
+    ? await checkMarkdownOutputs(template, item, context, options?.markdown)
     : [];
   return decideTemplateRun(
     template,
@@ -331,6 +380,7 @@ export async function inspectTemplateRun(
     markdown,
     forceOverwrite,
     collectionCache,
+    options?.noteInspectionCache,
   );
 }
 
