@@ -7,7 +7,15 @@ import {
   TaskStatus,
   type TaskItem,
 } from "../src/modules/taskQueue";
-import { isTaskPipelineEligible } from "../src/modules/taskQueueDependencies";
+import {
+  buildPipelineDependencyIndex,
+  getPipelineGroupTasks,
+  isTaskEligibleInIndex,
+  isTaskPipelineEligible,
+  pipelineKey,
+  type ClearedDependencies,
+} from "../src/modules/taskQueueDependencies";
+import { selectTaskBatch } from "../src/modules/taskQueueScheduler";
 import {
   applyRetryPolicy,
   shouldSuppressTaskRetry,
@@ -1819,5 +1827,518 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
       prefs.delete(`${config.prefsPrefix}.llmRoundRobinCursor`);
       prefs.delete(`${config.prefsPrefix}.llmEndpoints`);
     }
+  });
+
+  describe("PipelineDependencyIndex and indexed selectTaskBatch (Issue #25)", function () {
+    function makeTask(
+      overrides: Partial<TaskItem> & Pick<TaskItem, "id">,
+    ): TaskItem {
+      return {
+        itemId: 1,
+        title: `Task ${overrides.id}`,
+        status: TaskStatus.PENDING,
+        progress: 0,
+        createdAt: new Date(Date.UTC(2026, 0, 1)),
+        retryCount: 0,
+        maxRetries: 1,
+        taskType: "template",
+        templateId: "tpl-a",
+        ...overrides,
+      };
+    }
+
+    it("matches isTaskPipelineEligible across single, multi-upstream, cleared, failed, duplicate, and cross-pipeline cases", function () {
+      const tasks: TaskItem[] = [
+        // No pipelineRunId: always eligible
+        makeTask({
+          id: "standalone",
+          itemId: 1,
+          dependsOnTemplateIds: ["missing"],
+        }),
+        // Single-task pipeline with cleared vs missing deps
+        makeTask({
+          id: "single-cleared",
+          itemId: 2,
+          pipelineRunId: "run-cleared",
+          templateId: "tpl-b",
+          dependsOnTemplateIds: ["tpl-a"],
+        }),
+        makeTask({
+          id: "single-missing",
+          itemId: 3,
+          pipelineRunId: "run-missing",
+          templateId: "tpl-b",
+          dependsOnTemplateIds: ["tpl-a"],
+        }),
+        // Same template reused across two items/pipelines
+        makeTask({
+          id: "r1-a",
+          itemId: 10,
+          pipelineRunId: "run-1",
+          pipelineOrder: 0,
+          templateId: "tpl-a",
+          status: TaskStatus.FAILED,
+        }),
+        makeTask({
+          id: "r1-b",
+          itemId: 10,
+          pipelineRunId: "run-1",
+          pipelineOrder: 1,
+          templateId: "tpl-b",
+          dependsOnTemplateIds: ["tpl-a"],
+        }),
+        makeTask({
+          id: "r2-a",
+          itemId: 10,
+          pipelineRunId: "run-2",
+          pipelineOrder: 0,
+          templateId: "tpl-a",
+          status: TaskStatus.COMPLETED,
+        }),
+        makeTask({
+          id: "r2-b",
+          itemId: 10,
+          pipelineRunId: "run-2",
+          pipelineOrder: 1,
+          templateId: "tpl-b",
+          dependsOnTemplateIds: ["tpl-a"],
+        }),
+        makeTask({
+          id: "i11-a",
+          itemId: 11,
+          pipelineRunId: "run-1",
+          pipelineOrder: 0,
+          templateId: "tpl-a",
+          status: TaskStatus.SKIPPED,
+        }),
+        makeTask({
+          id: "i11-b",
+          itemId: 11,
+          pipelineRunId: "run-1",
+          pipelineOrder: 1,
+          templateId: "tpl-b",
+          dependsOnTemplateIds: ["tpl-a"],
+        }),
+        // Multi-upstream with one cleared and one live status
+        makeTask({
+          id: "m-b",
+          itemId: 20,
+          pipelineRunId: "run-multi",
+          pipelineOrder: 1,
+          templateId: "tpl-b",
+          status: TaskStatus.COMPLETED,
+        }),
+        makeTask({
+          id: "m-c",
+          itemId: 20,
+          pipelineRunId: "run-multi",
+          pipelineOrder: 2,
+          templateId: "tpl-c",
+          dependsOnTemplateIds: ["tpl-a", "tpl-b"],
+        }),
+        // BLOCKED lower order does not order-block higher order without dependsOn
+        makeTask({
+          id: "blk-0",
+          itemId: 30,
+          pipelineRunId: "run-blk",
+          pipelineOrder: 0,
+          templateId: "tpl-a",
+          status: TaskStatus.BLOCKED,
+        }),
+        makeTask({
+          id: "blk-1",
+          itemId: 30,
+          pipelineRunId: "run-blk",
+          pipelineOrder: 1,
+          templateId: "tpl-b",
+        }),
+        // PROCESSING lower order blocks higher order
+        makeTask({
+          id: "proc-0",
+          itemId: 31,
+          pipelineRunId: "run-proc",
+          pipelineOrder: 0,
+          templateId: "tpl-a",
+          status: TaskStatus.PROCESSING,
+        }),
+        makeTask({
+          id: "proc-1",
+          itemId: 31,
+          pipelineRunId: "run-proc",
+          pipelineOrder: 1,
+          templateId: "tpl-b",
+        }),
+        // Duplicate templateId in same pipeline (first failed, second completed) + self-dep
+        makeTask({
+          id: "dup-a1",
+          itemId: 40,
+          pipelineRunId: "run-dup",
+          pipelineOrder: 0,
+          templateId: "tpl-a",
+          status: TaskStatus.FAILED,
+        }),
+        makeTask({
+          id: "dup-a2",
+          itemId: 40,
+          pipelineRunId: "run-dup",
+          pipelineOrder: 0,
+          templateId: "tpl-a",
+          status: TaskStatus.COMPLETED,
+        }),
+        makeTask({
+          id: "dup-b",
+          itemId: 40,
+          pipelineRunId: "run-dup",
+          pipelineOrder: 1,
+          templateId: "tpl-b",
+          dependsOnTemplateIds: ["tpl-a"],
+        }),
+        makeTask({
+          id: "dup-self",
+          itemId: 40,
+          pipelineRunId: "run-dup",
+          pipelineOrder: 0,
+          templateId: "tpl-c",
+          dependsOnTemplateIds: ["tpl-c"],
+        }),
+        // Empty string dependency
+        makeTask({
+          id: "empty-dep",
+          itemId: 50,
+          pipelineRunId: "run-empty",
+          templateId: "",
+          dependsOnTemplateIds: [""],
+        }),
+      ];
+
+      const cleared: ClearedDependencies = new Map([
+        [
+          pipelineKey({ itemId: 2, pipelineRunId: "run-cleared" }),
+          new Set(["tpl-a"]),
+        ],
+        [
+          pipelineKey({ itemId: 20, pipelineRunId: "run-multi" }),
+          new Set(["tpl-a"]),
+        ],
+      ]);
+
+      const processingTasks = new Map<string, number>([["external-proc", 999]]);
+      const index = buildPipelineDependencyIndex(tasks, processingTasks);
+
+      expect(index.processingItemIds.has(999)).to.equal(true);
+      expect(index.processingItemIds.has(31)).to.equal(true);
+      expect(index.processingItemIds.has(10)).to.equal(false);
+
+      for (const task of tasks) {
+        expect(
+          isTaskEligibleInIndex(task, index, cleared),
+          `task ${task.id}`,
+        ).to.equal(isTaskPipelineEligible(task, tasks, cleared));
+      }
+
+      // Specific spot checks
+      expect(
+        isTaskEligibleInIndex(
+          tasks.find((t) => t.id === "single-cleared")!,
+          index,
+          cleared,
+        ),
+      ).to.equal(true);
+      expect(
+        isTaskEligibleInIndex(
+          tasks.find((t) => t.id === "single-missing")!,
+          index,
+          cleared,
+        ),
+      ).to.equal(false);
+      expect(
+        isTaskEligibleInIndex(
+          tasks.find((t) => t.id === "r1-b")!,
+          index,
+          cleared,
+        ),
+      ).to.equal(false);
+      expect(
+        isTaskEligibleInIndex(
+          tasks.find((t) => t.id === "r2-b")!,
+          index,
+          cleared,
+        ),
+      ).to.equal(true);
+      expect(
+        isTaskEligibleInIndex(
+          tasks.find((t) => t.id === "i11-b")!,
+          index,
+          cleared,
+        ),
+      ).to.equal(true);
+      expect(
+        isTaskEligibleInIndex(
+          tasks.find((t) => t.id === "m-c")!,
+          index,
+          cleared,
+        ),
+      ).to.equal(true);
+      expect(
+        isTaskEligibleInIndex(
+          tasks.find((t) => t.id === "blk-1")!,
+          index,
+          cleared,
+        ),
+      ).to.equal(true);
+      expect(
+        isTaskEligibleInIndex(
+          tasks.find((t) => t.id === "proc-1")!,
+          index,
+          cleared,
+        ),
+      ).to.equal(false);
+      expect(
+        isTaskEligibleInIndex(
+          tasks.find((t) => t.id === "dup-b")!,
+          index,
+          cleared,
+        ),
+      ).to.equal(false);
+      expect(
+        isTaskEligibleInIndex(
+          tasks.find((t) => t.id === "dup-self")!,
+          index,
+          cleared,
+        ),
+      ).to.equal(false);
+      expect(
+        isTaskEligibleInIndex(
+          tasks.find((t) => t.id === "empty-dep")!,
+          index,
+          cleared,
+        ),
+      ).to.equal(false);
+
+      // Unindexed task falls back cleanly to cleared dependencies
+      const unindexed = makeTask({
+        id: "ghost",
+        itemId: 2,
+        pipelineRunId: "run-cleared",
+        templateId: "tpl-c",
+        dependsOnTemplateIds: ["tpl-a"],
+      });
+      expect(isTaskEligibleInIndex(unindexed, index, cleared)).to.equal(
+        isTaskPipelineEligible(unindexed, tasks, cleared),
+      );
+      expect(
+        getPipelineGroupTasks(unindexed, index).map((t) => t.id),
+      ).to.deep.equal(["single-cleared"]);
+    });
+
+    it("preserves priority, cache affinity, pipeline order, and exact pendingCount while invoking metadata check once per matching candidate", function () {
+      prefs.set(`${config.prefsPrefix}.enablePromptCacheOptimization`, true);
+      try {
+        const base = Date.UTC(2026, 0, 1);
+        const tasks = new Map<string, TaskItem>([
+          [
+            "p-old",
+            makeTask({
+              id: "p-old",
+              itemId: 1,
+              templateId: "tpl-b",
+              status: TaskStatus.PENDING,
+              createdAt: new Date(base + 10),
+            }),
+          ],
+          [
+            "p-meta",
+            makeTask({
+              id: "p-meta",
+              itemId: 2,
+              templateId: "tpl-a",
+              pipelineRunId: "run-meta",
+              pipelineOrder: 0,
+              status: TaskStatus.PENDING,
+              createdAt: new Date(base + 100),
+            }),
+          ],
+          [
+            "p-meta-2",
+            makeTask({
+              id: "p-meta-2",
+              itemId: 3,
+              templateId: "tpl-a",
+              pipelineRunId: "run-meta-2",
+              pipelineOrder: 0,
+              status: TaskStatus.PENDING,
+              createdAt: new Date(base + 50),
+            }),
+          ],
+          [
+            "prio",
+            makeTask({
+              id: "prio",
+              itemId: 4,
+              templateId: "tpl-c",
+              status: TaskStatus.PRIORITY,
+              createdAt: new Date(base + 200),
+            }),
+          ],
+          [
+            "busy-item-pending",
+            makeTask({
+              id: "busy-item-pending",
+              itemId: 5,
+              templateId: "tpl-a",
+              status: TaskStatus.PENDING,
+              createdAt: new Date(base + 1),
+            }),
+          ],
+          [
+            "blocked-step",
+            makeTask({
+              id: "blocked-step",
+              itemId: 2,
+              templateId: "tpl-b",
+              pipelineRunId: "run-meta",
+              pipelineOrder: 1,
+              dependsOnTemplateIds: ["tpl-a"],
+              status: TaskStatus.PENDING,
+              createdAt: new Date(base + 101),
+            }),
+          ],
+        ]);
+
+        const processingTasks = new Map<string, number>([["busy-active", 5]]);
+        let metaCalls = 0;
+        const result = selectTaskBatch(
+          tasks,
+          processingTasks,
+          3,
+          { templateId: "tpl-a" },
+          (task, index) => {
+            metaCalls++;
+            expect(index).to.not.equal(undefined);
+            return getPipelineGroupTasks(task, index!).every((s) =>
+              Boolean(s.templateId),
+            );
+          },
+          new Map(),
+        );
+
+        // 3 slots total - 1 busy item = 2 runnable tasks selected
+        expect(result.tasksToExecute.map((t) => t.id)).to.deep.equal([
+          "prio",
+          "p-meta-2",
+        ]);
+        // pendingCount still counts all 5 eligible tasks including busy itemId=5
+        expect(result.pendingCount).to.equal(5);
+        expect(result.progressedPipelineIds.has("run-meta-2")).to.equal(true);
+        // Called once per eligible non-processing tpl-a candidate (p-meta, p-meta-2)
+        expect(metaCalls).to.equal(2);
+
+        // When all slots are full, pendingCount stays exact and no sorting/metadata calls occur
+        metaCalls = 0;
+        const full = selectTaskBatch(
+          tasks,
+          new Map([
+            ["a", 5],
+            ["b", 6],
+            ["c", 7],
+          ]),
+          3,
+          { templateId: "tpl-a" },
+          () => {
+            metaCalls++;
+            return true;
+          },
+          new Map(),
+        );
+        expect(full.tasksToExecute).to.deep.equal([]);
+        expect(full.pendingCount).to.equal(5);
+        expect(metaCalls).to.equal(0);
+
+        // After retrying a failed predecessor (status -> PENDING), downstream stays blocked until completed
+        const retryTasks = new Map<string, TaskItem>([
+          [
+            "pre",
+            makeTask({
+              id: "pre",
+              itemId: 7,
+              pipelineRunId: "run-retry",
+              pipelineOrder: 0,
+              templateId: "tpl-a",
+              status: TaskStatus.FAILED,
+            }),
+          ],
+          [
+            "post",
+            makeTask({
+              id: "post",
+              itemId: 7,
+              pipelineRunId: "run-retry",
+              pipelineOrder: 1,
+              templateId: "tpl-b",
+              dependsOnTemplateIds: ["tpl-a"],
+              status: TaskStatus.PENDING,
+            }),
+          ],
+        ]);
+        expect(
+          selectTaskBatch(retryTasks, new Map(), 3, null, () => false)
+            .tasksToExecute,
+        ).to.deep.equal([]);
+
+        retryTasks.get("pre")!.status = TaskStatus.PENDING;
+        expect(
+          selectTaskBatch(
+            retryTasks,
+            new Map(),
+            3,
+            null,
+            () => false,
+          ).tasksToExecute.map((t) => t.id),
+        ).to.deep.equal(["pre"]);
+
+        retryTasks.get("pre")!.status = TaskStatus.COMPLETED;
+        expect(
+          selectTaskBatch(
+            retryTasks,
+            new Map(),
+            3,
+            null,
+            () => false,
+          ).tasksToExecute.map((t) => t.id),
+        ).to.deep.equal(["post"]);
+      } finally {
+        prefs.delete(`${config.prefsPrefix}.enablePromptCacheOptimization`);
+      }
+    });
+
+    it("stays consistent after clearing completed tasks and restarting from storage", async function () {
+      const manager = createQueue();
+      const paper = addPaper(501);
+      const [a, b] = await manager.addTemplatePipeline(
+        paper,
+        [
+          { templateId: "tpl-a" },
+          { templateId: "tpl-b", dependsOnTemplateIds: ["tpl-a"] },
+        ],
+        { pipelineRunId: "restart-run" },
+      );
+      manager.getTask(a)!.status = TaskStatus.COMPLETED;
+      await manager.clearCompleted([a]);
+      manager.stop();
+
+      const restored = createQueue();
+      const selected = selectTaskBatch(
+        restored.tasks,
+        new Map(),
+        3,
+        null,
+        () => false,
+        (restored as unknown as { storage: { cleared: ClearedDependencies } })
+          .storage.cleared,
+      );
+      expect(selected.tasksToExecute.map((t) => t.id)).to.deep.equal([b]);
+      expect(selected.pendingCount).to.equal(1);
+      restored.stop();
+    });
   });
 });
