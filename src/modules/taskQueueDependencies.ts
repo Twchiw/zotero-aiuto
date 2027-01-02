@@ -3,10 +3,137 @@ import { TaskStatus, type TaskItem } from "./taskQueueTypes";
 
 export type ClearedDependencies = Map<string, Set<string>>;
 
+export interface PipelineGroupIndex {
+  key: string;
+  tasks: TaskItem[];
+  minActiveOrder: number;
+  byTemplate?: Map<string, TaskItem>;
+  duplicateTemplates?: Set<string>;
+}
+
+export interface PipelineDependencyIndex {
+  groups: Map<string, PipelineGroupIndex>;
+  processingItemIds: Set<number>;
+}
+
+function isSatisfiedStatus(status: TaskStatus): boolean {
+  return status === TaskStatus.COMPLETED || status === TaskStatus.SKIPPED;
+}
+
+function isActiveOrderStatus(status: TaskStatus): boolean {
+  return (
+    status === TaskStatus.PENDING ||
+    status === TaskStatus.PRIORITY ||
+    status === TaskStatus.PROCESSING
+  );
+}
+
 export function pipelineKey(
   task: Pick<TaskItem, "itemId" | "pipelineRunId">,
 ): string {
   return `${task.itemId}::${task.pipelineRunId}`;
+}
+
+export function buildPipelineDependencyIndex(
+  tasks: Iterable<TaskItem>,
+  processingTasks?: Iterable<[string, number]>,
+): PipelineDependencyIndex {
+  const groups = new Map<string, PipelineGroupIndex>();
+  const processingItemIds = new Set<number>();
+  if (processingTasks) {
+    for (const [, itemId] of processingTasks) {
+      processingItemIds.add(itemId);
+    }
+  }
+
+  for (const task of tasks) {
+    if (task.status === TaskStatus.PROCESSING) {
+      processingItemIds.add(task.itemId);
+    }
+    if (!task.pipelineRunId) continue;
+    const key = pipelineKey(task);
+    const order = task.pipelineOrder ?? 0;
+    const active = isActiveOrderStatus(task.status);
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, {
+        key,
+        tasks: [task],
+        minActiveOrder: active ? order : Infinity,
+      });
+      continue;
+    }
+    if (!group.byTemplate) {
+      const byTemplate = new Map<string, TaskItem>();
+      const first = group.tasks[0];
+      if (first.templateId) {
+        byTemplate.set(first.templateId, first);
+      }
+      group.byTemplate = byTemplate;
+    }
+    group.tasks.push(task);
+    if (active && order < group.minActiveOrder) {
+      group.minActiveOrder = order;
+    }
+    if (task.templateId) {
+      if (group.byTemplate.has(task.templateId)) {
+        group.duplicateTemplates ??= new Set<string>();
+        group.duplicateTemplates.add(task.templateId);
+      } else {
+        group.byTemplate.set(task.templateId, task);
+      }
+    }
+  }
+
+  return { groups, processingItemIds };
+}
+
+export function getPipelineGroupTasks(
+  task: Pick<TaskItem, "itemId" | "pipelineRunId">,
+  index: PipelineDependencyIndex,
+): TaskItem[] {
+  if (!task.pipelineRunId) return [];
+  return index.groups.get(pipelineKey(task))?.tasks ?? [];
+}
+
+export function isTaskEligibleInIndex(
+  task: TaskItem,
+  index: PipelineDependencyIndex,
+  cleared?: ClearedDependencies,
+): boolean {
+  if (!task.pipelineRunId) {
+    return true;
+  }
+  const key = pipelineKey(task);
+  const group = index.groups.get(key);
+  if (group && (task.pipelineOrder ?? 0) > group.minActiveOrder) {
+    return false;
+  }
+  const deps = task.dependsOnTemplateIds;
+  if (!deps?.length) {
+    return true;
+  }
+  let satisfied: Set<string> | undefined;
+  for (const depId of deps) {
+    let sibling: TaskItem | undefined;
+    if (group) {
+      if (group.duplicateTemplates?.has(depId)) {
+        sibling = group.tasks.find(
+          (s) => s.id !== task.id && s.templateId === depId,
+        );
+      } else if (group.byTemplate) {
+        const first = group.byTemplate.get(depId);
+        if (first && first.id !== task.id) sibling = first;
+      }
+    }
+    if (sibling) {
+      if (!isSatisfiedStatus(sibling.status)) return false;
+    } else {
+      satisfied ??= cleared?.get(key);
+      if (!satisfied?.has(depId)) return false;
+    }
+  }
+  return true;
 }
 
 export function isTaskPipelineEligible(
@@ -24,19 +151,10 @@ export function isTaskPipelineEligible(
     if (sibling.pipelineRunId !== task.pipelineRunId) continue;
     if (sibling.itemId !== task.itemId) continue;
     if (sibling.templateId && missing.delete(sibling.templateId)) {
-      if (
-        sibling.status !== TaskStatus.COMPLETED &&
-        sibling.status !== TaskStatus.SKIPPED
-      )
-        return false;
+      if (!isSatisfiedStatus(sibling.status)) return false;
     }
     const siblingOrder = sibling.pipelineOrder ?? 0;
-    if (
-      siblingOrder < taskOrder &&
-      (sibling.status === TaskStatus.PENDING ||
-        sibling.status === TaskStatus.PRIORITY ||
-        sibling.status === TaskStatus.PROCESSING)
-    ) {
+    if (siblingOrder < taskOrder && isActiveOrderStatus(sibling.status)) {
       return false;
     }
   }

@@ -33,9 +33,13 @@ import {
   shouldSuppressTaskRetry,
 } from "./taskQueueRetry";
 import {
+  buildPipelineDependencyIndex,
+  getPipelineGroupTasks,
+  isTaskEligibleInIndex,
   isTaskPipelineEligible,
   pipelineKey,
   propagatePipelineBlocking,
+  type PipelineDependencyIndex,
 } from "./taskQueueDependencies";
 import { LLMIncompleteError } from "./llmproviders/shared/completion";
 /**
@@ -400,17 +404,22 @@ export class TaskQueueManager {
    * - 无 pipelineRunId 且本身不含 attachmentFulltext，或
    * - 所属流水线内所有模板均不含 attachmentFulltext，且当前任务未被同条流水线前置任务阻塞。
    */
-  private isStandalonePureMetadataTask(task: TaskItem): boolean {
+  private isStandalonePureMetadataTask(
+    task: TaskItem,
+    index?: PipelineDependencyIndex,
+  ): boolean {
     if (task.taskType !== "template" || !task.templateId) return false;
     const template = TemplateStore.getTemplate(task.templateId);
     if (!template || template.inputs.attachmentFulltext) return false;
     if (!task.pipelineRunId) return true;
 
-    const siblings = Array.from(this.tasks.values()).filter(
-      (sibling) =>
-        sibling.itemId === task.itemId &&
-        sibling.pipelineRunId === task.pipelineRunId,
-    );
+    const siblings = index
+      ? getPipelineGroupTasks(task, index)
+      : Array.from(this.tasks.values()).filter(
+          (sibling) =>
+            sibling.itemId === task.itemId &&
+            sibling.pipelineRunId === task.pipelineRunId,
+        );
     for (const sibling of siblings) {
       if (!sibling.templateId) return false;
       const siblingTpl = TemplateStore.getTemplate(sibling.templateId);
@@ -418,11 +427,9 @@ export class TaskQueueManager {
         return false;
       }
     }
-    return isTaskPipelineEligible(
-      task,
-      this.tasks.values(),
-      this.storage.cleared,
-    );
+    return index
+      ? isTaskEligibleInIndex(task, index, this.storage.cleared)
+      : isTaskPipelineEligible(task, this.tasks.values(), this.storage.cleared);
   }
 
   private cleanupPipelineContext(itemId: number, pipelineRunId?: string): void {
@@ -1530,7 +1537,7 @@ export class TaskQueueManager {
         this.processingTasks,
         this.batchSize,
         this.lastCompletedStandaloneMeta,
-        (task) => this.isStandalonePureMetadataTask(task),
+        (task, index) => this.isStandalonePureMetadataTask(task, index),
         this.storage.cleared,
       );
       for (const id of selectedPipelineIds) progressedPipelineIds.add(id);
@@ -1632,16 +1639,28 @@ export class TaskQueueManager {
       return;
 
     const optimize = getPref("enablePromptCacheOptimization") === true;
-    const runnable = this.getAllTasks().some(
-      (task) =>
-        (task.status === TaskStatus.PRIORITY ||
-          (task.status === TaskStatus.PENDING &&
-            (optimize ||
-              (task.pipelineRunId &&
-                progressedPipelineIds?.has(task.pipelineRunId))))) &&
-        !this.isItemProcessing(task.itemId) &&
-        isTaskPipelineEligible(task, this.tasks.values(), this.storage.cleared),
-    );
+    let index: PipelineDependencyIndex | undefined;
+    let runnable = false;
+    for (const task of this.tasks.values()) {
+      if (!(
+        task.status === TaskStatus.PRIORITY ||
+        (task.status === TaskStatus.PENDING &&
+          (optimize ||
+            (task.pipelineRunId &&
+              progressedPipelineIds?.has(task.pipelineRunId))))
+      )) {
+        continue;
+      }
+      index ??= buildPipelineDependencyIndex(
+        this.tasks.values(),
+        this.processingTasks,
+      );
+      if (index.processingItemIds.has(task.itemId)) continue;
+      if (isTaskEligibleInIndex(task, index, this.storage.cleared)) {
+        runnable = true;
+        break;
+      }
+    }
     if (!runnable) return;
     this.pipelineAdvanceTimerId = globalThis.setTimeout(() => {
       this.pipelineAdvanceTimerId = null;
