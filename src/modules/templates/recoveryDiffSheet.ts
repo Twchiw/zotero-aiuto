@@ -13,6 +13,7 @@ export type RecoveryDriftChoice = "skip" | "copy" | "rewrite" | "cancel";
 export interface RecoveryDriftRequest {
   targetLabel: string;
   actionType: CommittedActionRecord["actionType"];
+  writeMode?: string;
   status: "modified" | "deleted";
   writtenPreview: string;
   currentContent: string;
@@ -101,11 +102,15 @@ export async function resolveRecoveryTargetDrift(
         gap: "10px",
       },
     });
+    const isModifiedAppend =
+      request.status === "modified" && request.writeMode === "append";
     const intro = createHtmlElement(doc, "p", {
       textContent: getString(
         request.status === "deleted"
           ? "recovery-drift-message-deleted"
-          : "recovery-drift-message-modified",
+          : isModifiedAppend
+            ? "recovery-drift-message-modified-append"
+            : "recovery-drift-message-modified",
         { args: { target: request.targetLabel } },
       ),
       styles: {
@@ -144,7 +149,11 @@ export async function resolveRecoveryTargetDrift(
       }),
       createButton({
         doc,
-        label: getString("recovery-drift-action-rewrite"),
+        label: getString(
+          isModifiedAppend
+            ? "recovery-drift-action-append-again"
+            : "recovery-drift-action-rewrite",
+        ),
         variant: "danger-outline",
         onClick: () => finish("rewrite"),
       }),

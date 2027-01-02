@@ -6,6 +6,7 @@
  */
 
 import { getString } from "../../utils/locale";
+import { LLMRequestAbortError } from "../llmproviders/shared/requestAbort";
 import { extractJsonFromLlmOutput } from "./taxonomyActionExecutor";
 import type {
   FieldTargetType,
@@ -877,6 +878,7 @@ export async function writeItemFieldMappings(
   let extraChanged = false;
   let standardFieldChanged = false;
   const workingStandardFields = new Map<string, string>();
+  const pendingStandardFields = new Map<string, string>();
   const hashValue = options?.hashValue || defaultHashFieldValue;
 
   for (const mapping of mappings) {
@@ -910,6 +912,7 @@ export async function writeItemFieldMappings(
 
     if (mapping.targetType === "extraKey") {
       const previousValue = readExtraKeyValue(workingExtra, fieldName);
+      let effectiveWriteMode: FieldWriteMode = mapping.writeMode;
       if (committedEntry) {
         const currentFp = await hashValue(previousValue);
         if (currentFp === committedEntry.valueFingerprint) {
@@ -938,7 +941,12 @@ export async function writeItemFieldMappings(
             continue;
           }
           if (driftChoice === "cancel") {
-            throw new Error(getString("recovery-drift-cancelled"));
+            throw new LLMRequestAbortError(
+              getString("recovery-drift-cancelled"),
+            );
+          }
+          if (driftChoice === "rewrite" && effectiveWriteMode === "fillEmpty") {
+            effectiveWriteMode = "overwrite";
           }
         }
       }
@@ -946,7 +954,7 @@ export async function writeItemFieldMappings(
         workingExtra,
         fieldName,
         normalizedValue,
-        mapping.writeMode,
+        effectiveWriteMode,
       );
       const nextValue = readExtraKeyValue(nextExtra, fieldName);
       if (nextExtra !== workingExtra) {
@@ -986,6 +994,7 @@ export async function writeItemFieldMappings(
     const previousValue = workingStandardFields.has(resolvedFieldName)
       ? workingStandardFields.get(resolvedFieldName)!
       : readStandardFieldSafe(item, resolvedFieldName);
+    let effectiveWriteMode: FieldWriteMode = mapping.writeMode;
     if (committedEntry) {
       const currentFp = await hashValue(previousValue);
       if (currentFp === committedEntry.valueFingerprint) {
@@ -1014,18 +1023,21 @@ export async function writeItemFieldMappings(
           continue;
         }
         if (driftChoice === "cancel") {
-          throw new Error(getString("recovery-drift-cancelled"));
+          throw new LLMRequestAbortError(getString("recovery-drift-cancelled"));
+        }
+        if (driftChoice === "rewrite" && effectiveWriteMode === "fillEmpty") {
+          effectiveWriteMode = "overwrite";
         }
       }
     }
     const nextValue = mergeFieldValue(
       previousValue,
       normalizedValue,
-      mapping.writeMode,
+      effectiveWriteMode,
     );
     if (nextValue !== previousValue) {
-      item.setField(resolvedFieldName, nextValue);
       workingStandardFields.set(resolvedFieldName, nextValue);
+      pendingStandardFields.set(resolvedFieldName, nextValue);
       standardFieldChanged = true;
       written.push({
         jsonKey,
@@ -1046,6 +1058,9 @@ export async function writeItemFieldMappings(
     }
   }
 
+  for (const [resolvedFieldName, nextValue] of pendingStandardFields) {
+    item.setField(resolvedFieldName, nextValue);
+  }
   if (extraChanged) {
     item.setField("extra", workingExtra);
   }

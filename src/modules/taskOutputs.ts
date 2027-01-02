@@ -130,6 +130,40 @@ export function describeOutputs(
   return rows;
 }
 
+export function mergeTaskOutputs(
+  prior: readonly TaskOutput[],
+  incoming: readonly TaskOutput[],
+  parentItemId?: number,
+): TaskOutput[] {
+  const keyOf = (row: TaskOutput): string => {
+    if (row.path) return `path:${row.path}`;
+    if (
+      row.itemId !== undefined &&
+      parentItemId !== undefined &&
+      row.itemId !== parentItemId
+    ) {
+      return `child:${row.itemId}`;
+    }
+    return `target:${row.target}`;
+  };
+  const merged = [...prior];
+  const indexByKey = new Map<string, number>();
+  merged.forEach((row, index) => {
+    indexByKey.set(keyOf(row), index);
+  });
+  for (const row of incoming) {
+    const key = keyOf(row);
+    const existingIndex = indexByKey.get(key);
+    if (existingIndex !== undefined) {
+      merged[existingIndex] = row;
+    } else {
+      indexByKey.set(key, merged.length);
+      merged.push(row);
+    }
+  }
+  return merged;
+}
+
 export function summarizeOutputs(rows: TaskOutput[], failed = false): string {
   const counts = {
     added: 0,

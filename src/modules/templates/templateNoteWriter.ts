@@ -659,7 +659,7 @@ export async function updateTemplateSlotNote(params: {
   templateId: string;
   note: Zotero.Item;
   updater: (currentHtml: string) => string;
-  onSaved?: () => Promise<void>;
+  onSaved?: (savedHtml: string) => Promise<void>;
 }): Promise<string> {
   const lockScope = `template:${params.templateId}`;
   return AiNoteService.withNoteWriteLock(
@@ -679,7 +679,7 @@ export async function updateTemplateSlotNote(params: {
           params.note.setNote(currentHtml);
           throw error;
         }
-        await params.onSaved?.();
+        await params.onSaved?.(nextHtml);
       }
       await recordRevision(params.note, params.note.getNote());
       return nextHtml;

@@ -12,6 +12,7 @@ import {
   type WriteFieldMappingsResult,
 } from "./itemFieldService";
 import { extractNoteTitle } from "./skipRuleEngine";
+import { buildItemContext } from "./templateContext";
 import type {
   AddTagsActionData,
   AssignCollectionsActionData,
@@ -273,6 +274,19 @@ function collectWrittenFieldTargets(template: ProcessingTemplate): {
       else standardFields.add(name);
     }
   }
+  // 联动排除：写入任意 Extra 键都会改变原始 extra 字段；写入 publicationTitle/bookTitle/proceedingsTitle 会相互影响
+  if (extraKeys.size > 0) {
+    standardFields.add("extra");
+  }
+  if (
+    standardFields.has("publicationtitle") ||
+    standardFields.has("booktitle") ||
+    standardFields.has("proceedingstitle")
+  ) {
+    standardFields.add("publicationtitle");
+    standardFields.add("booktitle");
+    standardFields.add("proceedingstitle");
+  }
   return { standardFields, extraKeys };
 }
 
@@ -285,6 +299,7 @@ export async function computeTemplateInputVersion(
   item: Zotero.Item,
   contextSnapshot?: TemplateContextSnapshot,
 ): Promise<string> {
+  const snapshot = contextSnapshot ?? buildItemContext(template, item);
   const writtenTargets = collectWrittenFieldTargets(template);
   const itemMeta: Record<string, unknown> = {
     id: item.id,
@@ -294,102 +309,46 @@ export async function computeTemplateInputVersion(
   const includeStd = (name: string) =>
     !writtenTargets.standardFields.has(name.trim().toLowerCase());
   const includeExtra = (name: string) =>
+    !writtenTargets.standardFields.has("extra") &&
     !writtenTargets.extraKeys.has(name.trim().toLowerCase());
 
-  if (contextSnapshot) {
-    if (includeStd("title")) itemMeta.title = contextSnapshot.title;
-    if (template.inputs.metadataAndAbstract) {
-      if (includeStd("shortTitle")) {
-        itemMeta.shortTitle = contextSnapshot.shortTitle;
-      }
-      itemMeta.authors = contextSnapshot.authors;
-      if (includeStd("date")) itemMeta.year = contextSnapshot.year;
-      if (includeStd("publicationTitle")) {
-        itemMeta.publicationTitle = contextSnapshot.publicationTitle;
-      }
-      if (includeStd("abstractNote")) {
-        itemMeta.abstract = contextSnapshot.abstract;
-      }
-      if (includeStd("DOI")) itemMeta.doi = contextSnapshot.doi;
-      itemMeta.itemType = contextSnapshot.itemType;
+  if (includeStd("title")) itemMeta.title = snapshot.title;
+  if (template.inputs.metadataAndAbstract) {
+    if (includeStd("shortTitle")) {
+      itemMeta.shortTitle = snapshot.shortTitle;
     }
-    if (template.inputs.itemFields?.length) {
-      const filtered: Record<string, string> = {};
-      for (const f of template.inputs.itemFields) {
-        if (includeStd(f)) {
-          filtered[f] = contextSnapshot.itemFields[f] ?? "";
-        }
-      }
-      itemMeta.itemFields = filtered;
+    itemMeta.authors = snapshot.authors;
+    if (includeStd("date")) itemMeta.year = snapshot.year;
+    if (
+      includeStd("publicationTitle") &&
+      includeStd("bookTitle") &&
+      includeStd("proceedingsTitle")
+    ) {
+      itemMeta.publicationTitle = snapshot.publicationTitle;
     }
-    if (template.inputs.extraKeys?.length) {
-      const filtered: Record<string, string> = {};
-      for (const k of template.inputs.extraKeys) {
-        if (includeExtra(k)) {
-          filtered[k] = contextSnapshot.extraValues[k] ?? "";
-        }
-      }
-      itemMeta.extraValues = filtered;
+    if (includeStd("abstractNote")) {
+      itemMeta.abstract = snapshot.abstract;
     }
-  } else {
-    if (includeStd("title")) {
-      itemMeta.title = String(item.getField?.("title") || "");
+    if (includeStd("DOI")) itemMeta.doi = snapshot.doi;
+    itemMeta.itemType = snapshot.itemType;
+  }
+  if (template.inputs.itemFields?.length) {
+    const filtered: Record<string, string> = {};
+    for (const f of template.inputs.itemFields) {
+      if (includeStd(f)) {
+        filtered[f] = snapshot.itemFields[f] ?? "";
+      }
     }
-    if (template.inputs.metadataAndAbstract) {
-      if (includeStd("shortTitle")) {
-        itemMeta.shortTitle = String(item.getField?.("shortTitle") || "");
+    itemMeta.itemFields = filtered;
+  }
+  if (template.inputs.extraKeys?.length) {
+    const filtered: Record<string, string> = {};
+    for (const k of template.inputs.extraKeys) {
+      if (includeExtra(k)) {
+        filtered[k] = snapshot.extraValues[k] ?? "";
       }
-      const creators = (item.getCreators?.() || []) as Array<{
-        firstName?: string;
-        lastName?: string;
-        name?: string;
-      }>;
-      itemMeta.authors = creators
-        .map((c) =>
-          c.name
-            ? String(c.name).trim()
-            : [c.firstName, c.lastName].filter(Boolean).join(" ").trim(),
-        )
-        .filter(Boolean)
-        .join(", ");
-      if (includeStd("date")) {
-        const rawDate = String(item.getField?.("date") || "");
-        const yearMatch = rawDate.match(/\b(\d{4})\b/);
-        itemMeta.year = yearMatch ? yearMatch[1] : rawDate.trim();
-      }
-      if (includeStd("publicationTitle")) {
-        itemMeta.publicationTitle = String(
-          item.getField?.("publicationTitle") || "",
-        );
-      }
-      if (includeStd("abstractNote")) {
-        itemMeta.abstract = String(item.getField?.("abstractNote") || "");
-      }
-      if (includeStd("DOI")) {
-        itemMeta.doi = String(item.getField?.("DOI") || "");
-      }
-      itemMeta.itemType = String(
-        (item as { itemType?: string }).itemType || "",
-      );
     }
-    if (template.inputs.itemFields?.length) {
-      const fields: Record<string, string> = {};
-      for (const f of template.inputs.itemFields) {
-        if (includeStd(f)) {
-          fields[f] = readItemFieldValue(item, "standardField", f);
-        }
-      }
-      itemMeta.itemFields = fields;
-    }
-    if (template.inputs.extraKeys?.length) {
-      const extra: Record<string, string> = {};
-      for (const k of template.inputs.extraKeys) {
-        if (includeExtra(k)) {
-          extra[k] = readItemFieldValue(item, "extraKey", k);
-        }
-      }
-      itemMeta.extraValues = extra;
-    }
+    itemMeta.extraValues = filtered;
   }
 
   const primaryAttachment = template.inputs.attachmentFulltext

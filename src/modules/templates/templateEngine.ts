@@ -747,6 +747,12 @@ export async function executeTemplate(
             : [],
           committedActions: cloneRecoveryState(options.recovery)
             .committedActions,
+          ...(options.recovery.failedActionKey
+            ? { failedActionKey: options.recovery.failedActionKey }
+            : {}),
+          ...(options.recovery.failedReason
+            ? { failedReason: options.recovery.failedReason }
+            : {}),
         }
       : {
           runId,
@@ -1226,6 +1232,13 @@ export async function executeTemplate(
       } else {
         recoveryState.committedActions.push(record);
       }
+      if (
+        !record.slotPartial &&
+        recoveryState.failedActionKey === record.actionKey
+      ) {
+        recoveryState.failedActionKey = undefined;
+        recoveryState.failedReason = undefined;
+      }
     }
     await options.onActionCommitted?.(actionResult, record);
   };
@@ -1447,6 +1460,7 @@ export async function executeTemplate(
     await recordSlotWrite(state, options, false, {
       slotPartial: false,
       forceUpdate: true,
+      savedHtml: state.activeResumeHtml,
     });
   }
 

@@ -149,7 +149,10 @@ export async function executeActionList(params: {
     actionIndex: number,
     action: TemplateAction,
     actionResult: TemplateActionResult,
-    existingFieldEntries?: CommittedFieldEntry[],
+    commitOptions?: {
+      existingFieldEntries?: CommittedFieldEntry[];
+      slotPartial?: boolean;
+    },
   ): Promise<void> => {
     results.push(actionResult);
     if (actionResult.slotCreated !== undefined) return;
@@ -163,7 +166,10 @@ export async function executeActionList(params: {
             action,
             result: actionResult,
             item: params.item,
-            existingFieldEntries,
+            existingFieldEntries: commitOptions?.existingFieldEntries,
+            ...(commitOptions?.slotPartial !== undefined
+              ? { slotPartial: commitOptions.slotPartial }
+              : {}),
           })
         : undefined;
       await params.onActionCommitted?.(actionResult, record);
@@ -236,6 +242,7 @@ export async function executeActionList(params: {
           const choice = await driftResolver({
             targetLabel: verification.targetLabel,
             actionType: existingRecord.actionType,
+            writeMode: existingRecord.writeMode,
             status: verification.status,
             writtenPreview: verification.writtenPreview,
             currentContent: verification.currentContent,
@@ -441,12 +448,9 @@ export async function executeActionList(params: {
             response: params.response,
             abortSignal: params.abortSignal,
           });
-          await commitImmediately(
-            actionIndex,
-            action,
-            res,
+          await commitImmediately(actionIndex, action, res, {
             existingFieldEntries,
-          );
+          });
           continue;
         }
         if (action.mode === "json") {
@@ -469,9 +473,27 @@ export async function executeActionList(params: {
           const parsedObject = parseFieldsJsonObject(
             params.stepOutputs[sourceStepId],
           );
+          const driftedJsonKeys = new Set<string>();
+          if (bypassConflictCheck && rewriteRecord?.target?.kind === "field") {
+            for (const entry of rewriteRecord.target.fields) {
+              const key = (entry.jsonKey || "").trim().toLowerCase();
+              if (key && !jsonCommittedFields?.has(key)) {
+                driftedJsonKeys.add(key);
+              }
+            }
+          }
+          const effectiveMappings = (action.mappings || []).map((mapping) => {
+            const key = String(mapping.jsonKey || "")
+              .trim()
+              .toLowerCase();
+            if (driftedJsonKeys.has(key) && mapping.writeMode === "fillEmpty") {
+              return { ...mapping, writeMode: "overwrite" as const };
+            }
+            return mapping;
+          });
           const mappingResult = await writeItemFieldMappings(
             params.item,
-            action.mappings || [],
+            effectiveMappings,
             parsedObject,
             jsonCommittedFields
               ? {
@@ -485,6 +507,7 @@ export async function executeActionList(params: {
                     const choice = await driftResolver({
                       targetLabel: `${getString("task-output-writeField")} · ${entry.jsonKey ? `${entry.jsonKey} → ` : ""}${targetName}`,
                       actionType: "writeField",
+                      writeMode: entry.writeMode,
                       status:
                         !currentValue.trim() && entry.writtenPreview?.trim()
                           ? "deleted"
@@ -505,15 +528,16 @@ export async function executeActionList(params: {
                 }
               : undefined,
           );
+          const hasCompletedMappings =
+            mappingResult.changed || mappingResult.unchanged.length > 0;
+          const isPartialJsonCommit =
+            hasCompletedMappings && mappingResult.skipped.length > 0;
           await commitImmediately(
             actionIndex,
             action,
             {
               type: "writeField",
-              status:
-                mappingResult.changed || mappingResult.unchanged.length > 0
-                  ? "completed"
-                  : "skipped",
+              status: hasCompletedMappings ? "completed" : "skipped",
               valueChanged: mappingResult.changed,
               detail: getString("template-fields-result-summary", {
                 args: {
@@ -524,7 +548,10 @@ export async function executeActionList(params: {
               }),
               data: mappingResult,
             },
-            existingFieldEntries,
+            {
+              existingFieldEntries,
+              slotPartial: isPartialJsonCommit,
+            },
           );
           continue;
         }
@@ -535,12 +562,16 @@ export async function executeActionList(params: {
           params.stepOutputs,
           params.step?.name || params.template.name,
         );
+        const effectiveWriteMode =
+          bypassConflictCheck && action.writeMode === "fillEmpty"
+            ? "overwrite"
+            : action.writeMode;
         const fieldResult = await writeItemFieldValue(
           params.item,
           action.targetType,
           action.fieldName,
           content,
-          action.writeMode,
+          effectiveWriteMode,
         );
         await commitImmediately(actionIndex, action, {
           type: "writeField",

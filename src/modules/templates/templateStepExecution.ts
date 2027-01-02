@@ -65,9 +65,16 @@ export async function recordSlotWrite(
   state: StepExecutionState,
   options: TemplateExecutionOptions,
   created: boolean,
-  slotOptions?: { slotPartial?: boolean; forceUpdate?: boolean },
+  slotOptions?: {
+    slotPartial?: boolean;
+    forceUpdate?: boolean;
+    savedHtml?: string;
+  },
 ) {
   if (!state.activeResumeNote) return;
+  if (slotOptions?.savedHtml !== undefined) {
+    state.activeResumeHtml = slotOptions.savedHtml;
+  }
   const isFirstWrite = state.slotCreated === undefined;
   const shouldEmitCommit =
     isFirstWrite ||
@@ -88,6 +95,7 @@ export async function recordSlotWrite(
   if (isFirstWrite) {
     options.onActionResult?.(result);
   }
+  const latestHtml = slotOptions?.savedHtml ?? state.activeResumeHtml;
   const record =
     state.runId &&
     state.slotAction &&
@@ -102,7 +110,7 @@ export async function recordSlotWrite(
           result,
           item: state.parentItem,
           slotPartial: slotOptions?.slotPartial ?? !state.slotNoteFinalized,
-          noteHtmlOverride: state.activeResumeHtml,
+          noteHtmlOverride: latestHtml,
         })
       : undefined;
   if (state.onActionCommitted) {
@@ -201,6 +209,7 @@ export async function runStepActions(
     await recordSlotWrite(state, options, false, {
       slotPartial: false,
       forceUpdate: true,
+      savedHtml: state.activeResumeHtml,
     });
   }
 

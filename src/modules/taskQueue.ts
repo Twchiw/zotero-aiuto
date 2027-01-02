@@ -1,4 +1,8 @@
-import { describeOutputs, summarizeOutputs } from "./taskOutputs";
+import {
+  describeOutputs,
+  mergeTaskOutputs,
+  summarizeOutputs,
+} from "./taskOutputs";
 import {
   TaskStatus,
   hasTaskPartialRecovery,
@@ -71,7 +75,10 @@ import type {
   LLMRequestDiagnostics,
 } from "./llmproviders/types";
 import { computeCacheHitRate } from "./llmproviders/shared/multimodal";
-import { isAbortError } from "./llmproviders/shared/requestAbort";
+import {
+  isAbortError,
+  LLMRequestAbortError,
+} from "./llmproviders/shared/requestAbort";
 import LLMService, {
   resolveEndpointGroupKey,
   type LLMApiAttemptDiagnostic,
@@ -1222,10 +1229,6 @@ export class TaskQueueManager {
 
     if (effectiveMode === "resumeFailed" && hasTaskPartialRecovery(task)) {
       task.retryMode = "resumeFailed";
-      if (task.recovery) {
-        task.recovery.failedActionKey = undefined;
-        task.recovery.failedReason = undefined;
-      }
     } else {
       if (task.recovery?.runId) {
         await RunCheckpointStore.remove(task.recovery.runId);
@@ -1874,7 +1877,11 @@ export class TaskQueueManager {
           },
           onActionResult: (action) => {
             if (action.resumedFromRecovery) return;
-            (task.outputs ??= []).push(...describeOutputs(action, task.itemId));
+            task.outputs = mergeTaskOutputs(
+              task.outputs ?? [],
+              describeOutputs(action, task.itemId),
+              task.itemId,
+            );
           },
           onActionCommitted: async (action, record) => {
             if (record) {
@@ -1891,6 +1898,13 @@ export class TaskQueueManager {
                 task.recovery.committedActions[idx] = record;
               } else {
                 task.recovery.committedActions.push(record);
+              }
+              if (
+                !record.slotPartial &&
+                task.recovery.failedActionKey === record.actionKey
+              ) {
+                task.recovery.failedActionKey = undefined;
+                task.recovery.failedReason = undefined;
               }
               task.committedActions = syncCommittedActionTypes(task.recovery);
             } else {
@@ -1998,7 +2012,11 @@ export class TaskQueueManager {
           const newOutputs = actions
             .filter((action) => !action.resumedFromRecovery)
             .flatMap((action) => describeOutputs(action, task.itemId));
-          task.outputs = [...priorOutputs, ...newOutputs];
+          task.outputs = mergeTaskOutputs(
+            priorOutputs,
+            newOutputs,
+            task.itemId,
+          );
         } else {
           task.outputs = actions.flatMap((action) =>
             describeOutputs(action, task.itemId),
@@ -2083,11 +2101,21 @@ export class TaskQueueManager {
         abortController.signal.aborted ||
         isAbortError(error, abortController.signal);
       const failedAtStage = task.workflowStage;
-      const customCancelMessage = isChapterConfirmCancelled
-        ? error instanceof Error && error.message.trim()
+      const rawAbortMessage =
+        error instanceof Error && error.message.trim()
           ? error.message.trim()
-          : getString("template-error-chapter-confirm-cancelled")
-        : "";
+          : "";
+      const isCustomAbortReason =
+        !this.abortingTasks.has(taskId) &&
+        error instanceof LLMRequestAbortError &&
+        Boolean(rawAbortMessage) &&
+        rawAbortMessage !== getString("provider-error-aborted");
+      const customCancelMessage = isChapterConfirmCancelled
+        ? rawAbortMessage ||
+          getString("template-error-chapter-confirm-cancelled")
+        : isCustomAbortReason
+          ? rawAbortMessage
+          : "";
       task.error = isTaskAborted
         ? customCancelMessage ||
           getTaskErrorMessage(error) ||
