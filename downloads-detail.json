@@ -1,7 +1,7 @@
 {
   "repository": "Twchiw/zotero-aiuto",
-  "updatedAt": "2027-01-01T20:06:39.472Z",
-  "totalDownloads": 58,
+  "updatedAt": "2027-01-02T06:48:47.034Z",
+  "totalDownloads": 60,
   "releaseCount": 27,
   "assetCount": 26,
   "releases": [
@@ -12,7 +12,7 @@
         {
           "id": 981726672,
           "name": "zotero-aiuto.xpi",
-          "downloads": 3
+          "downloads": 5
         }
       ]
     },
