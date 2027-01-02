@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import { config } from "../package.json";
+import { LLMRequestAbortError } from "../src/modules/llmproviders/shared/requestAbort";
 import LLMService from "../src/modules/llmService";
 import {
   TaskQueueManager,
@@ -8,13 +9,23 @@ import {
 } from "../src/modules/taskQueue";
 import { RunCheckpointStore } from "../src/modules/templates/templateRecovery";
 import { TemplateStore } from "../src/modules/templates/templateStore";
-import type { ProcessingTemplate } from "../src/modules/templates/types";
+import type {
+  ProcessingTemplate,
+  TemplateExecutionOptions,
+  TemplateExecutionResult,
+} from "../src/modules/templates/types";
+import { getString } from "../src/utils/locale";
 
 type QueueInternal = Omit<TaskQueueManager, never> & {
   tasks: Map<string, TaskItem>;
   executeNextBatch(): Promise<void>;
   executeTask(id: string): Promise<boolean>;
   saveToStorage(): Promise<void>;
+  runTemplate(
+    template: ProcessingTemplate,
+    item: Zotero.Item,
+    options: TemplateExecutionOptions,
+  ): Promise<TemplateExecutionResult>;
 };
 
 function createQueueInstance(): QueueInternal {
@@ -32,6 +43,7 @@ describe("TaskQueue partial recovery, cross-restart checkpoints, and ABORTED res
   let prevPathUtils: unknown;
   let origGetTemplate: typeof TemplateStore.getTemplate;
   let origGenerate: typeof LLMService.generate;
+  let origChat: typeof LLMService.chat;
 
   let files: Map<string, string>;
   let prefs: Map<string, unknown>;
@@ -88,6 +100,7 @@ describe("TaskQueue partial recovery, cross-restart checkpoints, and ABORTED res
     prevPathUtils = globals.PathUtils;
     origGetTemplate = TemplateStore.getTemplate;
     origGenerate = LLMService.generate;
+    origChat = LLMService.chat;
 
     files = new Map();
     prefs = new Map([[`${config.prefsPrefix}.maxRetries`, "0"]]);
@@ -223,6 +236,7 @@ describe("TaskQueue partial recovery, cross-restart checkpoints, and ABORTED res
     globals.PathUtils = prevPathUtils;
     TemplateStore.getTemplate = origGetTemplate;
     LLMService.generate = origGenerate;
+    LLMService.chat = origChat;
     RunCheckpointStore.resetMemoryForTests();
   });
 
@@ -597,6 +611,290 @@ describe("TaskQueue partial recovery, cross-restart checkpoints, and ABORTED res
     expect(llmCalls).to.equal(0);
     expect(existingNote.getNote().match(/CRASH_BODY/g)?.length).to.equal(1);
     expect(files.get("/out/PaperCrash.md")).to.equal("CRASH_BODY");
+    manager.shutdown();
+  });
+
+  it("resumes JSON multi-mapping writeField partial success end-to-end via TaskQueueManager and retains failedActionKey until completion (#19 review #1)", async function () {
+    const tpl: ProcessingTemplate = {
+      id: "tpl-queue-json",
+      name: "Queue JSON Fields",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "s1",
+          name: "Extract",
+          mode: "single",
+          includeInMergedOutput: true,
+          promptTemplate: "Extract {{title}}",
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeField",
+          mode: "json",
+          targetType: "standardField",
+          fieldName: "",
+          writeMode: "append",
+          contentSource: "step",
+          sourceStepId: "s1",
+          mappings: [
+            {
+              jsonKey: "short",
+              targetType: "standardField",
+              fieldName: "shortTitle",
+              writeMode: "append",
+            },
+            {
+              jsonKey: "note",
+              targetType: "extraKey",
+              fieldName: "NoteKey",
+              writeMode: "append",
+            },
+          ],
+        },
+        {
+          type: "writeMarkdown",
+          destination: "localFolder",
+          folderPath: "/out",
+          fileNameTemplate: "QueueJson.md",
+          writeMode: "overwrite",
+          contentSource: "merged",
+        },
+      ],
+    };
+    TemplateStore.getTemplate = (id) => (id === tpl.id ? tpl : null);
+    const paper = makePaper(7, "PaperJson");
+    paper.setField("shortTitle", "Base");
+
+    let call = 0;
+    LLMService.generate = async () => {
+      call += 1;
+      return {
+        text:
+          call === 1
+            ? JSON.stringify({ short: "Once" })
+            : JSON.stringify({ short: "Once", note: "AddedSecond" }),
+        model: "m1",
+        providerId: "test",
+      };
+    };
+
+    const manager = createQueueInstance();
+    await manager.initializeStorage();
+    failWritePattern = /\/out\/QueueJson\.md$/;
+
+    const taskId = await manager.addTemplateTask(
+      paper as unknown as Zotero.Item,
+      tpl.id,
+    );
+    await manager.executeTask(taskId);
+
+    const task = manager.getTask(taskId)!;
+    expect(task.status).to.equal(TaskStatus.FAILED);
+    expect(task.recovery?.committedActions).to.have.length(1);
+    expect(task.recovery?.committedActions[0].slotPartial).to.equal(true);
+    const failedKey = task.recovery?.failedActionKey;
+    expect(failedKey).to.be.a("string");
+
+    // retryTask(resumeFailed) preserves failedActionKey until the action completes
+    await manager.retryTask(taskId);
+    expect(task.recovery?.failedActionKey).to.equal(failedKey);
+
+    tpl.steps[0].promptTemplate = "Extract {{title}} v2";
+    failWritePattern = null;
+    await manager.executeTask(taskId);
+
+    expect(task.status).to.equal(TaskStatus.COMPLETED);
+    expect(paper.fields.shortTitle).to.equal("Base\nOnce");
+    expect(paper.fields.extra).to.include("NoteKey: AddedSecond");
+    // Skipped field row replaced by added row without duplication
+    const noteKeyOutputs = (task.outputs || []).filter((o) =>
+      o.target.includes("NoteKey"),
+    );
+    expect(noteKeyOutputs).to.have.length(1);
+    expect(noteKeyOutputs[0].outcome).to.equal("added");
+    manager.shutdown();
+  });
+
+  it("deduplicates task.outputs across zab:slot mid-resume and drift rewrite (#19 review #4)", async function () {
+    // Part A: zab:slot mid-chapter failure -> resume -> single note entry in task.outputs
+    const slotTpl: ProcessingTemplate = {
+      id: "tpl-slot-dedup",
+      name: "Slot Dedup",
+      enabled: true,
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: [],
+        extraKeys: [],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+      skipRules: { enabled: false, logic: "OR", conditions: [] },
+      steps: [
+        {
+          id: "ch",
+          name: "Chapters",
+          mode: "chapter_loop",
+          includeInMergedOutput: true,
+          promptTemplate: "Read {{chapter_title_zh}}",
+          chapterConfig: { maxChapters: 4, contextPolicy: "none" },
+        },
+      ],
+      finalActions: [
+        {
+          type: "writeNote",
+          titleTemplate: "[Slot] {{title}}",
+          writeMode: "overwrite",
+          contentSource: "merged",
+          enableSlotResume: true,
+        },
+      ],
+    };
+    TemplateStore.getTemplate = (id) => (id === slotTpl.id ? slotTpl : null);
+    const paperSlot = makePaper(8, "PaperSlotDedup");
+
+    let failCh2 = true;
+    LLMService.chat = async (req) => {
+      const last = req.conversation.at(-1)?.content || "";
+      if (last.includes("JSON") || req.generation?.responseFormat) {
+        return {
+          text: JSON.stringify({
+            chapters: [
+              { id: "c1", chapter_title_zh: "一", chapter_title_en: "One" },
+              { id: "c2", chapter_title_zh: "二", chapter_title_en: "Two" },
+            ],
+          }),
+          model: "m1",
+          providerId: "test",
+        };
+      }
+      if (last.includes("二") && failCh2) {
+        throw new Error("Ch2 fail");
+      }
+      return { text: `Out:${last}`, model: "m1", providerId: "test" };
+    };
+
+    const manager = createQueueInstance();
+    await manager.initializeStorage();
+    const slotTaskId = await manager.addTemplateTask(
+      paperSlot as unknown as Zotero.Item,
+      slotTpl.id,
+    );
+    await manager.executeTask(slotTaskId);
+    expect(manager.getTask(slotTaskId)!.status).to.equal(TaskStatus.FAILED);
+
+    failCh2 = false;
+    await manager.retryTask(slotTaskId);
+    await manager.executeTask(slotTaskId);
+    const slotDone = manager.getTask(slotTaskId)!;
+    expect(slotDone.status).to.equal(TaskStatus.COMPLETED);
+    expect(slotDone.outputs).to.have.length(1);
+
+    // Part B: target drift "rewrite" on writeMarkdown -> single markdown output in task.outputs
+    const mdTpl = makeMultiOutputTemplate("tpl-drift-dedup");
+    TemplateStore.getTemplate = (id) => (id === mdTpl.id ? mdTpl : null);
+    const paperDrift = makePaper(9, "PaperDriftDedup");
+    LLMService.generate = async () => ({
+      text: "REWRITE_BODY",
+      model: "m1",
+      providerId: "test",
+    });
+
+    failWritePattern = /\/out\/PaperDriftDedup\.md$/;
+    const driftTaskId = await manager.addTemplateTask(
+      paperDrift as unknown as Zotero.Item,
+      mdTpl.id,
+    );
+    await manager.executeTask(driftTaskId);
+    expect(manager.getTask(driftTaskId)!.status).to.equal(TaskStatus.FAILED);
+
+    // Manually edit Note A so resume triggers drift rewrite on Note A
+    const noteA = itemsById.get(paperDrift.noteIds[0]) as {
+      setNote: (h: string) => void;
+    };
+    noteA.setNote("<h1>Edited by human</h1>");
+    failWritePattern = null;
+
+    const origRun = manager["runTemplate"].bind(manager);
+    manager["runTemplate"] = (
+      t: ProcessingTemplate,
+      item: Zotero.Item,
+      opts: TemplateExecutionOptions,
+    ) =>
+      origRun(t, item, {
+        ...opts,
+        resolveRecoveryDrift: async () => "rewrite",
+      });
+
+    await manager.retryTask(driftTaskId);
+    await manager.executeTask(driftTaskId);
+    const driftDone = manager.getTask(driftTaskId)!;
+    expect(driftDone.status).to.equal(TaskStatus.COMPLETED);
+    // Exactly 1 note output + 1 markdown output (no duplicate note entry!)
+    expect(driftDone.outputs).to.have.length(2);
+    expect(
+      driftDone.outputs?.filter((o) => o.itemId === paperDrift.noteIds[0]),
+    ).to.have.length(1);
+    manager.shutdown();
+  });
+
+  it("records custom recovery-drift-cancelled reason in task.errorDetails instead of manual-abort detail (#19 review #6)", async function () {
+    const tpl = makeMultiOutputTemplate("tpl-drift-cancel");
+    TemplateStore.getTemplate = (id) => (id === tpl.id ? tpl : null);
+    const paper = makePaper(10, "PaperDriftCancel");
+    LLMService.generate = async () => ({
+      text: "BODY_10",
+      model: "m1",
+      providerId: "test",
+    });
+
+    const manager = createQueueInstance();
+    await manager.initializeStorage();
+    failWritePattern = /\/out\/PaperDriftCancel\.md$/;
+
+    const taskId = await manager.addTemplateTask(
+      paper as unknown as Zotero.Item,
+      tpl.id,
+    );
+    await manager.executeTask(taskId);
+    expect(manager.getTask(taskId)!.status).to.equal(TaskStatus.FAILED);
+
+    // Edit committed note so resume triggers drift cancellation (no main window -> LLMRequestAbortError(recovery-drift-cancelled))
+    const note = itemsById.get(paper.noteIds[0]) as {
+      setNote: (h: string) => void;
+    };
+    note.setNote("<h1>Manually Edited</h1>");
+    failWritePattern = null;
+
+    await manager.retryTask(taskId);
+    await manager.executeTask(taskId);
+
+    const aborted = manager.getTask(taskId)!;
+    expect(aborted.status).to.equal(TaskStatus.ABORTED);
+    expect(aborted.error).to.equal(getString("recovery-drift-cancelled"));
+    expect(aborted.errorDetails).to.equal(
+      getString("recovery-drift-cancelled"),
+    );
+    expect(aborted.errorDetails).to.not.include(
+      getString("task-error-aborted-detail"),
+    );
+
+    // Sanity check: LLMRequestAbortError with custom message directly sets errorDetails
+    expect(
+      new LLMRequestAbortError(getString("recovery-drift-cancelled")).message,
+    ).to.equal(getString("recovery-drift-cancelled"));
     manager.shutdown();
   });
 });

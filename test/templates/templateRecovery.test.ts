@@ -5,18 +5,22 @@ import {
   inspectZoteroAiutoNote,
 } from "../../src/modules/aiNoteClassifier";
 import { ContentExtractor } from "../../src/modules/contentExtractor";
+import { LLMRequestAbortError } from "../../src/modules/llmproviders/shared/requestAbort";
 import LLMService from "../../src/modules/llmService";
 import type {
   CommittedActionRecord,
   TaskRunRecoveryState,
 } from "../../src/modules/taskQueueTypes";
 import { writeItemFieldMappings } from "../../src/modules/templates/itemFieldService";
-import type {
-  RecoveryDriftChoice,
-  RecoveryDriftRequest,
+import {
+  resolveRecoveryTargetDrift,
+  type RecoveryDriftChoice,
+  type RecoveryDriftRequest,
 } from "../../src/modules/templates/recoveryDiffSheet";
 import { executeActionList } from "../../src/modules/templates/templateActionRunner";
+import { buildItemContext } from "../../src/modules/templates/templateContext";
 import { executeTemplate } from "../../src/modules/templates/templateEngine";
+import { getString } from "../../src/utils/locale";
 import {
   buildRestartImpactLines,
   buildTemplateActionKey,
@@ -1502,5 +1506,667 @@ describe("Issue #19 partial output recovery", function () {
       paper as unknown as Zotero.Item,
     );
     expect(verification.status).to.equal("unchanged");
+  });
+
+  it("keeps item memory clean and throws LLMRequestAbortError when writeItemFieldMappings cancels on drift (#19 review #1)", async function () {
+    const h = createHarness();
+    install(h);
+    let saveCalls = 0;
+    const paper = h.createPaper(201, {
+      shortTitle: "OrigShort",
+      extra: "Method: HumanEdited",
+    });
+    paper.saveTx = async () => {
+      saveCalls += 1;
+    };
+
+    const mappings = [
+      {
+        jsonKey: "short",
+        targetType: "standardField" as const,
+        fieldName: "shortTitle",
+        writeMode: "overwrite" as const,
+      },
+      {
+        jsonKey: "method",
+        targetType: "extraKey" as const,
+        fieldName: "Method",
+        writeMode: "append" as const,
+      },
+    ];
+    const committedMap = new Map([
+      [
+        "method",
+        {
+          jsonKey: "method",
+          targetType: "extraKey" as const,
+          fieldName: "Method",
+          resolvedFieldName: "Method",
+          writeMode: "append" as const,
+          valueFingerprint: await sha256Hex("OriginalWritten"),
+          writtenPreview: "OriginalWritten",
+        },
+      ],
+    ]);
+
+    let caught: unknown;
+    try {
+      await writeItemFieldMappings(
+        paper as unknown as Zotero.Item,
+        mappings,
+        { short: "MutatedIfDirty", method: "NewMethod" },
+        {
+          committedFields: committedMap,
+          hashValue: sha256Hex,
+          onCommittedFieldDrift: async () => "cancel",
+        },
+      );
+    } catch (e) {
+      caught = e;
+    }
+
+    expect(caught).to.be.instanceOf(LLMRequestAbortError);
+    expect(paper.fields.shortTitle).to.equal("OrigShort");
+    expect(paper.fields.extra).to.equal("Method: HumanEdited");
+    expect(saveCalls).to.equal(0);
+  });
+
+  it("marks partial JSON writeField as slotPartial and resumes missing mappings without re-appending committed keys (#19 review #1)", async function () {
+    const h = createHarness();
+    install(h);
+    const paper = h.createPaper(202, {
+      shortTitle: "Init",
+      extra: "Method: Base",
+    });
+    const tpl = makeTemplate("tpl-json-partial", [
+      {
+        type: "writeField",
+        mode: "json",
+        targetType: "standardField",
+        fieldName: "",
+        writeMode: "append",
+        contentSource: "step",
+        sourceStepId: "s1",
+        mappings: [
+          {
+            jsonKey: "short",
+            targetType: "standardField",
+            fieldName: "shortTitle",
+            writeMode: "append",
+          },
+          {
+            jsonKey: "method",
+            targetType: "extraKey",
+            fieldName: "Method",
+            writeMode: "append",
+          },
+        ],
+      },
+      {
+        type: "writeMarkdown",
+        destination: "localFolder",
+        folderPath: "/vault",
+        fileNameTemplate: "JsonPartial.md",
+        writeMode: "overwrite",
+        contentSource: "merged",
+      },
+    ]);
+    TemplateStore.getTemplate = (id) => (id === tpl.id ? tpl : null);
+
+    let llmCall = 0;
+    LLMService.generate = async () => {
+      llmCall += 1;
+      // Run 1 omits "method" so k1 commits and k2 is skipped -> slotPartial: true
+      return {
+        text:
+          llmCall === 1
+            ? JSON.stringify({ short: "AddedOnce" })
+            : JSON.stringify({ short: "AddedOnce", method: "FilledLater" }),
+        model: "m",
+        providerId: "test",
+      };
+    };
+
+    let recovery: TaskRunRecoveryState | undefined;
+    const onRecoveryStateChange = async (next: TaskRunRecoveryState) => {
+      recovery = next;
+    };
+    const onActionCommitted = async (
+      _a: unknown,
+      record?: CommittedActionRecord,
+    ) => {
+      if (!record || !recovery) return;
+      const idx = recovery.committedActions.findIndex(
+        (r) => r.actionKey === record.actionKey,
+      );
+      if (idx >= 0) recovery.committedActions[idx] = record;
+      else recovery.committedActions.push(record);
+    };
+
+    h.setFailWritePattern(/JsonPartial\.md$/);
+    try {
+      await executeTemplate(tpl, paper as unknown as Zotero.Item, {
+        runId: "run-json-partial",
+        onRecoveryStateChange,
+        onActionCommitted,
+      });
+    } catch {
+      // expected
+    }
+    expect(paper.fields.shortTitle).to.equal("Init\nAddedOnce");
+    expect(recovery?.committedActions).to.have.length(1);
+    expect(recovery?.committedActions[0].slotPartial).to.equal(true);
+
+    // Change template prompt so LLM runs again and now returns both keys; k1 must NOT append twice
+    tpl.steps[0].promptTemplate = "Summarize {{title}} with method";
+    h.setFailWritePattern(null);
+    const res2 = await executeTemplate(tpl, paper as unknown as Zotero.Item, {
+      runId: "run-json-partial",
+      recoveryMode: "resumeFailed",
+      recovery,
+      onRecoveryStateChange,
+      onActionCommitted,
+    });
+    expect(res2.status).to.equal("completed");
+    expect(paper.fields.shortTitle).to.equal("Init\nAddedOnce");
+    expect(paper.fields.extra).to.include("Method: Base");
+    expect(paper.fields.extra).to.include("FilledLater");
+    expect(recovery?.committedActions[0].slotPartial).to.equal(false);
+  });
+
+  it("elevates fillEmpty to overwrite on drift rewrite and surfaces append-again semantics for modified append targets (#19 review #2)", async function () {
+    const h = createHarness();
+    install(h);
+
+    // Part A: single writeField(fillEmpty) rewrite truly overwrites manual edit
+    const paper1 = h.createPaper(203, { shortTitle: "" });
+    const tplFill = makeTemplate("tpl-fill-rewrite", [
+      {
+        type: "writeField",
+        targetType: "standardField",
+        fieldName: "shortTitle",
+        writeMode: "fillEmpty",
+        contentSource: "merged",
+      },
+    ]);
+    const ctx1 = buildEmptyContextSnapshot(tplFill.id, tplFill.name);
+    const committed1: CommittedActionRecord[] = [];
+    await executeActionList({
+      template: tplFill,
+      item: paper1 as unknown as Zotero.Item,
+      actions: tplFill.finalActions,
+      contextSnapshot: ctx1,
+      stepOutputs: { s1: "AI_FILL_VAL" },
+      mergedOutput: "AI_FILL_VAL",
+      runId: "run-fill-1",
+      onActionCommitted: async (_a, r) => {
+        if (r) committed1.push(r);
+      },
+    });
+    expect(paper1.fields.shortTitle).to.equal("AI_FILL_VAL");
+
+    // User manually modifies the field
+    paper1.setField("shortTitle", "HUMAN_EDITED_VAL");
+    const updated1: CommittedActionRecord[] = [];
+    await executeActionList({
+      template: tplFill,
+      item: paper1 as unknown as Zotero.Item,
+      actions: tplFill.finalActions,
+      contextSnapshot: ctx1,
+      stepOutputs: { s1: "AI_FILL_VAL" },
+      mergedOutput: "AI_FILL_VAL",
+      runId: "run-fill-1",
+      recoveryMode: "resumeFailed",
+      recovery: {
+        runId: "run-fill-1",
+        templateId: tplFill.id,
+        completedStepIds: ["s1"],
+        committedActions: committed1,
+      },
+      onActionCommitted: async (_a, r) => {
+        if (r) updated1.push(r);
+      },
+      resolveRecoveryDrift: async () => "rewrite",
+    });
+    expect(paper1.fields.shortTitle).to.equal("AI_FILL_VAL");
+    expect(updated1[0].targetFingerprint).to.equal(
+      await sha256Hex("AI_FILL_VAL"),
+    );
+
+    // Part B: JSON writeField with drifted fillEmpty + unchanged append
+    const paper2 = h.createPaper(204, { shortTitle: "", extra: "Tag: Init" });
+    const tplJsonFill = makeTemplate("tpl-json-fill", [
+      {
+        type: "writeField",
+        mode: "json",
+        targetType: "standardField",
+        fieldName: "",
+        writeMode: "fillEmpty",
+        contentSource: "step",
+        sourceStepId: "s1",
+        mappings: [
+          {
+            jsonKey: "kFill",
+            targetType: "standardField",
+            fieldName: "shortTitle",
+            writeMode: "fillEmpty",
+          },
+          {
+            jsonKey: "kApp",
+            targetType: "extraKey",
+            fieldName: "Tag",
+            writeMode: "append",
+          },
+        ],
+      },
+    ]);
+    const ctx2 = buildEmptyContextSnapshot(tplJsonFill.id, tplJsonFill.name);
+    const jsonOut = JSON.stringify({ kFill: "AI_SHORT", kApp: "AI_TAG" });
+    const committed2: CommittedActionRecord[] = [];
+    await executeActionList({
+      template: tplJsonFill,
+      item: paper2 as unknown as Zotero.Item,
+      actions: tplJsonFill.finalActions,
+      contextSnapshot: ctx2,
+      stepOutputs: { s1: jsonOut },
+      mergedOutput: jsonOut,
+      runId: "run-json-fill-1",
+      onActionCommitted: async (_a, r) => {
+        if (r) committed2.push(r);
+      },
+    });
+    paper2.setField("shortTitle", "HUMAN_SHORT");
+    await executeActionList({
+      template: tplJsonFill,
+      item: paper2 as unknown as Zotero.Item,
+      actions: tplJsonFill.finalActions,
+      contextSnapshot: ctx2,
+      stepOutputs: { s1: jsonOut },
+      mergedOutput: jsonOut,
+      runId: "run-json-fill-1",
+      recoveryMode: "resumeFailed",
+      recovery: {
+        runId: "run-json-fill-1",
+        templateId: tplJsonFill.id,
+        completedStepIds: ["s1"],
+        committedActions: committed2,
+      },
+      resolveRecoveryDrift: async () => "rewrite",
+    });
+    expect(paper2.fields.shortTitle).to.equal("AI_SHORT");
+    expect(paper2.fields.extra.match(/AI_TAG/g)?.length).to.equal(1);
+
+    // Part C: Modified append target passes writeMode="append" to driftResolver & renders append-again label
+    const paper3 = h.createPaper(205, { shortTitle: "Base" });
+    const tplApp = makeTemplate("tpl-app-drift", [
+      {
+        type: "writeField",
+        targetType: "standardField",
+        fieldName: "shortTitle",
+        writeMode: "append",
+        contentSource: "merged",
+      },
+    ]);
+    const ctx3 = buildEmptyContextSnapshot(tplApp.id, tplApp.name);
+    const committed3: CommittedActionRecord[] = [];
+    await executeActionList({
+      template: tplApp,
+      item: paper3 as unknown as Zotero.Item,
+      actions: tplApp.finalActions,
+      contextSnapshot: ctx3,
+      stepOutputs: { s1: "APPENDED" },
+      mergedOutput: "APPENDED",
+      runId: "run-app-1",
+      onActionCommitted: async (_a, r) => {
+        if (r) committed3.push(r);
+      },
+    });
+    paper3.setField("shortTitle", "Base\nAPPENDED\nHumanEdit");
+    const capturedRequests: RecoveryDriftRequest[] = [];
+    await executeActionList({
+      template: tplApp,
+      item: paper3 as unknown as Zotero.Item,
+      actions: tplApp.finalActions,
+      contextSnapshot: ctx3,
+      stepOutputs: { s1: "APPENDED" },
+      mergedOutput: "APPENDED",
+      runId: "run-app-1",
+      recoveryMode: "resumeFailed",
+      recovery: {
+        runId: "run-app-1",
+        templateId: tplApp.id,
+        completedStepIds: ["s1"],
+        committedActions: committed3,
+      },
+      resolveRecoveryDrift: async (req) => {
+        capturedRequests.push(req);
+        return "skip";
+      },
+    });
+    expect(capturedRequests).to.have.length(1);
+    expect(capturedRequests[0].writeMode).to.equal("append");
+    expect(capturedRequests[0].status).to.equal("modified");
+
+    // Verify recoveryDiffSheet renders append-again button label in modified append mode
+    const createdTexts: string[] = [];
+    const clickHandlers: Array<{ label: string; click: () => void }> = [];
+    class FakeEl {
+      tag: string;
+      textContent = "";
+      className = "";
+      style: Record<string, string> = {};
+      children: FakeEl[] = [];
+      parentNode: FakeEl | null = null;
+      isConnected = true;
+      classList = {
+        add() {},
+        remove() {},
+        toggle() {},
+      };
+      listeners = new Map<string, Array<() => void>>();
+      constructor(tag: string) {
+        this.tag = tag;
+      }
+      appendChild(child: FakeEl) {
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      }
+      append(...nodes: Array<FakeEl | string>) {
+        for (const n of nodes) {
+          if (typeof n !== "string") this.appendChild(n);
+        }
+      }
+      removeChild(child: FakeEl) {
+        const i = this.children.indexOf(child);
+        if (i >= 0) this.children.splice(i, 1);
+        child.parentNode = null;
+      }
+      setAttribute() {}
+      getAttribute() {
+        return "";
+      }
+      addEventListener(type: string, fn: () => void) {
+        const list = this.listeners.get(type) || [];
+        list.push(fn);
+        this.listeners.set(type, list);
+      }
+      removeEventListener() {}
+      querySelector() {
+        return null;
+      }
+      focus() {}
+    }
+    const fakeBody = new FakeEl("body");
+    const fakeDoc = {
+      body: fakeBody,
+      head: new FakeEl("head"),
+      documentElement: fakeBody,
+      activeElement: null,
+      getElementById: () => null,
+      createElement: (tag: string) => new FakeEl(tag),
+      createElementNS: (_ns: string, tag: string) => new FakeEl(tag),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const fakeWin = {
+      document: fakeDoc,
+      matchMedia: () => ({ matches: false }),
+      addEventListener() {},
+      removeEventListener() {},
+      requestAnimationFrame: (cb: () => void) => cb(),
+    };
+    (fakeDoc as unknown as { defaultView: unknown }).defaultView = fakeWin;
+    (
+      h.zoteroMock as unknown as { getMainWindow: () => unknown }
+    ).getMainWindow = () => fakeWin;
+
+    const collectTexts = (node: FakeEl) => {
+      if (node.textContent) createdTexts.push(node.textContent);
+      if (node.tag === "button" && node.listeners.has("click")) {
+        const label =
+          node.children.map((c) => c.textContent).join("") || node.textContent;
+        clickHandlers.push({
+          label,
+          click: () => node.listeners.get("click")?.[0]?.(),
+        });
+      }
+      for (const child of node.children) collectTexts(child);
+    };
+
+    const modalPromise = resolveRecoveryTargetDrift({
+      targetLabel: "字段 · shortTitle",
+      actionType: "writeField",
+      writeMode: "append",
+      status: "modified",
+      writtenPreview: "APPENDED",
+      currentContent: "Edited",
+      canCreateCopy: false,
+    });
+    collectTexts(fakeBody);
+    const appendAgainLabel = getString("recovery-drift-action-append-again");
+    expect(createdTexts.join("\n")).to.include(appendAgainLabel);
+    const appendAgainBtn = clickHandlers.find(
+      (b) => b.label === appendAgainLabel,
+    );
+    expect(appendAgainBtn).to.not.equal(undefined);
+    appendAgainBtn!.click();
+    expect(await modalPromise).to.equal("rewrite");
+  });
+
+  it("hashes the freshly saved HTML on every zab:slot incremental update including single steps (#19 review #3)", async function () {
+    const h = createHarness();
+    install(h);
+    const paper = h.createPaper(206);
+    const template = makeTemplate(
+      "tpl-slot-fp",
+      [
+        {
+          type: "writeNote",
+          titleTemplate: "[SlotFP] {{title}}",
+          writeMode: "overwrite",
+          contentSource: "merged",
+          enableSlotResume: true,
+        },
+      ],
+      {
+        steps: [
+          {
+            id: "ch_step",
+            name: "Chapters",
+            mode: "chapter_loop",
+            includeInMergedOutput: true,
+            promptTemplate: "Read {{chapter_title_zh}}",
+            chapterConfig: { maxChapters: 4, contextPolicy: "none" },
+          },
+          {
+            id: "wrap_step",
+            name: "Wrap Up",
+            mode: "single",
+            includeInMergedOutput: true,
+            promptTemplate: "Wrap up {{title}}",
+          },
+        ],
+      },
+    );
+    TemplateStore.getTemplate = (id) => (id === template.id ? template : null);
+
+    LLMService.chat = async (req) => {
+      const last = req.conversation.at(-1)?.content || "";
+      if (last.includes("JSON") || req.generation?.responseFormat) {
+        return {
+          text: JSON.stringify({
+            chapters: [
+              { id: "c1", chapter_title_zh: "第一章", chapter_title_en: "Ch1" },
+              { id: "c2", chapter_title_zh: "第二章", chapter_title_en: "Ch2" },
+            ],
+          }),
+          model: "m",
+          providerId: "test",
+        };
+      }
+      return { text: `Done:${last}`, model: "m", providerId: "test" };
+    };
+    LLMService.generate = async () => ({
+      text: "FinalSingleStepSummary",
+      model: "m",
+      providerId: "test",
+    });
+
+    const mismatches: string[] = [];
+    const seenFingerprints: string[] = [];
+    await executeTemplate(template, paper as unknown as Zotero.Item, {
+      runId: "run-slot-fp",
+      onActionCommitted: async (_action, record) => {
+        if (
+          !record ||
+          record.target?.kind !== "note" ||
+          !record.target.noteId
+        ) {
+          return;
+        }
+        const liveNote = h.itemsById.get(record.target.noteId) as FakeNote;
+        const actualHash = await sha256Hex(liveNote.getNote());
+        seenFingerprints.push(record.targetFingerprint || "");
+        if (record.targetFingerprint !== actualHash) {
+          mismatches.push(
+            `expected ${actualHash} but got ${record.targetFingerprint}`,
+          );
+        }
+      },
+    });
+
+    expect(mismatches).to.deep.equal([]);
+    // Skeleton + chapter updates + single-step slot updates + finalize produced multiple distinct hashes
+    expect(new Set(seenFingerprints).size).to.be.greaterThan(3);
+  });
+
+  it("excludes cross-written extra/extraKey and publicationTitle/bookTitle/proceedingsTitle from inputVersion and matches buildItemContext (#19 review #5)", async function () {
+    const h = createHarness();
+    install(h);
+
+    // 1. Snapshot-free vs buildItemContext parity
+    const paper = h.createPaper(207, {
+      title: "Book Chapter",
+      date: "2026-05-10",
+      bookTitle: "Handbook of AI",
+      extra: "Citation Key: ada2026\nSummary: Old",
+    });
+    const tplParity = makeTemplate("tpl-parity", [], {
+      inputs: {
+        metadataAndAbstract: true,
+        itemFields: ["bookTitle"],
+        extraKeys: ["Citation Key"],
+        itemTags: false,
+        libraryAllTags: false,
+        libraryAllCollections: false,
+        attachmentFulltext: false,
+      },
+    });
+    const ctx = buildItemContext(tplParity, paper as unknown as Zotero.Item);
+    const vWithCtx = await computeTemplateInputVersion(
+      tplParity,
+      paper as unknown as Zotero.Item,
+      ctx,
+    );
+    const vWithoutCtx = await computeTemplateInputVersion(
+      tplParity,
+      paper as unknown as Zotero.Item,
+    );
+    expect(vWithoutCtx).to.equal(vWithCtx);
+
+    // 2. Writing extraKey must not drift inputVersion when template reads itemFields: ["extra"]
+    const tplExtraCross = makeTemplate(
+      "tpl-extra-cross",
+      [
+        {
+          type: "writeField",
+          targetType: "extraKey",
+          fieldName: "Summary",
+          writeMode: "overwrite",
+          contentSource: "merged",
+        },
+      ],
+      {
+        inputs: {
+          ...tplParity.inputs,
+          itemFields: ["extra"],
+          extraKeys: ["Citation Key"],
+        },
+      },
+    );
+    const vExtraBefore = await computeTemplateInputVersion(
+      tplExtraCross,
+      paper as unknown as Zotero.Item,
+    );
+    paper.setField("extra", "Citation Key: ada2026\nSummary: UpdatedSummary");
+    const vExtraAfter = await computeTemplateInputVersion(
+      tplExtraCross,
+      paper as unknown as Zotero.Item,
+    );
+    expect(vExtraAfter).to.equal(vExtraBefore);
+
+    // 3. Writing standardField "extra" must not drift inputVersion when template reads extraKeys
+    const tplExtraStd = makeTemplate(
+      "tpl-extra-std",
+      [
+        {
+          type: "writeField",
+          targetType: "standardField",
+          fieldName: "extra",
+          writeMode: "append",
+          contentSource: "merged",
+        },
+      ],
+      {
+        inputs: {
+          ...tplParity.inputs,
+          itemFields: [],
+          extraKeys: ["Citation Key"],
+        },
+      },
+    );
+    const vStdBefore = await computeTemplateInputVersion(
+      tplExtraStd,
+      paper as unknown as Zotero.Item,
+    );
+    paper.setField("extra", "Citation Key: changed\nSummary: UpdatedSummary");
+    const vStdAfter = await computeTemplateInputVersion(
+      tplExtraStd,
+      paper as unknown as Zotero.Item,
+    );
+    expect(vStdAfter).to.equal(vStdBefore);
+
+    // 4. Writing bookTitle must not drift inputVersion when metadataAndAbstract reads publicationTitle
+    const tplBookCross = makeTemplate(
+      "tpl-book-cross",
+      [
+        {
+          type: "writeField",
+          targetType: "standardField",
+          fieldName: "bookTitle",
+          writeMode: "overwrite",
+          contentSource: "merged",
+        },
+      ],
+      {
+        inputs: {
+          ...tplParity.inputs,
+          metadataAndAbstract: true,
+          itemFields: [],
+          extraKeys: [],
+        },
+      },
+    );
+    const vBookBefore = await computeTemplateInputVersion(
+      tplBookCross,
+      paper as unknown as Zotero.Item,
+    );
+    paper.setField("bookTitle", "Updated Handbook");
+    const vBookAfter = await computeTemplateInputVersion(
+      tplBookCross,
+      paper as unknown as Zotero.Item,
+    );
+    expect(vBookAfter).to.equal(vBookBefore);
   });
 });
