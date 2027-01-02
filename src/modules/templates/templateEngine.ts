@@ -68,14 +68,29 @@ import {
   isResolvedRawAttachment,
   type LoadedAttachmentPayload,
 } from "./templateInput";
+import type {
+  CommittedActionRecord,
+  TaskRunRecoveryState,
+} from "../taskQueueTypes";
+import {
+  cloneRecoveryState,
+  computeTemplateInputVersion,
+  generateRunId,
+  RunCheckpointStore,
+  type RunCheckpointData,
+} from "./templateRecovery";
 import {
   findSlotResumeNoteBinding,
+  isStepManagedBySlotResume,
+  resolveSingleStepSlotId,
   type SlotResumeNoteBinding,
 } from "./templateStepSlots";
+import { isDeepReadSlotDone } from "../deepReadEngine";
 import {
   type StepExecutionContext,
   type StepExecutionState,
   recordSlotWrite,
+  runStepActions,
   type ResolvedPrefixPlan,
 } from "./templateStepExecution";
 import { executeSingleStep } from "./executeSingleStep";
@@ -662,11 +677,14 @@ export async function executeTemplate(
   const hasChapterLoopStep = template.steps.some(
     (step) => step.mode === "chapter_loop",
   );
+  const recoveryMode = options.recoveryMode;
+  const isResumeFailed = recoveryMode === "resumeFailed";
   const decision = await evaluateTemplateExecution(
     template,
     parentItem,
     contextSnapshot,
     options.forceOverwrite,
+    recoveryMode,
   );
   const resumableNote = decision.resume;
   const persistedRestrictedEndpointId =
@@ -697,7 +715,82 @@ export async function executeTemplate(
     };
   }
 
-  if (resumableNote) {
+  // 2b. 初始化运行恢复上下文与跨重启检查点
+  const runId =
+    options.runId ||
+    (isResumeFailed ? options.recovery?.runId : undefined) ||
+    generateRunId(template.id, parentItem.id);
+  const inputVersion = await computeTemplateInputVersion(
+    template,
+    parentItem,
+    contextSnapshot,
+  );
+  let loadedCheckpoint: RunCheckpointData | null = null;
+  if (isResumeFailed && options.recovery) {
+    loadedCheckpoint = await RunCheckpointStore.load(runId);
+  }
+  const canReuseCheckpoint = Boolean(
+    isResumeFailed &&
+      loadedCheckpoint &&
+      loadedCheckpoint.templateId === template.id &&
+      loadedCheckpoint.itemId === parentItem.id &&
+      loadedCheckpoint.inputVersion === inputVersion,
+  );
+  const recoveryState: TaskRunRecoveryState =
+    isResumeFailed && options.recovery
+      ? {
+          runId,
+          templateId: template.id,
+          inputVersion,
+          completedStepIds: canReuseCheckpoint
+            ? [...(loadedCheckpoint?.completedStepIds || [])]
+            : [],
+          committedActions: cloneRecoveryState(options.recovery)
+            .committedActions,
+        }
+      : {
+          runId,
+          templateId: template.id,
+          inputVersion,
+          completedStepIds: [],
+          committedActions: [],
+        };
+  const checkpointData: RunCheckpointData =
+    canReuseCheckpoint && loadedCheckpoint
+      ? {
+          ...loadedCheckpoint,
+          completedStepIds: [...loadedCheckpoint.completedStepIds],
+          stepOutputs: { ...loadedCheckpoint.stepOutputs },
+          stepMeta: loadedCheckpoint.stepMeta
+            ? { ...loadedCheckpoint.stepMeta }
+            : {},
+          updatedAt: new Date().toISOString(),
+        }
+      : {
+          runId,
+          templateId: template.id,
+          itemId: parentItem.id,
+          inputVersion,
+          updatedAt: new Date().toISOString(),
+          completedStepIds: [],
+          stepOutputs: {},
+          stepMeta: {},
+          mergedOutput: "",
+        };
+  let usedCheckpoint = false;
+
+  const allStepsCompletedFromCheckpoint = Boolean(
+    canReuseCheckpoint &&
+      !resumableNote &&
+      template.steps.length > 0 &&
+      template.steps.every(
+        (step) =>
+          recoveryState.completedStepIds.includes(step.id) &&
+          step.id in checkpointData.stepOutputs,
+      ),
+  );
+
+  if (resumableNote || allStepsCompletedFromCheckpoint) {
     options.onProgress?.({
       stage: "resuming",
       progress: 10,
@@ -740,7 +833,8 @@ export async function executeTemplate(
 
   // 5. 在勾选 attachmentFulltext 或共享全文流水线时提取附件（两层内存缓存：原始文档 + 构建结果）
   const shouldLoadFulltext = Boolean(
-    template.inputs.attachmentFulltext || pipelineContext?.hasSharedFulltext,
+    !allStepsCompletedFromCheckpoint &&
+      (template.inputs.attachmentFulltext || pipelineContext?.hasSharedFulltext),
   );
   const effectivePdfMode: LLMPdfProcessMode = template.inputs.attachmentFulltext
     ? template.pdfModeOverride || pipelineContext?.sharedPdfMode || "mineru"
@@ -1109,10 +1203,45 @@ export async function executeTemplate(
   const stepResults: TemplateStepResult[] = [];
   const mergedEntries: StepExecutionContext["mergedEntries"] = [];
 
+  const slotScopeId = slotResumeBinding?.ownerStepId || "";
+  const slotActionIndex = slotResumeBinding
+    ? slotResumeBinding.ownerStepId
+      ? (
+          template.steps.find((s) => s.id === slotResumeBinding.ownerStepId)
+            ?.actions || []
+        ).indexOf(slotResumeBinding.action)
+      : (template.finalActions || []).indexOf(slotResumeBinding.action)
+    : -1;
+
+  const handleActionCommitted = async (
+    actionResult: import("./types").TemplateActionResult,
+    record?: CommittedActionRecord,
+  ): Promise<void> => {
+    if (record) {
+      const idx = recoveryState.committedActions.findIndex(
+        (entry) => entry.actionKey === record.actionKey,
+      );
+      if (idx >= 0) {
+        recoveryState.committedActions[idx] = record;
+      } else {
+        recoveryState.committedActions.push(record);
+      }
+    }
+    await options.onActionCommitted?.(actionResult, record);
+  };
+
   const state: StepExecutionState = {
     activeResumeNote: resumableNote?.note || null,
     activeResumeHtml: resumableNote?.html || "",
     slotNoteFinalized: false,
+    runId,
+    recoveryMode,
+    recovery: recoveryState,
+    slotScopeId,
+    slotActionIndex,
+    slotAction: slotResumeAction || undefined,
+    parentItem,
+    onActionCommitted: handleActionCommitted,
   };
   const stepPlans: Record<string, ChapterInfo[]> = {};
   const existingPlanMeta = state.activeResumeHtml
@@ -1124,6 +1253,36 @@ export async function executeTemplate(
   const slotManagedStepIds = new Set<string>();
   const pendingSingleStepSlots: StepExecutionContext["pendingSingleStepSlots"] =
     [];
+
+  const onStepOutputReady = async (
+    completedStep: import("./types").TemplateStep,
+    output: string,
+    sectionTitle?: string,
+  ): Promise<void> => {
+    if (!recoveryState.completedStepIds.includes(completedStep.id)) {
+      recoveryState.completedStepIds.push(completedStep.id);
+    }
+    checkpointData.completedStepIds = [...recoveryState.completedStepIds];
+    checkpointData.stepOutputs[completedStep.id] = output;
+    checkpointData.stepMeta ??= {};
+    checkpointData.stepMeta[completedStep.id] = {
+      stepName: completedStep.name,
+      mode: completedStep.mode,
+      ...(sectionTitle ? { sectionTitle } : {}),
+      includedInMergedOutput: completedStep.includeInMergedOutput,
+    };
+    checkpointData.mergedOutput = assembleMergedOutput(mergedEntries);
+    checkpointData.updatedAt = new Date().toISOString();
+    if (state.lastResponse) {
+      checkpointData.lastResponseMeta = {
+        endpointId: state.lastResponse.endpointId,
+        modelId: state.lastResponse.model,
+        providerName: state.lastResponse.providerName,
+      };
+    }
+    await RunCheckpointStore.save(checkpointData);
+    await options.onRecoveryStateChange?.(cloneRecoveryState(recoveryState));
+  };
 
   const isSlotResumeContentReady = (
     binding: SlotResumeNoteBinding | null,
@@ -1176,6 +1335,7 @@ export async function executeTemplate(
       stepPlans,
       existingPlanMeta,
       callModelChatIsolated,
+      onStepOutputReady,
       get prefixPlan() {
         return prefixPlan;
       },
@@ -1183,6 +1343,67 @@ export async function executeTemplate(
         return attachmentPayload;
       },
     };
+
+    if (
+      canReuseCheckpoint &&
+      recoveryState.completedStepIds.includes(step.id) &&
+      step.id in checkpointData.stepOutputs
+    ) {
+      usedCheckpoint = true;
+      const restoredOutput = checkpointData.stepOutputs[step.id];
+      const restoredSectionTitle =
+        checkpointData.stepMeta?.[step.id]?.sectionTitle;
+      const managedBySlot = isStepManagedBySlotResume(step, slotResumeBinding);
+      if (managedBySlot) {
+        if (state.activeResumeNote && state.activeResumeHtml) {
+          const singleSlotId = resolveSingleStepSlotId(
+            step.id,
+            state.activeResumeHtml,
+          );
+          if (
+            step.mode === "chapter_loop" ||
+            isDeepReadSlotDone(state.activeResumeHtml, singleSlotId)
+          ) {
+            slotManagedStepIds.add(step.id);
+          }
+        } else if (step.mode === "single") {
+          const singleSlotTitle =
+            (restoredSectionTitle || "").replace(/^#+\s*/, "").trim() ||
+            step.name;
+          pendingSingleStepSlots.push({
+            step,
+            slotId: resolveSingleStepSlotId(step.id, ""),
+            title: singleSlotTitle,
+            output: restoredOutput,
+          });
+        }
+      }
+      contextSnapshot.stepOutputs[step.id] = restoredOutput;
+      contextSnapshot.previousOutput = restoredOutput;
+      mergedEntries.push({
+        step,
+        content: restoredOutput,
+        sectionTitle: restoredSectionTitle,
+      });
+      const currentMerged = assembleMergedOutput(mergedEntries);
+      contextSnapshot.mergedOutput = currentMerged;
+      const stepActionResults = await runStepActions(
+        ctx,
+        currentMerged,
+        state.lastResponse,
+      );
+      stepResults.push({
+        stepId: step.id,
+        stepName: step.name,
+        mode: step.mode,
+        output: restoredOutput,
+        sectionTitle: restoredSectionTitle,
+        includedInMergedOutput: step.includeInMergedOutput,
+        actionResults: stepActionResults,
+      });
+      continue;
+    }
+
     if (step.mode === "chapter_loop") {
       await executeChapterLoopStep(ctx);
     } else {
@@ -1205,8 +1426,8 @@ export async function executeTemplate(
   const shouldFinalizeFinalSlotNote =
     Boolean(
       slotResumeBinding &&
-      slotResumeBinding.ownerStepId === undefined &&
-      state.activeResumeNote,
+        slotResumeBinding.ownerStepId === undefined &&
+        state.activeResumeNote,
     ) && isSlotResumeContentReady(slotResumeBinding);
 
   if (
@@ -1223,7 +1444,10 @@ export async function executeTemplate(
       response: state.lastResponse,
     });
     state.slotNoteFinalized = true;
-    await recordSlotWrite(state, options, false);
+    await recordSlotWrite(state, options, false, {
+      slotPartial: false,
+      forceUpdate: true,
+    });
   }
 
   const finalActionResults = await executeActionList({
@@ -1238,12 +1462,19 @@ export async function executeTemplate(
     actionHandlers: options.actionHandlers,
     automatic: options.automatic,
     onActionResult: options.onActionResult,
-    onActionCommitted: options.onActionCommitted,
+    onActionCommitted: handleActionCommitted,
     slotCreated: state.slotCreated,
     skipWriteNoteAction: shouldFinalizeFinalSlotNote ? slotResumeAction : null,
     existingNoteOverride: state.activeResumeNote,
     existingNoteOverrideTarget: slotResumeAction,
+    runId,
+    recoveryMode,
+    recovery: recoveryState,
+    resolveRecoveryDrift: options.resolveRecoveryDrift,
   });
+
+  // 全部步骤与输出动作完成后清理检查点
+  await RunCheckpointStore.remove(runId);
 
   options.onProgress?.({
     stage: "completed",
@@ -1276,7 +1507,7 @@ export async function executeTemplate(
     status: "completed",
     templateId: template.id,
     templateName: template.name,
-    resumed: Boolean(resumableNote),
+    resumed: Boolean(resumableNote || usedCheckpoint),
     mergedOutput,
     stepResults,
     actionResults: finalActionResults,

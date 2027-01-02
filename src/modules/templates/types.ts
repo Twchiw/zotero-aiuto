@@ -319,6 +319,8 @@ export interface TemplateActionExecutionContext {
 
 export interface TemplateActionResult {
   slotCreated?: boolean;
+  /** 恢复续跑时通过已提交记录校验并跳过重复执行 */
+  resumedFromRecovery?: boolean;
   warning?: string;
   type: TemplateAction["type"];
   status: "completed" | "skipped" | "unsupported";
@@ -423,7 +425,22 @@ export interface TemplatePipelineSharedContext {
 export interface TemplateExecutionOptions {
   automatic?: boolean;
   onActionResult?: (action: TemplateActionResult) => void;
-  onActionCommitted?: (action: TemplateActionResult) => Promise<void>;
+  onActionCommitted?: (
+    action: TemplateActionResult,
+    record?: import("../taskQueueTypes").CommittedActionRecord,
+  ) => Promise<void>;
+  /** 本次运行的唯一 ID（续跑沿用，首次或从头重跑新建） */
+  runId?: string;
+  /** 恢复策略：resumeFailed 仅补未完成步骤与动作；restart 从头重跑 */
+  recoveryMode?: import("../taskQueueTypes").TaskRetryMode;
+  /** 上次部分失败/中断遗留的恢复状态 */
+  recovery?: import("../taskQueueTypes").TaskRunRecoveryState;
+  /** 恢复状态变更时持久化回调（例如单步完成、inputVersion 更新） */
+  onRecoveryStateChange?: (
+    state: import("../taskQueueTypes").TaskRunRecoveryState,
+  ) => Promise<void>;
+  /** 已写入目标发生人工漂移时的交互决策回调 */
+  resolveRecoveryDrift?: import("./recoveryDiffSheet").RecoveryDriftResolver;
   /** 强制重跑，忽略跳过规则 */
   forceOverwrite?: boolean;
   /** 中止信号 */

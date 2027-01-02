@@ -1,13 +1,20 @@
 import { type ChapterInfo } from "../../utils/prompts";
 import type { LLMResponse } from "../llmproviders/types";
 import { type LLMChatRequest, type LLMGenerateRequest } from "../llmService";
+import type {
+  CommittedActionRecord,
+  TaskRetryMode,
+  TaskRunRecoveryState,
+} from "../taskQueueTypes";
 import {
   type extractTemplatePlanMetadata,
   finalizeTemplateSlotNote,
 } from "./templateNoteWriter";
+import { buildCommittedActionRecord } from "./templateRecovery";
 import { type LargeVarSource } from "./templateRenderer";
 import type {
   ProcessingTemplate,
+  TemplateActionResult,
   TemplateContextSnapshot,
   TemplateExecutionOptions,
   TemplateStep,
@@ -40,25 +47,69 @@ export interface StepExecutionState {
   activeResumeHtml: string;
   slotNoteFinalized: boolean;
   slotCreated?: boolean;
+  runId?: string;
+  recoveryMode?: TaskRetryMode;
+  recovery?: TaskRunRecoveryState;
+  slotScopeId?: string;
+  slotActionIndex?: number;
+  slotAction?: WriteNoteAction;
+  parentItem?: Zotero.Item;
+  onActionCommitted?: (
+    action: TemplateActionResult,
+    record?: CommittedActionRecord,
+  ) => Promise<void>;
 }
 
-// 槽位笔记在模型调用前就已落盘，每轮执行只记录首次写入。
+// 槽位笔记在模型调用前就已落盘：首次写入通知 onActionResult，并在后续增量更新及最终 finalize 时刷新 CommittedActionRecord。
 export async function recordSlotWrite(
   state: StepExecutionState,
   options: TemplateExecutionOptions,
   created: boolean,
+  slotOptions?: { slotPartial?: boolean; forceUpdate?: boolean },
 ) {
-  if (state.slotCreated !== undefined || !state.activeResumeNote) return;
-  state.slotCreated = created;
-  const result = {
+  if (!state.activeResumeNote) return;
+  const isFirstWrite = state.slotCreated === undefined;
+  const shouldEmitCommit =
+    isFirstWrite ||
+    slotOptions?.forceUpdate === true ||
+    slotOptions?.slotPartial === false;
+  if (!shouldEmitCommit) return;
+
+  if (isFirstWrite) {
+    state.slotCreated = created;
+  }
+  const result: TemplateActionResult = {
     type: "writeNote",
     status: "completed",
     noteId: state.activeResumeNote.id,
     detail: "slot-resume-updated",
-    slotCreated: created,
-  } as const;
-  options.onActionResult?.(result);
-  await options.onActionCommitted?.(result);
+    slotCreated: state.slotCreated,
+  };
+  if (isFirstWrite) {
+    options.onActionResult?.(result);
+  }
+  const record =
+    state.runId &&
+    state.slotAction &&
+    state.slotActionIndex !== undefined &&
+    state.slotActionIndex >= 0 &&
+    state.parentItem
+      ? await buildCommittedActionRecord({
+          runId: state.runId,
+          scopeId: state.slotScopeId || "",
+          actionIndex: state.slotActionIndex,
+          action: state.slotAction,
+          result,
+          item: state.parentItem,
+          slotPartial: slotOptions?.slotPartial ?? !state.slotNoteFinalized,
+          noteHtmlOverride: state.activeResumeHtml,
+        })
+      : undefined;
+  if (state.onActionCommitted) {
+    await state.onActionCommitted(result, record);
+  } else {
+    await options.onActionCommitted?.(result, record);
+  }
 }
 
 export interface StepExecutionContext {
@@ -101,6 +152,11 @@ export interface StepExecutionContext {
   ) => Promise<LLMResponse>;
   readonly stepPlans: Record<string, ChapterInfo[]>;
   readonly existingPlanMeta: ReturnType<typeof extractTemplatePlanMetadata>;
+  readonly onStepOutputReady?: (
+    step: TemplateStep,
+    output: string,
+    sectionTitle?: string,
+  ) => Promise<void>;
 }
 
 export async function runStepActions(
@@ -122,10 +178,10 @@ export async function runStepActions(
   const shouldFinalizeStepOwnedSlot =
     Boolean(
       slotResumeBinding &&
-      slotResumeAction &&
-      state.activeResumeNote &&
-      slotResumeBinding.ownerStepId === step.id &&
-      step.actions?.includes(slotResumeAction),
+        slotResumeAction &&
+        state.activeResumeNote &&
+        slotResumeBinding.ownerStepId === step.id &&
+        step.actions?.includes(slotResumeAction),
     ) && isSlotResumeContentReady(slotResumeBinding);
 
   if (
@@ -142,7 +198,10 @@ export async function runStepActions(
       response: stepResponse,
     });
     state.slotNoteFinalized = true;
-    await recordSlotWrite(state, options, false);
+    await recordSlotWrite(state, options, false, {
+      slotPartial: false,
+      forceUpdate: true,
+    });
   }
 
   return executeActionList({
@@ -158,10 +217,14 @@ export async function runStepActions(
     actionHandlers: options.actionHandlers,
     automatic: options.automatic,
     onActionResult: options.onActionResult,
-    onActionCommitted: options.onActionCommitted,
+    onActionCommitted: state.onActionCommitted || options.onActionCommitted,
     slotCreated: state.slotCreated,
     skipWriteNoteAction: shouldFinalizeStepOwnedSlot ? slotResumeAction : null,
     existingNoteOverride: state.activeResumeNote,
     existingNoteOverrideTarget: slotResumeAction,
+    runId: state.runId,
+    recoveryMode: state.recoveryMode,
+    recovery: state.recovery,
+    resolveRecoveryDrift: options.resolveRecoveryDrift,
   });
 }

@@ -132,6 +132,29 @@ export interface WriteFieldMappingsResult {
   changed: boolean;
 }
 
+export interface WriteFieldMappingsOptions {
+  /** 已提交且需要跳过重复写入的字段映射（按 jsonKey 小写索引） */
+  committedFields?: ReadonlyMap<
+    string,
+    import("../taskQueueTypes").CommittedFieldEntry
+  >;
+  /** 计算字段值 SHA-256 的摘要函数（不传时默认使用 Web Crypto SHA-256） */
+  hashValue?: (value: string) => Promise<string>;
+  /** 已提交的 jsonKey 当前值发生漂移时的回调 */
+  onCommittedFieldDrift?: (
+    entry: import("../taskQueueTypes").CommittedFieldEntry,
+    currentValue: string,
+  ) => Promise<"skip" | "rewrite" | "cancel">;
+}
+
+async function defaultHashFieldValue(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(String(value ?? ""));
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
 const libraryExtraKeysCache = new Map<number, ExtraKeyOption[]>();
 
 /**
@@ -759,7 +782,12 @@ export async function writeItemFieldValue(
   fieldName: string,
   value: string,
   writeMode: FieldWriteMode,
-): Promise<{ previousValue: string; nextValue: string; changed: boolean }> {
+): Promise<{
+  previousValue: string;
+  nextValue: string;
+  changed: boolean;
+  resolvedFieldName: string;
+}> {
   const trimmed = normalizeKey(fieldName);
   if (!trimmed) {
     throw new Error(getString("template-error-empty-field-name"));
@@ -783,7 +811,12 @@ export async function writeItemFieldValue(
       item.setField("extra", nextExtra);
       await item.saveTx();
     }
-    return { previousValue, nextValue, changed };
+    return {
+      previousValue,
+      nextValue,
+      changed,
+      resolvedFieldName: trimmed,
+    };
   }
 
   const resolvedFieldName = resolveValidStandardFieldName(item, trimmed);
@@ -800,16 +833,18 @@ export async function writeItemFieldValue(
     item.setField(resolvedFieldName, nextValue);
     await item.saveTx();
   }
-  return { previousValue, nextValue, changed };
+  return { previousValue, nextValue, changed, resolvedFieldName };
 }
 
 /**
  * 批量将 JSON 对象按映射写入条目标准字段与 Extra 键，仅调用一次 `item.saveTx()` 落盘。
+ * 续跑时可通过 `options.committedFields` 跳过已提交且未漂移的 `jsonKey`，避免 `append` 重复追加。
  */
 export async function writeItemFieldMappings(
   item: Zotero.Item,
   mappings: WriteFieldMapping[],
   parsedObject: Record<string, unknown>,
+  options?: WriteFieldMappingsOptions,
 ): Promise<WriteFieldMappingsResult> {
   if (!item || item.deleted) {
     throw new Error(getString("template-error-item-unavailable"));
@@ -842,6 +877,7 @@ export async function writeItemFieldMappings(
   let extraChanged = false;
   let standardFieldChanged = false;
   const workingStandardFields = new Map<string, string>();
+  const hashValue = options?.hashValue || defaultHashFieldValue;
 
   for (const mapping of mappings) {
     const jsonKey = normalizeKey(mapping.jsonKey);
@@ -870,8 +906,42 @@ export async function writeItemFieldMappings(
       continue;
     }
 
+    const committedEntry = options?.committedFields?.get(jsonKey.toLowerCase());
+
     if (mapping.targetType === "extraKey") {
       const previousValue = readExtraKeyValue(workingExtra, fieldName);
+      if (committedEntry) {
+        const currentFp = await hashValue(previousValue);
+        if (currentFp === committedEntry.valueFingerprint) {
+          unchanged.push({
+            jsonKey,
+            targetType: "extraKey",
+            fieldName,
+            resolvedFieldName: fieldName,
+            value: previousValue,
+          });
+          continue;
+        }
+        if (options?.onCommittedFieldDrift) {
+          const driftChoice = await options.onCommittedFieldDrift(
+            committedEntry,
+            previousValue,
+          );
+          if (driftChoice === "skip") {
+            unchanged.push({
+              jsonKey,
+              targetType: "extraKey",
+              fieldName,
+              resolvedFieldName: fieldName,
+              value: previousValue,
+            });
+            continue;
+          }
+          if (driftChoice === "cancel") {
+            throw new Error(getString("recovery-drift-cancelled"));
+          }
+        }
+      }
       const nextExtra = updateExtraKeyValue(
         workingExtra,
         fieldName,
@@ -916,6 +986,38 @@ export async function writeItemFieldMappings(
     const previousValue = workingStandardFields.has(resolvedFieldName)
       ? workingStandardFields.get(resolvedFieldName)!
       : readStandardFieldSafe(item, resolvedFieldName);
+    if (committedEntry) {
+      const currentFp = await hashValue(previousValue);
+      if (currentFp === committedEntry.valueFingerprint) {
+        unchanged.push({
+          jsonKey,
+          targetType: "standardField",
+          fieldName,
+          resolvedFieldName,
+          value: previousValue,
+        });
+        continue;
+      }
+      if (options?.onCommittedFieldDrift) {
+        const driftChoice = await options.onCommittedFieldDrift(
+          committedEntry,
+          previousValue,
+        );
+        if (driftChoice === "skip") {
+          unchanged.push({
+            jsonKey,
+            targetType: "standardField",
+            fieldName,
+            resolvedFieldName,
+            value: previousValue,
+          });
+          continue;
+        }
+        if (driftChoice === "cancel") {
+          throw new Error(getString("recovery-drift-cancelled"));
+        }
+      }
+    }
     const nextValue = mergeFieldValue(
       previousValue,
       normalizedValue,

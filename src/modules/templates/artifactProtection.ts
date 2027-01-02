@@ -11,6 +11,8 @@ import { createHtmlElement } from "../views/ui/theme";
 export interface ArtifactWriteOptions {
   automatic?: boolean;
   abortSignal?: LLMAbortSignal;
+  /** 用户已在恢复差异弹窗中明确确认重新写入目标时跳过重复冲突提示 */
+  bypassConflictCheck?: boolean;
 }
 
 export function conflict(): never {

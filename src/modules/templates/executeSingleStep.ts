@@ -142,6 +142,11 @@ export async function executeSingleStep(
     });
     const currentMerged = assembleMergedOutput(mergedEntries);
     contextSnapshot.mergedOutput = currentMerged;
+    await ctx.onStepOutputReady?.(
+      step,
+      resumedOutput,
+      renderedSectionTitle || undefined,
+    );
     const stepActionResults = await runStepActions(
       ctx,
       currentMerged,
@@ -325,6 +330,11 @@ export async function executeSingleStep(
 
   const currentMerged = assembleMergedOutput(mergedEntries);
   contextSnapshot.mergedOutput = currentMerged;
+  await ctx.onStepOutputReady?.(
+    step,
+    outputText,
+    renderedSectionTitle || undefined,
+  );
 
   const stepActionResults = await runStepActions(ctx, currentMerged, response);
 

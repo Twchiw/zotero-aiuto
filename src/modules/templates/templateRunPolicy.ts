@@ -340,19 +340,32 @@ export async function evaluateTemplateExecution(
   item: Zotero.Item,
   context: TemplateContextSnapshot,
   forceOverwrite = false,
+  recoveryMode?: import("../taskQueueTypes").TaskRetryMode,
 ): Promise<
   Pick<
     TemplateRunDecision,
     "shouldSkip" | "resume" | "reason" | "matchedConditions"
   >
 > {
+  const isResumeFailed = recoveryMode === "resumeFailed";
   const records =
-    !forceOverwrite && needsNotes(template)
+    (!forceOverwrite || isResumeFailed) && needsNotes(template)
       ? await listChildNoteRecords(item)
       : [];
-  const pending = forceOverwrite
-    ? null
-    : findResume(template, context, records);
+  const pending =
+    forceOverwrite && !isResumeFailed
+      ? null
+      : findResume(template, context, records);
+  if (isResumeFailed) {
+    return {
+      shouldSkip: false,
+      resume: pending?.resume || null,
+      matchedConditions: [],
+      reason: getString(
+        pending?.resume ? "template-run-resume" : "template-run-resume-failed",
+      ),
+    };
+  }
   const priority = priorityDecision(
     template,
     pending?.resume || null,

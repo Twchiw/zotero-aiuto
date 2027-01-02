@@ -514,10 +514,17 @@ export async function executeChapterLoopStep(
       });
       state.activeResumeNote = saved.note;
       state.activeResumeHtml = skeletonHtml;
-      await recordSlotWrite(state, options, saved.created);
+      await recordSlotWrite(state, options, saved.created, {
+        slotPartial: true,
+        forceUpdate: true,
+      });
     } else {
       state.activeResumeHtml = await updateTemplateSlotNote({
-        onSaved: () => recordSlotWrite(state, options, false),
+        onSaved: () =>
+          recordSlotWrite(state, options, false, {
+            slotPartial: true,
+            forceUpdate: true,
+          }),
         parentItem,
         templateId: template.id,
         note: state.activeResumeNote,
@@ -704,7 +711,11 @@ export async function executeChapterLoopStep(
         throwIfAborted(effectiveSignal);
         try {
           state.activeResumeHtml = await updateTemplateSlotNote({
-            onSaved: () => recordSlotWrite(state, options, false),
+            onSaved: () =>
+              recordSlotWrite(state, options, false, {
+                slotPartial: true,
+                forceUpdate: true,
+              }),
             parentItem,
             templateId: template.id,
             note: state.activeResumeNote,
@@ -992,6 +1003,11 @@ export async function executeChapterLoopStep(
 
   const currentMerged = assembleMergedOutput(mergedEntries);
   contextSnapshot.mergedOutput = currentMerged;
+  await ctx.onStepOutputReady?.(
+    step,
+    combinedChapterMarkdown,
+    stepSectionHeading ? `## ${stepSectionHeading}` : undefined,
+  );
 
   const stepActionResults = await runStepActions(
     ctx,

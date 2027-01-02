@@ -54,6 +54,7 @@ export interface WriteMarkdownResult {
   targetPath: string;
   fileName: string;
   attachmentId?: number;
+  content?: string;
 }
 
 function sanitizeSegment(raw: string): string {
@@ -556,13 +557,16 @@ async function writeLocalMarkdown(params: {
   action: WriteMarkdownAction;
   context: TemplateContextSnapshot;
   markdown: string;
+  targetPathOverride?: string;
 }): Promise<WriteMarkdownResult> {
   const { action, context, markdown, item, templateId } = params;
-  const requestedPath = buildMarkdownTargetPath(
-    action.folderPath || "",
-    action.fileNameTemplate,
-    context,
-  );
+  const requestedPath =
+    params.targetPathOverride?.trim() ||
+    buildMarkdownTargetPath(
+      action.folderPath || "",
+      action.fileNameTemplate,
+      context,
+    );
   const { parentDir, fileName } = splitParentAndFileName(requestedPath);
   await IOUtils.makeDirectory(parentDir, {
     createAncestors: true,
@@ -587,8 +591,21 @@ async function writeLocalMarkdown(params: {
       created,
       targetPath: path,
       fileName: splitParentAndFileName(path).fileName,
+      content,
     };
   };
+
+  if (
+    action.writeMode === "createNew" &&
+    params.protection?.bypassConflictCheck &&
+    params.targetPathOverride?.trim()
+  ) {
+    return withLocalWrite(targetPath, async () => {
+      const existed = await IOUtils.exists(targetPath);
+      await publishMarkdown(targetPath, markdown, false);
+      return finish(targetPath, markdown, !existed);
+    });
+  }
 
   if (action.writeMode !== "createNew") {
     const result = await withLocalWrite(targetPath, async () => {
@@ -599,7 +616,10 @@ async function writeLocalMarkdown(params: {
       }
       const path = await existingMarkdownPath(targetPath);
       const existing = await IOUtils.readUTF8(path);
-      if (!(await unchanged(item, existing, path, owner))) {
+      if (
+        !params.protection?.bypassConflictCheck &&
+        !(await unchanged(item, existing, path, owner))
+      ) {
         const choice = await resolveConflict(
           existing,
           true,
@@ -648,6 +668,7 @@ async function writeAttachmentMarkdown(params: {
   markdown: string;
   allowTagFallback?: boolean;
   protection?: ArtifactWriteOptions;
+  existingAttachmentIdOverride?: number;
 }): Promise<WriteMarkdownResult> {
   const {
     item,
@@ -667,13 +688,24 @@ async function writeAttachmentMarkdown(params: {
 
   const existingAttachments = await getItemMarkdownAttachmentsAsync(item, true);
 
-  if (action.writeMode !== "createNew") {
-    let matched = findMatchingAttachment(
-      existingAttachments.filter(isStoredMarkdownAttachment),
-      templateTags,
-      baseFileName,
-      allowTagFallback,
-    );
+  const explicitTargetAttachment =
+    params.protection?.bypassConflictCheck && params.existingAttachmentIdOverride
+      ? existingAttachments.find(
+          (att) =>
+            att.id === params.existingAttachmentIdOverride &&
+            isStoredMarkdownAttachment(att),
+        ) || null
+      : null;
+
+  if (action.writeMode !== "createNew" || explicitTargetAttachment) {
+    let matched =
+      explicitTargetAttachment ||
+      findMatchingAttachment(
+        existingAttachments.filter(isStoredMarkdownAttachment),
+        templateTags,
+        baseFileName,
+        allowTagFallback,
+      );
     const sameName = existingAttachments.filter(
       (att) =>
         getAttachmentFileName(att).toLowerCase() === baseFileName.toLowerCase(),
@@ -686,7 +718,10 @@ async function writeAttachmentMarkdown(params: {
       const exists = await IOUtils.exists(existingPath);
       const existing = exists ? await IOUtils.readUTF8(existingPath) : "";
       const foreign = attachmentHasOtherTemplateTag(candidate, templateTags);
-      if (!matched || (exists && !(await unchanged(candidate, existing)))) {
+      if (
+        !params.protection?.bypassConflictCheck &&
+        (!matched || (exists && !(await unchanged(candidate, existing))))
+      ) {
         const choice = await resolveConflict(
           existing,
           isStoredMarkdownAttachment(candidate) &&
@@ -727,6 +762,7 @@ async function writeAttachmentMarkdown(params: {
           targetPath: existingPath,
           fileName: getAttachmentFileName(matched) || baseFileName,
           attachmentId: matched.id,
+          content: finalContent,
         };
       }
     }
@@ -774,6 +810,7 @@ async function writeAttachmentMarkdown(params: {
       targetPath: importedPath,
       fileName: finalFileName,
       attachmentId: imported?.id,
+      content: markdown,
     };
   } finally {
     try {
@@ -798,6 +835,8 @@ export async function writeTemplateMarkdown(params: {
   markdown: string;
   allowTagFallback?: boolean;
   protection?: ArtifactWriteOptions;
+  targetPathOverride?: string;
+  existingAttachmentIdOverride?: number;
 }): Promise<WriteMarkdownResult> {
   if (params.action.destination === "attachment") {
     return writeAttachmentMarkdown(params);

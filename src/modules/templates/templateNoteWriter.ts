@@ -585,6 +585,9 @@ async function protectedNoteTarget(
     (id) => !artifactTagBelongsTo(getTemplateNoteTag(id), tags),
   );
   if (owned && (foreign || !ids.length)) conflict();
+  if (protection.bypassConflictCheck) {
+    return target.note;
+  }
   if (owned && (await unchanged(target.note, target.html))) return target.note;
   const choice = await resolveConflict(
     target.html,
@@ -760,6 +763,13 @@ export async function writeTemplateNote(params: {
 
   return AiNoteService.withNoteWriteLock(parentItem, lockScope, async () => {
     let matchedNote: Zotero.Item | null = null;
+    const rewriteSpecificCreatedNote = Boolean(
+      params.action.writeMode === "createNew" &&
+        params.protection?.bypassConflictCheck &&
+        params.existingNoteOverride &&
+        !params.existingNoteOverride.deleted &&
+        params.existingNoteOverride.parentID === parentItem.id,
+    );
     if (params.action.writeMode !== "createNew") {
       if (params.existingNoteOverride) {
         matchedNote = params.existingNoteOverride;
@@ -773,6 +783,8 @@ export async function writeTemplateNote(params: {
         });
         matchedNote = match?.note || null;
       }
+    } else if (rewriteSpecificCreatedNote) {
+      matchedNote = params.existingNoteOverride || null;
     }
 
     if (params.action.writeMode !== "createNew") {
@@ -817,7 +829,10 @@ export async function writeTemplateNote(params: {
       metadata,
     });
 
-    if (matchedNote && params.action.writeMode === "overwrite") {
+    if (
+      matchedNote &&
+      (params.action.writeMode === "overwrite" || rewriteSpecificCreatedNote)
+    ) {
       matchedNote.setNote(fullHtml);
       ensureNoteTags(matchedNote, allTags, params.templateId);
       await matchedNote.saveTx();
