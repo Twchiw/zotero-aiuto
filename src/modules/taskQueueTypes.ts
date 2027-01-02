@@ -56,6 +56,90 @@ export interface TaskOptions {
   source?: TaskCreationSource;
 }
 
+export type TaskRetryMode = "resumeFailed" | "restart";
+
+export interface RetryTaskOptions {
+  mode?: TaskRetryMode;
+}
+
+export interface CommittedFieldEntry {
+  jsonKey?: string;
+  targetType: "standardField" | "extraKey";
+  fieldName: string;
+  resolvedFieldName: string;
+  writeMode?: "overwrite" | "append" | "fillEmpty";
+  valueFingerprint: string;
+  writtenPreview?: string;
+}
+
+export type CommittedActionTarget =
+  | {
+      kind: "note";
+      noteId?: number;
+      title?: string;
+    }
+  | {
+      kind: "markdown";
+      destination: "localFolder" | "attachment";
+      targetPath?: string;
+      fileName?: string;
+      attachmentId?: number;
+    }
+  | {
+      kind: "field";
+      mode: "text" | "json";
+      fields: CommittedFieldEntry[];
+    }
+  | {
+      kind: "tags";
+      tags: string[];
+      finalTags?: string[];
+    }
+  | {
+      kind: "collections";
+      collectionIds: number[];
+      afterIds?: number[];
+    };
+
+export interface CommittedActionRecord {
+  runId: string;
+  actionKey: string;
+  scopeId: string;
+  actionType:
+    | "writeNote"
+    | "writeMarkdown"
+    | "writeField"
+    | "addTags"
+    | "assignCollections";
+  writeMode?: string;
+  status: "completed" | "skipped" | "unsupported";
+  committedAt: string;
+  target?: CommittedActionTarget;
+  targetFingerprint?: string;
+  writtenPreview?: string;
+  slotPartial?: boolean;
+}
+
+export interface TaskRunRecoveryState {
+  runId: string;
+  templateId: string;
+  inputVersion?: string;
+  completedStepIds: string[];
+  committedActions: CommittedActionRecord[];
+  failedActionKey?: string;
+  failedReason?: string;
+}
+
+export function hasTaskPartialRecovery(
+  task: Pick<TaskItem, "recovery"> | undefined | null,
+): boolean {
+  return Boolean(
+    task?.recovery &&
+      ((task.recovery.committedActions?.length ?? 0) > 0 ||
+        (task.recovery.completedStepIds?.length ?? 0) > 0),
+  );
+}
+
 /**
  * 任务项接口
  */
@@ -137,6 +221,10 @@ export interface TaskItem {
   outputs?: import("./taskOutputs").TaskOutput[];
   outputSummary?: string;
   committedActions?: string[];
+  /** 部分失败/中断后的结构化恢复状态 */
+  recovery?: TaskRunRecoveryState;
+  /** 下次重试时的恢复策略 */
+  retryMode?: TaskRetryMode;
   /** 累计 token 用量与缓存命中率摘要 */
   usageSummary?: TemplateUsageSummary;
   /** 工作流阶段/当前状态标签 */
