@@ -73,6 +73,9 @@ export class TaskQueueStorage {
         task.errorDetails = [task.error, ...(task.committedActions || [])].join(
           "\n",
         );
+        if (task.recovery && !task.recovery.failedReason) {
+          task.recovery.failedReason = task.error;
+        }
       }
       restored.set(task.id, task);
     }

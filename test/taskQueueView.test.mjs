@@ -123,7 +123,9 @@ test("卡片操作使用最新任务，并随状态更新操作按钮", () => {
     copyTextToClipboard: (s) => calls.push(["copy", s]),
     buildTaskErrorCopyText: (t) => t.id,
     prioritizeTask: (id) => calls.push(["priority", id]),
-    retryTask: (id) => calls.push(["retry", id]),
+    retryTask: (id, options) =>
+      calls.push(options ? ["retry", id, options] : ["retry", id]),
+    confirmRestartTask: (t) => calls.push(["restart", t.id]),
     handleAbortClick: (refs) => calls.push(["abort", refs.task.id]),
     confirmDeleteTask: (t) => calls.push(["delete", t.id]),
     getTaskStageLabel: () => "stage",
@@ -161,6 +163,7 @@ test("卡片操作使用最新任务，并随状态更新操作按钮", () => {
     ["locate", 7, "2"],
     ["priority", "2"],
     ["retry", "2"],
+    ["restart", "2"],
     ["abort", "2"],
     ["delete", "2"],
     ["locate", 7, "2"],
@@ -176,6 +179,7 @@ test("卡片操作使用最新任务，并随状态更新操作按钮", () => {
     }),
   );
   assert.equal(refs.retryBtn.hidden, true);
+  assert.equal(refs.restartBtn.hidden, true);
   assert.equal(refs.outputs.hidden, false);
   const [, note, field] = refs.outputs.children;
   assert.match(field.textContent, /缺少值/);
@@ -418,4 +422,236 @@ test("筛选已终止任务后只清空选中的终止记录", async () => {
   view.confirm(true);
   await setImmediate();
   assert.deepEqual(calls, ["1"]);
+});
+
+test("含部分恢复记录的失败与终止卡片区分仅补失败输出、继续未完成项与从头重跑", () => {
+  const { TaskCardRenderer } = load("TaskCardRenderer", {
+    "../taskQueue": { TaskStatus },
+    "../../utils/locale": { getString: (key) => key },
+    "./ui/components": {
+      createButton: (options) => {
+        const node = new Node();
+        node.options = options;
+        node.textContent = options.label;
+        return node;
+      },
+    },
+  });
+  const calls = [];
+  const renderer = new TaskCardRenderer({
+    getDoc: () => ({}),
+    createElement: () => new Node(),
+    sanitizeTaskElementId: (id) => id,
+    locateTaskItem: () => {},
+    getStatusPillClass: (s) => s,
+    copyTextToClipboard: () => {},
+    buildTaskErrorCopyText: (t) => t.id,
+    prioritizeTask: () => {},
+    retryTask: (id, opts) => calls.push(["retry", id, opts?.mode]),
+    confirmRestartTask: (t) => calls.push(["confirmRestart", t.id]),
+    handleAbortClick: () => {},
+    confirmDeleteTask: () => {},
+    getTaskStageLabel: () => "stage",
+    buildTaskStageTooltip: () => "tooltip",
+    getTaskTypeBadgeText: () => "template",
+    abortingTaskIds: new Set(),
+  });
+  const partialRecovery = {
+    runId: "run-1",
+    templateId: "tpl-a",
+    completedStepIds: ["s1"],
+    committedActions: [
+      {
+        runId: "run-1",
+        actionKey: "k1",
+        scopeId: "",
+        actionType: "writeNote",
+        writeMode: "append",
+        status: "completed",
+        committedAt: "2027-01-02T00:00:00.000Z",
+        target: { kind: "note", noteId: 101, title: "Summary" },
+      },
+    ],
+  };
+
+  // 普通失败任务：显示「重试」，隐藏「从头重跑」
+  const plainFailed = task("f0", "failed");
+  const refs = renderer.createTaskCard(plainFailed);
+  assert.equal(refs.retryBtn.hidden, false);
+  assert.equal(refs.retryBtn.textContent, "task-queue-action-retry-label");
+  assert.equal(refs.restartBtn.hidden, true);
+
+  // 含部分恢复记录的失败任务：显示「仅补失败输出」与「从头重跑」
+  const partialFailed = task("f1", "failed", { recovery: partialRecovery });
+  renderer.updateTaskCard(refs, partialFailed);
+  assert.equal(refs.retryBtn.hidden, false);
+  assert.equal(
+    refs.retryBtn.textContent,
+    "task-queue-action-resume-failed-label",
+  );
+  assert.equal(refs.restartBtn.hidden, false);
+
+  const event = { stopPropagation() {} };
+  refs.retryBtn.options.onClick(event);
+  refs.restartBtn.options.onClick(event);
+  assert.deepEqual(calls, [
+    ["retry", "f1", "resumeFailed"],
+    ["confirmRestart", "f1"],
+  ]);
+
+  // 含部分恢复记录的终止任务：显示「继续未完成项」与「从头重跑」
+  calls.length = 0;
+  const partialAborted = task("a1", "aborted", { recovery: partialRecovery });
+  renderer.updateTaskCard(refs, partialAborted);
+  assert.equal(refs.retryBtn.hidden, false);
+  assert.equal(
+    refs.retryBtn.textContent,
+    "task-queue-action-resume-aborted-label",
+  );
+  assert.equal(refs.restartBtn.hidden, false);
+  refs.retryBtn.options.onClick(event);
+  assert.deepEqual(calls, [["retry", "a1", "resumeFailed"]]);
+
+  // 无部分恢复记录的终止任务：隐藏两个按钮（保持 #21 约束）
+  renderer.updateTaskCard(refs, task("a0", "aborted"));
+  assert.equal(refs.retryBtn.hidden, true);
+  assert.equal(refs.restartBtn.hidden, true);
+});
+
+test("从头重跑前弹出影响确认清单，确认后以 restart 模式重试，顶栏重试失败不选中终止任务", async () => {
+  const retryCalls = [];
+  let confirmSheetOptions = null;
+  let resolveConfirm = null;
+  const { TaskQueueView } = load("TaskQueueView", {
+    "./BaseView": {
+      BaseView: class {
+        createElement() {
+          return new Node();
+        }
+        getDoc() {
+          return {};
+        }
+      },
+    },
+    "../taskQueue": { TaskStatus },
+    "../templates/templateRecovery": {
+      buildRestartImpactLines: (recovery) => [
+        `steps:${recovery.completedStepIds.length}`,
+        ...recovery.committedActions.map(
+          (r) => `impact:${r.actionType}:${r.writeMode}`,
+        ),
+      ],
+    },
+    "./TaskQueueFilters": { filterAndSortTasks, countTaskStatuses },
+    "../../utils/locale": {
+      getString: (key, options) =>
+        key +
+        (options?.args?.title
+          ? `:${options.args.title}`
+          : options?.args?.count !== undefined
+            ? `:${options.args.count}`
+            : ""),
+    },
+    "./ui/components": {
+      createButton: (options) => {
+        const button = new Node();
+        button.disabled = options.disabled;
+        button.click = options.onClick;
+        button.lastElementChild = button.appendChild(new Node());
+        button.lastElementChild.textContent = options.label;
+        return button;
+      },
+      createPopoverMenu: () => {},
+      openConfirmSheet: (options) => {
+        confirmSheetOptions = options;
+        return new Promise((resolve) => {
+          resolveConfirm = resolve;
+        });
+      },
+    },
+  });
+
+  const partialRecovery = {
+    runId: "run-9",
+    templateId: "tpl-a",
+    completedStepIds: ["s1"],
+    committedActions: [
+      {
+        runId: "run-9",
+        actionKey: "k-note",
+        scopeId: "",
+        actionType: "writeNote",
+        writeMode: "append",
+        status: "completed",
+        committedAt: "2027-01-02T00:00:00.000Z",
+      },
+      {
+        runId: "run-9",
+        actionKey: "k-md",
+        scopeId: "",
+        actionType: "writeMarkdown",
+        writeMode: "createNew",
+        status: "completed",
+        committedAt: "2027-01-02T00:00:00.000Z",
+      },
+    ],
+  };
+  const failedPartial = task("f1", "failed", {
+    title: "Paper A",
+    recovery: partialRecovery,
+  });
+  const abortedPartial = task("a1", "aborted", {
+    title: "Paper B",
+    recovery: partialRecovery,
+  });
+  const tasks = [failedPartial, abortedPartial];
+
+  const view = new TaskQueueView();
+  view.manager = {
+    refreshFromStorage() {},
+    getAllTasks: () => tasks,
+    getTask: (id) => tasks.find((t) => t.id === id),
+    canRetryTask: (id) => tasks.find((t) => t.id === id)?.status === "failed",
+    async retryTask(id, opts) {
+      retryCalls.push([id, opts?.mode]);
+    },
+  };
+  view.tasks = tasks;
+  const header = view.createHeaderTop({});
+  const retryFailedBtn = header.children[1].children[1];
+  view.taskListContainer = new Node();
+  view.createTaskCard = (t) => ({ root: new Node(), task: t });
+  view.updateTaskCard = () => {};
+  view.renderEmptyState = () => {};
+  view.taskListContainer.insertBefore = (node) =>
+    view.taskListContainer.appendChild(node);
+  view.taskListContainer.removeChild = () => {};
+  view.renderTaskList();
+
+  // 顶栏批量重试失败只计数 FAILED，不选中含恢复状态的 ABORTED
+  assert.equal(
+    retryFailedBtn.lastElementChild.textContent,
+    "task-queue-retry-failed-short:1",
+  );
+  retryFailedBtn.click();
+  await setImmediate();
+  assert.deepEqual(retryCalls, [["f1", undefined]]);
+
+  // 取消从头重跑确认弹窗不会触发 restart
+  retryCalls.length = 0;
+  const cancelPromise = view.confirmRestartTask(failedPartial);
+  assert.equal(confirmSheetOptions.title, "task-queue-restart-confirm-title");
+  assert.equal(confirmSheetOptions.danger, true);
+  assert.match(confirmSheetOptions.message, /steps:1/);
+  assert.match(confirmSheetOptions.message, /impact:writeNote:append/);
+  assert.match(confirmSheetOptions.message, /impact:writeMarkdown:createNew/);
+  resolveConfirm(false);
+  await cancelPromise;
+  assert.deepEqual(retryCalls, []);
+
+  // 确认从头重跑后以 { mode: "restart" } 触发重试
+  const okPromise = view.confirmRestartTask(abortedPartial);
+  resolveConfirm(true);
+  await okPromise;
+  assert.deepEqual(retryCalls, [["a1", "restart"]]);
 });

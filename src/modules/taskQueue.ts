@@ -1,6 +1,7 @@
 import { describeOutputs, summarizeOutputs } from "./taskOutputs";
 import {
   TaskStatus,
+  hasTaskPartialRecovery,
   type TaskSource,
   type TemplatePipelineEntry,
   type AddTemplateTaskOptions,
@@ -13,6 +14,8 @@ import {
   type QueueStats,
   type TaskProgressCallback,
   type TaskCompleteCallback,
+  type RetryTaskOptions,
+  type TaskRetryMode,
 } from "./taskQueueTypes";
 export * from "./taskQueueTypes";
 import { selectTaskBatch } from "./taskQueueScheduler";
@@ -78,6 +81,11 @@ import {
   isTemplateCompatibleWithExistingGroup,
   resolveSharedLibraryFilterPolicy,
 } from "./templates/templateEngine";
+import {
+  generateRunId,
+  RunCheckpointStore,
+  syncCommittedActionTypes,
+} from "./templates/templateRecovery";
 import { mergeTemplateInputsUnion } from "./templates/templateRenderer";
 import { evaluateTemplateExecution } from "./templates/templateRunPolicy";
 import { buildItemContext } from "./templates/templateContext";
@@ -297,6 +305,11 @@ export class TaskQueueManager {
     options?: TaskItem["options"],
     workflowStage?: string,
   ): void {
+    if (task.recovery?.runId) {
+      void RunCheckpointStore.remove(task.recovery.runId);
+    }
+    task.recovery = undefined;
+    task.retryMode = undefined;
     task.committedActions = undefined;
     task.outputs = undefined;
     task.outputSummary = undefined;
@@ -1022,6 +1035,7 @@ export class TaskQueueManager {
     matches: (task: TaskItem) => boolean,
   ): Promise<number> {
     const removedIds: string[] = [];
+    const removedRunIds: string[] = [];
     const affectedRuns = new Set<string>();
     const closedRuns = new Set<string>();
 
@@ -1031,6 +1045,9 @@ export class TaskQueueManager {
       if (task.status === TaskStatus.PROCESSING) {
         const controller = this.taskAbortControllers.get(taskId);
         controller?.abort(getString("provider-error-aborted"));
+      }
+      if (task.recovery?.runId) {
+        removedRunIds.push(task.recovery.runId);
       }
 
       if (task.pipelineRunId && task.templateId) {
@@ -1063,6 +1080,9 @@ export class TaskQueueManager {
           )
         : undefined;
       await this.saveToStorage();
+      for (const runId of removedRunIds) {
+        await RunCheckpointStore.remove(runId);
+      }
       if (changes) this.notifyDependencyChanges(changes);
       for (const id of removedIds) this.notifyRemoved(id);
       logTaskQueue(`清空指定队列任务: ${removedIds.length} 个`);
@@ -1129,6 +1149,7 @@ export class TaskQueueManager {
     this.lastCompletedStandaloneMeta = null;
 
     await this.saveToStorage();
+    await RunCheckpointStore.clearAll();
     for (const id of removedIds) this.notifyRemoved(id);
     logTaskQueue("清空所有任务");
   }
@@ -1166,14 +1187,56 @@ export class TaskQueueManager {
     );
   }
 
-  /** 重试失败任务 */
-  public async retryTask(taskId: string): Promise<void> {
-    if (!this.canRetryTask(taskId)) return;
-    const task = this.tasks.get(taskId)!;
+  public hasPartialRecovery(task: TaskItem | undefined): boolean {
+    return hasTaskPartialRecovery(task);
+  }
 
-    task.committedActions = undefined;
-    task.outputs = undefined;
-    task.outputSummary = undefined;
+  public canResumeTask(taskId: string): boolean {
+    const task = this.tasks.get(taskId);
+    if (!task || this.processingTasks.has(taskId)) return false;
+    return (
+      (task.status === TaskStatus.FAILED ||
+        task.status === TaskStatus.ABORTED) &&
+      hasTaskPartialRecovery(task)
+    );
+  }
+
+  /** 重试失败任务，或按显式恢复策略恢复/重跑含部分提交的失败与终止任务 */
+  public async retryTask(
+    taskId: string,
+    options?: RetryTaskOptions,
+  ): Promise<void> {
+    const task = this.tasks.get(taskId);
+    if (!task || this.processingTasks.has(taskId)) return;
+
+    const isFailed = task.status === TaskStatus.FAILED;
+    const isResumableAborted =
+      task.status === TaskStatus.ABORTED &&
+      Boolean(options?.mode) &&
+      hasTaskPartialRecovery(task);
+    if (!isFailed && !isResumableAborted) return;
+
+    const effectiveMode: TaskRetryMode =
+      options?.mode ??
+      (hasTaskPartialRecovery(task) ? "resumeFailed" : "restart");
+
+    if (effectiveMode === "resumeFailed" && hasTaskPartialRecovery(task)) {
+      task.retryMode = "resumeFailed";
+      if (task.recovery) {
+        task.recovery.failedActionKey = undefined;
+        task.recovery.failedReason = undefined;
+      }
+    } else {
+      if (task.recovery?.runId) {
+        await RunCheckpointStore.remove(task.recovery.runId);
+      }
+      task.recovery = undefined;
+      task.retryMode = "restart";
+      task.committedActions = undefined;
+      task.outputs = undefined;
+      task.outputSummary = undefined;
+    }
+
     // 重置任务状态
     task.status = TaskStatus.PRIORITY; // 优先重试
     task.progress = 0;
@@ -1639,6 +1702,25 @@ export class TaskQueueManager {
       task.retryCount++;
       task.retryPending = undefined;
     }
+    const priorRetryMode = task.retryMode;
+    const isResumeFailed =
+      priorRetryMode === "resumeFailed" && hasTaskPartialRecovery(task);
+    const priorRecovery = task.recovery;
+    const priorOutputs = isResumeFailed ? [...(task.outputs ?? [])] : [];
+    const priorCommittedActions = isResumeFailed
+      ? task.committedActions
+        ? [...task.committedActions]
+        : undefined
+      : undefined;
+    const previousOutputSummary = isResumeFailed
+      ? task.outputSummary
+      : undefined;
+    const staleRunIdToClean =
+      !isResumeFailed && priorRecovery?.runId ? priorRecovery.runId : undefined;
+    const runId = isResumeFailed
+      ? priorRecovery!.runId
+      : generateRunId(task.templateId || "template", task.itemId);
+
     task.status = TaskStatus.PROCESSING;
     task.startedAt = new Date();
     task.progress = 0;
@@ -1651,8 +1733,22 @@ export class TaskQueueManager {
     task.stageLabel = undefined;
     task.stageDetail = undefined;
     task.stageUpdatedAt = undefined;
-    task.outputs = undefined;
-    task.outputSummary = undefined;
+    task.retryMode = undefined;
+    if (isResumeFailed) {
+      task.outputs = [...priorOutputs];
+      task.committedActions = priorCommittedActions;
+      task.outputSummary = previousOutputSummary;
+    } else {
+      task.recovery = {
+        runId,
+        templateId: task.templateId || "",
+        completedStepIds: [],
+        committedActions: [],
+      };
+      task.outputs = undefined;
+      task.outputSummary = undefined;
+      task.committedActions = undefined;
+    }
     this.abortingTasks.delete(taskId);
     const abortController = createTaskAbortController();
     this.taskAbortControllers.set(taskId, abortController);
@@ -1664,9 +1760,17 @@ export class TaskQueueManager {
         task.retryCount--;
         task.retryPending = true;
       }
+      task.retryMode = priorRetryMode;
+      task.recovery = priorRecovery;
+      task.outputs = priorOutputs.length ? priorOutputs : undefined;
+      task.committedActions = priorCommittedActions;
+      task.outputSummary = previousOutputSummary;
       this.processingTasks.delete(taskId);
       this.taskAbortControllers.delete(taskId);
       throw error;
+    }
+    if (staleRunIdToClean) {
+      await RunCheckpointStore.remove(staleRunIdToClean);
     }
     const isTemplateTask = task.taskType === "template";
     const startedMessage = getString("task-started-template", {
@@ -1736,6 +1840,7 @@ export class TaskQueueManager {
                 item,
                 buildItemContext(template, item),
                 task.forceOverwrite ?? task.options?.forceOverwrite,
+                isResumeFailed ? "resumeFailed" : undefined,
               )
             ).shouldSkip;
             if (!hasAnalyzable && !skipWithoutUsableAttachment) {
@@ -1757,11 +1862,40 @@ export class TaskQueueManager {
         let extractionFallbackDetail = "";
         const executionOptions: TemplateExecutionOptions = {
           automatic: task.options?.source === "auto",
+          runId,
+          ...(isResumeFailed
+            ? { recoveryMode: "resumeFailed" as const, recovery: task.recovery }
+            : {}),
+          onRecoveryStateChange: async (nextRecovery) => {
+            task.recovery = nextRecovery;
+            const synced = syncCommittedActionTypes(nextRecovery);
+            if (synced) task.committedActions = synced;
+            await this.saveToStorage();
+          },
           onActionResult: (action) => {
+            if (action.resumedFromRecovery) return;
             (task.outputs ??= []).push(...describeOutputs(action, task.itemId));
           },
-          onActionCommitted: async (action) => {
-            (task.committedActions ??= []).push(action.type);
+          onActionCommitted: async (action, record) => {
+            if (record) {
+              task.recovery ??= {
+                runId: record.runId,
+                templateId: task.templateId || "",
+                completedStepIds: [],
+                committedActions: [],
+              };
+              const idx = task.recovery.committedActions.findIndex(
+                (entry) => entry.actionKey === record.actionKey,
+              );
+              if (idx >= 0) {
+                task.recovery.committedActions[idx] = record;
+              } else {
+                task.recovery.committedActions.push(record);
+              }
+              task.committedActions = syncCommittedActionTypes(task.recovery);
+            } else {
+              (task.committedActions ??= []).push(action.type);
+            }
             task.outputSummary = summarizeOutputs(task.outputs ?? []);
             await this.saveToStorage();
           },
@@ -1828,6 +1962,11 @@ export class TaskQueueManager {
               args: { name: template.name },
             });
           task.outputSummary = task.skipReason;
+          if (task.recovery?.runId) {
+            await RunCheckpointStore.remove(task.recovery.runId);
+          }
+          task.recovery = undefined;
+          task.retryMode = undefined;
           this.updateTaskProgress(task, 100, task.skipReason, {
             stage: "skipped",
             label: getString("task-queue-status-skipped"),
@@ -1855,12 +1994,24 @@ export class TaskQueueManager {
           ...result.stepResults.flatMap((step) => step.actionResults || []),
           ...result.actionResults,
         ];
-        task.outputs = actions.flatMap((action) =>
-          describeOutputs(action, task.itemId),
-        );
+        if (isResumeFailed && priorOutputs.length > 0) {
+          const newOutputs = actions
+            .filter((action) => !action.resumedFromRecovery)
+            .flatMap((action) => describeOutputs(action, task.itemId));
+          task.outputs = [...priorOutputs, ...newOutputs];
+        } else {
+          task.outputs = actions.flatMap((action) =>
+            describeOutputs(action, task.itemId),
+          );
+        }
         task.committedActions = actions
           .filter((action) => action.status === "completed")
           .map((action) => action.type);
+        if (task.recovery?.runId) {
+          await RunCheckpointStore.remove(task.recovery.runId);
+        }
+        task.recovery = undefined;
+        task.retryMode = undefined;
         task.usageSummary = result.usageSummary;
         const cacheSummary = this.formatUsageCacheSummary(result.usageSummary);
         const warningDetails = (result.warnings || []).filter(Boolean);
@@ -1962,6 +2113,27 @@ export class TaskQueueManager {
           suppressTaskRetry,
       );
       if (isTaskAborted) task.status = TaskStatus.ABORTED;
+      if (task.recovery) {
+        if (hasTaskPartialRecovery(task)) {
+          const failedKey = (error as { failedActionKey?: unknown })
+            ?.failedActionKey;
+          if (typeof failedKey === "string" && failedKey) {
+            task.recovery.failedActionKey = failedKey;
+          }
+          task.recovery.failedReason = task.error;
+          const synced = syncCommittedActionTypes(task.recovery);
+          if (synced) task.committedActions = synced;
+          if (retryDecision === "retry") {
+            task.retryMode = "resumeFailed";
+          }
+        } else {
+          const emptyRunId = task.recovery.runId;
+          task.recovery = undefined;
+          if (emptyRunId) {
+            await RunCheckpointStore.remove(emptyRunId);
+          }
+        }
+      }
       if (retryDecision !== "retry") {
         task.outputSummary = summarizeOutputs(
           task.outputs ?? [],
@@ -2299,6 +2471,17 @@ export class TaskQueueManager {
 
   public async initializeStorage(): Promise<void> {
     await this.storage.initialize(this.tasks);
+    const activeRunIds = new Set<string>();
+    for (const task of this.tasks.values()) {
+      if (
+        task.recovery?.runId &&
+        task.status !== TaskStatus.COMPLETED &&
+        task.status !== TaskStatus.SKIPPED
+      ) {
+        activeRunIds.add(task.recovery.runId);
+      }
+    }
+    await RunCheckpointStore.pruneOrphans(activeRunIds);
   }
 
   private async saveToStorage(): Promise<void> {

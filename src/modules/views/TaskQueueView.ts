@@ -18,7 +18,13 @@ import { BaseView } from "./BaseView";
 import { filterAndSortTasks, countTaskStatuses } from "./TaskQueueFilters";
 import { TaskCardRenderer, type TaskCardRefs } from "./TaskCardRenderer";
 import { LLMEndpointManager } from "../llmEndpointManager";
-import { TaskQueueManager, TaskItem, TaskStatus } from "../taskQueue";
+import {
+  TaskQueueManager,
+  TaskItem,
+  TaskStatus,
+  type RetryTaskOptions,
+} from "../taskQueue";
+import { buildRestartImpactLines } from "../templates/templateRecovery";
 import { TemplateStore } from "../templates/templateStore";
 import { MainWindow } from "./MainWindow";
 import {
@@ -822,7 +828,8 @@ export class TaskQueueView extends BaseView {
       copyTextToClipboard: (text) => this.copyTextToClipboard(text),
       buildTaskErrorCopyText: (task) => this.buildTaskErrorCopyText(task),
       prioritizeTask: (id) => this.prioritizeTask(id),
-      retryTask: (id) => this.retryTask(id),
+      retryTask: (id, options) => this.retryTask(id, options),
+      confirmRestartTask: (task) => this.confirmRestartTask(task),
       handleAbortClick: (refs) => this.handleAbortClick(refs),
       confirmDeleteTask: (task) => this.confirmDeleteTask(task),
       getTaskStageLabel: (task) => this.getTaskStageLabel(task),
@@ -870,6 +877,25 @@ export class TaskQueueView extends BaseView {
     });
     if (!confirmed) return;
     this.deleteTask(task.id);
+  }
+
+  public async confirmRestartTask(task: TaskItem): Promise<void> {
+    const impactLines = buildRestartImpactLines(task.recovery);
+    const intro = getString("task-queue-restart-confirm-message", {
+      args: { title: task.title },
+    });
+    const message = impactLines.length
+      ? [intro, "", ...impactLines].join("\n")
+      : intro;
+    const confirmed = await openConfirmSheet({
+      title: getString("task-queue-restart-confirm-title"),
+      message,
+      confirmLabel: getString("task-queue-restart-confirm-label"),
+      danger: true,
+      doc: this.getDoc(),
+    });
+    if (!confirmed) return;
+    await this.retryTask(task.id, { mode: "restart" });
   }
 
   private retryableIds(ids: string[]): string[] {
@@ -1163,10 +1189,13 @@ export class TaskQueueView extends BaseView {
    *
    * @param taskId 任务 ID
    */
-  public async retryTask(taskId: string): Promise<void> {
+  public async retryTask(
+    taskId: string,
+    options?: RetryTaskOptions,
+  ): Promise<void> {
     try {
       if (this.manager) {
-        await this.manager.retryTask(taskId);
+        await this.manager.retryTask(taskId, options);
       }
     } finally {
       this.syncFromManager();

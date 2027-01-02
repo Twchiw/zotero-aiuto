@@ -1,6 +1,18 @@
-import { TaskStatus, type TaskItem } from "../taskQueue";
+import {
+  TaskStatus,
+  type RetryTaskOptions,
+  type TaskItem,
+} from "../taskQueue";
 import { createButton } from "./ui/components";
 import { getString } from "../../utils/locale";
+
+function hasPartialRecovery(task: TaskItem): boolean {
+  return Boolean(
+    task.recovery &&
+      ((task.recovery.committedActions?.length ?? 0) > 0 ||
+        (task.recovery.completedStepIds?.length ?? 0) > 0),
+  );
+}
 
 export interface TaskCardRefs {
   root: HTMLElement;
@@ -27,6 +39,7 @@ export interface TaskCardRefs {
   cacheBadge: HTMLElement;
   prioritizeBtn: HTMLButtonElement;
   retryBtn: HTMLButtonElement;
+  restartBtn: HTMLButtonElement;
   abortBtn: HTMLButtonElement;
   deleteBtn: HTMLButtonElement;
   lastErrorText: string;
@@ -62,7 +75,8 @@ interface CardHost {
   copyTextToClipboard(text: string): Promise<void>;
   buildTaskErrorCopyText(task: TaskItem): string;
   prioritizeTask(id: string): Promise<void>;
-  retryTask(id: string): Promise<void>;
+  retryTask(id: string, options?: RetryTaskOptions): Promise<void>;
+  confirmRestartTask?(task: TaskItem): Promise<void>;
   handleAbortClick(refs: TaskCardRefs): Promise<void>;
   confirmDeleteTask(task: TaskItem): Promise<void>;
   getTaskStageLabel(task: TaskItem): string;
@@ -263,9 +277,32 @@ export class TaskCardRenderer {
       doc,
       onClick: (event) => {
         event.stopPropagation();
-        void this.host.retryTask(refs.task.id);
+        const current = refs.task;
+        if (hasPartialRecovery(current)) {
+          void this.host.retryTask(current.id, { mode: "resumeFailed" });
+        } else {
+          void this.host.retryTask(current.id);
+        }
       },
     });
+
+    const restartBtn = createButton({
+      label: getString("task-queue-action-restart-label"),
+      icon: "rotate-ccw",
+      variant: "subtle",
+      size: "sm",
+      doc,
+      onClick: (event) => {
+        event.stopPropagation();
+        const current = refs.task;
+        if (this.host.confirmRestartTask) {
+          void this.host.confirmRestartTask(current);
+        } else {
+          void this.host.retryTask(current.id, { mode: "restart" });
+        }
+      },
+    });
+    restartBtn.hidden = true;
 
     const abortBtn = createButton({
       label: getString("task-queue-action-abort-label"),
@@ -295,6 +332,7 @@ export class TaskCardRenderer {
     actions.appendChild(locateBtn);
     actions.appendChild(prioritizeBtn);
     actions.appendChild(retryBtn);
+    actions.appendChild(restartBtn);
     actions.appendChild(abortBtn);
     actions.appendChild(deleteBtn);
 
@@ -332,6 +370,7 @@ export class TaskCardRenderer {
       cacheBadge,
       prioritizeBtn,
       retryBtn,
+      restartBtn,
       abortBtn,
       deleteBtn,
       lastErrorText: "\u0000",
@@ -656,7 +695,27 @@ export class TaskCardRenderer {
           : "task-queue-action-delete-label",
       ),
     );
-    refs.retryBtn.hidden = task.status !== TaskStatus.FAILED;
+    const partial = hasPartialRecovery(task);
+    const canResumeOrRetry =
+      task.status === TaskStatus.FAILED ||
+      (task.status === TaskStatus.ABORTED && partial);
+    refs.retryBtn.hidden = !canResumeOrRetry;
+    if (canResumeOrRetry) {
+      this.setButtonLabel(
+        refs.retryBtn,
+        getString(
+          partial
+            ? task.status === TaskStatus.ABORTED
+              ? "task-queue-action-resume-aborted-label"
+              : "task-queue-action-resume-failed-label"
+            : "task-queue-action-retry-label",
+        ),
+      );
+    }
+    refs.restartBtn.hidden = !(
+      partial &&
+      (task.status === TaskStatus.FAILED || task.status === TaskStatus.ABORTED)
+    );
 
     refs.prioritizeBtn.hidden = task.status !== TaskStatus.PENDING;
   }
