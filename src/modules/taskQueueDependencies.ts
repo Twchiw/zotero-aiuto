@@ -124,6 +124,16 @@ export function isTaskEligibleInIndex(
       } else if (group.byTemplate) {
         const first = group.byTemplate.get(depId);
         if (first && first.id !== task.id) sibling = first;
+      } else {
+        const first = group.tasks[0];
+        if (
+          first &&
+          first.id !== task.id &&
+          first.templateId &&
+          first.templateId === depId
+        ) {
+          sibling = first;
+        }
       }
     }
     if (sibling) {

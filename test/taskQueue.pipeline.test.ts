@@ -2129,6 +2129,93 @@ describe("TaskQueue multi-template pipeline (Phase 4A)", function () {
       expect(
         getPipelineGroupTasks(unindexed, index).map((t) => t.id),
       ).to.deep.equal(["single-cleared"]);
+
+      // Unindexed tasks depending on the sole task of a single-task group
+      const soloCases = [
+        {
+          name: "COMPLETED sole predecessor not in cleared",
+          sole: makeTask({
+            id: "solo-done",
+            itemId: 60,
+            pipelineRunId: "run-solo-done",
+            pipelineOrder: 0,
+            templateId: "tpl-solo",
+            status: TaskStatus.COMPLETED,
+          }),
+          dependent: makeTask({
+            id: "unindexed-after-done",
+            itemId: 60,
+            pipelineRunId: "run-solo-done",
+            pipelineOrder: 1,
+            templateId: "tpl-next",
+            dependsOnTemplateIds: ["tpl-solo"],
+          }),
+          clearedMap: new Map() as ClearedDependencies,
+          expected: true,
+        },
+        {
+          name: "FAILED sole predecessor shadowed by cleared entry",
+          sole: makeTask({
+            id: "solo-fail",
+            itemId: 61,
+            pipelineRunId: "run-solo-fail",
+            pipelineOrder: 0,
+            templateId: "tpl-solo",
+            status: TaskStatus.FAILED,
+          }),
+          dependent: makeTask({
+            id: "unindexed-after-fail",
+            itemId: 61,
+            pipelineRunId: "run-solo-fail",
+            pipelineOrder: 1,
+            templateId: "tpl-next",
+            dependsOnTemplateIds: ["tpl-solo"],
+          }),
+          clearedMap: new Map([
+            [
+              pipelineKey({ itemId: 61, pipelineRunId: "run-solo-fail" }),
+              new Set(["tpl-solo"]),
+            ],
+          ]) as ClearedDependencies,
+          expected: false,
+        },
+        {
+          name: "empty templateId sole task with empty dependency string",
+          sole: makeTask({
+            id: "solo-empty",
+            itemId: 62,
+            pipelineRunId: "run-solo-empty",
+            pipelineOrder: 0,
+            templateId: "",
+            status: TaskStatus.COMPLETED,
+          }),
+          dependent: makeTask({
+            id: "unindexed-empty-dep",
+            itemId: 62,
+            pipelineRunId: "run-solo-empty",
+            pipelineOrder: 1,
+            templateId: "tpl-next",
+            dependsOnTemplateIds: [""],
+          }),
+          clearedMap: new Map() as ClearedDependencies,
+          expected: false,
+        },
+      ];
+      for (const tc of soloCases) {
+        const soloIndex = buildPipelineDependencyIndex([tc.sole]);
+        const actual = isTaskEligibleInIndex(
+          tc.dependent,
+          soloIndex,
+          tc.clearedMap,
+        );
+        const reference = isTaskPipelineEligible(
+          tc.dependent,
+          [tc.sole],
+          tc.clearedMap,
+        );
+        expect(actual, tc.name).to.equal(reference);
+        expect(actual, tc.name).to.equal(tc.expected);
+      }
     });
 
     it("preserves priority, cache affinity, pipeline order, and exact pendingCount while invoking metadata check once per matching candidate", function () {
