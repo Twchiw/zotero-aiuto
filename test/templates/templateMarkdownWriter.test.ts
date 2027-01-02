@@ -683,6 +683,12 @@ describe("templateMarkdownWriter", function () {
       expect(
         extractAttachmentFileNameFromPath("attachments:my.md", "Fallback"),
       ).to.equal("my.md");
+      expect(
+        extractAttachmentFileNameFromPath("dir\\sub\\rel.md", "Fallback"),
+      ).to.equal("rel.md");
+      expect(
+        extractAttachmentFileNameFromPath("dir/sub/rel.md", "Fallback"),
+      ).to.equal("rel.md");
       expect(extractAttachmentFileNameFromPath("", "Fallback.md")).to.equal(
         "Fallback.md",
       );

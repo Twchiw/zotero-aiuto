@@ -491,7 +491,7 @@ test("scan loads regular papers and builds nested, shared and unfiled nodes", as
   assert.deepEqual(loaded, [1, 2]);
   assert.deepEqual(
     [...loadedDataTypes],
-    ["creators", "tags", "itemData", "collections"],
+    ["creators", "tags", "itemData", "childItems", "collections"],
   );
   assert.equal(view.totalUnprocessed, 2);
   const [library] = view.treeRoot;
@@ -801,6 +801,13 @@ test("scan bulk-loads 1,579 items and notes without N+1 DB round-trips", async (
     loadDataTypesCalls.map((c) => c.count),
     [500, 500, 500, 79],
   );
+  assert.deepEqual(Array.from(loadDataTypesCalls[0].dataTypes), [
+    "creators",
+    "tags",
+    "itemData",
+    "childItems",
+    "collections",
+  ]);
   // 2 SQL queries total for notes (no markdown attachment SQL when unused)
   assert.equal(dbQueries.length, 2);
   assert.equal(inspectCalls.length, totalItems * templates.length);

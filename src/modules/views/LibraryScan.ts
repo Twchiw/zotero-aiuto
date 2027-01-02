@@ -22,8 +22,14 @@ const ITEM_LOAD_BATCH_SIZE = 500;
 const SQL_ID_BATCH_SIZE = 500;
 const UI_YIELD_INTERVAL_MS = 16;
 // 与 Zotero 11 Zotero.Item.prototype._dataTypes 顺序保持一致：creators/tags 须在 itemData 前加载，
-// 确保 _loadItemData() 更新缓存的 displayTitle 时数据完整。
-const SCAN_ITEM_DATA_TYPES = ["creators", "tags", "itemData", "collections"];
+// 确保 _loadItemData() 更新缓存的 displayTitle 时数据完整；childItems 供下游入队与执行读取附件/笔记。
+const SCAN_ITEM_DATA_TYPES = [
+  "creators",
+  "tags",
+  "itemData",
+  "childItems",
+  "collections",
+];
 
 interface ScanHost {
   hasScanResult(): boolean;

@@ -344,10 +344,9 @@ export function extractAttachmentFileNameFromPath(
   const rawPath = String(path ?? "");
   if (rawPath) {
     const prefixed = rawPath.match(/^(?:attachments|storage):(.*)$/s);
-    if (prefixed) {
-      const name = (prefixed[1].split("/").pop() || "").trim();
-      if (name) return name;
-    }
+    const target = prefixed ? prefixed[1] : rawPath;
+    const name = (target.split(/[/\\]/).pop() || "").trim();
+    if (name) return name;
   }
   return String(title ?? "").trim();
 }
