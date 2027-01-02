@@ -135,8 +135,8 @@ export function hasTaskPartialRecovery(
 ): boolean {
   return Boolean(
     task?.recovery &&
-      ((task.recovery.committedActions?.length ?? 0) > 0 ||
-        (task.recovery.completedStepIds?.length ?? 0) > 0),
+    ((task.recovery.committedActions?.length ?? 0) > 0 ||
+      (task.recovery.completedStepIds?.length ?? 0) > 0),
   );
 }
 

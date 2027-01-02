@@ -46,7 +46,10 @@ export function generateRunId(templateId: string, itemId: number): string {
   const safeTemplate = String(templateId || "tpl")
     .replace(/[^A-Za-z0-9_-]+/g, "_")
     .slice(0, 32);
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
     return `run-${safeTemplate}-${itemId}-${crypto.randomUUID()}`;
   }
   runSequence += 1;
@@ -230,8 +233,7 @@ async function resolvePrimaryAttachmentSignature(
     return {
       id: primary.id,
       key: (primary as { key?: string }).key || "",
-      dateModified:
-        (primary as { dateModified?: string }).dateModified || "",
+      dateModified: (primary as { dateModified?: string }).dateModified || "",
       path: path || "",
       size: size ?? null,
       lastModified: lastModified ?? null,
@@ -255,13 +257,17 @@ function collectWrittenFieldTargets(template: ProcessingTemplate): {
     if (action.type !== "writeField") continue;
     if (action.mode === "json") {
       for (const mapping of action.mappings || []) {
-        const name = String(mapping.fieldName || "").trim().toLowerCase();
+        const name = String(mapping.fieldName || "")
+          .trim()
+          .toLowerCase();
         if (!name) continue;
         if (mapping.targetType === "extraKey") extraKeys.add(name);
         else standardFields.add(name);
       }
     } else {
-      const name = String(action.fieldName || "").trim().toLowerCase();
+      const name = String(action.fieldName || "")
+        .trim()
+        .toLowerCase();
       if (!name) continue;
       if (action.targetType === "extraKey") extraKeys.add(name);
       else standardFields.add(name);
@@ -330,20 +336,41 @@ export async function computeTemplateInputVersion(
       itemMeta.title = String(item.getField?.("title") || "");
     }
     if (template.inputs.metadataAndAbstract) {
-      if (includeStd("abstractNote")) {
-        itemMeta.abstract = String(item.getField?.("abstractNote") || "");
+      if (includeStd("shortTitle")) {
+        itemMeta.shortTitle = String(item.getField?.("shortTitle") || "");
       }
-      if (includeStd("DOI")) {
-        itemMeta.doi = String(item.getField?.("DOI") || "");
-      }
+      const creators = (item.getCreators?.() || []) as Array<{
+        firstName?: string;
+        lastName?: string;
+        name?: string;
+      }>;
+      itemMeta.authors = creators
+        .map((c) =>
+          c.name
+            ? String(c.name).trim()
+            : [c.firstName, c.lastName].filter(Boolean).join(" ").trim(),
+        )
+        .filter(Boolean)
+        .join(", ");
       if (includeStd("date")) {
-        itemMeta.date = String(item.getField?.("date") || "");
+        const rawDate = String(item.getField?.("date") || "");
+        const yearMatch = rawDate.match(/\b(\d{4})\b/);
+        itemMeta.year = yearMatch ? yearMatch[1] : rawDate.trim();
       }
       if (includeStd("publicationTitle")) {
         itemMeta.publicationTitle = String(
           item.getField?.("publicationTitle") || "",
         );
       }
+      if (includeStd("abstractNote")) {
+        itemMeta.abstract = String(item.getField?.("abstractNote") || "");
+      }
+      if (includeStd("DOI")) {
+        itemMeta.doi = String(item.getField?.("DOI") || "");
+      }
+      itemMeta.itemType = String(
+        (item as { itemType?: string }).itemType || "",
+      );
     }
     if (template.inputs.itemFields?.length) {
       const fields: Record<string, string> = {};
@@ -457,7 +484,10 @@ class RunCheckpointStoreImpl {
         ignoreExisting: true,
       });
     }
-    const filePath = PathUtils.join(dir, sanitizeCheckpointFileName(data.runId));
+    const filePath = PathUtils.join(
+      dir,
+      sanitizeCheckpointFileName(data.runId),
+    );
     await IOUtils.writeUTF8(filePath, serialized, {
       tmpPath: `${filePath}.tmp`,
       flush: true,
@@ -536,11 +566,12 @@ class RunCheckpointStoreImpl {
         if (await IOUtils.exists(dir)) {
           const children = await IOUtils.getChildren(dir);
           for (const childPath of children) {
-            const name =
-              childPath.slice(
-                Math.max(childPath.lastIndexOf("/"), childPath.lastIndexOf("\\")) +
-                  1,
-              );
+            const name = childPath.slice(
+              Math.max(
+                childPath.lastIndexOf("/"),
+                childPath.lastIndexOf("\\"),
+              ) + 1,
+            );
             if (!name.endsWith(".json") && !name.endsWith(".json.tmp")) {
               continue;
             }
@@ -624,14 +655,22 @@ function formatFieldEntriesPreview(entries: CommittedFieldEntry[]): string {
 
 function sortStringsNormalized(values: string[]): string[] {
   return Array.from(
-    new Set(values.map((v) => String(v || "").trim().toLowerCase()).filter(Boolean)),
+    new Set(
+      values
+        .map((v) =>
+          String(v || "")
+            .trim()
+            .toLowerCase(),
+        )
+        .filter(Boolean),
+    ),
   ).sort();
 }
 
 function sortNumbersUnique(values: number[]): number[] {
-  return Array.from(
-    new Set(values.filter((v) => Number.isFinite(v))),
-  ).sort((a, b) => a - b);
+  return Array.from(new Set(values.filter((v) => Number.isFinite(v)))).sort(
+    (a, b) => a - b,
+  );
 }
 
 /**
@@ -662,7 +701,11 @@ export async function buildCommittedActionRecord(params: {
     const writeRes = result.data as TemplateWriteResult | undefined;
     const noteId = result.noteId ?? writeRes?.noteId;
     let html = params.noteHtmlOverride ?? writeRes?.html;
-    if (html === undefined && noteId && typeof Zotero?.Items?.getAsync === "function") {
+    if (
+      html === undefined &&
+      noteId &&
+      typeof Zotero?.Items?.getAsync === "function"
+    ) {
       try {
         const note = await Zotero.Items.getAsync(noteId);
         if (note && !note.deleted) {
@@ -726,7 +769,10 @@ export async function buildCommittedActionRecord(params: {
       }
       if (mappingResult) {
         const mappingByKey = new Map(
-          (action.mappings || []).map((m) => [m.jsonKey.trim().toLowerCase(), m]),
+          (action.mappings || []).map((m) => [
+            m.jsonKey.trim().toLowerCase(),
+            m,
+          ]),
         );
         for (const entry of mappingResult.written) {
           const val = entry.nextValue;
@@ -802,9 +848,13 @@ export async function buildCommittedActionRecord(params: {
   } else if (action.type === "addTags") {
     const tagRes = result.data as AddTagsActionData | undefined;
     const tags = tagRes
-      ? Array.from(new Set([...(tagRes.added || []), ...(tagRes.alreadyPresent || [])]))
+      ? Array.from(
+          new Set([...(tagRes.added || []), ...(tagRes.alreadyPresent || [])]),
+        )
       : [];
-    const finalTags = tagRes?.finalTags ? [...tagRes.finalTags] : getItemTags(item);
+    const finalTags = tagRes?.finalTags
+      ? [...tagRes.finalTags]
+      : getItemTags(item);
     target = {
       kind: "tags",
       tags,
@@ -857,10 +907,7 @@ export async function buildCommittedActionRecord(params: {
 }
 
 export type RecoveryTargetStatus =
-  | "unchanged"
-  | "modified"
-  | "deleted"
-  | "unverifiable";
+  "unchanged" | "modified" | "deleted" | "unverifiable";
 
 export interface TargetVerificationResult {
   status: RecoveryTargetStatus;
@@ -1106,7 +1153,8 @@ export async function verifyCommittedActionTarget(
         };
       }
       return {
-        status: !currentVal.trim() && writtenPreview.trim() ? "deleted" : "modified",
+        status:
+          !currentVal.trim() && writtenPreview.trim() ? "deleted" : "modified",
         targetLabel,
         currentContent: makeWrittenPreview(currentVal),
         writtenPreview,

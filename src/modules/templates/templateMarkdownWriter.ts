@@ -689,7 +689,8 @@ async function writeAttachmentMarkdown(params: {
   const existingAttachments = await getItemMarkdownAttachmentsAsync(item, true);
 
   const explicitTargetAttachment =
-    params.protection?.bypassConflictCheck && params.existingAttachmentIdOverride
+    params.protection?.bypassConflictCheck &&
+    params.existingAttachmentIdOverride
       ? existingAttachments.find(
           (att) =>
             att.id === params.existingAttachmentIdOverride &&

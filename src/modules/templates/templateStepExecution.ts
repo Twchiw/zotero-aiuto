@@ -178,10 +178,10 @@ export async function runStepActions(
   const shouldFinalizeStepOwnedSlot =
     Boolean(
       slotResumeBinding &&
-        slotResumeAction &&
-        state.activeResumeNote &&
-        slotResumeBinding.ownerStepId === step.id &&
-        step.actions?.includes(slotResumeAction),
+      slotResumeAction &&
+      state.activeResumeNote &&
+      slotResumeBinding.ownerStepId === step.id &&
+      step.actions?.includes(slotResumeAction),
     ) && isSlotResumeContentReady(slotResumeBinding);
 
   if (

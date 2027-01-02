@@ -731,10 +731,10 @@ export async function executeTemplate(
   }
   const canReuseCheckpoint = Boolean(
     isResumeFailed &&
-      loadedCheckpoint &&
-      loadedCheckpoint.templateId === template.id &&
-      loadedCheckpoint.itemId === parentItem.id &&
-      loadedCheckpoint.inputVersion === inputVersion,
+    loadedCheckpoint &&
+    loadedCheckpoint.templateId === template.id &&
+    loadedCheckpoint.itemId === parentItem.id &&
+    loadedCheckpoint.inputVersion === inputVersion,
   );
   const recoveryState: TaskRunRecoveryState =
     isResumeFailed && options.recovery
@@ -781,13 +781,13 @@ export async function executeTemplate(
 
   const allStepsCompletedFromCheckpoint = Boolean(
     canReuseCheckpoint &&
-      !resumableNote &&
-      template.steps.length > 0 &&
-      template.steps.every(
-        (step) =>
-          recoveryState.completedStepIds.includes(step.id) &&
-          step.id in checkpointData.stepOutputs,
-      ),
+    !resumableNote &&
+    template.steps.length > 0 &&
+    template.steps.every(
+      (step) =>
+        recoveryState.completedStepIds.includes(step.id) &&
+        step.id in checkpointData.stepOutputs,
+    ),
   );
 
   if (resumableNote || allStepsCompletedFromCheckpoint) {
@@ -834,7 +834,7 @@ export async function executeTemplate(
   // 5. 在勾选 attachmentFulltext 或共享全文流水线时提取附件（两层内存缓存：原始文档 + 构建结果）
   const shouldLoadFulltext = Boolean(
     !allStepsCompletedFromCheckpoint &&
-      (template.inputs.attachmentFulltext || pipelineContext?.hasSharedFulltext),
+    (template.inputs.attachmentFulltext || pipelineContext?.hasSharedFulltext),
   );
   const effectivePdfMode: LLMPdfProcessMode = template.inputs.attachmentFulltext
     ? template.pdfModeOverride || pipelineContext?.sharedPdfMode || "mineru"
@@ -1426,8 +1426,8 @@ export async function executeTemplate(
   const shouldFinalizeFinalSlotNote =
     Boolean(
       slotResumeBinding &&
-        slotResumeBinding.ownerStepId === undefined &&
-        state.activeResumeNote,
+      slotResumeBinding.ownerStepId === undefined &&
+      state.activeResumeNote,
     ) && isSlotResumeContentReady(slotResumeBinding);
 
   if (

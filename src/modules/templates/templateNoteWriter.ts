@@ -765,10 +765,10 @@ export async function writeTemplateNote(params: {
     let matchedNote: Zotero.Item | null = null;
     const rewriteSpecificCreatedNote = Boolean(
       params.action.writeMode === "createNew" &&
-        params.protection?.bypassConflictCheck &&
-        params.existingNoteOverride &&
-        !params.existingNoteOverride.deleted &&
-        params.existingNoteOverride.parentID === parentItem.id,
+      params.protection?.bypassConflictCheck &&
+      params.existingNoteOverride &&
+      !params.existingNoteOverride.deleted &&
+      params.existingNoteOverride.parentID === parentItem.id,
     );
     if (params.action.writeMode !== "createNew") {
       if (params.existingNoteOverride) {

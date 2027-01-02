@@ -1,16 +1,12 @@
-import {
-  TaskStatus,
-  type RetryTaskOptions,
-  type TaskItem,
-} from "../taskQueue";
+import { TaskStatus, type RetryTaskOptions, type TaskItem } from "../taskQueue";
 import { createButton } from "./ui/components";
 import { getString } from "../../utils/locale";
 
 function hasPartialRecovery(task: TaskItem): boolean {
   return Boolean(
     task.recovery &&
-      ((task.recovery.committedActions?.length ?? 0) > 0 ||
-        (task.recovery.completedStepIds?.length ?? 0) > 0),
+    ((task.recovery.committedActions?.length ?? 0) > 0 ||
+      (task.recovery.completedStepIds?.length ?? 0) > 0),
   );
 }
 
