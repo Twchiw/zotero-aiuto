@@ -23,6 +23,7 @@ await build({
       "collectionAiNoteCleaner",
       "chapterConfirmDialog",
       "pipelineIntegration",
+      "templateRecovery",
     ]
       .map((name) => `import './test/templates/${name}.test.ts';`)
       .join("\n"),

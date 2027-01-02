@@ -12,6 +12,7 @@ await build({
     contents: [
       "taskQueue.settings-resume",
       "taskQueue.pipeline",
+      "taskQueue.recovery",
       "autoScanManager",
       "collectionSelection",
       "libraryStatusColumn",
